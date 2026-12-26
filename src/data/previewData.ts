@@ -28,7 +28,7 @@ export const PREVIEW_SETTINGS: SiteSettingsMap = {
     identity: 'عراقية المنشأ · عربية الأفق · عالمية الاهتمامات',
     founder: 'مصطفى ناظم',
     copyright: '© 2026 المساحة — جميع الحقوق محفوظة.',
-    contact_email: 'editor@almasaha.example.com',
+    contact_email: 'fdm42143@gmail.com',
     newsletter_enabled: true,
   },
   social: {
@@ -41,6 +41,18 @@ export const PREVIEW_SETTINGS: SiteSettingsMap = {
     default_title: 'المساحة | مجلة ثقافية وفكرية وأدبية معاصرة',
     default_description:
       'منصة مستقلة للإنسان والفكر والأدب والثقافة والمعرفة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.',
+  },
+  pages: {
+    about_intro: '',
+    about_mission: '',
+    about_vision: '',
+    contact_note: '',
+    contact_inquiries: '',
+    contact_suggestions: '',
+    contact_complaints: '',
+    privacy_content: '',
+    terms_content: '',
+    editorial_policy_content: '',
   },
 };
 

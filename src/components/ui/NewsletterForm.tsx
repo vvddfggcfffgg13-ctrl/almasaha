@@ -56,13 +56,13 @@ export function NewsletterForm({ compact = false }: { compact?: boolean }) {
             if (status !== 'idle') setStatus('idle');
           }}
           placeholder="name@example.com"
-          className="flex-1 min-h-[44px] px-4 py-2.5 rounded-lg bg-surface hairline text-ink placeholder:text-ink-muted text-sm text-right focus:border-accent outline-none transition-colors"
+          className="flex-1 min-h-[46px] px-5 py-2.5 rounded-full bg-surface hairline text-ink placeholder:text-ink-muted text-sm text-right focus:border-accent outline-none transition-colors"
           required
         />
         <button
           type="submit"
           disabled={status === 'submitting'}
-          className="min-h-[44px] px-6 py-2.5 rounded-lg bg-accent hover:bg-accent-hover text-white dark:text-[#0E0F12] font-medium text-sm whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+          className="ios-tap min-h-[46px] px-7 py-2.5 rounded-full bg-accent hover:bg-accent-hover text-white font-semibold text-sm whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
         >
           <span>{status === 'submitting' ? 'جارٍ التسجيل...' : 'اشترك في النشرة'}</span>
           {status === 'success' ? <Check className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}

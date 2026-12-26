@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { BookOpen } from 'lucide-react';
+import { getCategoryVisual } from '../../lib/editorialCategories';
+import { CategoryIcon } from './CategoryIcon';
 
 interface EditorialImageProps {
   src?: string | null;
@@ -7,6 +8,8 @@ interface EditorialImageProps {
   className?: string;
   aspectClass?: string;
   priority?: boolean;
+  categorySlug?: string | null;
+  categoryName?: string | null;
 }
 
 export function EditorialImage({
@@ -15,20 +18,36 @@ export function EditorialImage({
   className = '',
   aspectClass = 'aspect-[4/3]',
   priority = false,
+  categorySlug,
+  categoryName,
 }: EditorialImageProps) {
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
+    const visual = getCategoryVisual(categorySlug);
     return (
       <div
-        className={`relative overflow-hidden bg-surface-subtle hairline flex flex-col items-center justify-center p-6 text-center ${aspectClass} ${className}`}
+        className={`relative overflow-hidden bg-surface-subtle flex flex-col justify-between p-5 sm:p-6 text-right select-none ${aspectClass} ${className}`}
+        style={{ backgroundImage: visual.coverGradientStyle }}
         role="img"
         aria-label={alt}
       >
-        <BookOpen className="w-6 h-6 text-ink-muted/60 mb-2" strokeWidth={1.5} />
-        <span className="font-display text-lg text-ink-secondary leading-snug line-clamp-2 max-w-xs">
-          {alt}
-        </span>
+        <div className="flex items-center justify-between gap-2">
+          <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${visual.accentTextClass}`}>
+            <CategoryIcon name={visual.icon} className="w-3.5 h-3.5" />
+            <span>{categoryName || visual.name_ar}</span>
+          </span>
+          <span className="text-[10px] font-medium tracking-widest uppercase text-ink-muted/70">
+            ALMASAHA
+          </span>
+        </div>
+
+        <div className="space-y-2">
+          <div className={`w-8 h-0.5 rounded-full ${visual.barColorClass} opacity-75`} />
+          <span className="block font-display text-base sm:text-lg font-bold text-ink leading-snug line-clamp-2">
+            {alt}
+          </span>
+        </div>
       </div>
     );
   }

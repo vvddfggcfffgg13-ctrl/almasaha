@@ -1,5 +1,7 @@
 import { isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
+import { EDITORIAL_CATEGORIES } from '../lib/editorialCategories';
 import { estimateReadingTime, slugify } from '../lib/utils';
+import { hydrateArticles } from './contentService';
 import type {
   AppRole,
   Article,
@@ -23,13 +25,25 @@ import type {
 export interface DashboardStats {
   articlesCount: number;
   publishedCount: number;
+  draftCount: number;
   inReviewCount: number;
   usersCount: number;
   commentsCount: number;
   submissionsPendingCount: number;
   openReportsCount: number;
   totalViews: number;
+  authorsCount: number;
+  editorialBoardCount: number;
+  categoriesCount: number;
 }
+
+export const CORE_EDITORIAL_CATEGORIES = EDITORIAL_CATEGORIES.map((c) => ({
+  slug: c.slug,
+  name_ar: c.name_ar,
+  name_en: c.name_en,
+  description: c.description,
+  display_order: c.display_order,
+}));
 
 export async function checkHasFounder(): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase) return true;
@@ -61,7 +75,7 @@ export async function logAuditAction(
       details,
     });
   } catch {
-    // non-fatal
+    // Non-blocking audit log write
   }
 }
 
@@ -70,37 +84,52 @@ export async function fetchDashboardStats(): Promise<DashboardStats> {
   const [
     articlesRes,
     publishedRes,
+    draftRes,
     reviewRes,
     usersRes,
     commentsRes,
     subsRes,
     reportsRes,
     viewsRes,
-  ] = await Promise.all([
+    authorsRes,
+    boardRes,
+    catsRes,
+  ] = await Promise.allSettled([
     client.from('articles').select('id', { count: 'exact', head: true }),
     client.from('articles').select('id', { count: 'exact', head: true }).eq('status', 'published'),
+    client.from('articles').select('id', { count: 'exact', head: true }).eq('status', 'draft'),
     client.from('articles').select('id', { count: 'exact', head: true }).eq('status', 'in_review'),
     client.from('profiles').select('id', { count: 'exact', head: true }),
     client.from('comments').select('id', { count: 'exact', head: true }),
     client.from('submissions').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
     client.from('comment_reports').select('id', { count: 'exact', head: true }).eq('status', 'open'),
     client.from('articles').select('views_count'),
+    client.from('authors').select('id', { count: 'exact', head: true }),
+    client.from('authors').select('id', { count: 'exact', head: true }).eq('is_editorial_board', true),
+    client.from('categories').select('id', { count: 'exact', head: true }),
   ]);
 
-  const totalViews = (viewsRes.data ?? []).reduce(
-    (sum, r) => sum + ((r.views_count as number) ?? 0),
-    0
-  );
+  const countOf = (res: PromiseSettledResult<{ count: number | null; error: unknown }>): number =>
+    res.status === 'fulfilled' && !res.value.error ? (res.value.count ?? 0) : 0;
+
+  const totalViews =
+    viewsRes.status === 'fulfilled' && !viewsRes.value.error
+      ? (viewsRes.value.data ?? []).reduce((sum, r) => sum + ((r.views_count as number) ?? 0), 0)
+      : 0;
 
   return {
-    articlesCount: articlesRes.count ?? 0,
-    publishedCount: publishedRes.count ?? 0,
-    inReviewCount: reviewRes.count ?? 0,
-    usersCount: usersRes.count ?? 0,
-    commentsCount: commentsRes.count ?? 0,
-    submissionsPendingCount: subsRes.count ?? 0,
-    openReportsCount: reportsRes.count ?? 0,
+    articlesCount: countOf(articlesRes),
+    publishedCount: countOf(publishedRes),
+    draftCount: countOf(draftRes),
+    inReviewCount: countOf(reviewRes),
+    usersCount: countOf(usersRes),
+    commentsCount: countOf(commentsRes),
+    submissionsPendingCount: countOf(subsRes),
+    openReportsCount: countOf(reportsRes),
     totalViews,
+    authorsCount: countOf(authorsRes),
+    editorialBoardCount: countOf(boardRes),
+    categoriesCount: countOf(catsRes),
   };
 }
 
@@ -110,14 +139,15 @@ export async function fetchAdminArticles(): Promise<Article[]> {
   const client = requireSupabase();
   const { data, error } = await client
     .from('articles')
-    .select('*, author:authors(*), category:categories(*)')
+    .select('*')
     .order('updated_at', { ascending: false });
   if (error) throw error;
-  return (data ?? []) as Article[];
+  return hydrateArticles((data ?? []) as Article[]);
 }
 
 export interface SaveArticleInput {
   id?: string;
+  existingPublishedAt?: string | null;
   title: string;
   subtitle: string;
   excerpt: string;
@@ -143,35 +173,64 @@ export interface SaveArticleInput {
 
 export async function saveArticle(input: SaveArticleInput): Promise<Article> {
   const client = requireSupabase();
-  const combinedText = [
-    input.excerpt,
-    input.body_text ?? '',
-    ...input.blocks.map((b) => b.content.text ?? (b.content.items ?? []).join(' ')),
-  ].join(' ');
+
+  const normalizedBlocks =
+    input.kind === 'poem'
+      ? []
+      : input.blocks.filter((b) => {
+          if (b.block_type === 'divider') return true;
+          if (b.block_type === 'list') return (b.content.items ?? []).some((i) => i.trim().length > 0);
+          if (b.block_type === 'image' || b.block_type === 'audio' || b.block_type === 'video') {
+            return Boolean(b.content.url?.trim());
+          }
+          return Boolean(b.content.text?.trim());
+        });
+
+  const blocksPlainText = normalizedBlocks
+    .map((b) => b.content.text ?? (b.content.items ?? []).join('\n'))
+    .filter(Boolean)
+    .join('\n\n');
+
+  const resolvedBodyText =
+    input.kind === 'poem' ? (input.body_text ?? '').trim() : blocksPlainText || (input.body_text ?? '').trim();
+
+  const combinedText = [input.excerpt, resolvedBodyText].join(' ');
   const reading_time_minutes = estimateReadingTime(combinedText);
-  const slug = input.slug?.trim() || `${slugify(input.title)}-${Date.now().toString(36).slice(-4)}`;
+
+  const safeBaseSlug = slugify(input.title).replace(/[^\x00-\x7F]/g, '').replace(/-+/g, '-').replace(/^-|-$/g, '');
+  const slug =
+    input.slug?.trim() ||
+    `${safeBaseSlug || 'article'}-${Date.now().toString(36).slice(-5)}`;
+
+  // Preserve original publish date on edits; clear only when unpublished to draft
+  const published_at =
+    input.status === 'published'
+      ? input.existingPublishedAt || new Date().toISOString()
+      : input.status === 'draft'
+      ? null
+      : input.existingPublishedAt ?? null;
 
   const payload = {
     title: input.title.trim(),
     subtitle: input.subtitle.trim(),
     excerpt: input.excerpt.trim(),
-    cover_image_url: input.cover_image_url,
-    cover_caption: input.cover_caption ?? '',
+    cover_image_url: input.cover_image_url ? input.cover_image_url.trim() : null,
+    cover_caption: (input.cover_caption ?? '').trim(),
     author_id: input.author_id || null,
     category_id: input.category_id || null,
     kind: input.kind,
-    poetry_type: input.poetry_type || null,
-    body_text: input.body_text ?? '',
+    poetry_type: input.kind === 'poem' ? input.poetry_type || 'قصيدة نثر' : null,
+    body_text: resolvedBodyText,
     status: input.status,
     is_featured: input.is_featured,
     is_editors_pick: input.is_editors_pick,
     is_visible: input.is_visible,
     allow_comments: input.allow_comments,
     reading_time_minutes,
-    scheduled_at: input.scheduled_at || null,
-    published_at: input.status === 'published' ? new Date().toISOString() : null,
-    seo_title: input.seo_title || null,
-    seo_description: input.seo_description || null,
+    scheduled_at: input.scheduled_at ? new Date(input.scheduled_at).toISOString() : null,
+    published_at,
+    seo_title: input.seo_title?.trim() || null,
+    seo_description: input.seo_description?.trim() || null,
   };
 
   let saved: Article;
@@ -194,17 +253,41 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
     saved = data as Article;
   }
 
-  // Replace blocks safely
-  await client.from('article_blocks').delete().eq('article_id', saved.id);
-  if (input.blocks.length > 0) {
-    const blockRows = input.blocks.map((b, idx) => ({
-      article_id: saved.id,
-      block_order: idx,
-      block_type: b.block_type,
-      content: b.content,
-    }));
-    const { error: blockError } = await client.from('article_blocks').insert(blockRows);
-    if (blockError) throw blockError;
+  // Safely replace article_blocks with rollback backup on error
+  if (input.kind !== 'poem') {
+    const { data: oldBlocks } = await client
+      .from('article_blocks')
+      .select('block_order, block_type, content')
+      .eq('article_id', saved.id);
+
+    const { error: delErr } = await client.from('article_blocks').delete().eq('article_id', saved.id);
+    if (delErr) {
+      throw new Error(`حُفظت بيانات المقال لكن تعذّر تحديث الكتل النصية: ${delErr.message}`);
+    }
+
+    if (normalizedBlocks.length > 0) {
+      const blockRows = normalizedBlocks.map((b, idx) => ({
+        article_id: saved.id,
+        block_order: idx,
+        block_type: b.block_type,
+        content: b.content,
+      }));
+      const { error: blockError } = await client.from('article_blocks').insert(blockRows);
+      if (blockError) {
+        // Restore previous blocks to avoid data loss
+        if (oldBlocks && oldBlocks.length > 0) {
+          await client.from('article_blocks').insert(
+            oldBlocks.map((ob) => ({
+              article_id: saved.id,
+              block_order: ob.block_order,
+              block_type: ob.block_type,
+              content: ob.content,
+            }))
+          );
+        }
+        throw new Error(`تعذّر حفظ محتوى المقال، وتمت استعادة النسخة السابقة: ${blockError.message}`);
+      }
+    }
   }
 
   await logAuditAction(
@@ -218,6 +301,21 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
   return saved;
 }
 
+export async function updateArticleStatus(
+  article: Article,
+  status: ArticleStatus,
+  actorId: string
+): Promise<void> {
+  const client = requireSupabase();
+  const patch: Record<string, unknown> = { status };
+  if (status === 'published' && !article.published_at) {
+    patch.published_at = new Date().toISOString();
+  }
+  const { error } = await client.from('articles').update(patch).eq('id', article.id);
+  if (error) throw error;
+  await logAuditAction(actorId, 'change_article_status', 'articles', article.id, { status });
+}
+
 export async function deleteArticle(articleId: string, actorId: string): Promise<void> {
   const client = requireSupabase();
   const { error } = await client.from('articles').delete().eq('id', articleId);
@@ -227,43 +325,104 @@ export async function deleteArticle(articleId: string, actorId: string): Promise
 
 /* ========================= الأقسام ========================= */
 
+function normalizeAsciiSlug(input: string, fallbackPrefix = 'cat'): string {
+  const ascii = input
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+  return ascii || `${fallbackPrefix}-${Date.now().toString(36).slice(-4)}`;
+}
+
 export async function saveCategory(
   input: Partial<Category> & { name_ar: string; slug: string },
   actorId: string
 ): Promise<void> {
   const client = requireSupabase();
+  const cleanSlug = normalizeAsciiSlug(input.slug, 'section');
+  const payload = {
+    name_ar: input.name_ar.trim(),
+    name_en: input.name_en?.trim() ?? '',
+    slug: cleanSlug,
+    description: input.description?.trim() ?? '',
+    display_order: Number(input.display_order ?? 0),
+    is_active: input.is_active ?? true,
+  };
+
   if (input.id) {
-    const { error } = await client
-      .from('categories')
-      .update({
-        name_ar: input.name_ar.trim(),
-        name_en: input.name_en?.trim() ?? '',
-        slug: slugify(input.slug),
-        description: input.description?.trim() ?? '',
-        display_order: input.display_order ?? 0,
-        is_active: input.is_active ?? true,
-      })
-      .eq('id', input.id);
-    if (error) throw error;
+    const { error } = await client.from('categories').update(payload).eq('id', input.id);
+    if (error) {
+      if (error.code === '23505') throw new Error('يوجد قسم آخر بنفس المعرّف (slug). اختر معرّفاً مختلفاً.');
+      throw error;
+    }
   } else {
-    const { error } = await client.from('categories').insert({
-      name_ar: input.name_ar.trim(),
-      name_en: input.name_en?.trim() ?? '',
-      slug: slugify(input.slug),
-      description: input.description?.trim() ?? '',
-      display_order: input.display_order ?? 0,
-      is_active: input.is_active ?? true,
-    });
-    if (error) throw error;
+    const { error } = await client.from('categories').insert(payload);
+    if (error) {
+      if (error.code === '23505') throw new Error('هذا القسم موجود بالفعل.');
+      throw error;
+    }
   }
   await logAuditAction(actorId, 'save_category', 'categories', input.id, { name: input.name_ar });
 }
 
+export async function countArticlesInCategory(categoryId: string): Promise<number> {
+  const client = requireSupabase();
+  const { count } = await client
+    .from('articles')
+    .select('id', { count: 'exact', head: true })
+    .eq('category_id', categoryId);
+  return count ?? 0;
+}
+
 export async function deleteCategory(categoryId: string, actorId: string): Promise<void> {
   const client = requireSupabase();
+  // Unlink articles safely first so FK constraints never block deletion
+  await client.from('articles').update({ category_id: null }).eq('category_id', categoryId);
   const { error } = await client.from('categories').delete().eq('id', categoryId);
   if (error) throw error;
   await logAuditAction(actorId, 'delete_category', 'categories', categoryId);
+}
+
+export async function ensureCoreCategories(actorId: string): Promise<{ added: number; skipped: number }> {
+  const client = requireSupabase();
+  const { data: existing, error } = await client.from('categories').select('slug, name_ar');
+  if (error) throw error;
+
+  const existingSlugs = new Set((existing ?? []).map((c) => String(c.slug).toLowerCase()));
+  const existingNames = new Set((existing ?? []).map((c) => String(c.name_ar).trim()));
+
+  let added = 0;
+  let skipped = 0;
+  for (const cat of CORE_EDITORIAL_CATEGORIES) {
+    if (existingSlugs.has(cat.slug) || existingNames.has(cat.name_ar)) {
+      skipped += 1;
+      continue;
+    }
+    const { error: insErr } = await client.from('categories').insert({
+      slug: cat.slug,
+      name_ar: cat.name_ar,
+      name_en: cat.name_en,
+      description: cat.description,
+      display_order: cat.display_order,
+      is_active: true,
+    });
+    if (insErr) {
+      if (insErr.code === '23505') {
+        skipped += 1;
+      } else {
+        throw insErr;
+      }
+    } else {
+      added += 1;
+    }
+  }
+
+  if (added > 0) {
+    await logAuditAction(actorId, 'ensure_core_categories', 'categories', undefined, { added, skipped });
+  }
+  return { added, skipped };
 }
 
 /* ========================= المستخدمون والأدوار ========================= */
@@ -276,8 +435,10 @@ export async function fetchAdminUsers(): Promise<Profile[]> {
   ]);
   if (profilesRes.error) throw profilesRes.error;
   const roleMap = new Map<string, AppRole>();
-  for (const r of rolesRes.data ?? []) {
-    roleMap.set(r.user_id as string, r.role as AppRole);
+  if (!rolesRes.error) {
+    for (const r of rolesRes.data ?? []) {
+      roleMap.set(r.user_id as string, r.role as AppRole);
+    }
   }
   return (profilesRes.data ?? []).map((p) => ({
     ...(p as Profile),
@@ -311,11 +472,26 @@ export async function fetchAdminComments(): Promise<CommentItem[]> {
   const client = requireSupabase();
   const { data, error } = await client
     .from('comments')
-    .select('*, profile:profiles(id, full_name, avatar_url, username)')
+    .select('*')
     .order('created_at', { ascending: false })
     .limit(100);
   if (error) throw error;
-  return (data ?? []) as CommentItem[];
+
+  const rows = (data ?? []) as CommentItem[];
+  const userIds = Array.from(new Set(rows.map((r) => r.user_id).filter(Boolean)));
+  if (userIds.length === 0) return rows;
+
+  const { data: profs } = await client
+    .from('profiles')
+    .select('id, full_name, avatar_url, username')
+    .in('id', userIds);
+
+  const profMap = new Map<string, CommentItem['profile']>();
+  for (const p of profs ?? []) {
+    profMap.set(p.id as string, p as CommentItem['profile']);
+  }
+
+  return rows.map((r) => ({ ...r, profile: profMap.get(r.user_id) ?? null }));
 }
 
 export async function moderateComment(
@@ -327,6 +503,13 @@ export async function moderateComment(
   const { error } = await client.from('comments').update(patch).eq('id', commentId);
   if (error) throw error;
   await logAuditAction(actorId, 'moderate_comment', 'comments', commentId, patch);
+}
+
+export async function deleteAdminComment(commentId: string, actorId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('comments').delete().eq('id', commentId);
+  if (error) throw error;
+  await logAuditAction(actorId, 'delete_comment', 'comments', commentId);
 }
 
 export async function fetchAdminReports(): Promise<ReportItem[]> {
@@ -354,7 +537,7 @@ export async function resolveReport(
   await logAuditAction(actorId, 'resolve_report', 'comment_reports', reportId, { status });
 }
 
-/* ========================= طلبات الانضمام والكتّاب ========================= */
+/* ========================= طلبات الانضمام والكتّاب وهيئة التحرير ========================= */
 
 export async function fetchAdminSubmissions(): Promise<Submission[]> {
   const client = requireSupabase();
@@ -386,30 +569,74 @@ export async function reviewSubmission(
   await logAuditAction(actorId, 'review_submission', 'submissions', submissionId, { status });
 }
 
-export async function saveAuthor(input: Partial<Author> & { display_name: string }, actorId: string): Promise<void> {
+export async function saveAuthor(
+  input: Partial<Author> & { display_name: string; editorial_order?: number },
+  actorId: string
+): Promise<Author> {
   const client = requireSupabase();
+  const socialLinks: Record<string, string> = { ...(input.social_links ?? {}) };
+  if (input.editorial_order !== undefined && Number.isFinite(input.editorial_order)) {
+    socialLinks.editorial_order = String(input.editorial_order);
+  }
+
+  const slug = input.slug
+    ? normalizeAsciiSlug(input.slug, 'author')
+    : normalizeAsciiSlug(input.display_name, 'author');
+
   const payload = {
     display_name: input.display_name.trim(),
-    slug: input.slug ? slugify(input.slug) : slugify(input.display_name),
-    title: input.title?.trim() ?? 'كاتب مساهم',
+    slug,
+    title: input.title?.trim() || 'كاتب مساهم',
     bio: input.bio?.trim() ?? '',
     literary_biography: input.literary_biography?.trim() ?? '',
-    avatar_url: input.avatar_url ?? null,
+    avatar_url: input.avatar_url?.trim() || null,
     is_poet: Boolean(input.is_poet),
     is_editorial_board: Boolean(input.is_editorial_board),
     is_featured: Boolean(input.is_featured),
+    website_url: input.website_url?.trim() || null,
+    social_links: socialLinks,
   };
+
+  let saved: Author;
   if (input.id) {
-    const { error } = await client.from('authors').update(payload).eq('id', input.id);
-    if (error) throw error;
+    const { data, error } = await client
+      .from('authors')
+      .update(payload)
+      .eq('id', input.id)
+      .select('*')
+      .single();
+    if (error) {
+      if (error.code === '23505') throw new Error('يوجد كاتب آخر بنفس المعرّف (slug).');
+      throw error;
+    }
+    saved = data as Author;
   } else {
-    const { error } = await client.from('authors').insert(payload);
-    if (error) throw error;
+    const { data, error } = await client
+      .from('authors')
+      .insert(payload)
+      .select('*')
+      .single();
+    if (error) {
+      if (error.code === '23505') throw new Error('يوجد كاتب آخر بنفس المعرّف (slug).');
+      throw error;
+    }
+    saved = data as Author;
   }
-  await logAuditAction(actorId, 'save_author', 'authors', input.id, { name: payload.display_name });
+  await logAuditAction(actorId, input.id ? 'update_author' : 'create_author', 'authors', saved.id, {
+    name: saved.display_name,
+  });
+  return saved;
 }
 
-/* ========================= الوسائط (Supabase Storage) ========================= */
+export async function deleteAuthor(authorId: string, actorId: string): Promise<void> {
+  const client = requireSupabase();
+  await client.from('articles').update({ author_id: null }).eq('author_id', authorId);
+  const { error } = await client.from('authors').delete().eq('id', authorId);
+  if (error) throw error;
+  await logAuditAction(actorId, 'delete_author', 'authors', authorId);
+}
+
+/* ========================= الوسائط والصور (Supabase Storage) ========================= */
 
 const ALLOWED_SIZE_LIMITS: Record<string, number> = {
   'article-covers': 10 * 1024 * 1024,
@@ -420,6 +647,75 @@ const ALLOWED_SIZE_LIMITS: Record<string, number> = {
   'video-covers': 10 * 1024 * 1024,
   videos: 200 * 1024 * 1024,
 };
+
+function normalizeImageMime(file: File): string {
+  const t = (file.type || '').toLowerCase();
+  if (t === 'image/jpg') return 'image/jpeg';
+  if (t) return t;
+  const ext = file.name.split('.').pop()?.toLowerCase();
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'avif') return 'image/avif';
+  return 'application/octet-stream';
+}
+
+function validateImageFile(file: File, maxBytes: number): void {
+  const mime = normalizeImageMime(file);
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(mime)) {
+    throw new Error('صيغة الصورة غير مدعومة. الصيغ المسموحة: JPG، PNG، WebP، AVIF.');
+  }
+  if (file.size > maxBytes) {
+    throw new Error(`حجم الصورة يتجاوز الحد المسموح (${Math.round(maxBytes / (1024 * 1024))}MB).`);
+  }
+}
+
+/**
+ * رفع صورة الملف الشخصي بأمان لأي عضو (قارئ، كاتب، محرر، مؤسس)
+ * يتفادى مشكلة فشل insert في جدول media للأعضاء غير الإداريين.
+ */
+export async function uploadUserAvatar(file: File, userId: string): Promise<string> {
+  const client = requireSupabase();
+  validateImageFile(file, 5 * 1024 * 1024);
+
+  const mime = normalizeImageMime(file);
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : mime === 'image/avif' ? 'avif' : 'jpg';
+  const safePath = `${userId}/avatar-${Date.now()}.${ext}`;
+
+  const { error: uploadError } = await client.storage
+    .from('author-avatars')
+    .upload(safePath, file, {
+      contentType: mime,
+      cacheControl: '3600',
+      upsert: false,
+    });
+
+  if (uploadError) {
+    throw new Error(`تعذّر رفع الصورة الشخصية إلى التخزين: ${uploadError.message}`);
+  }
+
+  const { data: urlData } = client.storage.from('author-avatars').getPublicUrl(safePath);
+  const publicUrl = `${urlData.publicUrl}?t=${Date.now()}`;
+
+  // Attempt media metadata insert silently without breaking avatar update if RLS restricts readers
+  try {
+    await client.from('media').insert({
+      uploaded_by: userId,
+      bucket: 'author-avatars',
+      storage_path: safePath,
+      public_url: urlData.publicUrl,
+      file_name: file.name,
+      mime_type: mime,
+      size_bytes: file.size,
+      alt_text: 'صورة شخصية',
+      folder: 'avatars',
+    });
+  } catch {
+    // Non-fatal metadata record
+  }
+
+  return publicUrl;
+}
 
 export async function uploadMediaFile(
   bucket: string,
@@ -434,6 +730,11 @@ export async function uploadMediaFile(
     throw new Error(`حجم الملف يتجاوز الحد المسموح (${Math.round(maxBytes / (1024 * 1024))}MB).`);
   }
 
+  const mime = normalizeImageMime(file);
+  if (['article-covers', 'article-images', 'podcast-covers', 'video-covers', 'author-avatars'].includes(bucket)) {
+    validateImageFile(file, maxBytes);
+  }
+
   const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
   const safePath =
     bucket === 'author-avatars'
@@ -441,10 +742,13 @@ export async function uploadMediaFile(
       : `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
   const { error: uploadError } = await client.storage.from(bucket).upload(safePath, file, {
+    contentType: mime,
     cacheControl: '3600',
-    upsert: bucket === 'author-avatars',
+    upsert: false,
   });
-  if (uploadError) throw uploadError;
+  if (uploadError) {
+    throw new Error(`تعذّر رفع الملف إلى الحاوية (${bucket}): ${uploadError.message}`);
+  }
 
   const { data: urlData } = client.storage.from(bucket).getPublicUrl(safePath);
 
@@ -456,14 +760,30 @@ export async function uploadMediaFile(
       storage_path: safePath,
       public_url: urlData.publicUrl,
       file_name: file.name,
-      mime_type: file.type || 'application/octet-stream',
+      mime_type: mime,
       size_bytes: file.size,
       alt_text: altText,
       folder,
     })
     .select('*')
     .single();
-  if (dbError) throw dbError;
+
+  if (dbError) {
+    // Return synthesized URL object so cover uploads aren't blocked by media metadata RLS
+    return {
+      id: safePath,
+      uploaded_by: actorId,
+      bucket,
+      storage_path: safePath,
+      public_url: urlData.publicUrl,
+      file_name: file.name,
+      mime_type: mime,
+      size_bytes: file.size,
+      alt_text: altText,
+      folder,
+      created_at: new Date().toISOString(),
+    };
+  }
 
   return mediaRow as MediaAsset;
 }
@@ -474,14 +794,17 @@ export async function fetchMediaLibrary(): Promise<MediaAsset[]> {
     .from('media')
     .select('*')
     .order('created_at', { ascending: false })
-    .limit(100);
+    .limit(120);
   if (error) throw error;
   return (data ?? []) as MediaAsset[];
 }
 
 export async function deleteMediaAsset(asset: MediaAsset, actorId: string): Promise<void> {
   const client = requireSupabase();
-  await client.storage.from(asset.bucket).remove([asset.storage_path]);
+  const { error: storageErr } = await client.storage.from(asset.bucket).remove([asset.storage_path]);
+  if (storageErr) {
+    throw new Error(`تعذّر حذف الملف من التخزين: ${storageErr.message}`);
+  }
   const { error } = await client.from('media').delete().eq('id', asset.id);
   if (error) throw error;
   await logAuditAction(actorId, 'delete_media', 'media', asset.id, { file: asset.file_name });

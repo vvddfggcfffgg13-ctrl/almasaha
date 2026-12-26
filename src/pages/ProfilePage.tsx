@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bell, Bookmark, LayoutDashboard, LogOut, Upload } from 'lucide-react';
+import { Bell, Bookmark, Camera, LayoutDashboard, LogOut, Monitor, Moon, Sun } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
-import { requireSupabase, STORAGE_BUCKETS } from '../lib/supabase';
-import { uploadMediaFile } from '../services/adminService';
+import { requireSupabase } from '../lib/supabase';
+import { uploadUserAvatar } from '../services/adminService';
 import { canAccessAdmin, roleLabel, updateDocumentSeo } from '../lib/utils';
 
 export function ProfilePage() {
   const { user, profile, role, loading, signOut, refreshProfile, unreadNotifications } = useAuth();
+  const { preference, setPreference } = useTheme();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -17,6 +19,7 @@ export function ProfilePage() {
   const [bio, setBio] = useState('');
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
 
   useEffect(() => {
     updateDocumentSeo('الملف الشخصي | المساحة');
@@ -31,25 +34,33 @@ export function ProfilePage() {
   }, [profile]);
 
   if (loading) {
-    return <div className="max-w-3xl mx-auto px-4 py-20 text-center text-sm text-ink-muted">جارٍ تحميل الحساب...</div>;
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-20 text-center text-sm text-ink-muted">
+        جارٍ تحميل الحساب...
+      </div>
+    );
   }
 
   if (!user) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-5">
-        <h1 className="font-display text-3xl text-ink">سجّل دخولك للوصول إلى ملفك الشخصي</h1>
-        <Link
-          to="/auth"
-          className="inline-flex px-6 py-2.5 rounded-lg bg-accent text-white dark:text-[#0E0F12] text-sm font-medium"
-        >
-          تسجيل الدخول
-        </Link>
+      <div className="max-w-md mx-auto px-4 py-20">
+        <div className="ios-card-lg p-8 text-center space-y-5">
+          <h1 className="text-2xl font-bold text-ink">حسابي</h1>
+          <p className="text-sm text-ink-muted">سجّل دخولك للوصول إلى ملفك الشخصي ومكتبتك الخاصة.</p>
+          <Link
+            to="/auth"
+            className="ios-tap inline-flex items-center justify-center min-h-[44px] w-full rounded-full bg-accent text-white text-sm font-medium"
+          >
+            تسجيل الدخول
+          </Link>
+        </div>
       </div>
     );
   }
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     try {
       const client = requireSupabase();
@@ -61,9 +72,14 @@ export function ProfilePage() {
           bio: bio.trim(),
         })
         .eq('id', user.id);
-      if (error) throw error;
+      if (error) {
+        if (error.code === '23505') {
+          throw new Error('اسم المستخدم هذا مستخدم بالفعل، اختر اسماً آخر.');
+        }
+        throw error;
+      }
       await refreshProfile();
-      toast('تم تحديث ملفك الشخصي بنجاح.', 'success');
+      toast('تم حفظ تحديثات الملف الشخصي بنجاح.', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر حفظ التعديلات.', 'error');
     } finally {
@@ -73,20 +89,25 @@ export function ProfilePage() {
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    e.target.value = '';
+    if (!file || uploadingAvatar) return;
+
+    setAvatarError('');
     setUploadingAvatar(true);
     try {
-      const asset = await uploadMediaFile(STORAGE_BUCKETS.authorAvatars, file, user.id, 'avatars', fullName);
+      const publicUrl = await uploadUserAvatar(file, user.id);
       const client = requireSupabase();
       const { error } = await client
         .from('profiles')
-        .update({ avatar_url: asset.public_url })
+        .update({ avatar_url: publicUrl })
         .eq('id', user.id);
-      if (error) throw error;
+      if (error) throw new Error(`رُفعت الصورة لكن تعذّر تحديث الحساب: ${error.message}`);
       await refreshProfile();
-      toast('تم تحديث الصورة الشخصية.', 'success');
+      toast('تم تحديث الصورة الشخصية بنجاح.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر رفع الصورة.', 'error');
+      const msg = err instanceof Error ? err.message : 'تعذّر رفع الصورة الشخصية.';
+      setAvatarError(msg);
+      toast(msg, 'error');
     } finally {
       setUploadingAvatar(false);
     }
@@ -99,67 +120,91 @@ export function ProfilePage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10 animate-soft-enter">
-      <header className="flex flex-wrap items-start justify-between gap-6 pb-8 hairline-b">
-        <div className="flex items-center gap-5">
-          <div className="relative w-20 h-20 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-3xl text-ink overflow-hidden shrink-0">
-            {profile?.avatar_url ? (
-              <img src={profile.avatar_url} alt={fullName} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-            ) : (
-              (fullName || user.email || 'ع').slice(0, 1)
-            )}
-          </div>
-          <div className="space-y-1">
-            <h1 className="font-display text-3xl font-bold text-ink">{fullName || 'عضو المساحة'}</h1>
-            <p className="text-xs text-accent font-medium">{roleLabel(role)}</p>
-            <p className="text-xs text-ink-muted" dir="ltr">{user.email}</p>
-          </div>
-        </div>
-
-        <label className="px-4 py-2 rounded-lg bg-surface-subtle hover:bg-line text-xs font-medium text-ink inline-flex items-center gap-2 cursor-pointer">
-          <Upload className="w-3.5 h-3.5" />
-          <span>{uploadingAvatar ? 'جارٍ الرفع...' : 'تغيير الصورة'}</span>
-          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleAvatarUpload} className="sr-only" />
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6 animate-soft-enter">
+      {/* iOS Profile Header Card */}
+      <section className="ios-card-lg p-6 sm:p-8 flex flex-col sm:flex-row items-center sm:items-start gap-6 text-center sm:text-right">
+        <label className="relative w-24 h-24 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-3xl font-bold text-ink shrink-0 cursor-pointer group">
+          {profile?.avatar_url ? (
+            <img
+              src={profile.avatar_url}
+              alt={fullName}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            (fullName || user.email || 'ع').slice(0, 1)
+          )}
+          <span className="absolute inset-0 bg-black/45 text-white flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+            <Camera className="w-5 h-5" />
+            <span className="text-[10px] mt-1">{uploadingAvatar ? '...' : 'تغيير'}</span>
+          </span>
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/avif"
+            onChange={handleAvatarUpload}
+            disabled={uploadingAvatar}
+            className="sr-only"
+          />
         </label>
-      </header>
 
-      <div className="flex flex-wrap gap-3">
-        <Link to="/library" className="px-4 py-2 rounded-lg bg-surface hairline text-xs font-medium text-ink inline-flex items-center gap-2 hover:border-[var(--border-strong)]">
-          <Bookmark className="w-4 h-4 text-accent" /> مكتبتي
+        <div className="flex-1 space-y-2 min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-bold text-ink">{fullName || 'عضو المساحة'}</h1>
+          <p className="text-xs font-semibold text-accent">{roleLabel(role)}</p>
+          <p className="text-xs text-ink-muted" dir="ltr">{user.email}</p>
+          <div className="pt-2 flex flex-wrap justify-center sm:justify-start gap-2">
+            <label className="ios-tap inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-accent-soft text-accent text-xs font-semibold cursor-pointer">
+              <Camera className="w-3.5 h-3.5" />
+              <span>{uploadingAvatar ? 'جارٍ الرفع...' : 'تغيير الصورة الشخصية'}</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/avif"
+                onChange={handleAvatarUpload}
+                disabled={uploadingAvatar}
+                className="sr-only"
+              />
+            </label>
+          </div>
+          {avatarError && (
+            <p className="text-xs text-red-700 dark:text-red-400 leading-relaxed pt-1">{avatarError}</p>
+          )}
+        </div>
+      </section>
+
+      {/* Quick iOS Grouped Links */}
+      <section className="ios-card overflow-hidden divide-y divide-[var(--border-hairline)]">
+        <Link to="/library" className="ios-tap px-5 py-4 flex items-center justify-between text-sm font-medium text-ink hover:bg-surface-subtle/50">
+          <span className="inline-flex items-center gap-3"><Bookmark className="w-4 h-4 text-accent" /> مكتبتي وقوائم القراءة</span>
         </Link>
-        <Link to="/notifications" className="px-4 py-2 rounded-lg bg-surface hairline text-xs font-medium text-ink inline-flex items-center gap-2 hover:border-[var(--border-strong)]">
-          <Bell className="w-4 h-4 text-accent" /> الإشعارات
-          {unreadNotifications > 0 && <span className="font-mono tabular-nums text-accent">({unreadNotifications})</span>}
+        <Link to="/notifications" className="ios-tap px-5 py-4 flex items-center justify-between text-sm font-medium text-ink hover:bg-surface-subtle/50">
+          <span className="inline-flex items-center gap-3"><Bell className="w-4 h-4 text-accent" /> الإشعارات</span>
+          {unreadNotifications > 0 && (
+            <span className="font-mono tabular-nums text-xs text-accent font-semibold">{unreadNotifications}</span>
+          )}
         </Link>
         {canAccessAdmin(role) && (
-          <Link to="/admin" className="px-4 py-2 rounded-lg bg-accent text-white dark:text-[#0E0F12] text-xs font-medium inline-flex items-center gap-2">
-            <LayoutDashboard className="w-4 h-4" /> لوحة التحرير والإدارة
+          <Link to="/admin" className="ios-tap px-5 py-4 flex items-center justify-between text-sm font-semibold text-accent hover:bg-surface-subtle/50">
+            <span className="inline-flex items-center gap-3"><LayoutDashboard className="w-4 h-4" /> لوحة التحرير والإدارة</span>
           </Link>
         )}
-        <button
-          type="button"
-          onClick={handleSignOut}
-          className="px-4 py-2 rounded-lg bg-surface-subtle text-xs font-medium text-ink-secondary hover:text-red-600 inline-flex items-center gap-2 cursor-pointer mr-auto"
-        >
-          <LogOut className="w-4 h-4" /> تسجيل الخروج
-        </button>
-      </div>
+      </section>
 
-      <form onSubmit={handleSave} className="p-8 rounded-xl bg-surface hairline space-y-5">
-        <h2 className="font-display text-2xl font-bold text-ink">تحديث بيانات الحساب</h2>
-        <div className="grid sm:grid-cols-2 gap-5">
+      {/* Profile Settings Form */}
+      <form onSubmit={handleSave} className="ios-card-lg p-6 sm:p-8 space-y-5">
+        <h2 className="text-lg font-bold text-ink">إعدادات الحساب</h2>
+        <div className="grid sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label htmlFor="pf-name" className="text-xs font-medium text-ink-secondary">الاسم الكامل</label>
+            <label htmlFor="pf-name" className="text-xs font-medium text-ink-muted">الاسم الكامل</label>
             <input
               id="pf-name"
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 rounded-lg bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+              required
+              className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
             />
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="pf-user" className="text-xs font-medium text-ink-secondary">اسم المستخدم (إنجليزي بدون مسافات)</label>
+            <label htmlFor="pf-user" className="text-xs font-medium text-ink-muted">اسم المستخدم</label>
             <input
               id="pf-user"
               type="text"
@@ -167,28 +212,65 @@ export function ProfilePage() {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="mustafa_nadhim"
-              className="w-full min-h-[44px] px-3.5 rounded-lg bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
+              className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
             />
           </div>
         </div>
         <div className="space-y-1.5">
-          <label htmlFor="pf-bio" className="text-xs font-medium text-ink-secondary">نبذة مختصرة</label>
+          <label htmlFor="pf-bio" className="text-xs font-medium text-ink-muted">النبذة التعريفية</label>
           <textarea
             id="pf-bio"
-            rows={4}
+            rows={3}
             value={bio}
             onChange={(e) => setBio(e.target.value)}
-            className="w-full p-3.5 rounded-lg bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+            className="w-full p-4 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
           />
         </div>
-        <button
-          type="submit"
-          disabled={saving}
-          className="px-6 py-2.5 rounded-lg bg-accent hover:bg-accent-hover text-white dark:text-[#0E0F12] text-sm font-medium cursor-pointer disabled:opacity-60"
-        >
-          {saving ? 'جارٍ الحفظ...' : 'حفظ التغييرات'}
-        </button>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+          <button
+            type="submit"
+            disabled={saving}
+            className="ios-tap px-6 min-h-[44px] rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-medium cursor-pointer disabled:opacity-60"
+          >
+            {saving ? 'جارٍ الحفظ...' : 'حفظ التغييرات'}
+          </button>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="ios-tap px-4 min-h-[44px] rounded-full bg-surface-subtle text-xs font-medium text-red-600 dark:text-red-400 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" /> تسجيل الخروج
+          </button>
+        </div>
       </form>
+
+      {/* Theme Preferences Card */}
+      <section className="ios-card p-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-sm font-bold text-ink">المظهر</h2>
+          <p className="text-xs text-ink-muted">اختر الوضع الفاتح أو الداكن أو اتبع إعدادات جهازك.</p>
+        </div>
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-surface-subtle">
+          {([
+            { id: 'light', label: 'فاتح', icon: Sun },
+            { id: 'dark', label: 'داكن', icon: Moon },
+            { id: 'system', label: 'تلقائي', icon: Monitor },
+          ] as const).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setPreference(id)}
+              className={`ios-tap px-3 py-1.5 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer ${
+                preference === id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

@@ -62,17 +62,17 @@ export function JoinWritersPage() {
       </header>
 
       {done ? (
-        <div className="p-10 rounded-xl bg-surface hairline text-center space-y-3">
+        <div className="ios-card-lg p-10 text-center space-y-3">
           <div className="w-12 h-12 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center mx-auto">
             <Check className="w-6 h-6" />
           </div>
-          <h2 className="font-display text-3xl text-ink">تم استلام طلبك بنجاح</h2>
+          <h2 className="text-2xl font-bold text-ink">تم استلام طلبك بنجاح</h2>
           <p className="text-sm text-ink-secondary leading-relaxed max-w-md mx-auto">
             حُفظ طلبك في نظام هيئة التحرير للمراجعة. سنتواصل معك عبر البريد الإلكتروني عند اتخاذ القرار.
           </p>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="p-8 rounded-xl bg-surface hairline space-y-6">
+        <form onSubmit={handleSubmit} className="ios-card-lg p-6 sm:p-8 space-y-5">
           <div className="grid sm:grid-cols-2 gap-5">
             <div className="space-y-1.5">
               <label htmlFor="jw-name" className="text-xs font-medium text-ink-secondary">الاسم الكامل *</label>
@@ -110,7 +110,7 @@ export function JoinWritersPage() {
 
           {error && <p className="text-xs text-red-700 dark:text-red-400 leading-relaxed">{error}</p>}
 
-          <button type="submit" disabled={busy} className="px-7 py-3 rounded-lg bg-accent hover:bg-accent-hover text-white dark:text-[#0E0F12] text-sm font-medium cursor-pointer disabled:opacity-60">
+          <button type="submit" disabled={busy} className="ios-tap px-7 py-3 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-60">
             {busy ? 'جارٍ إرسال الطلب...' : 'إرسال طلب الانضمام'}
           </button>
         </form>

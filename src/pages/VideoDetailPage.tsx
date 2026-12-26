@@ -49,7 +49,7 @@ export function VideoDetailPage() {
         <ArrowRight className="w-3.5 h-3.5" /> العودة إلى المرئيات
       </Link>
 
-      <div className="rounded-xl overflow-hidden bg-black aspect-video relative">
+      <div className="rounded-2xl overflow-hidden bg-black aspect-video relative shadow-sm">
         {embedUrl ? (
           <iframe
             src={embedUrl}
@@ -65,7 +65,7 @@ export function VideoDetailPage() {
             <EditorialImage src={video.cover_image_url} alt={video.title} aspectClass="aspect-video" />
             <div className="absolute inset-0 bg-black/55 flex items-center justify-center p-6 text-center">
               <p className="text-sm text-white max-w-md leading-relaxed">
-                لا يوجد ملف فيديو مرفق في وضع المعاينة. ارفع الفيديو إلى Supabase Storage أو أضف رابط تضمين مسموح من لوحة الإدارة.
+                لا يوجد ملف فيديو مرفق حالياً. يمكنك رفع الفيديو إلى Supabase Storage أو إضافة رابط تضمين صالح من لوحة الإدارة.
               </p>
             </div>
           </div>

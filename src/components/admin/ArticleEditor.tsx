@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { STORAGE_BUCKETS } from '../../lib/supabase';
 import { saveArticle, uploadMediaFile } from '../../services/adminService';
+import { fetchArticleBlocks } from '../../services/contentService';
 import { isEditorOrHigher } from '../../lib/utils';
 import { ArticleBlockRenderer } from '../articles/ArticleBlockRenderer';
 import type {
@@ -25,16 +26,16 @@ import type {
 } from '../../types/database';
 
 const BLOCK_TYPE_LABELS: Array<{ type: BlockType; label: string }> = [
-  { type: 'paragraph', label: 'فقرة نصية' },
+  { type: 'paragraph', label: 'فقرة' },
   { type: 'heading2', label: 'عنوان رئيسي' },
   { type: 'heading3', label: 'عنوان فرعي' },
   { type: 'quote', label: 'اقتباس' },
-  { type: 'image', label: 'صورة + تعليق' },
+  { type: 'image', label: 'صورة' },
   { type: 'list', label: 'قائمة' },
   { type: 'poem_stanza', label: 'مقطع شعري' },
-  { type: 'callout', label: 'ملاحظة بارزة' },
-  { type: 'audio', label: 'تضمين صوت' },
-  { type: 'video', label: 'تضمين فيديو' },
+  { type: 'callout', label: 'ملاحظة' },
+  { type: 'audio', label: 'صوت' },
+  { type: 'video', label: 'فيديو' },
   { type: 'divider', label: 'فاصل' },
 ];
 
@@ -59,6 +60,7 @@ export function ArticleEditor({
 
   const [preview, setPreview] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loadingBlocks, setLoadingBlocks] = useState(Boolean(initial?.id));
   const [uploadingCover, setUploadingCover] = useState(false);
 
   const [title, setTitle] = useState(initial?.title ?? '');
@@ -72,17 +74,39 @@ export function ArticleEditor({
   const [poetryType, setPoetryType] = useState(initial?.poetry_type ?? 'قصيدة نثر');
   const [bodyText, setBodyText] = useState(initial?.body_text ?? '');
   const [status, setStatus] = useState<ArticleStatus>(initial?.status ?? 'draft');
+  const [scheduledAt, setScheduledAt] = useState(
+    initial?.scheduled_at ? initial.scheduled_at.slice(0, 16) : ''
+  );
   const [isFeatured, setIsFeatured] = useState(initial?.is_featured ?? false);
   const [isEditorsPick, setIsEditorsPick] = useState(initial?.is_editors_pick ?? false);
   const [allowComments, setAllowComments] = useState(initial?.allow_comments ?? true);
   const [isVisible, setIsVisible] = useState(initial?.is_visible ?? true);
   const [seoTitle, setSeoTitle] = useState(initial?.seo_title ?? '');
   const [seoDescription, setSeoDescription] = useState(initial?.seo_description ?? '');
-  const [blocks, setBlocks] = useState<ArticleBlock[]>(
-    initial?.blocks && initial.blocks.length > 0
-      ? initial.blocks
-      : [{ id: 'init-1', block_order: 0, block_type: 'paragraph', content: { text: '' } }]
-  );
+  const [blocks, setBlocks] = useState<ArticleBlock[]>([
+    { id: 'init-1', block_order: 0, block_type: 'paragraph', content: { text: initial?.body_text ?? '' } },
+  ]);
+
+  useEffect(() => {
+    if (!initial?.id) {
+      setLoadingBlocks(false);
+      return;
+    }
+    fetchArticleBlocks(initial.id)
+      .then((loaded) => {
+        if (loaded.length > 0) {
+          setBlocks(loaded);
+        } else if (initial.body_text) {
+          setBlocks([
+            { id: 'body-fallback', block_order: 0, block_type: 'paragraph', content: { text: initial.body_text } },
+          ]);
+        }
+      })
+      .catch(() => {
+        // Keep body_text fallback silently visible
+      })
+      .finally(() => setLoadingBlocks(false));
+  }, [initial?.id, initial?.body_text]);
 
   const addBlock = (type: BlockType) => {
     setBlocks((prev) => [
@@ -118,11 +142,13 @@ export function ArticleEditor({
 
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !user) return;
     setUploadingCover(true);
     try {
       const asset = await uploadMediaFile(STORAGE_BUCKETS.articleCovers, file, user.id, 'covers', title);
-      if (asset.public_url) setCoverUrl(asset.public_url);
+      if (!asset.public_url) throw new Error('لم يُرجع التخزين رابطاً صالحاً للصورة.');
+      setCoverUrl(asset.public_url);
       toast('تم رفع صورة الغلاف بنجاح.', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر رفع الغلاف.', 'error');
@@ -132,21 +158,45 @@ export function ArticleEditor({
   };
 
   const handleSave = async (targetStatus: ArticleStatus) => {
-    if (!user) return;
-    if (title.trim().length < 3) {
-      toast('يرجى إدخال عنوان المادة.', 'error');
+    if (!user || saving) return;
+    if (uploadingCover) {
+      toast('انتظر حتى يكتمل رفع صورة الغلاف أولاً.', 'info');
       return;
     }
+    if (title.trim().length < 3) {
+      toast('يرجى إدخال عنوان المقال (3 أحرف على الأقل).', 'error');
+      return;
+    }
+
     const effectiveStatus: ArticleStatus =
       !canPublish && (targetStatus === 'published' || targetStatus === 'archived')
         ? 'in_review'
         : targetStatus;
+
+    // Validate non-empty content before publishing
+    if (effectiveStatus === 'published') {
+      const hasPoem = kind === 'poem' && bodyText.trim().length > 0;
+      const hasBlocks =
+        kind !== 'poem' &&
+        blocks.some((b) =>
+          b.block_type === 'divider'
+            ? false
+            : b.block_type === 'list'
+            ? (b.content.items ?? []).some((x) => x.trim().length > 0)
+            : Boolean(b.content.text?.trim() || b.content.url?.trim())
+        );
+      if (!hasPoem && !hasBlocks) {
+        toast('لا يمكن نشر مقال بدون محتوى. أضف فقرة أو نص القصيدة أولاً.', 'error');
+        return;
+      }
+    }
 
     setSaving(true);
     try {
       await saveArticle({
         id: initial?.id,
         slug: initial?.slug,
+        existingPublishedAt: initial?.published_at,
         title,
         subtitle,
         excerpt,
@@ -162,6 +212,7 @@ export function ArticleEditor({
         is_editors_pick: canPublish ? isEditorsPick : false,
         is_visible: isVisible,
         allow_comments: allowComments,
+        scheduled_at: scheduledAt || null,
         seo_title: seoTitle,
         seo_description: seoDescription,
         blocks: kind === 'poem' ? [] : blocks,
@@ -169,15 +220,15 @@ export function ArticleEditor({
       });
       toast(
         effectiveStatus === 'published'
-          ? 'تم نشر المادة بنجاح.'
+          ? 'تم نشر المقال بنجاح وحفظ جميع الحقول.'
           : effectiveStatus === 'in_review'
-          ? 'أُرسلت المادة للمراجعة التحريرية.'
-          : 'تم حفظ المسودة.',
+          ? 'أُرسل المقال للمراجعة التحريرية.'
+          : 'تم حفظ المسودة بنجاح.',
         'success'
       );
       onSaved();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حفظ المادة.', 'error');
+      toast(err instanceof Error ? err.message : 'تعذّر حفظ المقال.', 'error');
     } finally {
       setSaving(false);
     }
@@ -185,67 +236,57 @@ export function ArticleEditor({
 
   return (
     <div className="space-y-6 animate-soft-enter">
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 hairline-b">
+      {/* Top Action Bar */}
+      <div className="ios-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-            {initial ? 'تعديل المادة' : 'إنشاء مادة جديدة'}
+          <h2 className="text-xl font-bold text-ink">
+            {initial ? 'تعديل المقال' : 'مقال جديد'}
           </h2>
-          <p className="text-xs text-ink-muted mt-1">
-            محرر تحريري يدعم الكتابة العربية واتجاه RTL والمعاينة قبل النشر.
+          <p className="text-xs text-ink-muted">
+            يُحفظ المحتوى الكامل والكتل والوسائط وبيانات SEO في قاعدة البيانات.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setPreview((p) => !p)}
-            className="px-4 py-2 rounded-lg bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
+            className="ios-tap px-4 py-2 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
           >
             {preview ? <PenLine className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            <span>{preview ? 'العودة للمحرر' : 'معاينة'}</span>
+            <span>{preview ? 'المحرر' : 'معاينة'}</span>
           </button>
           <button
             type="button"
             onClick={() => handleSave('draft')}
-            disabled={saving}
-            className="px-4 py-2 rounded-lg bg-surface hairline text-xs font-medium text-ink cursor-pointer"
+            disabled={saving || uploadingCover}
+            className="ios-tap px-4 py-2 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
           >
-            حفظ مسودة
+            {initial?.status === 'published' ? 'إلغاء النشر (مسودة)' : 'حفظ مسودة'}
           </button>
-          {canPublish ? (
-            <button
-              type="button"
-              onClick={() => handleSave('published')}
-              disabled={saving}
-              className="px-5 py-2 rounded-lg bg-accent text-white dark:text-[#0E0F12] text-xs font-medium cursor-pointer"
-            >
-              {saving ? 'جارٍ الحفظ...' : 'نشر المادة'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => handleSave('in_review')}
-              disabled={saving}
-              className="px-5 py-2 rounded-lg bg-accent text-white dark:text-[#0E0F12] text-xs font-medium cursor-pointer"
-            >
-              إرسال للمراجعة
-            </button>
-          )}
           <button
             type="button"
-            onClick={onClose}
-            className="px-3 py-2 text-xs text-ink-muted hover:text-ink cursor-pointer"
+            onClick={() => handleSave(canPublish ? 'published' : 'in_review')}
+            disabled={saving || uploadingCover}
+            className="ios-tap px-5 py-2 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
+            {saving ? 'جارٍ الحفظ...' : canPublish ? (initial?.status === 'published' ? 'حفظ التعديلات' : 'نشر المقال') : 'إرسال للمراجعة'}
+          </button>
+          <button type="button" onClick={onClose} className="px-3 py-2 text-xs text-ink-muted hover:text-ink cursor-pointer">
             إلغاء
           </button>
         </div>
       </div>
 
-      {preview ? (
-        <div className="max-w-3xl mx-auto p-8 rounded-xl bg-surface hairline space-y-6">
-          <h1 className="font-display text-4xl font-bold text-ink text-center">{title || 'عنوان المادة'}</h1>
-          {subtitle && <p className="text-lg text-ink-secondary text-center">{subtitle}</p>}
+      {loadingBlocks ? (
+        <div className="ios-card p-10 text-center text-sm text-ink-muted">
+          جارٍ تحميل محتوى المقال...
+        </div>
+      ) : preview ? (
+        <div className="max-w-3xl mx-auto ios-card-lg p-7 sm:p-10 space-y-6">
+          <h1 className="text-3xl sm:text-4xl font-bold text-ink text-center">{title || 'عنوان المقال'}</h1>
+          {subtitle && <p className="text-base text-ink-muted text-center">{subtitle}</p>}
           {coverUrl && (
-            <img src={coverUrl} alt={title} referrerPolicy="no-referrer" className="w-full rounded-lg aspect-[16/10] object-cover" />
+            <img src={coverUrl} alt={title} referrerPolicy="no-referrer" className="w-full rounded-2xl aspect-[16/10] object-cover" />
           )}
           {kind === 'poem' ? (
             <div className="poem-verse text-2xl text-ink text-center py-6">{bodyText}</div>
@@ -254,54 +295,55 @@ export function ArticleEditor({
           )}
         </div>
       ) : (
-        <div className="grid lg:grid-cols-12 gap-8">
-          <div className="lg:col-span-8 space-y-5">
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="عنوان المادة الرئيسي..."
-              className="w-full p-4 rounded-lg bg-surface hairline font-display text-2xl sm:text-3xl font-bold text-ink outline-none focus:border-accent"
-            />
-            <input
-              type="text"
-              value={subtitle}
-              onChange={(e) => setSubtitle(e.target.value)}
-              placeholder="العنوان الفرعي..."
-              className="w-full p-3.5 rounded-lg bg-surface hairline text-sm text-ink outline-none focus:border-accent"
-            />
-            <textarea
-              value={excerpt}
-              onChange={(e) => setExcerpt(e.target.value)}
-              rows={2}
-              placeholder="مقدمة مختصرة تظهر في البطاقات والصفحة الرئيسية..."
-              className="w-full p-3.5 rounded-lg bg-surface hairline text-sm text-ink outline-none focus:border-accent"
-            />
+        <div className="grid lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 space-y-4">
+            <div className="ios-card p-5 space-y-3">
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="العنوان الرئيسي..."
+                className="w-full p-3.5 rounded-xl bg-canvas hairline text-xl sm:text-2xl font-bold text-ink outline-none focus:border-accent"
+              />
+              <input
+                type="text"
+                value={subtitle}
+                onChange={(e) => setSubtitle(e.target.value)}
+                placeholder="العنوان الفرعي..."
+                className="w-full p-3 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+              />
+              <textarea
+                value={excerpt}
+                onChange={(e) => setExcerpt(e.target.value)}
+                rows={2}
+                placeholder="ملخص المقال..."
+                className="w-full p-3 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+              />
+            </div>
 
             {kind === 'poem' ? (
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-ink-secondary">نص القصيدة (يحفظ تنسيق الأسطر والأبيات)</label>
+              <div className="ios-card p-5 space-y-2">
+                <label className="text-xs font-semibold text-ink-muted">نص القصيدة</label>
                 <textarea
                   value={bodyText}
                   onChange={(e) => setBodyText(e.target.value)}
                   rows={14}
                   placeholder="اكتب أبيات القصيدة هنا..."
-                  className="w-full p-5 rounded-lg bg-surface hairline poem-verse text-xl text-ink outline-none focus:border-accent"
+                  className="w-full p-4 rounded-xl bg-canvas hairline poem-verse text-xl text-ink outline-none focus:border-accent"
                 />
               </div>
             ) : (
-              <div className="space-y-4">
-                <p className="text-xs font-medium text-ink-secondary">كتل المحتوى</p>
+              <div className="space-y-3">
                 {blocks.map((block, idx) => (
-                  <div key={block.id || idx} className="p-4 rounded-lg bg-surface hairline space-y-3">
-                    <div className="flex items-center justify-between gap-2 text-xs text-ink-muted">
-                      <span className="font-medium text-accent">
+                  <div key={block.id || idx} className="ios-card p-4 space-y-3">
+                    <div className="flex items-center justify-between text-xs text-ink-muted">
+                      <span className="font-semibold text-accent">
                         {BLOCK_TYPE_LABELS.find((l) => l.type === block.block_type)?.label}
                       </span>
                       <div className="flex items-center gap-1">
-                        <button type="button" onClick={() => moveBlock(idx, -1)} className="p-1 hover:text-ink cursor-pointer" aria-label="تحريك لأعلى"><ArrowUp className="w-3.5 h-3.5" /></button>
-                        <button type="button" onClick={() => moveBlock(idx, 1)} className="p-1 hover:text-ink cursor-pointer" aria-label="تحريك لأسفل"><ArrowDown className="w-3.5 h-3.5" /></button>
-                        <button type="button" onClick={() => removeBlock(idx)} className="p-1 hover:text-red-600 cursor-pointer" aria-label="حذف الكتلة"><Trash2 className="w-3.5 h-3.5" /></button>
+                        <button type="button" onClick={() => moveBlock(idx, -1)} className="p-1.5 hover:text-ink cursor-pointer" aria-label="لأعلى"><ArrowUp className="w-3.5 h-3.5" /></button>
+                        <button type="button" onClick={() => moveBlock(idx, 1)} className="p-1.5 hover:text-ink cursor-pointer" aria-label="لأسفل"><ArrowDown className="w-3.5 h-3.5" /></button>
+                        <button type="button" onClick={() => removeBlock(idx)} className="p-1.5 hover:text-red-600 cursor-pointer" aria-label="حذف"><Trash2 className="w-3.5 h-3.5" /></button>
                       </div>
                     </div>
 
@@ -315,14 +357,14 @@ export function ArticleEditor({
                           value={block.content.url ?? ''}
                           onChange={(e) => updateBlock(idx, { url: e.target.value })}
                           placeholder="رابط الملف أو YouTube / Vimeo..."
-                          className="w-full px-3 py-2 rounded-md bg-canvas hairline text-xs text-ink text-right outline-none"
+                          className="w-full px-3 py-2.5 rounded-xl bg-canvas hairline text-xs text-ink text-right outline-none"
                         />
                         <input
                           type="text"
                           value={block.content.caption ?? ''}
                           onChange={(e) => updateBlock(idx, { caption: e.target.value })}
                           placeholder="التعليق التوضيحي..."
-                          className="w-full px-3 py-2 rounded-md bg-canvas hairline text-xs text-ink outline-none"
+                          className="w-full px-3 py-2.5 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
                         />
                       </div>
                     ) : block.block_type === 'list' ? (
@@ -331,7 +373,7 @@ export function ArticleEditor({
                         value={(block.content.items ?? []).join('\n')}
                         onChange={(e) => updateBlock(idx, { items: e.target.value.split('\n') })}
                         placeholder="عنصر في كل سطر..."
-                        className="w-full p-3 rounded-md bg-canvas hairline text-sm text-ink outline-none"
+                        className="w-full p-3 rounded-xl bg-canvas hairline text-sm text-ink outline-none"
                       />
                     ) : (
                       <div className="space-y-2">
@@ -341,23 +383,23 @@ export function ArticleEditor({
                             value={block.content.title ?? ''}
                             onChange={(e) => updateBlock(idx, { title: e.target.value })}
                             placeholder="عنوان الملاحظة..."
-                            className="w-full px-3 py-2 rounded-md bg-canvas hairline text-xs text-ink outline-none"
+                            className="w-full px-3 py-2 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
                           />
                         )}
                         <textarea
                           rows={block.block_type === 'heading2' || block.block_type === 'heading3' ? 2 : 4}
                           value={block.content.text ?? ''}
                           onChange={(e) => updateBlock(idx, { text: e.target.value })}
-                          placeholder="اكتب المحتوى هنا..."
-                          className="w-full p-3 rounded-md bg-canvas hairline text-sm text-ink leading-relaxed outline-none"
+                          placeholder="اكتب النص..."
+                          className="w-full p-3 rounded-xl bg-canvas hairline text-sm text-ink leading-relaxed outline-none"
                         />
                         {block.block_type === 'quote' && (
                           <input
                             type="text"
                             value={block.content.attribution ?? ''}
                             onChange={(e) => updateBlock(idx, { attribution: e.target.value })}
-                            placeholder="المصدر أو قائل الاقتباس..."
-                            className="w-full px-3 py-2 rounded-md bg-canvas hairline text-xs text-ink outline-none"
+                            placeholder="القائل أو المصدر..."
+                            className="w-full px-3 py-2 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
                           />
                         )}
                       </div>
@@ -365,15 +407,15 @@ export function ArticleEditor({
                   </div>
                 ))}
 
-                <div className="flex flex-wrap gap-2 pt-2">
+                <div className="ios-card p-4 flex flex-wrap gap-2">
                   {BLOCK_TYPE_LABELS.map((b) => (
                     <button
                       key={b.type}
                       type="button"
                       onClick={() => addBlock(b.type)}
-                      className="px-3 py-1.5 rounded-lg bg-surface-subtle hover:bg-line text-xs text-ink inline-flex items-center gap-1 cursor-pointer"
+                      className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle hover:bg-line text-xs font-medium text-ink inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" /> {b.label}
+                      <Plus className="w-3 h-3 text-accent" /> {b.label}
                     </button>
                   ))}
                 </div>
@@ -381,123 +423,137 @@ export function ArticleEditor({
             )}
           </div>
 
-          <aside className="lg:col-span-4 space-y-5">
-            <div className="p-5 rounded-xl bg-surface hairline space-y-4">
-              <h3 className="text-sm font-semibold text-ink">إعدادات النشر</h3>
-
-              <div className="space-y-1.5">
+          <aside className="lg:col-span-4 space-y-4">
+            <div className="ios-card p-5 space-y-4">
+              <h3 className="text-sm font-bold text-ink">إعدادات النشر</h3>
+              <div className="space-y-1">
                 <label className="text-xs text-ink-muted">نوع المادة</label>
-                <select value={kind} onChange={(e) => setKind(e.target.value as ContentKind)} className="w-full min-h-[40px] px-3 rounded-lg bg-canvas hairline text-xs text-ink">
+                <select value={kind} onChange={(e) => setKind(e.target.value as ContentKind)} className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink">
                   <option value="article">مقال</option>
                   <option value="poem">قصيدة</option>
                   <option value="dialogue">حوار</option>
-                  <option value="investigation">تحقيق ودراسة</option>
+                  <option value="investigation">دراسة / بحث</option>
                   <option value="dossier">ملف خاص</option>
                 </select>
               </div>
-
               {kind === 'poem' && (
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <label className="text-xs text-ink-muted">نوع الشعر</label>
-                  <select value={poetryType} onChange={(e) => setPoetryType(e.target.value)} className="w-full min-h-[40px] px-3 rounded-lg bg-canvas hairline text-xs text-ink">
+                  <select value={poetryType} onChange={(e) => setPoetryType(e.target.value)} className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink">
                     <option value="قصيدة نثر">قصيدة نثر</option>
                     <option value="تفعيلة">تفعيلة</option>
                     <option value="عمودي">عمودي</option>
                   </select>
                 </div>
               )}
-
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <label className="text-xs text-ink-muted">القسم</label>
-                <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="w-full min-h-[40px] px-3 rounded-lg bg-canvas hairline text-xs text-ink">
+                <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink">
+                  <option value="">بدون قسم</option>
                   {categories.map((c) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
                 </select>
+                {categories.length === 0 && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                    لا توجد أقسام بعد. أغلق المحرر واضغط «تجهيز الأقسام التحريرية (15)» في لوحة الإدارة.
+                  </p>
+                )}
               </div>
-
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <label className="text-xs text-ink-muted">الكاتب</label>
-                <select value={authorId} onChange={(e) => setAuthorId(e.target.value)} className="w-full min-h-[40px] px-3 rounded-lg bg-canvas hairline text-xs text-ink">
+                <select value={authorId} onChange={(e) => setAuthorId(e.target.value)} className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink">
                   <option value="">هيئة التحرير</option>
                   {authors.map((a) => <option key={a.id} value={a.id}>{a.display_name}</option>)}
                 </select>
               </div>
-
               {canPublish && (
-                <div className="space-y-1.5">
-                  <label className="text-xs text-ink-muted">الحالة</label>
-                  <select value={status} onChange={(e) => setStatus(e.target.value as ArticleStatus)} className="w-full min-h-[40px] px-3 rounded-lg bg-canvas hairline text-xs text-ink">
-                    <option value="draft">مسودة</option>
-                    <option value="in_review">قيد المراجعة</option>
-                    <option value="published">منشور</option>
-                    <option value="archived">مؤرشف</option>
-                  </select>
-                </div>
+                <>
+                  <div className="space-y-1">
+                    <label className="text-xs text-ink-muted">الحالة</label>
+                    <select value={status} onChange={(e) => setStatus(e.target.value as ArticleStatus)} className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink">
+                      <option value="draft">مسودة</option>
+                      <option value="in_review">قيد المراجعة</option>
+                      <option value="published">منشور</option>
+                      <option value="archived">مؤرشف</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs text-ink-muted">جدولة النشر (اختياري)</label>
+                    <input
+                      type="datetime-local"
+                      dir="ltr"
+                      value={scheduledAt}
+                      onChange={(e) => setScheduledAt(e.target.value)}
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
+                    />
+                  </div>
+                </>
               )}
-
-              <div className="space-y-2.5 pt-2 hairline-t text-xs text-ink-secondary">
+              <div className="space-y-2.5 pt-3 hairline-t text-xs text-ink-secondary">
                 {canPublish && (
                   <>
                     <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={isFeatured} onChange={(e) => setIsFeatured(e.target.checked)} />
-                      <span>مادة رئيسية مميزة</span>
+                      <input type="checkbox" checked={isFeatured} onChange={(e) => setIsFeatured(e.target.checked)} className="accent-[var(--brand-accent)]" />
+                      <span>مقال افتتاحي مميز</span>
                     </label>
                     <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={isEditorsPick} onChange={(e) => setIsEditorsPick(e.target.checked)} />
-                      <span>اختيار هيئة التحرير</span>
+                      <input type="checkbox" checked={isEditorsPick} onChange={(e) => setIsEditorsPick(e.target.checked)} className="accent-[var(--brand-accent)]" />
+                      <span>ضمن المقالات المختارة</span>
                     </label>
                   </>
                 )}
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={isVisible} onChange={(e) => setIsVisible(e.target.checked)} />
-                  <span>ظهور المادة للجمهور</span>
+                  <input type="checkbox" checked={isVisible} onChange={(e) => setIsVisible(e.target.checked)} className="accent-[var(--brand-accent)]" />
+                  <span>مرئي للقرّاء</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={allowComments} onChange={(e) => setAllowComments(e.target.checked)} />
-                  <span>السماح بالتعليقات</span>
+                  <input type="checkbox" checked={allowComments} onChange={(e) => setAllowComments(e.target.checked)} className="accent-[var(--brand-accent)]" />
+                  <span>تفعيل التعليقات</span>
                 </label>
               </div>
             </div>
 
-            <div className="p-5 rounded-xl bg-surface hairline space-y-3">
-              <h3 className="text-sm font-semibold text-ink">صورة الغلاف</h3>
-              {coverUrl && <img src={coverUrl} alt="غلاف" className="w-full rounded-lg aspect-[4/3] object-cover" />}
+            <div className="ios-card p-5 space-y-3">
+              <h3 className="text-sm font-bold text-ink">صورة الغلاف</h3>
+              {coverUrl && (
+                <img src={coverUrl} alt="غلاف المقال" referrerPolicy="no-referrer" className="w-full rounded-xl aspect-[4/3] object-cover" />
+              )}
               <input
                 type="url"
                 dir="ltr"
                 value={coverUrl}
                 onChange={(e) => setCoverUrl(e.target.value)}
                 placeholder="https://..."
-                className="w-full px-3 py-2 rounded-lg bg-canvas hairline text-xs text-ink text-right outline-none"
+                className="w-full px-3 py-2.5 rounded-xl bg-canvas hairline text-xs text-ink text-right outline-none"
               />
-              <label className="w-full min-h-[38px] rounded-lg bg-surface-subtle hover:bg-line text-xs font-medium text-ink inline-flex items-center justify-center gap-1.5 cursor-pointer">
+              <label className="ios-tap w-full min-h-[40px] rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer">
                 <Upload className="w-3.5 h-3.5" />
-                <span>{uploadingCover ? 'جارٍ الرفع...' : 'رفع من الجهاز'}</span>
-                <input type="file" accept="image/*" onChange={handleCoverUpload} className="sr-only" />
+                <span>{uploadingCover ? 'جارٍ الرفع...' : 'رفع صورة من الجهاز'}</span>
+                <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={handleCoverUpload} disabled={uploadingCover} className="sr-only" />
               </label>
               <input
                 type="text"
                 value={coverCaption}
                 onChange={(e) => setCoverCaption(e.target.value)}
                 placeholder="وصف صورة الغلاف..."
-                className="w-full px-3 py-2 rounded-lg bg-canvas hairline text-xs text-ink outline-none"
+                className="w-full px-3 py-2.5 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
               />
             </div>
 
-            <div className="p-5 rounded-xl bg-surface hairline space-y-3">
-              <h3 className="text-sm font-semibold text-ink">تحسين محركات البحث (SEO)</h3>
+            <div className="ios-card p-5 space-y-3">
+              <h3 className="text-sm font-bold text-ink">بيانات SEO</h3>
               <input
                 type="text"
                 value={seoTitle}
                 onChange={(e) => setSeoTitle(e.target.value)}
-                placeholder="عنوان SEO مخصص..."
-                className="w-full px-3 py-2 rounded-lg bg-canvas hairline text-xs text-ink outline-none"
+                placeholder="عنوان محركات البحث..."
+                className="w-full px-3 py-2.5 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
               />
               <textarea
                 rows={2}
                 value={seoDescription}
                 onChange={(e) => setSeoDescription(e.target.value)}
-                placeholder="وصف SEO..."
-                className="w-full px-3 py-2 rounded-lg bg-canvas hairline text-xs text-ink outline-none"
+                placeholder="وصف مختصر لمحركات البحث..."
+                className="w-full px-3 py-2.5 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
               />
             </div>
           </aside>

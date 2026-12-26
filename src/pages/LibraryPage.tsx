@@ -63,14 +63,16 @@ export function LibraryPage() {
 
   if (!user) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-5">
-        <h1 className="font-display text-3xl text-ink">مكتبتي الشخصية</h1>
-        <p className="text-sm text-ink-secondary">
-          سجّل دخولك للاطلاع على المقالات والقصائد المحفوظة والكتّاب الذين تتابعهم. المكتبة خاصة بك تماماً.
-        </p>
-        <Link to="/auth" className="inline-flex px-6 py-2.5 rounded-lg bg-accent text-white dark:text-[#0E0F12] text-sm font-medium">
-          تسجيل الدخول
-        </Link>
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <div className="ios-card-lg p-10 text-center space-y-4">
+          <h1 className="text-2xl font-bold text-ink">مكتبتي الشخصية</h1>
+          <p className="text-sm text-ink-secondary leading-relaxed">
+            سجّل دخولك للاطلاع على المقالات والقصائد المحفوظة والكتّاب الذين تتابعهم. المكتبة خاصة بك تماماً.
+          </p>
+          <Link to="/auth" className="ios-tap inline-flex items-center min-h-[44px] px-7 rounded-full bg-accent text-white text-sm font-semibold">
+            تسجيل الدخول
+          </Link>
+        </div>
       </div>
     );
   }
@@ -79,22 +81,22 @@ export function LibraryPage() {
   const savedPoems = bookmarks.filter((b) => b.article.kind === 'poem');
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10 animate-soft-enter">
-      <header className="space-y-2 pb-6 hairline-b">
-        <h1 className="font-display text-4xl font-bold text-ink">مكتبتي</h1>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter">
+      <header className="space-y-1.5">
+        <h1 className="text-3xl sm:text-4xl font-bold text-ink">مكتبتي</h1>
         <p className="text-sm text-ink-muted">
           موادك المحفوظة وقائمة القراءة وأحدث ما ينشره الكتّاب الذين تتابعهم — خاصة بحسابك فقط.
         </p>
       </header>
 
-      <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface-subtle">
-        <button type="button" onClick={() => setTab('articles')} className={`px-4 py-1.5 text-xs font-medium rounded-md cursor-pointer ${tab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
+      <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle">
+        <button type="button" onClick={() => setTab('articles')} className={`px-4 py-1.5 text-xs font-medium rounded-full cursor-pointer ${tab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
           المقالات ({savedArticles.length})
         </button>
-        <button type="button" onClick={() => setTab('poems')} className={`px-4 py-1.5 text-xs font-medium rounded-md cursor-pointer ${tab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
+        <button type="button" onClick={() => setTab('poems')} className={`px-4 py-1.5 text-xs font-medium rounded-full cursor-pointer ${tab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
           القصائد ({savedPoems.length})
         </button>
-        <button type="button" onClick={() => setTab('following')} className={`px-4 py-1.5 text-xs font-medium rounded-md cursor-pointer ${tab === 'following' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
+        <button type="button" onClick={() => setTab('following')} className={`px-4 py-1.5 text-xs font-medium rounded-full cursor-pointer ${tab === 'following' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
           من أتابع ({followedAuthors.length})
         </button>
       </div>
@@ -108,20 +110,20 @@ export function LibraryPage() {
             return <p className="text-sm text-ink-muted py-8">لم تحفظ أي مواد في هذا القسم بعد.</p>;
           }
           return (
-            <div className="divide-y divide-[var(--border-hairline)]">
+            <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
               {list.map((b) => (
-                <div key={b.id} className="py-5 flex items-start justify-between gap-4">
-                  <Link to={`/article/${b.article.slug}`} className="group space-y-1 flex-1">
+                <div key={b.id} className="p-5 flex items-start justify-between gap-4">
+                  <Link to={`/article/${b.article.slug}`} className="group space-y-1 flex-1 min-w-0">
                     <p className="text-xs text-ink-muted">
-                      {kindLabel(b.article.kind)} · {b.article.author?.display_name} · {formatArabicDate(b.article.published_at)}
+                      {kindLabel(b.article.kind)} · {b.article.author?.display_name || 'هيئة التحرير'} · {formatArabicDate(b.article.published_at)}
                     </p>
-                    <h2 className="font-display text-2xl font-bold text-ink group-hover:text-accent">{b.article.title}</h2>
+                    <h2 className="text-lg font-bold text-ink group-hover:text-accent">{b.article.title}</h2>
                   </Link>
                   <button
                     type="button"
                     onClick={() => handleRemove(b.article.id)}
                     aria-label="إزالة من المكتبة"
-                    className="p-2 text-ink-muted hover:text-red-600 cursor-pointer"
+                    className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

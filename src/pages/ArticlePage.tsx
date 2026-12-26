@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Bookmark, BookmarkCheck, Share2, Flag, ArrowRight } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Share2, Flag } from 'lucide-react';
 import {
   fetchArticleBySlug,
   fetchArticles,
@@ -25,6 +25,7 @@ import {
   updateDocumentSeo,
 } from '../lib/utils';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
 import { CommentsSection } from '../components/articles/CommentsSection';
 import type { Article, ReactionSummary, ReactionType } from '../types/database';
@@ -165,12 +166,13 @@ export function ArticlePage() {
 
   if (!article) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-24 text-center space-y-4">
-        <h1 className="font-display text-3xl text-ink">المادة غير موجودة</h1>
-        <p className="text-sm text-ink-muted">ربما حُذف الرابط أو لم تُنشر المادة بعد.</p>
-        <Link to="/" className="inline-flex items-center gap-2 text-sm text-accent hover:underline">
-          <ArrowRight className="w-4 h-4" /> العودة إلى الرئيسية
-        </Link>
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <EmptyState
+          title="المادة غير موجودة"
+          description="ربما حُذف الرابط أو لم تُنشر المادة بعد."
+          actionLabel="العودة إلى الرئيسية"
+          actionTo="/"
+        />
       </div>
     );
   }
@@ -179,8 +181,8 @@ export function ArticlePage() {
 
   return (
     <article className="animate-soft-enter">
-      {/* Thin Reading Progress Bar */}
-      <div className="fixed top-16 inset-x-0 h-[2px] z-30 bg-transparent pointer-events-none">
+      {/* Thin Reading Progress Bar aligned with desktop sidebar & mobile top bar */}
+      <div className="fixed top-14 lg:top-0 right-0 lg:right-64 left-0 h-[3px] z-30 bg-transparent pointer-events-none">
         <div
           className="h-full bg-accent transition-[width] duration-150"
           style={{ width: `${readProgress}%` }}
@@ -234,7 +236,9 @@ export function ArticlePage() {
             src={article.cover_image_url}
             alt={article.title}
             aspectClass={isPoem ? 'aspect-[16/9]' : 'aspect-[16/10]'}
-            className="rounded-lg"
+            className="rounded-2xl shadow-sm"
+            categorySlug={article.category?.slug}
+            categoryName={article.category?.name_ar}
             priority
           />
           {article.cover_caption && (
@@ -248,7 +252,7 @@ export function ArticlePage() {
       {/* Body Content */}
       <div className="max-w-[68ch] mx-auto px-4 sm:px-6 space-y-10">
         {isPoem ? (
-          <div className="poem-verse text-2xl sm:text-[26px] text-ink text-center py-10 px-4 bg-surface hairline rounded-xl">
+          <div className="poem-verse text-2xl sm:text-[26px] text-ink text-center py-10 px-6 ios-card-lg">
             {article.body_text || article.excerpt}
           </div>
         ) : article.blocks && article.blocks.length > 0 ? (
@@ -282,9 +286,9 @@ export function ArticlePage() {
                     key={key}
                     type="button"
                     onClick={() => handleReaction(key)}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                    className={`ios-tap px-4 py-2 rounded-full text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors ${
                       active
-                        ? 'bg-accent text-white dark:text-[#0E0F12]'
+                        ? 'bg-accent text-white'
                         : 'bg-surface-subtle text-ink-secondary hover:text-ink'
                     }`}
                   >
@@ -301,7 +305,7 @@ export function ArticlePage() {
               <button
                 type="button"
                 onClick={handleBookmark}
-                className="px-3.5 py-2 rounded-lg bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 hover:bg-line cursor-pointer"
+                className="ios-tap px-4 py-2 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 hover:bg-line cursor-pointer"
               >
                 {bookmarked ? <BookmarkCheck className="w-4 h-4 text-accent" /> : <Bookmark className="w-4 h-4" />}
                 <span>{bookmarked ? 'محفوظ' : 'حفظ'}</span>
@@ -309,7 +313,7 @@ export function ArticlePage() {
               <button
                 type="button"
                 onClick={handleShare}
-                className="px-3.5 py-2 rounded-lg bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 hover:bg-line cursor-pointer"
+                className="ios-tap px-4 py-2 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 hover:bg-line cursor-pointer"
               >
                 <Share2 className="w-4 h-4" />
                 <span>مشاركة</span>
@@ -318,7 +322,7 @@ export function ArticlePage() {
                 type="button"
                 onClick={() => setShowReport((p) => !p)}
                 aria-label="الإبلاغ عن المادة"
-                className="p-2 rounded-lg bg-surface-subtle text-ink-muted hover:text-red-600 cursor-pointer"
+                className="ios-tap p-2 rounded-full bg-surface-subtle text-ink-muted hover:text-red-600 cursor-pointer"
               >
                 <Flag className="w-4 h-4" />
               </button>
@@ -364,9 +368,9 @@ export function ArticlePage() {
         {article.author && (
           <Link
             to={`/author/${article.author.slug}`}
-            className="flex items-start gap-4 p-6 rounded-xl bg-surface hairline hover:border-[var(--border-strong)] transition-colors"
+            className="ios-tap ios-card flex items-start gap-4 p-6 transition-colors"
           >
-            <div className="w-14 h-14 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-2xl text-ink shrink-0 overflow-hidden">
+            <div className="w-14 h-14 rounded-full bg-surface-subtle hairline flex items-center justify-center font-bold text-2xl text-ink shrink-0 overflow-hidden">
               {article.author.avatar_url ? (
                 <img src={article.author.avatar_url} alt={article.author.display_name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
               ) : (
@@ -374,8 +378,8 @@ export function ArticlePage() {
               )}
             </div>
             <div className="space-y-1">
-              <h3 className="font-semibold text-base text-ink">{article.author.display_name}</h3>
-              <p className="text-xs text-accent">{article.author.title}</p>
+              <h3 className="font-bold text-base text-ink">{article.author.display_name}</h3>
+              <p className="text-xs text-accent font-medium">{article.author.title}</p>
               <p className="text-sm text-ink-secondary leading-relaxed pt-1">{article.author.bio}</p>
             </div>
           </Link>
@@ -387,16 +391,25 @@ export function ArticlePage() {
 
       {/* Related Articles */}
       {related.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 mt-12 hairline-t">
-          <h2 className="font-display text-2xl font-bold text-ink mb-8">مواد مرتبطة</h2>
-          <div className="grid md:grid-cols-3 gap-8">
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 mt-12 hairline-t">
+          <h2 className="text-2xl font-bold text-ink mb-6">مواد مرتبطة</h2>
+          <div className="grid md:grid-cols-3 gap-5">
             {related.map((art) => (
-              <Link key={art.id} to={`/article/${art.slug}`} className="group space-y-3">
-                <EditorialImage src={art.cover_image_url} alt={art.title} aspectClass="aspect-[4/3]" className="rounded-lg" />
-                <p className="text-xs text-ink-muted">{art.category?.name_ar} · {art.reading_time_minutes} د</p>
-                <h3 className="font-display text-xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                  {art.title}
-                </h3>
+              <Link key={art.id} to={`/article/${art.slug}`} className="ios-tap ios-card p-3.5 group space-y-3">
+                <EditorialImage
+                  src={art.cover_image_url}
+                  alt={art.title}
+                  aspectClass="aspect-[4/3]"
+                  className="rounded-xl"
+                  categorySlug={art.category?.slug}
+                  categoryName={art.category?.name_ar}
+                />
+                <div className="px-1 space-y-1.5 pb-1">
+                  <p className="text-xs text-ink-muted">{art.category?.name_ar} · {art.reading_time_minutes} د</p>
+                  <h3 className="text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                    {art.title}
+                  </h3>
+                </div>
               </Link>
             ))}
           </div>

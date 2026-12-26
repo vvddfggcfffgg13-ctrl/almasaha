@@ -1,67 +1,102 @@
 import { Link } from 'react-router-dom';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { ExternalLink, Mail, Monitor, Moon, Sun } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useSiteSettings } from '../../contexts/SiteSettingsContext';
+import { sanitizeUrl } from '../../lib/utils';
+
+const SOCIAL_ITEMS: Array<{ key: 'x' | 'instagram' | 'youtube' | 'telegram' | 'facebook'; label: string }> = [
+  { key: 'x', label: 'X' },
+  { key: 'instagram', label: 'Instagram' },
+  { key: 'youtube', label: 'YouTube' },
+  { key: 'telegram', label: 'Telegram' },
+  { key: 'facebook', label: 'Facebook' },
+];
 
 export function SiteFooter() {
   const { preference, setPreference } = useTheme();
+  const { settings, contactEmail } = useSiteSettings();
+
+  const activeSocials = SOCIAL_ITEMS.map((item) => {
+    const safe = sanitizeUrl(settings.social[item.key]);
+    return safe ? { ...item, url: safe } : null;
+  }).filter(Boolean) as Array<{ key: string; label: string; url: string }>;
 
   return (
-    <footer className="hairline-t bg-surface mt-20">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 pb-12 hairline-b">
-          <div className="lg:col-span-5 space-y-4">
-            <Link to="/" className="font-display text-3xl font-bold text-ink inline-block">
-              المساحة
+    <footer className="mt-16 px-4 sm:px-6 lg:px-8 pb-8">
+      <div className="max-w-6xl mx-auto ios-card-lg p-7 sm:p-10 space-y-8">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-8 hairline-b">
+          <div className="md:col-span-4 space-y-3">
+            <Link to="/" className="text-2xl font-bold text-ink inline-block">
+              {settings.general.site_name}
             </Link>
-            <p className="text-sm text-ink-secondary leading-relaxed max-w-md">
-              مجلة ثقافية فكرية معاصرة مستقلة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. تُعنى بالإنسان والفكر والأدب والفنون والمعرفة خارج ضجيج الأخبار السريعة.
+            <p className="text-sm text-ink-muted leading-relaxed max-w-sm">
+              {settings.general.tagline} — {settings.general.identity}
             </p>
-            <p className="text-xs text-ink-muted">
-              المؤسس والمطور: مصطفى ناظم
-            </p>
+            <a
+              href={`mailto:${contactEmail}`}
+              dir="ltr"
+              className="inline-flex items-center gap-2 text-xs font-semibold text-accent hover:underline"
+            >
+              <span>{contactEmail}</span>
+              <Mail className="w-3.5 h-3.5 shrink-0" />
+            </a>
+            {activeSocials.length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {activeSocials.map((s) => (
+                  <a
+                    key={s.key}
+                    href={s.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-surface-subtle text-[11px] font-medium text-ink-secondary hover:text-accent"
+                  >
+                    <span>{s.label}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div className="lg:col-span-2 space-y-3">
-            <h3 className="text-xs font-medium text-ink-muted">الأقسام</h3>
-            <ul className="space-y-2.5 text-sm text-ink-secondary">
-              <li><Link to="/category/literature" className="hover:text-ink transition-colors">الأدب</Link></li>
-              <li><Link to="/poetry" className="hover:text-ink transition-colors">الشعر</Link></li>
-              <li><Link to="/category/philosophy" className="hover:text-ink transition-colors">الفكر والفلسفة</Link></li>
-              <li><Link to="/category/cinema" className="hover:text-ink transition-colors">السينما والمسرح</Link></li>
-              <li><Link to="/podcasts" className="hover:text-ink transition-colors">البودكاست</Link></li>
-              <li><Link to="/videos" className="hover:text-ink transition-colors">المرئيات</Link></li>
+          <div className="md:col-span-2 space-y-2.5">
+            <h3 className="text-xs font-semibold text-ink-muted">استكشف</h3>
+            <ul className="space-y-2 text-sm text-ink-secondary">
+              <li><Link to="/categories" className="hover:text-accent transition-colors">الأقسام</Link></li>
+              <li><Link to="/poetry" className="hover:text-accent transition-colors">الشعر</Link></li>
+              <li><Link to="/podcasts" className="hover:text-accent transition-colors">البودكاست</Link></li>
+              <li><Link to="/videos" className="hover:text-accent transition-colors">المرئيات</Link></li>
             </ul>
           </div>
 
-          <div className="lg:col-span-2 space-y-3">
-            <h3 className="text-xs font-medium text-ink-muted">عن المجلة</h3>
-            <ul className="space-y-2.5 text-sm text-ink-secondary">
-              <li><Link to="/about" className="hover:text-ink transition-colors">من نحن</Link></li>
-              <li><Link to="/editorial-board" className="hover:text-ink transition-colors">هيئة التحرير</Link></li>
-              <li><Link to="/authors" className="hover:text-ink transition-colors">كتّاب المساحة</Link></li>
-              <li><Link to="/join" className="hover:text-ink transition-colors">انضم إلى الكتّاب</Link></li>
-              <li><Link to="/contact" className="hover:text-ink transition-colors">اتصل بنا</Link></li>
+          <div className="md:col-span-3 space-y-2.5">
+            <h3 className="text-xs font-semibold text-ink-muted">المجلة والتواصل</h3>
+            <ul className="space-y-2 text-sm text-ink-secondary">
+              <li><Link to="/about" className="hover:text-accent transition-colors">من نحن</Link></li>
+              <li><Link to="/editorial-board" className="hover:text-accent transition-colors">هيئة التحرير</Link></li>
+              <li><Link to="/authors" className="hover:text-accent transition-colors">الكتّاب</Link></li>
+              <li><Link to="/join" className="hover:text-accent transition-colors">انضم للكتّاب</Link></li>
+              <li><Link to="/contact" className="hover:text-accent transition-colors">اتصل بنا</Link></li>
             </ul>
           </div>
 
-          <div className="lg:col-span-3 space-y-3">
-            <h3 className="text-xs font-medium text-ink-muted">السياسات والمظهر</h3>
-            <ul className="space-y-2.5 text-sm text-ink-secondary mb-5">
-              <li><Link to="/editorial-policy" className="hover:text-ink transition-colors">سياسة النشر</Link></li>
-              <li><Link to="/privacy" className="hover:text-ink transition-colors">سياسة الخصوصية</Link></li>
-              <li><Link to="/terms" className="hover:text-ink transition-colors">شروط الاستخدام</Link></li>
+          <div className="md:col-span-3 space-y-3">
+            <h3 className="text-xs font-semibold text-ink-muted">السياسات والمظهر</h3>
+            <ul className="space-y-2 text-sm text-ink-secondary mb-4">
+              <li><Link to="/editorial-policy" className="hover:text-accent transition-colors">سياسة النشر</Link></li>
+              <li><Link to="/privacy" className="hover:text-accent transition-colors">سياسة الخصوصية</Link></li>
+              <li><Link to="/terms" className="hover:text-accent transition-colors">شروط الاستخدام</Link></li>
             </ul>
-            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface-subtle">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-surface-subtle">
               {([
                 { id: 'light', label: 'فاتح', icon: Sun },
                 { id: 'dark', label: 'داكن', icon: Moon },
-                { id: 'system', label: 'النظام', icon: Monitor },
+                { id: 'system', label: 'تلقائي', icon: Monitor },
               ] as const).map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
                   type="button"
                   onClick={() => setPreference(id)}
-                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  className={`ios-tap px-2.5 py-1.5 text-[11px] font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer transition-colors ${
                     preference === id
                       ? 'bg-surface text-ink shadow-sm'
                       : 'text-ink-muted hover:text-ink'
@@ -75,9 +110,9 @@ export function SiteFooter() {
           </div>
         </div>
 
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-ink-muted">
-          <p>© 2026 المساحة — جميع الحقوق محفوظة.</p>
-          <p>عراقية المنشأ · عربية الأفق · عالمية الاهتمامات</p>
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-muted">
+          <p>{settings.general.copyright}</p>
+          <p>المؤسس والمطور: {settings.general.founder}</p>
         </div>
       </div>
     </footer>

@@ -1,220 +1,277 @@
-import { useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
-import { Menu, Search, X, Bell, Bookmark, User, LayoutDashboard, Moon, Sun, Monitor } from 'lucide-react';
+import {
+  Bell,
+  Bookmark,
+  BookOpen,
+  Feather,
+  Headphones,
+  Home,
+  Info,
+  LayoutDashboard,
+  LayoutGrid,
+  Mail,
+  Monitor,
+  Moon,
+  PenLine,
+  Search,
+  Sun,
+  User,
+  Users,
+  Video,
+} from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { useTheme, type ThemePreference } from '../../contexts/ThemeContext';
-import { canAccessAdmin } from '../../lib/utils';
+import { useTheme } from '../../contexts/ThemeContext';
+import { canAccessAdmin, roleLabel } from '../../lib/utils';
 
-const NAV_LINKS = [
-  { to: '/category/culture', label: 'المقالات' },
-  { to: '/poetry', label: 'الشعر' },
-  { to: '/podcasts', label: 'البودكاست' },
-  { to: '/videos', label: 'المرئيات' },
-  { to: '/authors', label: 'الكتّاب' },
-];
-
-export function SiteHeader() {
+export function DesktopSidebar() {
   const { user, profile, role, unreadNotifications } = useAuth();
   const { preference, setPreference } = useTheme();
-  const [menuOpen, setMenuOpen] = useState(false);
 
-  const cycleTheme = (next: ThemePreference) => setPreference(next);
+  const linkClass = ({ isActive }: { isActive: boolean }) =>
+    `ios-tap flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+      isActive
+        ? 'bg-accent text-white shadow-sm'
+        : 'text-ink-secondary hover:bg-surface-subtle hover:text-ink'
+    }`;
 
   return (
-    <>
-      <header className="sticky top-0 z-40 h-16 glass-surface hairline-b">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
-          {/* Zone 1: Single text element wordmark */}
-          <Link
-            to="/"
-            className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-ink whitespace-nowrap shrink-0 leading-none"
-            onClick={() => setMenuOpen(false)}
-          >
-            المساحة
-          </Link>
+    <aside
+      aria-label="الشريط الجانبي"
+      className="hidden lg:flex lg:flex-col fixed top-0 right-0 bottom-0 w-64 z-30 glass-surface hairline-l p-4 overflow-y-auto no-scrollbar"
+    >
+      {/* Brand Masthead */}
+      <Link to="/" className="px-3 pt-2 pb-6 flex items-baseline justify-between gap-2">
+        <span className="text-2xl font-bold tracking-tight text-ink">المساحة</span>
+        <span className="text-[11px] font-medium text-ink-muted">ALMASAHA</span>
+      </Link>
 
-          {/* Zone 2: 5 concise single-line text nav links */}
-          <nav
-            aria-label="التنقل الرئيسي"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-ink-secondary"
-          >
-            {NAV_LINKS.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  `whitespace-nowrap shrink-0 py-1 transition-colors border-b ${
-                    isActive
-                      ? 'text-ink border-accent'
-                      : 'border-transparent hover:text-ink hover:border-line'
-                  }`
-                }
-              >
-                {item.label}
+      {/* Main Groups */}
+      <nav className="flex-1 space-y-6">
+        <div className="space-y-1">
+          <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">المجلة</p>
+          <NavLink to="/" end className={linkClass}>
+            <Home className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>الرئيسية</span>
+          </NavLink>
+          <NavLink to="/categories" className={linkClass}>
+            <LayoutGrid className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>الأقسام</span>
+          </NavLink>
+          <NavLink to="/poetry" className={linkClass}>
+            <Feather className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>الشعر والقصائد</span>
+          </NavLink>
+          <NavLink to="/authors" className={linkClass}>
+            <Users className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>الكتّاب</span>
+          </NavLink>
+          <NavLink to="/editorial-board" className={linkClass}>
+            <BookOpen className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>هيئة التحرير</span>
+          </NavLink>
+          <NavLink to="/search" className={linkClass}>
+            <Search className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>البحث</span>
+          </NavLink>
+        </div>
+
+        <div className="space-y-1">
+          <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">الوسائط</p>
+          <NavLink to="/podcasts" className={linkClass}>
+            <Headphones className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>البودكاست</span>
+          </NavLink>
+          <NavLink to="/videos" className={linkClass}>
+            <Video className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>المرئيات</span>
+          </NavLink>
+        </div>
+
+        <div className="space-y-1">
+          <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">حسابي</p>
+          {user ? (
+            <>
+              <NavLink to="/library" className={linkClass}>
+                <Bookmark className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>مكتبتي</span>
               </NavLink>
-            ))}
-          </nav>
-
-          {/* Zone 3: Single primary action on desktop + mobile drawer trigger */}
-          <div className="flex items-center gap-2 shrink-0">
-            <Link
-              to="/search"
-              aria-label="البحث"
-              className="w-10 h-10 rounded-lg inline-flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-subtle transition-colors shrink-0"
-            >
-              <Search className="w-[18px] h-[18px]" strokeWidth={1.75} />
-            </Link>
-
-            {user ? (
-              <Link
-                to="/profile"
-                className="hidden sm:inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-ink bg-surface-subtle hover:bg-line rounded-lg whitespace-nowrap shrink-0 transition-colors"
-              >
-                <span>{profile?.full_name?.split(' ')[0] || 'حسابي'}</span>
+              <NavLink to="/notifications" className={linkClass}>
+                <Bell className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span className="flex-1">الإشعارات</span>
                 {unreadNotifications > 0 && (
-                  <span className="font-mono tabular-nums text-[11px] text-accent">
-                    ({unreadNotifications})
+                  <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-full bg-accent/15 text-accent">
+                    {unreadNotifications}
                   </span>
                 )}
-              </Link>
-            ) : (
-              <Link
-                to="/auth"
-                className="hidden sm:inline-flex items-center px-4 py-2 text-xs font-medium text-white dark:text-[#0E0F12] bg-ink hover:opacity-90 rounded-lg whitespace-nowrap shrink-0 transition-opacity"
-              >
-                تسجيل الدخول
-              </Link>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setMenuOpen((prev) => !prev)}
-              aria-label={menuOpen ? 'إغلاق القائمة' : 'فتح القائمة'}
-              aria-expanded={menuOpen}
-              className="w-10 h-10 rounded-lg inline-flex items-center justify-center text-ink hover:bg-surface-subtle transition-colors cursor-pointer shrink-0"
-            >
-              {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
-          </div>
+              </NavLink>
+              <NavLink to="/profile" className={linkClass}>
+                <User className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span className="truncate">{profile?.full_name || 'الملف الشخصي'}</span>
+              </NavLink>
+            </>
+          ) : (
+            <NavLink to="/auth" className={linkClass}>
+              <User className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>تسجيل الدخول</span>
+            </NavLink>
+          )}
+          <NavLink to="/join" className={linkClass}>
+            <PenLine className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>انضم للكتّاب</span>
+          </NavLink>
+          {canAccessAdmin(role) && (
+            <NavLink to="/admin" className={linkClass}>
+              <LayoutDashboard className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>لوحة الإدارة</span>
+            </NavLink>
+          )}
         </div>
-      </header>
 
-      {/* Slide-down Editorial Navigation & Member Drawer */}
-      {menuOpen && (
-        <div className="fixed inset-0 z-30 top-16">
+        <div className="space-y-1">
+          <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">عن المجلة</p>
+          <NavLink to="/about" className={linkClass}>
+            <Info className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>من نحن</span>
+          </NavLink>
+          <NavLink to="/contact" className={linkClass}>
+            <Mail className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>اتصل بنا</span>
+          </NavLink>
+        </div>
+      </nav>
+
+      {/* Bottom Theme Segmented Control & Account Role */}
+      <div className="pt-5 mt-5 hairline-t space-y-3">
+        {user && (
+          <p className="px-2 text-[11px] text-ink-muted truncate">
+            {roleLabel(role)}
+          </p>
+        )}
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-subtle">
+          {([
+            { id: 'light', label: 'فاتح', icon: Sun },
+            { id: 'dark', label: 'داكن', icon: Moon },
+            { id: 'system', label: 'تلقائي', icon: Monitor },
+          ] as const).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setPreference(id)}
+              title={label}
+              className={`ios-tap py-1.5 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                preference === id
+                  ? 'bg-surface text-ink shadow-sm'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+export function MobileTopBar() {
+  const { user, profile, unreadNotifications } = useAuth();
+  const { resolvedTheme, setPreference } = useTheme();
+
+  return (
+    <header className="lg:hidden sticky top-0 z-30 h-14 glass-surface hairline-b">
+      <div className="h-full px-4 flex items-center justify-between gap-3">
+        <Link to="/" className="text-xl font-bold tracking-tight text-ink whitespace-nowrap">
+          المساحة
+        </Link>
+
+        <div className="flex items-center gap-1">
           <button
             type="button"
-            aria-label="إغلاق الخلفية"
-            className="absolute inset-0 bg-black/30 backdrop-blur-[2px]"
-            onClick={() => setMenuOpen(false)}
-          />
-          <div className="relative bg-surface hairline-b shadow-xl max-h-[calc(100vh-4rem)] overflow-y-auto animate-soft-enter">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 grid sm:grid-cols-2 lg:grid-cols-3 gap-8">
-              <div>
-                <p className="text-xs text-ink-muted mb-4">الأقسام الرئيسية</p>
-                <div className="flex flex-col space-y-1">
-                  <Link to="/" onClick={() => setMenuOpen(false)} className="py-2.5 text-base font-medium text-ink hover:text-accent hairline-b">
-                    الرئيسية
-                  </Link>
-                  {NAV_LINKS.map((item) => (
-                    <Link
-                      key={item.to}
-                      to={item.to}
-                      onClick={() => setMenuOpen(false)}
-                      className="py-2.5 text-base font-medium text-ink hover:text-accent hairline-b"
-                    >
-                      {item.label}
-                    </Link>
-                  ))}
-                  <Link to="/search" onClick={() => setMenuOpen(false)} className="py-2.5 text-base font-medium text-ink hover:text-accent hairline-b">
-                    البحث الشامل
-                  </Link>
-                </div>
-              </div>
+            onClick={() => setPreference(resolvedTheme === 'dark' ? 'light' : 'dark')}
+            aria-label="تبديل المظهر"
+            className="ios-tap w-10 h-10 rounded-full inline-flex items-center justify-center text-ink-secondary hover:bg-surface-subtle cursor-pointer"
+          >
+            {resolvedTheme === 'dark' ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+          </button>
 
-              <div>
-                <p className="text-xs text-ink-muted mb-4">حساب العضو</p>
-                <div className="flex flex-col space-y-2">
-                  {user ? (
-                    <>
-                      <Link to="/profile" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 py-2.5 text-sm text-ink hover:text-accent">
-                        <User className="w-4 h-4" />
-                        <span>الملف الشخصي</span>
-                      </Link>
-                      <Link to="/library" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 py-2.5 text-sm text-ink hover:text-accent">
-                        <Bookmark className="w-4 h-4" />
-                        <span>مكتبتي وقوائم القراءة</span>
-                      </Link>
-                      <Link to="/notifications" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 py-2.5 text-sm text-ink hover:text-accent">
-                        <Bell className="w-4 h-4" />
-                        <span>الإشعارات</span>
-                        {unreadNotifications > 0 && (
-                          <span className="text-xs font-mono tabular-nums text-accent">
-                            {unreadNotifications}
-                          </span>
-                        )}
-                      </Link>
-                      {canAccessAdmin(role) && (
-                        <Link to="/admin" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 py-2.5 text-sm font-medium text-accent">
-                          <LayoutDashboard className="w-4 h-4" />
-                          <span>لوحة التحرير والإدارة</span>
-                        </Link>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <Link
-                        to="/auth"
-                        onClick={() => setMenuOpen(false)}
-                        className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-lg bg-ink text-white dark:text-[#0E0F12] text-sm font-medium"
-                      >
-                        تسجيل الدخول / إنشاء حساب
-                      </Link>
-                      <Link to="/admin" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 py-2.5 text-sm text-ink-secondary hover:text-ink">
-                        <LayoutDashboard className="w-4 h-4" />
-                        <span>بوابة التحرير والإدارة</span>
-                      </Link>
-                    </>
-                  )}
-                </div>
-              </div>
+          {user && (
+            <Link
+              to="/notifications"
+              aria-label="الإشعارات"
+              className="ios-tap relative w-10 h-10 rounded-full inline-flex items-center justify-center text-ink-secondary hover:bg-surface-subtle"
+            >
+              <Bell className="w-[18px] h-[18px]" />
+              {unreadNotifications > 0 && (
+                <span className="absolute top-2 left-2 w-2 h-2 rounded-full bg-accent" />
+              )}
+            </Link>
+          )}
 
-              <div>
-                <p className="text-xs text-ink-muted mb-4">عن المساحة والمظهر</p>
-                <div className="flex flex-col space-y-2 mb-6 text-sm text-ink-secondary">
-                  <Link to="/join" onClick={() => setMenuOpen(false)} className="py-1.5 hover:text-ink">انضم إلى كتّاب المساحة</Link>
-                  <Link to="/about" onClick={() => setMenuOpen(false)} className="py-1.5 hover:text-ink">من نحن</Link>
-                  <Link to="/editorial-board" onClick={() => setMenuOpen(false)} className="py-1.5 hover:text-ink">هيئة التحرير</Link>
-                  <Link to="/contact" onClick={() => setMenuOpen(false)} className="py-1.5 hover:text-ink">اتصل بنا</Link>
-                </div>
-
-                <p className="text-xs text-ink-muted mb-2.5">المظهر</p>
-                <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface-subtle">
-                  {([
-                    { id: 'light', label: 'فاتح', icon: Sun },
-                    { id: 'dark', label: 'داكن', icon: Moon },
-                    { id: 'system', label: 'النظام', icon: Monitor },
-                  ] as const).map(({ id, label, icon: Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => cycleTheme(id)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-                        preference === id
-                          ? 'bg-surface text-ink shadow-sm'
-                          : 'text-ink-muted hover:text-ink'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
+          <Link
+            to={user ? '/profile' : '/auth'}
+            aria-label="الحساب"
+            className="ios-tap w-9 h-9 rounded-full bg-surface-subtle hairline inline-flex items-center justify-center overflow-hidden text-xs font-semibold text-ink shrink-0"
+          >
+            {profile?.avatar_url ? (
+              <img
+                src={profile.avatar_url}
+                alt={profile.full_name}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : user ? (
+              (profile?.full_name || 'ع').slice(0, 1)
+            ) : (
+              <User className="w-4 h-4 text-ink-secondary" />
+            )}
+          </Link>
         </div>
-      )}
-    </>
+      </div>
+    </header>
+  );
+}
+
+export function MobileBottomNav() {
+  const { user, role } = useAuth();
+  const isAdmin = canAccessAdmin(role);
+
+  const items = [
+    { to: '/', label: 'الرئيسية', icon: Home, end: true },
+    { to: '/categories', label: 'الأقسام', icon: LayoutGrid },
+    { to: '/poetry', label: 'الشعر', icon: Feather },
+    { to: '/search', label: 'البحث', icon: Search },
+    isAdmin
+      ? { to: '/admin', label: 'الإدارة', icon: LayoutDashboard }
+      : { to: user ? '/profile' : '/auth', label: 'حسابي', icon: User },
+  ];
+
+  return (
+    <nav
+      aria-label="التنقل السفلي"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-40 glass-strong hairline-t pb-safe"
+    >
+      <div className="grid grid-cols-5 h-16 items-center px-1">
+        {items.map(({ to, label, icon: Icon, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            className={({ isActive }) =>
+              `ios-tap flex flex-col items-center justify-center gap-1 min-h-[44px] text-[10px] font-medium transition-colors ${
+                isActive ? 'text-accent' : 'text-ink-muted'
+              }`
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <Icon className="w-[22px] h-[22px]" strokeWidth={isActive ? 2.25 : 1.75} />
+                <span className="leading-none">{label}</span>
+              </>
+            )}
+          </NavLink>
+        ))}
+      </div>
+    </nav>
   );
 }

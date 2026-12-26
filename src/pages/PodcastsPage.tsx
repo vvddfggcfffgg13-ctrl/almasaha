@@ -12,6 +12,8 @@ import { useToast } from '../contexts/ToastContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { formatArabicDate, formatDuration, updateDocumentSeo } from '../lib/utils';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Headphones } from 'lucide-react';
 import type { PodcastEpisode, PodcastShow } from '../types/database';
 
 export function PodcastsPage() {
@@ -91,24 +93,24 @@ export function PodcastsPage() {
 
       {/* Shows */}
       {shows.length > 0 && (
-        <section className="grid md:grid-cols-2 gap-8 pb-12 hairline-b">
+        <section className="grid md:grid-cols-2 gap-5 pb-10 hairline-b">
           {shows.map((show) => {
             const followed = followedShowIds.includes(show.id);
             return (
-              <div key={show.id} className="p-6 rounded-xl bg-surface hairline flex flex-col sm:flex-row gap-6 items-start">
+              <div key={show.id} className="ios-card p-5 sm:p-6 flex flex-col sm:flex-row gap-5 items-start">
                 <div className="w-28 h-28 shrink-0">
-                  <EditorialImage src={show.cover_image_url} alt={show.title} aspectClass="aspect-square" className="rounded-lg" />
+                  <EditorialImage src={show.cover_image_url} alt={show.title} aspectClass="aspect-square" className="rounded-2xl" />
                 </div>
                 <div className="space-y-2.5 flex-1">
-                  <h2 className="font-display text-2xl font-bold text-ink">{show.title}</h2>
-                  <p className="text-xs text-accent">تقديم: {show.host_name}</p>
+                  <h2 className="text-xl font-bold text-ink">{show.title}</h2>
+                  <p className="text-xs text-accent font-medium">تقديم: {show.host_name}</p>
                   <p className="text-sm text-ink-secondary leading-relaxed">{show.description}</p>
-                  <div className="pt-2 flex flex-wrap gap-2">
+                  <div className="pt-1 flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => handleFollowShow(show.id)}
-                      className={`px-4 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
-                        followed ? 'bg-surface-subtle text-ink' : 'bg-accent text-white dark:text-[#0E0F12]'
+                      className={`ios-tap px-4 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                        followed ? 'bg-surface-subtle text-ink' : 'bg-accent text-white'
                       }`}
                     >
                       {followed ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
@@ -117,7 +119,7 @@ export function PodcastsPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedShowId(selectedShowId === show.id ? 'all' : show.id)}
-                      className="px-4 py-1.5 rounded-lg bg-surface-subtle text-xs text-ink-secondary hover:text-ink cursor-pointer"
+                      className="ios-tap px-4 py-1.5 rounded-full bg-surface-subtle text-xs text-ink-secondary hover:text-ink cursor-pointer"
                     >
                       {selectedShowId === show.id ? 'عرض الكل' : 'حلقات البرنامج'}
                     </button>
@@ -130,26 +132,34 @@ export function PodcastsPage() {
       )}
 
       {/* Episodes */}
-      <section className="space-y-6">
-        <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">الحلقات الصوتية</h2>
+      <section className="space-y-5">
+        <h2 className="text-2xl font-bold text-ink">الحلقات الصوتية</h2>
         {loading ? (
-          <p className="text-sm text-ink-muted">جارٍ تحميل الحلقات...</p>
+          <div className="space-y-3">
+            {[1, 2].map((n) => (
+              <div key={n} className="ios-card h-28 animate-pulse bg-surface-subtle" />
+            ))}
+          </div>
         ) : visibleEpisodes.length === 0 ? (
-          <p className="text-sm text-ink-muted">لا توجد حلقات منشورة بعد.</p>
+          <EmptyState
+            icon={<Headphones className="w-7 h-7" />}
+            title="لا توجد حلقات منشورة بعد"
+            description="عند نشر حلقات البودكاست من لوحة الإدارة ستظهر هنا للتشغيل المباشر."
+          />
         ) : (
-          <div className="divide-y divide-[var(--border-hairline)]">
+          <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
             {visibleEpisodes.map((ep) => {
               const active = currentEpisode?.id === ep.id;
               const saved = savedEpisodeIds.includes(ep.id);
               return (
-                <article key={ep.id} className="py-6 flex flex-col sm:flex-row sm:items-center gap-5">
+                <article key={ep.id} className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-5">
                   <button
                     type="button"
                     onClick={() => (active ? togglePlay() : playEpisode(ep))}
                     aria-label={active && isPlaying ? 'إيقاف الحلقة' : 'تشغيل الحلقة'}
-                    className={`w-12 h-12 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                    className={`ios-tap w-12 h-12 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                       active
-                        ? 'bg-accent text-white dark:text-[#0E0F12]'
+                        ? 'bg-accent text-white'
                         : 'bg-surface-subtle text-ink hover:bg-line'
                     }`}
                   >
@@ -160,13 +170,13 @@ export function PodcastsPage() {
                       {ep.show?.title || 'بودكاست المساحة'} · {formatArabicDate(ep.published_at)} ·{' '}
                       <span className="font-mono tabular-nums">{formatDuration(ep.duration_seconds)}</span>
                     </p>
-                    <h3 className="font-display text-2xl font-bold text-ink">{ep.title}</h3>
+                    <h3 className="text-xl font-bold text-ink">{ep.title}</h3>
                     <p className="text-sm text-ink-secondary leading-relaxed">{ep.description}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleSaveEpisode(ep.id)}
-                    className="px-3.5 py-2 rounded-lg bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 self-start sm:self-center shrink-0 cursor-pointer"
+                    className="ios-tap px-4 py-2 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 self-start sm:self-center shrink-0 cursor-pointer"
                   >
                     {saved ? <BookmarkCheck className="w-4 h-4 text-accent" /> : <Bookmark className="w-4 h-4" />}
                     <span>{saved ? 'محفوظة' : 'لاحقاً'}</span>

@@ -1,52 +1,95 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import { fetchArticles, fetchCategories } from '../services/contentService';
-import { formatArabicDate, kindLabel, updateDocumentSeo } from '../lib/utils';
+import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
+import {
+  EDITORIAL_CATEGORIES,
+  getCategoryRoute,
+  getCategoryVisual,
+} from '../lib/editorialCategories';
+import { canAccessAdmin, formatArabicDate, kindLabel, updateDocumentSeo } from '../lib/utils';
+import { useAuth } from '../contexts/AuthContext';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { CategoryIcon } from '../components/ui/CategoryIcon';
+import { EmptyState } from '../components/ui/EmptyState';
 import type { Article, Category } from '../types/database';
 
 export function CategoryPage() {
   const { slug } = useParams<{ slug: string }>();
+  const { role } = useAuth();
+  const isStaff = canAccessAdmin(role);
+
   const [category, setCategory] = useState<Category | null>(null);
   const [allCategories, setAllCategories] = useState<Category[]>([]);
   const [articles, setArticles] = useState<Article[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
+  const visual = getCategoryVisual(slug);
+  const fallbackSpec = EDITORIAL_CATEGORIES.find((c) => c.slug === slug);
+
+  const load = useCallback(() => {
     setLoading(true);
-    Promise.all([
+    setError('');
+    if (!isSupabaseConfigured) {
+      setLoading(false);
+      return;
+    }
+    Promise.allSettled([
       fetchCategories(),
       fetchArticles({ categorySlug: slug, sortBy: 'latest' }),
     ])
-      .then(([cats, arts]) => {
-        setAllCategories(cats);
-        const current = cats.find((c) => c.slug === slug) ?? null;
-        setCategory(current);
-        setArticles(arts);
-        updateDocumentSeo(
-          current ? `${current.name_ar} | المساحة` : 'القسم | المساحة',
-          current?.description
-        );
+      .then(([catsRes, artsRes]) => {
+        if (catsRes.status === 'fulfilled') {
+          setAllCategories(catsRes.value);
+          const current = catsRes.value.find((c) => c.slug === slug) ?? null;
+          setCategory(current);
+          updateDocumentSeo(
+            `${current?.name_ar || fallbackSpec?.name_ar || 'القسم'} | المساحة`,
+            current?.description || fallbackSpec?.description
+          );
+        } else {
+          updateDocumentSeo(
+            `${fallbackSpec?.name_ar || 'القسم'} | المساحة`,
+            fallbackSpec?.description
+          );
+        }
+        if (artsRes.status === 'fulfilled') {
+          setArticles(artsRes.value);
+        } else {
+          setError(formatSupabaseError(artsRes.reason, 'تعذّر تحميل مواد القسم.'));
+        }
       })
       .finally(() => setLoading(false));
-  }, [slug]);
+  }, [slug, fallbackSpec?.name_ar, fallbackSpec?.description]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const railCategories =
+    allCategories.length > 0
+      ? allCategories
+      : EDITORIAL_CATEGORIES.map((c) => ({ ...c, id: c.slug }));
+
+  const title = category?.name_ar || fallbackSpec?.name_ar || 'مقالات المساحة';
+  const description = category?.description || fallbackSpec?.description || '';
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10 animate-soft-enter">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter">
       {/* Horizontal category selector rail */}
-      <nav aria-label="أقسام المجلة" className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2 hairline-b">
-        {allCategories.map((c) => {
-          const target =
-            c.slug === 'poetry' ? '/poetry' : c.slug === 'podcasts' ? '/podcasts' : c.slug === 'videos' ? '/videos' : `/category/${c.slug}`;
+      <nav aria-label="أقسام المجلة" className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+        {railCategories.map((c) => {
           const active = c.slug === slug;
           return (
             <Link
               key={c.id}
-              to={target}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 transition-colors ${
+              to={getCategoryRoute(c.slug)}
+              className={`ios-tap px-4 py-2 text-xs font-medium rounded-full whitespace-nowrap shrink-0 transition-colors ${
                 active
-                  ? 'bg-accent text-white dark:text-[#0E0F12]'
-                  : 'text-ink-muted hover:text-ink hover:bg-surface-subtle'
+                  ? 'bg-accent text-white'
+                  : 'bg-surface hairline text-ink-secondary hover:text-ink'
               }`}
             >
               {c.name_ar}
@@ -55,37 +98,89 @@ export function CategoryPage() {
         })}
       </nav>
 
-      <header className="space-y-3 max-w-2xl">
-        <h1 className="font-display text-3xl sm:text-5xl font-bold text-ink">
-          {category?.name_ar || 'مقالات المساحة'}
-        </h1>
-        {category?.description && (
-          <p className="text-base text-ink-secondary leading-relaxed">{category.description}</p>
-        )}
+      {/* Editorial Category Hero Header */}
+      <header className={`ios-card-lg p-6 sm:p-8 bg-gradient-to-bl ${visual.gradientClass} flex items-start gap-4 sm:gap-5`}>
+        <div
+          className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl ${visual.tintBgClass} ${visual.accentTextClass} flex items-center justify-center shrink-0`}
+        >
+          <CategoryIcon name={visual.icon} className="w-6 h-6 sm:w-7 sm:h-7" />
+        </div>
+        <div className="space-y-1.5 min-w-0">
+          <p className={`text-xs font-semibold ${visual.accentTextClass}`}>قسم تحريري</p>
+          <h1 className="text-2xl sm:text-4xl font-bold text-ink">{title}</h1>
+          {description && (
+            <p className="text-sm sm:text-base text-ink-secondary leading-relaxed max-w-2xl">
+              {description}
+            </p>
+          )}
+        </div>
       </header>
 
-      {loading ? (
-        <p className="text-sm text-ink-muted py-12">جارٍ تحميل مواد القسم...</p>
-      ) : articles.length === 0 ? (
-        <div className="p-12 rounded-xl bg-surface hairline text-center space-y-2">
-          <p className="font-display text-2xl text-ink">لا توجد مواد منشورة في هذا القسم حالياً</p>
-          <p className="text-sm text-ink-muted">يمكن إضافة ونشر المواد مباشرة من لوحة التحرير والإدارة.</p>
+      {error && (
+        <div role="alert" className="ios-card p-4 border border-red-500/25 bg-red-500/5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-red-700 dark:text-red-400">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={load}
+            className="ios-tap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface hairline text-xs font-medium text-ink cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>إعادة المحاولة</span>
+          </button>
         </div>
+      )}
+
+      {loading ? (
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="ios-card h-72 animate-pulse bg-surface-subtle" />
+          ))}
+        </div>
+      ) : articles.length === 0 ? (
+        <EmptyState
+          icon={<CategoryIcon name={visual.icon} className="w-7 h-7" />}
+          title={`قسم «${title}» جاهز للنشر`}
+          description={
+            isStaff
+              ? 'لا توجد مواد منشورة في هذا القسم حالياً. يمكنك إضافة مادة جديدة ونشرها فوراً من لوحة الإدارة.'
+              : 'لا توجد مواد منشورة في هذا القسم حالياً. ستظهر المقالات والدراسات هنا فور نشرها من هيئة التحرير.'
+          }
+          actionLabel={isStaff ? 'نشر مادة في المجلة' : 'استعرض جميع الأقسام'}
+          actionTo={isStaff ? '/admin' : '/categories'}
+        />
       ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-9">
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
           {articles.map((art) => (
-            <Link key={art.id} to={`/article/${art.slug}`} className="group space-y-3.5">
-              <EditorialImage src={art.cover_image_url} alt={art.title} aspectClass="aspect-[4/3]" className="rounded-lg" />
-              <div className="flex items-center gap-2 text-xs text-ink-muted">
-                <span className="text-accent">{kindLabel(art.kind)}</span>
-                <span aria-hidden="true">·</span>
-                <span>{formatArabicDate(art.published_at)}</span>
+            <Link
+              key={art.id}
+              to={`/article/${art.slug}`}
+              className="ios-tap ios-card p-3.5 group space-y-3 flex flex-col"
+            >
+              <EditorialImage
+                src={art.cover_image_url}
+                alt={art.title}
+                aspectClass="aspect-[4/3]"
+                className="rounded-xl"
+                categorySlug={art.category?.slug || slug}
+                categoryName={art.category?.name_ar || title}
+              />
+              <div className="px-1 pb-1 space-y-2 flex-1 flex flex-col">
+                <div className="flex items-center gap-2 text-xs text-ink-muted">
+                  <span className="text-accent font-medium">{kindLabel(art.kind)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatArabicDate(art.published_at)}</span>
+                </div>
+                <h2 className="text-xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                  {art.title}
+                </h2>
+                <p className="text-sm text-ink-secondary leading-relaxed line-clamp-2">{art.excerpt}</p>
+                <p className="text-xs text-ink-muted pt-1 mt-auto">
+                  {art.author?.display_name || 'هيئة التحرير'} · {art.reading_time_minutes} د
+                </p>
               </div>
-              <h2 className="font-display text-2xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                {art.title}
-              </h2>
-              <p className="text-sm text-ink-secondary leading-relaxed line-clamp-2">{art.excerpt}</p>
-              <p className="text-xs text-ink-muted">{art.author?.display_name} · {art.reading_time_minutes} د</p>
             </Link>
           ))}
         </div>

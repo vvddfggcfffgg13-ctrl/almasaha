@@ -61,11 +61,13 @@ export function NotificationsPage() {
 
   if (!user) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
-        <h1 className="font-display text-3xl text-ink">مركز الإشعارات</h1>
-        <Link to="/auth" className="inline-flex px-6 py-2.5 rounded-lg bg-accent text-white dark:text-[#0E0F12] text-sm font-medium">
-          تسجيل الدخول
-        </Link>
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <div className="ios-card-lg p-10 text-center space-y-4">
+          <h1 className="text-2xl font-bold text-ink">مركز الإشعارات</h1>
+          <Link to="/auth" className="ios-tap inline-flex items-center min-h-[44px] px-7 rounded-full bg-accent text-white text-sm font-semibold">
+            تسجيل الدخول
+          </Link>
+        </div>
       </div>
     );
   }
@@ -90,14 +92,14 @@ export function NotificationsPage() {
       ) : items.length === 0 ? (
         <p className="text-sm text-ink-muted py-10">لا توجد إشعارات جديدة في حسابك.</p>
       ) : (
-        <div className="divide-y divide-[var(--border-hairline)]">
+        <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
           {items.map((n) => (
             <div
               key={n.id}
-              className={`py-5 flex items-start justify-between gap-4 ${n.is_read ? 'opacity-75' : ''}`}
+              className={`p-5 flex items-start justify-between gap-4 ${n.is_read ? 'opacity-70' : ''}`}
             >
-              <Link to={n.link_url || '/'} className="space-y-1 flex-1">
-                <p className="text-sm font-semibold text-ink">{n.title}</p>
+              <Link to={n.link_url || '/'} className="space-y-1 flex-1 min-w-0">
+                <p className="text-sm font-bold text-ink">{n.title}</p>
                 {n.body && <p className="text-sm text-ink-secondary">{n.body}</p>}
                 <p className="text-xs text-ink-muted">{formatArabicDate(n.created_at)}</p>
               </Link>
@@ -107,7 +109,7 @@ export function NotificationsPage() {
                     type="button"
                     onClick={() => handleMarkRead(n.id)}
                     aria-label="تعليم كمقروء"
-                    className="p-2 rounded-lg bg-surface-subtle text-accent hover:bg-line cursor-pointer"
+                    className="ios-tap p-2 rounded-full bg-accent-soft text-accent cursor-pointer"
                   >
                     <Check className="w-4 h-4" />
                   </button>
@@ -116,7 +118,7 @@ export function NotificationsPage() {
                   type="button"
                   onClick={() => handleDelete(n.id)}
                   aria-label="حذف الإشعار"
-                  className="p-2 rounded-lg bg-surface-subtle text-ink-muted hover:text-red-600 cursor-pointer"
+                  className="ios-tap p-2 rounded-full bg-surface-subtle text-ink-muted hover:text-red-600 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>

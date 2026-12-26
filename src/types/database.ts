@@ -299,9 +299,23 @@ export interface SiteSettingsMap {
     instagram?: string;
     youtube?: string;
     telegram?: string;
+    facebook?: string;
   };
   seo: {
     default_title: string;
     default_description: string;
   };
+  pages: {
+    about_intro: string;
+    about_mission: string;
+    about_vision: string;
+    contact_note: string;
+    contact_inquiries: string;
+    contact_suggestions: string;
+    contact_complaints: string;
+    privacy_content: string;
+    terms_content: string;
+    editorial_policy_content: string;
+  };
 }
+

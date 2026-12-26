@@ -59,7 +59,7 @@ export function SearchPage() {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10 animate-soft-enter">
       <header className="space-y-4">
-        <h1 className="font-display text-4xl sm:text-5xl font-bold text-ink">البحث الشامل</h1>
+        <h1 className="text-3xl sm:text-4xl font-bold text-ink">البحث الشامل</h1>
         <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-ink-muted absolute right-4 top-1/2 -translate-y-1/2" />
@@ -68,14 +68,14 @@ export function SearchPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="ابحث عن مقال، قصيدة، كاتب، بودكاست، أو موضوع..."
-              className="w-full min-h-[48px] pr-11 pl-4 rounded-lg bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+              className="w-full min-h-[48px] pr-11 pl-4 rounded-full bg-surface hairline text-sm text-ink outline-none focus:border-accent"
             />
           </div>
           <select
             value={catSlug}
             onChange={(e) => setCatSlug(e.target.value)}
             aria-label="تصفية حسب القسم"
-            className="min-h-[48px] px-4 rounded-lg bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+            className="min-h-[48px] px-4 rounded-full bg-surface hairline text-sm text-ink outline-none focus:border-accent"
           >
             <option value="">جميع الأقسام</option>
             {categories.map((c) => (
@@ -84,7 +84,7 @@ export function SearchPage() {
           </select>
           <button
             type="submit"
-            className="min-h-[48px] px-6 rounded-lg bg-accent hover:bg-accent-hover text-white dark:text-[#0E0F12] text-sm font-medium cursor-pointer"
+            className="ios-tap min-h-[48px] px-7 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold cursor-pointer"
           >
             بحث
           </button>
@@ -100,7 +100,7 @@ export function SearchPage() {
                 setQuery(s);
                 setParams({ q: s });
               }}
-              className="text-ink-secondary hover:text-accent cursor-pointer"
+              className="px-3 py-1 rounded-full bg-surface-subtle text-ink-secondary hover:text-accent cursor-pointer"
             >
               {s}
             </button>
@@ -108,7 +108,7 @@ export function SearchPage() {
         </div>
       </header>
 
-      <div className="flex items-center gap-1 p-1 rounded-lg bg-surface-subtle overflow-x-auto no-scrollbar">
+      <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
         {([
           { id: 'all', label: `الكل (${totalCount})` },
           { id: 'articles', label: `مقالات (${results.articles.length})` },
@@ -121,7 +121,7 @@ export function SearchPage() {
             key={tab.id}
             type="button"
             onClick={() => setTypeFilter(tab.id)}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
+            className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer transition-colors ${
               typeFilter === tab.id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
             }`}
           >
@@ -133,8 +133,8 @@ export function SearchPage() {
       {loading ? (
         <p className="text-sm text-ink-muted py-6">جارٍ البحث...</p>
       ) : totalCount === 0 ? (
-        <div className="p-12 rounded-xl bg-surface hairline text-center space-y-2">
-          <p className="font-display text-2xl text-ink">لا توجد نتائج مطابقة</p>
+        <div className="ios-card-lg p-12 text-center space-y-2">
+          <p className="text-xl font-bold text-ink">لا توجد نتائج مطابقة</p>
           <p className="text-sm text-ink-muted">جرّب كلمات مفتاحية أقصر أو اختر قسماً آخر.</p>
         </div>
       ) : (

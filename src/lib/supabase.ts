@@ -43,6 +43,48 @@ export function requireSupabase(): SupabaseClient {
   return supabase;
 }
 
+export function formatSupabaseError(err: unknown, fallback = 'حدث خطأ غير متوقع.'): string {
+  if (!err) return fallback;
+  if (typeof err === 'string') return err;
+
+  const obj = err as {
+    message?: string;
+    code?: string;
+    hint?: string;
+    details?: string;
+    status?: number;
+  };
+  const msg = (obj.message ?? '').trim();
+  const code = (obj.code ?? '').trim();
+  const hint = (obj.hint ?? '').trim();
+
+  if (code === '42P01') {
+    return `الجدول غير موجود في قاعدة البيانات (${msg}). تأكد من تنفيذ ملفات الهجرة في Supabase SQL Editor.`;
+  }
+  if (code === '42703') {
+    return `عمود غير مطابق في مخطط البيانات (${msg}).`;
+  }
+  if (code === '42501') {
+    return `صلاحية القراءة أو الكتابة مرفوضة عبر سياسة RLS (${msg}).`;
+  }
+  if (code === 'PGRST205' || code === 'PGRST204') {
+    return `تحتاج ذاكرة المخطط في PostgREST إلى تحديث (${msg}). نفّذ: notify pgrst, 'reload schema';`;
+  }
+  if (msg.toLowerCase().includes('failed to fetch')) {
+    return 'تعذّر الوصول إلى خادم Supabase (تحقق من رابط المشروع، اتصال الشبكة، أو أن المشروع غير متوقف).';
+  }
+  if (msg.toLowerCase().includes('invalid api key') || msg.toLowerCase().includes('jwt')) {
+    return `مفتاح الاتصال غير صالح أو منتهي الصلاحية (${msg}).`;
+  }
+
+  const parts: string[] = [];
+  if (msg) parts.push(msg);
+  if (code) parts.push(`[${code}]`);
+  if (hint) parts.push(`(${hint})`);
+
+  return parts.length > 0 ? parts.join(' ') : fallback;
+}
+
 export const STORAGE_BUCKETS = {
   articleCovers: 'article-covers',
   articleImages: 'article-images',

@@ -1,480 +1,581 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Play } from 'lucide-react';
+import { AlertCircle, ArrowLeft, BookOpen, PenLine, RefreshCw } from 'lucide-react';
 import {
   fetchArticles,
   fetchAuthors,
   fetchCategories,
-  fetchPodcastEpisodes,
-  fetchVideos,
+  fetchCategoryArticleCounts,
 } from '../services/contentService';
-import { useAudioPlayer } from '../contexts/AudioPlayerContext';
+import { useSiteSettings } from '../contexts/SiteSettingsContext';
+import { useAuth } from '../contexts/AuthContext';
+import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import {
+  EDITORIAL_CATEGORIES,
+  getCategoryRoute,
+  getCategoryVisual,
+} from '../lib/editorialCategories';
+import {
+  canAccessAdmin,
   formatArabicDate,
-  formatDuration,
   formatNumber,
   kindLabel,
   updateDocumentSeo,
 } from '../lib/utils';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { CategoryIcon } from '../components/ui/CategoryIcon';
 import { HomePageSkeleton } from '../components/ui/Skeleton';
+import { EmptyState } from '../components/ui/EmptyState';
 import { NewsletterForm } from '../components/ui/NewsletterForm';
-import type { Article, Author, Category, PodcastEpisode, VideoItem } from '../types/database';
+import type { Article, Author, Category } from '../types/database';
+
+interface LoadIssue {
+  section: string;
+  detail: string;
+}
+
+function getEditorialOrder(author: Author): number {
+  const n = Number(author.social_links?.editorial_order);
+  return Number.isFinite(n) ? n : 9999;
+}
+
+function TopicShelf({
+  title,
+  subtitle,
+  items,
+  to,
+}: {
+  title: string;
+  subtitle: string;
+  items: Article[];
+  to: string;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <section className="space-y-5">
+      <div className="flex items-end justify-between gap-4">
+        <div className="space-y-0.5">
+          <h2 className="text-xl sm:text-2xl font-bold text-ink">{title}</h2>
+          <p className="text-xs text-ink-muted">{subtitle}</p>
+        </div>
+        <Link to={to} className="text-xs font-medium text-accent inline-flex items-center gap-1 shrink-0">
+          <span>المزيد</span>
+          <ArrowLeft className="w-3.5 h-3.5" />
+        </Link>
+      </div>
+      <div className="grid md:grid-cols-3 gap-5">
+        {items.slice(0, 3).map((art) => (
+          <Link
+            key={art.id}
+            to={`/article/${art.slug}`}
+            className="ios-tap group ios-card overflow-hidden flex flex-col"
+          >
+            <EditorialImage
+              src={art.cover_image_url}
+              alt={art.title}
+              aspectClass="aspect-[4/3]"
+              categorySlug={art.category?.slug}
+              categoryName={art.category?.name_ar}
+            />
+            <div className="p-5 flex-1 flex flex-col space-y-2">
+              <p className="text-xs text-ink-muted">
+                <span className="text-accent font-medium">{art.category?.name_ar || kindLabel(art.kind)}</span>
+                {' · '}
+                {art.reading_time_minutes} د
+              </p>
+              <h3 className="text-base sm:text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                {art.title}
+              </h3>
+              {art.excerpt && (
+                <p className="text-sm text-ink-muted leading-relaxed line-clamp-2 flex-1">
+                  {art.excerpt}
+                </p>
+              )}
+              <p className="text-xs text-ink-muted pt-2 hairline-t">
+                {art.author?.display_name || 'هيئة التحرير'} · {formatArabicDate(art.published_at)}
+              </p>
+            </div>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 export function HomePage() {
-  const { playEpisode } = useAudioPlayer();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [articles, setArticles] = useState<Article[]>([]);
-  const [popular, setPopular] = useState<Article[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [authors, setAuthors] = useState<Author[]>([]);
-  const [episodes, setEpisodes] = useState<PodcastEpisode[]>([]);
-  const [videos, setVideos] = useState<VideoItem[]>([]);
+  const { settings } = useSiteSettings();
+  const { role } = useAuth();
+  const isStaff = canAccessAdmin(role);
 
-  useEffect(() => {
-    updateDocumentSeo(
-      'المساحة | مجلة ثقافية وفكرية وأدبية معاصرة',
-      'منصة ثقافية فكرية مستقلة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.'
-    );
-    Promise.all([
-      fetchArticles({ sortBy: 'latest', limit: 20 }),
-      fetchArticles({ sortBy: 'popular', limit: 5 }),
+  const [loading, setLoading] = useState(true);
+  const [issues, setIssues] = useState<LoadIssue[]>([]);
+  const [articles, setArticles] = useState<Article[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [catCounts, setCatCounts] = useState<Record<string, number>>({});
+  const [authors, setAuthors] = useState<Author[]>([]);
+
+  const loadHome = useCallback(() => {
+    setLoading(true);
+    if (!isSupabaseConfigured) {
+      setIssues([]);
+      setLoading(false);
+      return;
+    }
+
+    Promise.allSettled([
+      fetchArticles({ sortBy: 'latest', limit: 48 }),
       fetchCategories(),
-      fetchAuthors({ featuredOnly: true }),
-      fetchPodcastEpisodes(),
-      fetchVideos(),
+      fetchAuthors(),
+      fetchCategoryArticleCounts(),
     ])
-      .then(([arts, pop, cats, auths, eps, vids]) => {
-        setArticles(arts);
-        setPopular(pop);
-        setCategories(cats);
-        setAuthors(auths);
-        setEpisodes(eps);
-        setVideos(vids);
+      .then(([artsRes, catsRes, authsRes, countsRes]) => {
+        const nextIssues: LoadIssue[] = [];
+        if (artsRes.status === 'fulfilled') setArticles(artsRes.value);
+        else nextIssues.push({ section: 'المقالات', detail: formatSupabaseError(artsRes.reason) });
+
+        if (catsRes.status === 'fulfilled') setCategories(catsRes.value);
+        else nextIssues.push({ section: 'الأقسام', detail: formatSupabaseError(catsRes.reason) });
+
+        if (authsRes.status === 'fulfilled') setAuthors(authsRes.value);
+        else nextIssues.push({ section: 'الكتّاب', detail: formatSupabaseError(authsRes.reason) });
+
+        if (countsRes.status === 'fulfilled') setCatCounts(countsRes.value);
+        setIssues(nextIssues);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : 'تعذّر تحميل محتوى المجلة.'))
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    updateDocumentSeo(
+      settings.seo.default_title || 'المساحة | مجلة ثقافية وفكرية وأدبية معاصرة',
+      settings.seo.default_description ||
+        'منصة ثقافية فكرية مستقلة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.'
+    );
+    loadHome();
+  }, [loadHome, settings.seo.default_title, settings.seo.default_description]);
+
+  const board = useMemo(
+    () =>
+      authors
+        .filter((a) => a.is_editorial_board)
+        .sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b)),
+    [authors]
+  );
+
+  // Curated topic shelves strictly from real published articles
+  const shelves = useMemo(() => {
+    const match = (predicate: (a: Article) => boolean) => articles.filter(predicate).slice(0, 3);
+    return {
+      philosophy: match((a) => a.category?.slug === 'philosophy'),
+      poetryAndLit: match(
+        (a) =>
+          a.kind === 'poem' ||
+          a.category?.slug === 'poetry' ||
+          a.category?.slug === 'literature' ||
+          a.category?.slug === 'literary-criticism'
+      ),
+      opinion: match((a) => a.category?.slug === 'opinion'),
+      dialogues: match((a) => a.kind === 'dialogue' || a.category?.slug === 'dialogues'),
+      dossiers: match((a) => a.kind === 'dossier' || a.category?.slug === 'special-dossiers'),
+    };
+  }, [articles]);
+
   if (loading) return <HomePageSkeleton />;
 
-  if (error) {
-    return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center space-y-4">
-        <h1 className="font-display text-3xl text-ink">تعذّر الاتصال بالمحتوى</h1>
-        <p className="text-sm text-ink-muted">{error}</p>
-      </div>
-    );
-  }
-
-  const editorialArticles = articles.filter((a) => a.kind !== 'poem');
-  const poems = articles.filter((a) => a.kind === 'poem');
-  const lead = editorialArticles.find((a) => a.is_featured) ?? editorialArticles[0];
-  const editorsPicks = editorialArticles
-    .filter((a) => a.is_editors_pick && a.id !== lead?.id)
-    .slice(0, 3);
-  const latest = editorialArticles
-    .filter((a) => a.id !== lead?.id)
-    .slice(0, 6);
-  const dialoguesAndDossiers = editorialArticles
-    .filter((a) => a.kind === 'dialogue' || a.kind === 'investigation' || a.kind === 'dossier')
-    .slice(0, 4);
-  const leadPoem = poems[0];
-  const otherPoems = poems.slice(1, 4);
+  const lead = articles.find((a) => a.is_featured) ?? articles[0];
+  const featured = articles.filter((a) => a.is_editors_pick && a.id !== lead?.id).slice(0, 3);
+  const latest = articles.filter((a) => a.id !== lead?.id).slice(0, 6);
+  const displayCategories = categories.length > 0 ? categories : null;
 
   return (
-    <div className="animate-soft-enter">
-      {/* Quiet Editorial Masthead Strip */}
-      <div className="hairline-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
-          <span>مجلة ثقافية فكرية معاصرة</span>
-          <span className="hidden sm:inline">عراقية المنشأ · عربية الأفق · عالمية الاهتمامات</span>
-          <Link to="/join" className="text-accent hover:underline font-medium">
-            انضم إلى كتّاب المساحة
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-12 animate-soft-enter">
+      {/* iOS Masthead Header */}
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-accent">
+            {settings.general.identity || 'عراقية المنشأ · عربية الأفق · عالمية الاهتمامات'}
+          </p>
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-ink">
+            مجلة {settings.general.site_name || 'المساحة'}
+          </h1>
+          <p className="text-sm text-ink-muted max-w-2xl">
+            {settings.general.tagline || 'مجلة ثقافية فكرية معاصرة'}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+          <Link
+            to="/categories"
+            className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-surface hairline text-xs font-medium text-ink hover:text-accent"
+          >
+            <span>تصفّح الأقسام</span>
+          </Link>
+          <Link
+            to="/join"
+            className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-accent-soft text-xs font-semibold text-accent hover:opacity-90"
+          >
+            <PenLine className="w-3.5 h-3.5" />
+            <span>انضم إلى كتّابنا</span>
           </Link>
         </div>
-      </div>
+      </header>
 
-      {/* 1. Lead Featured Material */}
-      {lead && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14 hairline-b">
-          <Link to={`/article/${lead.slug}`} className="group grid lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-            <div className="lg:col-span-7">
-              <EditorialImage
-                src={lead.cover_image_url}
-                alt={lead.title}
-                aspectClass="aspect-[16/10]"
-                className="rounded-lg h-full"
-                priority
-              />
+      {/* Honest, diagnostic error panel if any real Supabase request failed */}
+      {issues.length > 0 && (
+        <div
+          role="alert"
+          className="ios-card p-4 sm:p-5 border border-red-500/25 bg-red-500/5 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-red-700 dark:text-red-400">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>تعذّر تحميل بعض البيانات من قاعدة البيانات</span>
             </div>
-            <div className="lg:col-span-5 flex flex-col justify-center space-y-5">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                <span className="text-accent font-medium">{lead.category?.name_ar || 'ملف العدد'}</span>
-                <span aria-hidden="true">·</span>
-                <span>{kindLabel(lead.kind)}</span>
-                <span aria-hidden="true">·</span>
-                <span>{lead.reading_time_minutes} دقائق قراءة</span>
-              </div>
-
-              <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold text-ink leading-[1.3] group-hover:text-accent transition-colors">
-                {lead.title}
-              </h1>
-
-              {lead.subtitle && (
-                <p className="text-base sm:text-[17px] text-ink-secondary leading-[1.85]">
-                  {lead.subtitle}
-                </p>
-              )}
-
-              <div className="pt-2 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                <span className="text-ink font-medium">{lead.author?.display_name || 'هيئة التحرير'}</span>
-                <span aria-hidden="true">·</span>
-                <span>{formatArabicDate(lead.published_at)}</span>
-              </div>
-            </div>
-          </Link>
-        </section>
+            <button
+              type="button"
+              onClick={loadHome}
+              className="ios-tap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface hairline text-xs font-medium text-ink cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>إعادة المحاولة</span>
+            </button>
+          </div>
+          <ul className="space-y-1 text-xs text-red-700/90 dark:text-red-300/90 leading-relaxed">
+            {issues.map((issue) => (
+              <li key={issue.section}>
+                <strong className="font-semibold">{issue.section}:</strong> {issue.detail}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
-      {/* 2. Editors' Picks */}
-      {editorsPicks.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 hairline-b">
-          <div className="flex items-end justify-between gap-4 mb-9">
-            <div>
-              <p className="text-xs text-ink-muted mb-1">مختارات هيئة التحرير</p>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">قراءات تستحق التأمل</h2>
-            </div>
-            <Link to="/search" className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap">
-              <span>تصفح الأرشيف</span>
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </Link>
-          </div>
+      {/* Editorial Content or Clean Empty State */}
+      {articles.length === 0 ? (
+        <div className="space-y-6">
+          <EmptyState
+            icon={<BookOpen className="w-7 h-7" />}
+            title="مرحباً بك في مجلة المساحة"
+            description={
+              isSupabaseConfigured
+                ? 'المنصة مهيأة بجميع الأقسام التحريرية والصفحات الرسمية. لا توجد مواد منشورة بعد؛ يمكنك كتابة أول مقال أو قصيدة ونشرها مباشرة من لوحة الإدارة.'
+                : 'المجلة مهيأة بالكامل. اربط متغيرات Supabase لعرض المقالات والأقسام والكتّاب الحقيقيين.'
+            }
+            actionLabel={isStaff ? 'نشر أول مادة' : 'تعرّف على المجلة'}
+            actionTo={isStaff ? '/admin' : '/about'}
+          />
 
-          <div className="grid md:grid-cols-3 gap-8 lg:gap-10">
-            {editorsPicks.map((art) => (
-              <Link key={art.id} to={`/article/${art.slug}`} className="group flex flex-col space-y-4">
-                <EditorialImage
-                  src={art.cover_image_url}
-                  alt={art.title}
-                  aspectClass="aspect-[4/3]"
-                  className="rounded-lg"
-                />
-                <div className="space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs text-ink-muted">
-                    <span className="text-accent">{art.category?.name_ar}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{art.reading_time_minutes} د</span>
+          {/* Opening Editorial Note */}
+          <section className="ios-card-lg p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="space-y-2 max-w-2xl">
+              <p className="text-xs font-semibold text-accent">افتتاحية المجلة</p>
+              <h2 className="text-xl sm:text-2xl font-bold text-ink">
+                فضاءٌ هادئ للفكر والأدب والحوار
+              </h2>
+              <p className="text-sm text-ink-secondary leading-relaxed">
+                {settings.pages.about_intro}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3 shrink-0">
+              <Link
+                to="/about"
+                className="ios-tap px-5 min-h-[42px] rounded-full bg-surface-subtle text-xs font-semibold text-ink inline-flex items-center"
+              >
+                من نحن
+              </Link>
+              <Link
+                to="/editorial-policy"
+                className="ios-tap px-5 min-h-[42px] rounded-full bg-surface hairline text-xs font-medium text-ink-secondary inline-flex items-center"
+              >
+                سياسة النشر
+              </Link>
+            </div>
+          </section>
+        </div>
+      ) : (
+        <>
+          {/* Lead Editorial Card */}
+          {lead && (
+            <section>
+              <Link
+                to={`/article/${lead.slug}`}
+                className="ios-tap group block ios-card-lg overflow-hidden"
+              >
+                <div className="grid lg:grid-cols-12 items-stretch">
+                  <div className="lg:col-span-7">
+                    <EditorialImage
+                      src={lead.cover_image_url}
+                      alt={lead.title}
+                      aspectClass="aspect-[16/10]"
+                      className="h-full"
+                      categorySlug={lead.category?.slug}
+                      categoryName={lead.category?.name_ar}
+                      priority
+                    />
                   </div>
-                  <h3 className="font-display text-xl sm:text-2xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                    {art.title}
-                  </h3>
-                  <p className="text-sm text-ink-secondary leading-relaxed line-clamp-2">
-                    {art.excerpt}
-                  </p>
-                  <p className="text-xs text-ink-muted pt-1">
-                    {art.author?.display_name} · {formatArabicDate(art.published_at)}
-                  </p>
+                  <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-center space-y-4">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                      <span className="font-semibold text-accent">
+                        {lead.category?.name_ar || 'المقال الافتتاحي'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{kindLabel(lead.kind)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{lead.reading_time_minutes} د قراءة</span>
+                    </div>
+                    <h2 className="text-2xl sm:text-3xl font-bold text-ink leading-[1.35] group-hover:text-accent transition-colors">
+                      {lead.title}
+                    </h2>
+                    {(lead.subtitle || lead.excerpt) && (
+                      <p className="text-sm sm:text-base text-ink-muted leading-relaxed line-clamp-3">
+                        {lead.subtitle || lead.excerpt}
+                      </p>
+                    )}
+                    <div className="pt-2 text-xs text-ink-muted">
+                      <span className="font-medium text-ink">{lead.author?.display_name || 'هيئة التحرير'}</span>
+                      {' · '}
+                      <span>{formatArabicDate(lead.published_at)}</span>
+                    </div>
+                  </div>
                 </div>
               </Link>
-            ))}
-          </div>
-        </section>
-      )}
+            </section>
+          )}
 
-      {/* 3. Latest Articles & Most Read (Asymmetric 8/4 Split) */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 hairline-b">
-        <div className="grid lg:grid-cols-12 gap-12">
-          <div className="lg:col-span-8">
-            <div className="mb-8">
-              <p className="text-xs text-ink-muted mb-1">الجديد في المجلة</p>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">أحدث المواد المنشورة</h2>
-            </div>
-
-            <div className="divide-y divide-[var(--border-hairline)]">
-              {latest.map((art) => (
-                <Link
-                  key={art.id}
-                  to={`/article/${art.slug}`}
-                  className="group py-6 first:pt-0 grid sm:grid-cols-12 gap-5 items-center"
-                >
-                  <div className="sm:col-span-8 space-y-2 order-2 sm:order-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                      <span className="text-accent">{art.category?.name_ar}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{kindLabel(art.kind)}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatArabicDate(art.published_at)}</span>
-                    </div>
-                    <h3 className="font-display text-xl sm:text-2xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                      {art.title}
-                    </h3>
-                    <p className="text-sm text-ink-secondary leading-relaxed line-clamp-2">
-                      {art.excerpt}
-                    </p>
-                    <p className="text-xs text-ink-muted">
-                      {art.author?.display_name} · {art.reading_time_minutes} دقائق قراءة
-                    </p>
-                  </div>
-                  <div className="sm:col-span-4 order-1 sm:order-2">
+          {/* Editors' Picks */}
+          {featured.length > 0 && (
+            <section className="space-y-5">
+              <div className="flex items-center justify-between gap-4">
+                <h2 className="text-xl sm:text-2xl font-bold text-ink">اختيارات هيئة التحرير</h2>
+                <Link to="/search" className="text-xs font-medium text-accent inline-flex items-center gap-1">
+                  <span>عرض الكل</span>
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+              <div className="grid md:grid-cols-3 gap-6">
+                {featured.map((art) => (
+                  <Link
+                    key={art.id}
+                    to={`/article/${art.slug}`}
+                    className="ios-tap group ios-card overflow-hidden flex flex-col"
+                  >
                     <EditorialImage
                       src={art.cover_image_url}
                       alt={art.title}
                       aspectClass="aspect-[4/3]"
-                      className="rounded-lg"
+                      categorySlug={art.category?.slug}
+                      categoryName={art.category?.name_ar}
                     />
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </div>
-
-          <aside className="lg:col-span-4 lg:pr-8 lg:border-r lg:border-[var(--border-hairline)]">
-            <div className="mb-7">
-              <p className="text-xs text-ink-muted mb-1">اختيارات القراء</p>
-              <h2 className="font-display text-2xl font-bold text-ink">الأكثر قراءة</h2>
-            </div>
-
-            <ol className="divide-y divide-[var(--border-hairline)]">
-              {popular.map((art, index) => (
-                <li key={art.id} className="py-5 first:pt-0">
-                  <Link to={`/article/${art.slug}`} className="group flex items-start gap-4">
-                    <span className="font-display text-3xl text-ink-muted/50 tabular-nums leading-none mt-1">
-                      0{index + 1}
-                    </span>
-                    <div className="space-y-1.5 min-w-0">
+                    <div className="p-5 flex-1 flex flex-col space-y-2.5">
                       <p className="text-xs text-ink-muted">
-                        {art.category?.name_ar} · <span className="font-mono tabular-nums">{formatNumber(art.views_count)}</span> قراءة
+                        <span className="text-accent font-medium">{art.category?.name_ar || 'مقال'}</span>
+                        {' · '}
+                        {art.reading_time_minutes} د
                       </p>
-                      <h3 className="font-display text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                      <h3 className="text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
                         {art.title}
                       </h3>
-                      <p className="text-xs text-ink-muted">{art.author?.display_name}</p>
+                      <p className="text-sm text-ink-muted leading-relaxed line-clamp-2 flex-1">
+                        {art.excerpt}
+                      </p>
+                      <p className="text-xs text-ink-muted pt-2 hairline-t">
+                        {art.author?.display_name || 'هيئة التحرير'} · {formatArabicDate(art.published_at)}
+                      </p>
                     </div>
                   </Link>
-                </li>
-              ))}
-            </ol>
-          </aside>
-        </div>
-      </section>
-
-      {/* 4. Poetry & Poems Showcase */}
-      {leadPoem && (
-        <section className="bg-surface-subtle hairline-t hairline-b">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
-            <div className="flex items-end justify-between gap-4 mb-10">
-              <div>
-                <p className="text-xs text-ink-muted mb-1">باب الشعر</p>
-                <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">الشعر والقصائد</h2>
+                ))}
               </div>
-              <Link to="/poetry" className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap">
-                <span>دخول ديوان المساحة</span>
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </Link>
-            </div>
+            </section>
+          )}
 
-            <div className="grid lg:grid-cols-12 gap-10 items-stretch">
-              <div className="lg:col-span-5">
-                <Link to={`/article/${leadPoem.slug}`} className="group block h-full">
-                  <EditorialImage
-                    src={leadPoem.cover_image_url}
-                    alt={leadPoem.title}
-                    aspectClass="aspect-[3/4]"
-                    className="rounded-lg h-full"
-                  />
+          {/* Latest Articles */}
+          {latest.length > 0 && (
+            <section className="space-y-5">
+              <div className="flex items-center justify-between gap-4">
+                <h2 className="text-xl sm:text-2xl font-bold text-ink">أحدث المقالات والمواد</h2>
+                <Link to="/search" className="text-xs font-medium text-accent inline-flex items-center gap-1">
+                  <span>الأرشيف والبحث</span>
+                  <ArrowLeft className="w-3.5 h-3.5" />
                 </Link>
               </div>
-              <div className="lg:col-span-7 flex flex-col justify-between gap-8">
-                <Link to={`/article/${leadPoem.slug}`} className="group space-y-5">
-                  <div className="flex items-center gap-2 text-xs text-ink-muted">
-                    <span className="text-accent">{leadPoem.poetry_type || 'قصيدة'}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{leadPoem.author?.display_name}</span>
-                  </div>
-                  <h3 className="font-display text-3xl sm:text-4xl font-bold text-ink group-hover:text-accent transition-colors">
-                    {leadPoem.title}
-                  </h3>
-                  <div className="poem-verse text-xl sm:text-2xl text-ink-secondary">
-                    {(leadPoem.body_text || leadPoem.excerpt).split('\n').slice(0, 6).join('\n')}
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-accent pt-1">
-                    قراءة القصيدة كاملة <ArrowLeft className="w-3.5 h-3.5" />
-                  </span>
-                </Link>
-
-                {otherPoems.length > 0 && (
-                  <div className="grid sm:grid-cols-2 gap-6 pt-8 hairline-t">
-                    {otherPoems.map((poem) => (
-                      <Link key={poem.id} to={`/article/${poem.slug}`} className="group space-y-2">
-                        <p className="text-xs text-ink-muted">
-                          {poem.poetry_type || 'قصيدة'} · {poem.author?.display_name}
-                        </p>
-                        <h4 className="font-display text-xl font-bold text-ink group-hover:text-accent transition-colors">
-                          {poem.title}
-                        </h4>
-                        <p className="poem-verse text-base text-ink-secondary line-clamp-2">
-                          {poem.excerpt}
-                        </p>
-                      </Link>
-                    ))}
-                  </div>
-                )}
+              <div className="ios-card-lg divide-y divide-[var(--border-hairline)] overflow-hidden">
+                {latest.map((art) => (
+                  <Link
+                    key={art.id}
+                    to={`/article/${art.slug}`}
+                    className="ios-tap group p-5 sm:p-6 grid sm:grid-cols-12 gap-5 items-center hover:bg-surface-subtle/40 transition-colors"
+                  >
+                    <div className="sm:col-span-8 space-y-2 order-2 sm:order-1">
+                      <p className="text-xs text-ink-muted">
+                        <span className="text-accent font-medium">{art.category?.name_ar || 'عام'}</span>
+                        {' · '}
+                        {kindLabel(art.kind)}
+                        {' · '}
+                        {formatArabicDate(art.published_at)}
+                      </p>
+                      <h3 className="text-lg sm:text-xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                        {art.title}
+                      </h3>
+                      <p className="text-sm text-ink-muted line-clamp-2 leading-relaxed">
+                        {art.excerpt}
+                      </p>
+                      <p className="text-xs text-ink-muted">
+                        {art.author?.display_name || 'هيئة التحرير'} · {art.reading_time_minutes} د قراءة
+                      </p>
+                    </div>
+                    <div className="sm:col-span-4 order-1 sm:order-2">
+                      <EditorialImage
+                        src={art.cover_image_url}
+                        alt={art.title}
+                        aspectClass="aspect-[4/3]"
+                        className="rounded-xl"
+                        categorySlug={art.category?.slug}
+                        categoryName={art.category?.name_ar}
+                      />
+                    </div>
+                  </Link>
+                ))}
               </div>
-            </div>
-          </div>
-        </section>
+            </section>
+          )}
+
+          {/* Dynamic Editorial Topic Shelves */}
+          <TopicShelf
+            title="الفكر والفلسفة"
+            subtitle="قراءات تأملية وأسئلة المعنى في الفكر المعاصر"
+            items={shelves.philosophy}
+            to="/category/philosophy"
+          />
+          <TopicShelf
+            title="الشعر والأدب"
+            subtitle="قصائد ونصوص سردية وقراءات في الجماليات العربية والعالمية"
+            items={shelves.poetryAndLit}
+            to="/poetry"
+          />
+          <TopicShelf
+            title="المقال والرأي"
+            subtitle="مقالات هادئة ومسؤولة تقرأ التحولات الثقافية والعامة"
+            items={shelves.opinion}
+            to="/category/opinion"
+          />
+          <TopicShelf
+            title="الحوارات"
+            subtitle="لقاءات فكرية وأدبية معمّقة مع الكتّاب والمفكرين"
+            items={shelves.dialogues}
+            to="/category/dialogues"
+          />
+          <TopicShelf
+            title="ملفات خاصة"
+            subtitle="ملفات تحريرية جامعة لقضايا فكرية وأدبية وتاريخية"
+            items={shelves.dossiers}
+            to="/category/special-dossiers"
+          />
+        </>
       )}
 
-      {/* 5. Dialogues, Investigations & Special Dossiers */}
-      {dialoguesAndDossiers.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 hairline-b">
-          <div className="flex items-end justify-between gap-4 mb-9">
-            <div>
-              <p className="text-xs text-ink-muted mb-1">تحقيقات وحوارات وملفات خاصة</p>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">أصوات مطوّلة</h2>
-            </div>
-            <Link to="/category/dialogues" className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap">
-              <span>جميع الحوارات</span>
+      {/* All 15 Editorial Categories Showcase */}
+      <section className="space-y-5">
+        <div className="flex items-end justify-between gap-4">
+          <div className="space-y-0.5">
+            <h2 className="text-xl sm:text-2xl font-bold text-ink">أقسام المجلة</h2>
+            <p className="text-xs text-ink-muted">
+              {displayCategories
+                ? `${displayCategories.length} قسماً تحريرياً تغطي الفكر والأدب والثقافة والمجتمع`
+                : 'الهيكل التحريري المعتمد لمجلة المساحة (15 قسماً)'}
+            </p>
+          </div>
+          <Link to="/categories" className="text-xs font-medium text-accent inline-flex items-center gap-1 shrink-0">
+            <span>جميع الأقسام</span>
+            <ArrowLeft className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {(displayCategories ?? EDITORIAL_CATEGORIES.map((c) => ({ ...c, id: c.slug, is_active: true }))).map(
+            (cat) => {
+              const visual = getCategoryVisual(cat.slug);
+              const count = displayCategories ? (catCounts[cat.id] ?? 0) : 0;
+              return (
+                <Link
+                  key={cat.id}
+                  to={getCategoryRoute(cat.slug)}
+                  className={`ios-tap ios-card p-5 bg-gradient-to-bl ${visual.gradientClass} flex items-start gap-3.5 group`}
+                >
+                  <div
+                    className={`w-10 h-10 rounded-xl ${visual.tintBgClass} ${visual.accentTextClass} flex items-center justify-center shrink-0`}
+                  >
+                    <CategoryIcon name={visual.icon} className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-bold text-sm sm:text-base text-ink truncate group-hover:text-accent transition-colors">
+                        {cat.name_ar}
+                      </h3>
+                      {displayCategories && count > 0 && (
+                        <span className="text-[11px] font-medium tabular-nums text-ink-muted shrink-0">
+                          {formatNumber(count)}
+                        </span>
+                      )}
+                    </div>
+                    {cat.description && (
+                      <p className="text-xs text-ink-muted line-clamp-2 leading-relaxed">
+                        {cat.description}
+                      </p>
+                    )}
+                  </div>
+                </Link>
+              );
+            }
+          )}
+        </div>
+
+        {!displayCategories && isStaff && (
+          <p className="text-xs text-ink-muted">
+            ملاحظة لإدارة التحرير: يمكنك تفعيل وحفظ الأقسام الـ 15 فعلياً في قاعدة البيانات بنقرة واحدة من{' '}
+            <Link to="/admin" className="text-accent font-medium underline underline-offset-2">
+              لوحة الإدارة ← الأقسام
+            </Link>
+            .
+          </p>
+        )}
+      </section>
+
+      {/* Editorial Board */}
+      {board.length > 0 && (
+        <section className="space-y-5">
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-xl sm:text-2xl font-bold text-ink">هيئة التحرير</h2>
+            <Link to="/editorial-board" className="text-xs font-medium text-accent inline-flex items-center gap-1">
+              <span>عرض الهيئة</span>
               <ArrowLeft className="w-3.5 h-3.5" />
             </Link>
           </div>
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {dialoguesAndDossiers.map((item) => (
-              <Link key={item.id} to={`/article/${item.slug}`} className="group p-6 rounded-lg bg-surface hairline flex flex-col justify-between space-y-5 hover:border-[var(--border-strong)] transition-colors">
-                <div className="space-y-3">
-                  <p className="text-xs text-accent font-medium">
-                    {kindLabel(item.kind)} · {item.category?.name_ar}
-                  </p>
-                  <h3 className="font-display text-2xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                    {item.title}
-                  </h3>
-                  <p className="text-sm text-ink-secondary leading-relaxed line-clamp-3">
-                    {item.excerpt}
-                  </p>
-                </div>
-                <p className="text-xs text-ink-muted pt-4 hairline-t">
-                  {item.author?.display_name} · {item.reading_time_minutes} دقائق قراءة
-                </p>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 6. Magazine Sections Directory (All 15 Categories) */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 hairline-b">
-        <div className="mb-8">
-          <p className="text-xs text-ink-muted mb-1">خريطة المجلة</p>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">أقسام المساحة</h2>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-6 gap-y-5">
-          {categories.map((cat) => (
-            <Link
-              key={cat.id}
-              to={cat.slug === 'poetry' ? '/poetry' : cat.slug === 'podcasts' ? '/podcasts' : cat.slug === 'videos' ? '/videos' : `/category/${cat.slug}`}
-              className="group py-3 hairline-b flex items-center justify-between gap-2 text-sm font-medium text-ink hover:text-accent transition-colors"
-            >
-              <span className="truncate">{cat.name_ar}</span>
-              <ArrowLeft className="w-3.5 h-3.5 text-ink-muted group-hover:text-accent shrink-0" />
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      {/* 7. Podcasts & Audio Shelf */}
-      {episodes.length > 0 && (
-        <section className="bg-[#14171D] text-[#F2F0EC]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
-            <div className="flex items-end justify-between gap-4 mb-10">
-              <div>
-                <p className="text-xs text-[#A39E96] mb-1">الاستماع على مهل</p>
-                <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F2F0EC]">البودكاست والحلقات الصوتية</h2>
-              </div>
-              <Link to="/podcasts" className="text-xs font-medium text-[#8ABBE0] hover:underline inline-flex items-center gap-1 whitespace-nowrap">
-                <span>جميع البرامج</span>
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-
-            <div className="grid md:grid-cols-3 gap-8">
-              {episodes.slice(0, 3).map((ep) => (
-                <article key={ep.id} className="group flex flex-col space-y-4">
-                  <div className="relative">
-                    <EditorialImage
-                      src={ep.cover_image_url}
-                      alt={ep.title}
-                      aspectClass="aspect-square"
-                      className="rounded-lg"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => playEpisode(ep)}
-                      aria-label={`تشغيل حلقة ${ep.title}`}
-                      className="absolute bottom-3 left-3 w-11 h-11 rounded-full bg-[#F2F0EC] text-[#14171D] inline-flex items-center justify-center shadow-lg hover:scale-105 transition-transform cursor-pointer"
-                    >
-                      <Play className="w-4 h-4 mr-0.5" />
-                    </button>
-                  </div>
-                  <div className="space-y-1.5">
-                    <p className="text-xs text-[#A39E96]">
-                      {ep.show?.title || 'بودكاست المساحة'} · <span className="font-mono tabular-nums">{formatDuration(ep.duration_seconds)}</span>
-                    </p>
-                    <h3 className="font-display text-xl font-bold text-[#F2F0EC] leading-snug">
-                      {ep.title}
-                    </h3>
-                    <p className="text-sm text-[#C2BDB5] leading-relaxed line-clamp-2">
-                      {ep.description}
-                    </p>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* 8. Writers of Almasaha */}
-      {authors.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 hairline-b">
-          <div className="flex items-end justify-between gap-4 mb-9">
-            <div>
-              <p className="text-xs text-ink-muted mb-1">الأقلام المساهمة</p>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">كتّاب المساحة</h2>
-            </div>
-            <Link to="/authors" className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap">
-              <span>عرض جميع الكتّاب</span>
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-6">
-            {authors.slice(0, 5).map((author) => (
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {board.slice(0, 6).map((member) => (
               <Link
-                key={author.id}
-                to={`/author/${author.slug}`}
-                className="group space-y-3 py-2"
+                key={member.id}
+                to={`/author/${member.slug}`}
+                className="ios-tap ios-card p-5 flex items-center gap-4 group"
               >
-                <div className="w-16 h-16 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-2xl text-ink overflow-hidden">
-                  {author.avatar_url ? (
+                <div className="w-14 h-14 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-lg font-bold text-ink shrink-0">
+                  {member.avatar_url ? (
                     <img
-                      src={author.avatar_url}
-                      alt={author.display_name}
+                      src={member.avatar_url}
+                      alt={member.display_name}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    author.display_name.slice(0, 1)
+                    member.display_name.slice(0, 1)
                   )}
                 </div>
-                <div>
-                  <h3 className="font-semibold text-sm text-ink group-hover:text-accent transition-colors">
-                    {author.display_name}
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-sm text-ink group-hover:text-accent truncate">
+                    {member.display_name}
                   </h3>
-                  <p className="text-xs text-ink-muted mt-0.5">{author.title}</p>
-                  <p className="text-xs text-ink-secondary leading-relaxed mt-2 line-clamp-2">
-                    {author.bio}
-                  </p>
+                  <p className="text-xs text-accent mt-0.5 truncate">{member.title}</p>
+                  {member.bio && (
+                    <p className="text-xs text-ink-muted line-clamp-1 mt-1">{member.bio}</p>
+                  )}
                 </div>
               </Link>
             ))}
@@ -482,58 +583,57 @@ export function HomePage() {
         </section>
       )}
 
-      {/* 9. Videos & Visual Essays */}
-      {videos.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 hairline-b">
-          <div className="flex items-end justify-between gap-4 mb-9">
-            <div>
-              <p className="text-xs text-ink-muted mb-1">صورة ووثائقي</p>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">المرئيات</h2>
-            </div>
-            <Link to="/videos" className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap">
-              <span>جميع المواد المرئية</span>
+      {/* Writers */}
+      {authors.length > 0 && (
+        <section className="space-y-5">
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-xl sm:text-2xl font-bold text-ink">كتّاب المجلة</h2>
+            <Link to="/authors" className="text-xs font-medium text-accent inline-flex items-center gap-1">
+              <span>جميع الكتّاب</span>
               <ArrowLeft className="w-3.5 h-3.5" />
             </Link>
           </div>
-          <div className="grid md:grid-cols-3 gap-8">
-            {videos.slice(0, 3).map((vid) => (
-              <Link key={vid.id} to={`/video/${vid.slug}`} className="group space-y-3">
-                <div className="relative">
-                  <EditorialImage
-                    src={vid.cover_image_url}
-                    alt={vid.title}
-                    aspectClass="aspect-video"
-                    className="rounded-lg"
-                  />
-                  <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded bg-black/75 text-white text-[11px] font-mono tabular-nums">
-                    {formatDuration(vid.duration_seconds)}
-                  </span>
+          <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2">
+            {authors.slice(0, 10).map((a) => (
+              <Link
+                key={a.id}
+                to={`/author/${a.slug}`}
+                className="ios-tap ios-card p-4 min-w-[200px] max-w-[220px] shrink-0 flex items-center gap-3 group"
+              >
+                <div className="w-11 h-11 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-sm font-bold text-ink shrink-0">
+                  {a.avatar_url ? (
+                    <img src={a.avatar_url} alt={a.display_name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                  ) : (
+                    a.display_name.slice(0, 1)
+                  )}
                 </div>
-                <p className="text-xs text-ink-muted">{vid.category?.name_ar || 'مرئيات'}</p>
-                <h3 className="font-display text-xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                  {vid.title}
-                </h3>
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm text-ink truncate group-hover:text-accent">
+                    {a.display_name}
+                  </p>
+                  <p className="text-xs text-ink-muted truncate">{a.title}</p>
+                </div>
               </Link>
             ))}
           </div>
         </section>
       )}
 
-      {/* 10. Newsletter Subscription */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-6">
-        <div className="p-8 sm:p-12 rounded-xl bg-surface hairline flex flex-col lg:flex-row lg:items-center justify-between gap-8">
-          <div className="space-y-2.5 max-w-xl">
-            <p className="text-xs text-accent font-medium">النشرة الأسبوعية</p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-              رسالة هادئة تصلك بمختارات المساحة
+      {/* Newsletter Card */}
+      {settings.general.newsletter_enabled !== false && (
+        <section className="ios-card-lg p-7 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="space-y-1.5 max-w-lg">
+            <p className="text-xs font-semibold text-accent">النشرة الأسبوعية</p>
+            <h2 className="text-xl sm:text-2xl font-bold text-ink">
+              مختارات المساحة في بريدك
             </h2>
-            <p className="text-sm text-ink-secondary leading-relaxed">
-              نرسل مرة واحدة أسبوعياً خلاصة مختارة من المقالات والقصائد والحوارات والحلقات الصوتية، دون إعلانات أو رسائل مزعجة.
+            <p className="text-sm text-ink-muted leading-relaxed">
+              خلاصة أسبوعية هادئة بأبرز المقالات والدراسات والقصائد دون إعلانات.
             </p>
           </div>
           <NewsletterForm />
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 }

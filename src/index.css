@@ -2,8 +2,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Amiri", Georgia, "Times New Roman", serif;
-  --font-sans: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  --font-display: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-poetry: "Amiri", Georgia, "Times New Roman", serif;
+  --font-sans: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
   --color-canvas: var(--bg-canvas);
@@ -19,36 +20,54 @@
 }
 
 :root {
-  --bg-canvas: #F8F7F4;
+  /* Apple iOS Light Mode Grouped Surfaces */
+  --bg-canvas: #F2F2F7;
   --bg-surface: #FFFFFF;
-  --bg-surface-subtle: #F0EEE9;
-  --bg-glass: rgba(248, 247, 244, 0.78);
-  --text-ink: #171614;
-  --text-secondary: #3F3C37;
-  --text-muted: #66625B;
-  --border-hairline: rgba(23, 22, 20, 0.09);
-  --border-strong: rgba(23, 22, 20, 0.16);
-  --brand-accent: #1D4B6E;
-  --brand-accent-hover: #163A56;
-  --brand-accent-soft: rgba(29, 75, 110, 0.08);
-  --shadow-soft: 0 8px 30px rgba(23, 22, 20, 0.05);
+  --bg-surface-subtle: #E9E9EE;
+  --bg-glass: rgba(255, 255, 255, 0.72);
+  --bg-glass-strong: rgba(255, 255, 255, 0.84);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+
+  --text-ink: #000000;
+  --text-secondary: #3C3C43;
+  --text-muted: #6E6E73;
+
+  --border-hairline: rgba(60, 60, 67, 0.12);
+  --border-strong: rgba(60, 60, 67, 0.22);
+
+  /* Apple iOS System Blue */
+  --brand-accent: #007AFF;
+  --brand-accent-hover: #0066D6;
+  --brand-accent-soft: rgba(0, 122, 255, 0.10);
+
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(60, 60, 67, 0.06);
+  --shadow-float: 0 12px 36px rgba(0, 0, 0, 0.10), 0 2px 8px rgba(0, 0, 0, 0.05);
   color-scheme: light;
 }
 
 .dark {
-  --bg-canvas: #0E0F12;
-  --bg-surface: #15171C;
-  --bg-surface-subtle: #1D2026;
-  --bg-glass: rgba(14, 15, 18, 0.76);
-  --text-ink: #F2F0EC;
-  --text-secondary: #C9C5BE;
-  --text-muted: #9B9790;
-  --border-hairline: rgba(242, 240, 236, 0.10);
-  --border-strong: rgba(242, 240, 236, 0.18);
-  --brand-accent: #74AAD4;
-  --brand-accent-hover: #90BDE0;
-  --brand-accent-soft: rgba(116, 170, 212, 0.13);
-  --shadow-soft: 0 12px 36px rgba(0, 0, 0, 0.35);
+  /* Apple iOS Dark Mode OLED Grouped Surfaces */
+  --bg-canvas: #000000;
+  --bg-surface: #1C1C1E;
+  --bg-surface-subtle: #2C2C2E;
+  --bg-glass: rgba(28, 28, 30, 0.72);
+  --bg-glass-strong: rgba(28, 28, 30, 0.86);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+
+  --text-ink: #F5F5F7;
+  --text-secondary: #EBEBF5;
+  --text-muted: #98989D;
+
+  --border-hairline: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.20);
+
+  /* Apple iOS Dark System Blue */
+  --brand-accent: #0A84FF;
+  --brand-accent-hover: #409CFF;
+  --brand-accent-soft: rgba(10, 132, 255, 0.16);
+
+  --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --shadow-float: 0 16px 48px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.10);
   color-scheme: dark;
 }
 
@@ -61,6 +80,7 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
   }
 
   body {
@@ -80,7 +100,7 @@
   }
 
   button, a, input, textarea, select {
-    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   ::selection {
@@ -94,14 +114,35 @@
   }
 }
 
-/* Liquid Glass surface — restrained iOS-inspired translucency */
+/* Liquid Glass surface (Apple iOS 26 inspired, balanced and restrained) */
 .glass-surface {
   background-color: var(--bg-glass);
-  backdrop-filter: blur(20px) saturate(155%);
-  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  box-shadow: var(--glass-highlight);
 }
 
-/* Hairline borders */
+.glass-strong {
+  background-color: var(--bg-glass-strong);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  box-shadow: var(--glass-highlight), var(--shadow-float);
+}
+
+/* iOS Grouped Card */
+.ios-card {
+  background-color: var(--bg-surface);
+  border-radius: 1.25rem;
+  box-shadow: var(--shadow-card);
+}
+
+.ios-card-lg {
+  background-color: var(--bg-surface);
+  border-radius: 1.5rem;
+  box-shadow: var(--shadow-card);
+}
+
+/* Subtle hairlines */
 .hairline-b {
   border-bottom: 1px solid var(--border-hairline);
 }
@@ -110,20 +151,35 @@
   border-top: 1px solid var(--border-hairline);
 }
 
+.hairline-l {
+  border-left: 1px solid var(--border-hairline);
+}
+
+.hairline-r {
+  border-right: 1px solid var(--border-hairline);
+}
+
 .hairline {
   border: 1px solid var(--border-hairline);
 }
 
-/* Poetry line preservation */
+/* Poetry display preserving Arabic line breaks */
 .poem-verse {
-  font-family: var(--font-display);
+  font-family: var(--font-poetry);
   white-space: pre-line;
   line-height: 2.25;
   word-break: normal;
   overflow-wrap: break-word;
 }
 
-/* Smooth editorial reveal */
+/* Tactile iOS press feedback */
+.ios-tap {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease, background-color 180ms ease;
+}
+.ios-tap:active {
+  transform: scale(0.97);
+}
+
 @keyframes softEnter {
   from {
     opacity: 0;
@@ -136,10 +192,9 @@
 }
 
 .animate-soft-enter {
-  animation: softEnter 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: softEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Subtle horizontal scrollbar hide for mobile category rails */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -148,7 +203,11 @@
   scrollbar-width: none;
 }
 
-/* Respect reduced motion */
+/* Safe area padding for iOS notches / home indicators */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

@@ -1,13 +1,4 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import {
-  PREVIEW_ARTICLES,
-  PREVIEW_AUTHORS,
-  PREVIEW_CATEGORIES,
-  PREVIEW_PODCAST_EPISODES,
-  PREVIEW_PODCAST_SHOWS,
-  PREVIEW_SETTINGS,
-  PREVIEW_VIDEOS,
-} from '../data/previewData';
 import type {
   Article,
   ArticleBlock,
@@ -20,34 +11,144 @@ import type {
   VideoItem,
 } from '../types/database';
 
-const ARTICLE_SELECT = `
-  *,
-  author:authors(*),
-  category:categories(*)
-`;
+export const OFFICIAL_CONTACT_EMAIL = 'fdm42143@gmail.com';
+
+export const DEFAULT_SITE_SETTINGS: SiteSettingsMap = {
+  general: {
+    site_name: 'المساحة',
+    site_name_en: 'ALMASAHA',
+    tagline: 'مجلة ثقافية فكرية معاصرة',
+    identity: 'عراقية المنشأ · عربية الأفق · عالمية الاهتمامات',
+    founder: 'مصطفى ناظم',
+    copyright: '© 2026 المساحة — جميع الحقوق محفوظة.',
+    contact_email: OFFICIAL_CONTACT_EMAIL,
+    newsletter_enabled: true,
+  },
+  social: {
+    x: '',
+    instagram: '',
+    youtube: '',
+    telegram: '',
+    facebook: '',
+  },
+  seo: {
+    default_title: 'المساحة | مجلة ثقافية وفكرية وأدبية معاصرة',
+    default_description:
+      'منصة مستقلة للإنسان والفكر والأدب والثقافة والمعرفة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.',
+  },
+  pages: {
+    about_intro:
+      '«المساحة» مجلة ثقافية وفكرية وأدبية رقمية مستقلة، تُعنى بالكتابة الرصينة والتحليل الهادئ والحوار المفتوح ونشر الآراء والمقالات والدراسات والقصائد بعيداً عن ضجيج الأخبار العاجلة.',
+    about_mission:
+      'نسعى إلى تقديم فضاء قرائي عربي يحترم وعي القارئ وجمال اللغة، ويهتم بالإنسان والأفكار والفنون والأدب والشعر والنقد والبحوث والمجتمع من منظور منفتح ومتوازن.',
+    about_vision:
+      'أن تكون المساحة نقطة لقاء دائمة للقرّاء والكتّاب والباحثين والمبدعين، ومنصة تحترم التعددية الفكرية وجودة التحرير ودقة التوثيق.',
+    contact_note:
+      'يسعدنا تلقي مراسلاتكم واستفساراتكم ومقترحاتكم التحريرية وملاحظاتكم عبر البريد الإلكتروني الرسمي للمجلة.',
+    contact_inquiries:
+      'للاستفسارات العامة حول المجلة أو الشراكات الثقافية أو طلبات النشر والمشاركات الإعلامية، راسلنا مباشرة مع ذكر موضوع الاستفسار بوضوح.',
+    contact_suggestions:
+      'نرحّب بأفكار الملفات الثقافية، والموضوعات المقترحة، والحوارات، والمبادرات المعرفية التي تثري تجربة القرّاء.',
+    contact_complaints:
+      'إذا واجهت مشكلة تقنية، أو لاحظت خطأً تحريرياً، أو كانت لديك شكوى حول مادة منشورة أو تعليق، أرسل التفاصيل والرابط وسنراجعها بجدية وحيادية.',
+    privacy_content:
+      '## البيانات التي نجمعها عند استخدام الحساب\nعند إنشاء حساب في مجلة المساحة، تُحفظ البيانات الأساسية اللازمة لتشغيل حسابك فقط مثل الاسم والبريد الإلكتروني والصورة الشخصية الاختيارية وتفضيلات القراءة، وتُدار عبر بنية Supabase المحمية بسياسات عزل البيانات (RLS).\n\n## المراسلات والتواصل الرسمي\nالرسائل المرسلة إلى البريد الرسمي للمجلة تُستخدم حصراً للرد على استفساراتكم ومقترحاتكم وشكاواكم، ولا تتم مشاركتها مع أي طرف ثالث أو استخدامها لأغراض تسويقية دون إذنكم.\n\n## التعليقات والمكتبة الخاصة\nقوائم القراءة والمقالات المحفوظة والإشعارات خاصة تماماً بصاحب الحساب ولا يمكن لأي مستخدم آخر الاطلاع عليها. أما التعليقات المنشورة على المقالات فتكون ظاهرة للقراء وفق ضوابط النقاش المعتمدة.\n\n## النشرة البريدية\nيُستخدم البريد الإلكتروني المسجّل في النشرة البريدية لإرسال إصدارات ومختارات المجلة فقط، ويمكن طلب إلغاء الاشتراك في أي وقت.\n\n## التواصل بشأن الخصوصية\nلأي استفسار أو طلب يتعلق ببياناتك الشخصية، يمكنك مراسلتنا مباشرة عبر البريد الرسمي للمجلة.',
+    terms_content:
+      '## قبول الشروط\nباستخدامك موقع مجلة المساحة | ALMASAHA، فإنك توافق على الالتزام بهذه الشروط والأحكام وبسياسات النشر المعتمدة في المنصة.\n\n## المحتوى المنشور وحقوق الملكية\nجميع المقالات والدراسات والقصائد والمواد المرئية والصوتية المنشورة في المساحة محمية بحقوق الملكية الفكرية لأصحابها وللمجلة. يجوز الاقتباس المعقول منها لأغراض القراءة أو البحث بشرط ذكر اسم الكاتب والمصدر ووضع رابط واضح للمادة الأصلية.\n\n## مسؤولية الكتّاب والآراء المنشورة\nتعبّر الآراء والتحليلات المنشورة عن وجهات نظر كتّابها ولا تعبّر بالضرورة عن رأي هيئة التحرير. تلتزم المساحة بالتعددية الفكرية واحترام حق الاختلاف ضمن أطر النقد المسؤول.\n\n## الحسابات وآداب التعليقات\nتقتصر المشاركة في التعليقات على الأعضاء المسجلين. يُمنع نشر خطاب الكراهية أو التشهير أو الإهانات الشخصية أو الرسائل المزعجة والمحتوى المخالف. تحتفظ إدارة التحرير بحق إخفاء أو حذف التعليقات المخالفة وتقييد أو حظر الحسابات عند الحاجة.\n\n## تعديل الشروط\nتحتفظ المجلة بحق تحديث هذه الشروط عند الحاجة لتواكب تطوير المنصة، وتُعدّ النسخة المنشورة هنا هي النسخة المعتمدة.',
+    editorial_policy_content:
+      '## الأصالة والدقة\nنرحّب بالمواد الأصيلة المكتوبة بلغة عربية سليمة، مع الالتزام بالتوثيق الواضح عند الاستشهاد بدراسات أو مراجع أو اقتباسات.\n\n## المراجعة التحريرية\nتخضع المواد المقدّمة من الكتّاب المساهمين للمراجعة التحريرية قبل النشر لضمان الجودة والوضوح واتساق الهوية التحريرية.\n\n## الاحترام والتعددية\nتحترم المساحة تنوّع الرؤى الفكرية والجمالية وتنحاز للحوار الهادئ البعيد عن الشخصنة والإساءة.',
+  },
+};
+
+function getEditorialOrder(author: Author): number {
+  const raw = author.social_links?.editorial_order;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : 9999;
+}
 
 export async function fetchSiteSettings(): Promise<SiteSettingsMap> {
-  if (!isSupabaseConfigured || !supabase) return PREVIEW_SETTINGS;
+  if (!isSupabaseConfigured || !supabase) return DEFAULT_SITE_SETTINGS;
   const { data, error } = await supabase.from('site_settings').select('key, value');
-  if (error || !data || data.length === 0) return PREVIEW_SETTINGS;
+  if (error) throw error;
+  if (!data || data.length === 0) return DEFAULT_SITE_SETTINGS;
   const map: Record<string, unknown> = {};
   for (const row of data) {
     map[row.key] = row.value;
   }
+  const mergedGeneral = { ...DEFAULT_SITE_SETTINGS.general, ...(map.general as object) };
+  if (!mergedGeneral.contact_email || !mergedGeneral.contact_email.trim()) {
+    mergedGeneral.contact_email = OFFICIAL_CONTACT_EMAIL;
+  }
   return {
-    general: { ...PREVIEW_SETTINGS.general, ...(map.general as object) },
-    social: { ...PREVIEW_SETTINGS.social, ...(map.social as object) },
-    seo: { ...PREVIEW_SETTINGS.seo, ...(map.seo as object) },
+    general: mergedGeneral,
+    social: { ...DEFAULT_SITE_SETTINGS.social, ...(map.social as object) },
+    seo: { ...DEFAULT_SITE_SETTINGS.seo, ...(map.seo as object) },
+    pages: { ...DEFAULT_SITE_SETTINGS.pages, ...(map.pages as object) },
   };
 }
 
 export async function fetchCategories(includeInactive = false): Promise<Category[]> {
-  if (!isSupabaseConfigured || !supabase) return PREVIEW_CATEGORIES;
-  let q = supabase.from('categories').select('*').order('display_order', { ascending: true });
+  if (!isSupabaseConfigured || !supabase) return [];
+  let q = supabase
+    .from('categories')
+    .select('*')
+    .order('display_order', { ascending: true })
+    .order('name_ar', { ascending: true });
   if (!includeInactive) q = q.eq('is_active', true);
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as Category[];
+}
+
+export async function fetchCategoryArticleCounts(): Promise<Record<string, number>> {
+  if (!isSupabaseConfigured || !supabase) return {};
+  const { data, error } = await supabase
+    .from('articles')
+    .select('category_id')
+    .eq('status', 'published')
+    .eq('is_visible', true);
+  if (error || !data) return {};
+  const counts: Record<string, number> = {};
+  for (const row of data) {
+    const cid = row.category_id as string | null;
+    if (cid) counts[cid] = (counts[cid] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/**
+ * تحميل المقالات مع ربط المؤلف والقسم بأسلوب آمن وموثوق:
+ * يستخدم Join عند توفره، ويتعامل بمرونة مع حالة عدم وجود علاقات دون إخفاء الخطأ الحقيقي.
+ */
+export async function hydrateArticles(rawRows: Article[]): Promise<Article[]> {
+  if (!isSupabaseConfigured || !supabase || rawRows.length === 0) return rawRows;
+  const needsHydration = rawRows.some(
+    (r) => (r.author_id && !r.author) || (r.category_id && !r.category)
+  );
+  if (!needsHydration) return rawRows;
+
+  const authorIds = Array.from(new Set(rawRows.map((r) => r.author_id).filter(Boolean) as string[]));
+  const categoryIds = Array.from(new Set(rawRows.map((r) => r.category_id).filter(Boolean) as string[]));
+
+  const [authRes, catRes] = await Promise.all([
+    authorIds.length > 0
+      ? supabase.from('authors').select('*').in('id', authorIds)
+      : Promise.resolve({ data: [] as Author[] }),
+    categoryIds.length > 0
+      ? supabase.from('categories').select('*').in('id', categoryIds)
+      : Promise.resolve({ data: [] as Category[] }),
+  ]);
+
+  const authMap = new Map<string, Author>();
+  for (const a of (authRes.data ?? []) as Author[]) authMap.set(a.id, a);
+  const catMap = new Map<string, Category>();
+  for (const c of (catRes.data ?? []) as Category[]) catMap.set(c.id, c);
+
+  return rawRows.map((row) => ({
+    ...row,
+    author: row.author ?? (row.author_id ? authMap.get(row.author_id) ?? null : null),
+    category: row.category ?? (row.category_id ? catMap.get(row.category_id) ?? null : null),
+  }));
 }
 
 export async function fetchArticles(options?: {
@@ -60,37 +161,11 @@ export async function fetchArticles(options?: {
   limit?: number;
   excludeId?: string;
 }): Promise<Article[]> {
-  if (!isSupabaseConfigured || !supabase) {
-    let items = [...PREVIEW_ARTICLES];
-    if (options?.categorySlug) {
-      items = items.filter((a) => a.category?.slug === options.categorySlug);
-    }
-    if (options?.authorSlug) {
-      items = items.filter((a) => a.author?.slug === options.authorSlug);
-    }
-    if (options?.kind) {
-      items = items.filter((a) => a.kind === options.kind);
-    }
-    if (options?.featuredOnly) {
-      items = items.filter((a) => a.is_featured);
-    }
-    if (options?.editorsPickOnly) {
-      items = items.filter((a) => a.is_editors_pick);
-    }
-    if (options?.excludeId) {
-      items = items.filter((a) => a.id !== options.excludeId);
-    }
-    if (options?.sortBy === 'popular') {
-      items.sort((a, b) => b.views_count - a.views_count);
-    } else {
-      items.sort((a, b) => (b.published_at ?? '').localeCompare(a.published_at ?? ''));
-    }
-    return options?.limit ? items.slice(0, options.limit) : items;
-  }
+  if (!isSupabaseConfigured || !supabase) return [];
 
   let q = supabase
     .from('articles')
-    .select(ARTICLE_SELECT)
+    .select('*')
     .eq('status', 'published')
     .eq('is_visible', true);
 
@@ -100,21 +175,23 @@ export async function fetchArticles(options?: {
   if (options?.excludeId) q = q.neq('id', options.excludeId);
 
   if (options?.categorySlug) {
-    const { data: cat } = await supabase
+    const { data: cat, error: catErr } = await supabase
       .from('categories')
       .select('id')
       .eq('slug', options.categorySlug)
       .maybeSingle();
+    if (catErr) throw catErr;
     if (!cat) return [];
     q = q.eq('category_id', cat.id);
   }
 
   if (options?.authorSlug) {
-    const { data: authRow } = await supabase
+    const { data: authRow, error: authErr } = await supabase
       .from('authors')
       .select('id')
       .eq('slug', options.authorSlug)
       .maybeSingle();
+    if (authErr) throw authErr;
     if (!authRow) return [];
     q = q.eq('author_id', authRow.id);
   }
@@ -122,31 +199,42 @@ export async function fetchArticles(options?: {
   if (options?.sortBy === 'popular') {
     q = q.order('views_count', { ascending: false });
   } else {
-    q = q.order('published_at', { ascending: false });
+    q = q.order('published_at', { ascending: false, nullsFirst: false });
   }
 
   if (options?.limit) q = q.limit(options.limit);
 
   const { data, error } = await q;
   if (error) throw error;
-  return (data ?? []) as Article[];
+  const articles = (data ?? []) as Article[];
+
+  // Filter out scheduled future posts safely on client side if scheduled_at is set in future
+  const now = Date.now();
+  const visible = articles.filter((a) => {
+    if (!a.scheduled_at) return true;
+    const t = new Date(a.scheduled_at).getTime();
+    return Number.isNaN(t) || t <= now;
+  });
+
+  return hydrateArticles(visible);
 }
 
 export async function fetchArticleBySlug(slug: string): Promise<Article | null> {
-  if (!isSupabaseConfigured || !supabase) {
-    return PREVIEW_ARTICLES.find((a) => a.slug === slug) ?? null;
-  }
+  if (!isSupabaseConfigured || !supabase) return null;
 
   const { data, error } = await supabase
     .from('articles')
-    .select(ARTICLE_SELECT)
+    .select('*')
     .eq('slug', slug)
     .maybeSingle();
 
   if (error) throw error;
   if (!data) return null;
 
-  const [blocksRes, tagsRes] = await Promise.all([
+  const hydratedList = await hydrateArticles([data as Article]);
+  const hydrated = hydratedList[0];
+
+  const [blocksRes, tagsRes] = await Promise.allSettled([
     supabase
       .from('article_blocks')
       .select('*')
@@ -158,15 +246,34 @@ export async function fetchArticleBySlug(slug: string): Promise<Article | null> 
       .eq('article_id', data.id),
   ]);
 
-  const tags = (tagsRes.data ?? [])
-    .map((r) => (r as unknown as { tag: { id: string; slug: string; name: string } }).tag)
-    .filter(Boolean);
+  const blocks =
+    blocksRes.status === 'fulfilled' && !blocksRes.value.error
+      ? ((blocksRes.value.data ?? []) as ArticleBlock[])
+      : [];
+
+  const tags =
+    tagsRes.status === 'fulfilled' && !tagsRes.value.error
+      ? (tagsRes.value.data ?? [])
+          .map((r) => (r as unknown as { tag: { id: string; slug: string; name: string } }).tag)
+          .filter(Boolean)
+      : [];
 
   return {
-    ...(data as Article),
-    blocks: (blocksRes.data ?? []) as ArticleBlock[],
+    ...hydrated,
+    blocks,
     tags,
   };
+}
+
+export async function fetchArticleBlocks(articleId: string): Promise<ArticleBlock[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const { data, error } = await supabase
+    .from('article_blocks')
+    .select('*')
+    .eq('article_id', articleId)
+    .order('block_order', { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as ArticleBlock[];
 }
 
 export async function recordArticleView(articleId: string): Promise<void> {
@@ -174,22 +281,19 @@ export async function recordArticleView(articleId: string): Promise<void> {
   try {
     await supabase.rpc('record_article_view', { target_article_id: articleId });
   } catch {
-    // Non-blocking telemetry
+    // Non-blocking
   }
 }
 
+/**
+ * تحميل الكتّاب وهيئة التحرير باستعلامين فقط لحساب المتابعين والمقالات (بدون N+1)
+ */
 export async function fetchAuthors(options?: {
   poetsOnly?: boolean;
   editorialBoardOnly?: boolean;
   featuredOnly?: boolean;
 }): Promise<Author[]> {
-  if (!isSupabaseConfigured || !supabase) {
-    let list = [...PREVIEW_AUTHORS];
-    if (options?.poetsOnly) list = list.filter((a) => a.is_poet);
-    if (options?.editorialBoardOnly) list = list.filter((a) => a.is_editorial_board);
-    if (options?.featuredOnly) list = list.filter((a) => a.is_featured);
-    return list;
-  }
+  if (!isSupabaseConfigured || !supabase) return [];
 
   let q = supabase.from('authors').select('*').order('display_name', { ascending: true });
   if (options?.poetsOnly) q = q.eq('is_poet', true);
@@ -199,36 +303,45 @@ export async function fetchAuthors(options?: {
   const { data, error } = await q;
   if (error) throw error;
   const authors = (data ?? []) as Author[];
+  if (authors.length === 0) return [];
 
-  // Fetch follower counts in parallel
-  const withCounts = await Promise.all(
-    authors.map(async (author) => {
-      const [{ count: followers }, { count: articles }] = await Promise.all([
-        supabase!
-          .from('author_follows')
-          .select('id', { count: 'exact', head: true })
-          .eq('author_id', author.id),
-        supabase!
-          .from('articles')
-          .select('id', { count: 'exact', head: true })
-          .eq('author_id', author.id)
-          .eq('status', 'published'),
-      ]);
-      return {
-        ...author,
-        followers_count: followers ?? 0,
-        articles_count: articles ?? 0,
-      };
-    })
-  );
+  const ids = authors.map((a) => a.id);
+  const [followsRes, artsRes] = await Promise.allSettled([
+    supabase.from('author_follows').select('author_id').in('author_id', ids),
+    supabase.from('articles').select('author_id').in('author_id', ids).eq('status', 'published'),
+  ]);
 
-  return withCounts;
+  const followerCounts = new Map<string, number>();
+  if (followsRes.status === 'fulfilled' && !followsRes.value.error) {
+    for (const row of followsRes.value.data ?? []) {
+      const id = row.author_id as string;
+      followerCounts.set(id, (followerCounts.get(id) ?? 0) + 1);
+    }
+  }
+
+  const articleCounts = new Map<string, number>();
+  if (artsRes.status === 'fulfilled' && !artsRes.value.error) {
+    for (const row of artsRes.value.data ?? []) {
+      const id = row.author_id as string;
+      if (id) articleCounts.set(id, (articleCounts.get(id) ?? 0) + 1);
+    }
+  }
+
+  const enriched = authors.map((author) => ({
+    ...author,
+    followers_count: followerCounts.get(author.id) ?? 0,
+    articles_count: articleCounts.get(author.id) ?? 0,
+  }));
+
+  if (options?.editorialBoardOnly) {
+    enriched.sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
+  }
+
+  return enriched;
 }
 
 export async function fetchAuthorBySlug(slug: string): Promise<Author | null> {
-  if (!isSupabaseConfigured || !supabase) {
-    return PREVIEW_AUTHORS.find((a) => a.slug === slug) ?? null;
-  }
+  if (!isSupabaseConfigured || !supabase) return null;
   const { data, error } = await supabase
     .from('authors')
     .select('*')
@@ -246,7 +359,7 @@ export async function fetchAuthorBySlug(slug: string): Promise<Author | null> {
 }
 
 export async function fetchPodcastShows(): Promise<PodcastShow[]> {
-  if (!isSupabaseConfigured || !supabase) return PREVIEW_PODCAST_SHOWS;
+  if (!isSupabaseConfigured || !supabase) return [];
   const { data, error } = await supabase
     .from('podcast_shows')
     .select('*')
@@ -257,11 +370,7 @@ export async function fetchPodcastShows(): Promise<PodcastShow[]> {
 }
 
 export async function fetchPodcastEpisodes(showId?: string): Promise<PodcastEpisode[]> {
-  if (!isSupabaseConfigured || !supabase) {
-    return showId
-      ? PREVIEW_PODCAST_EPISODES.filter((e) => e.show_id === showId)
-      : PREVIEW_PODCAST_EPISODES;
-  }
+  if (!isSupabaseConfigured || !supabase) return [];
   let q = supabase
     .from('podcast_episodes')
     .select('*, show:podcast_shows(*)')
@@ -274,14 +383,10 @@ export async function fetchPodcastEpisodes(showId?: string): Promise<PodcastEpis
 }
 
 export async function fetchVideos(categorySlug?: string): Promise<VideoItem[]> {
-  if (!isSupabaseConfigured || !supabase) {
-    return categorySlug
-      ? PREVIEW_VIDEOS.filter((v) => v.category?.slug === categorySlug)
-      : PREVIEW_VIDEOS;
-  }
+  if (!isSupabaseConfigured || !supabase) return [];
   let q = supabase
     .from('videos')
-    .select('*, category:categories(*)')
+    .select('*')
     .eq('is_published', true)
     .order('published_at', { ascending: false });
 
@@ -301,12 +406,10 @@ export async function fetchVideos(categorySlug?: string): Promise<VideoItem[]> {
 }
 
 export async function fetchVideoBySlug(slug: string): Promise<VideoItem | null> {
-  if (!isSupabaseConfigured || !supabase) {
-    return PREVIEW_VIDEOS.find((v) => v.slug === slug) ?? null;
-  }
+  if (!isSupabaseConfigured || !supabase) return null;
   const { data, error } = await supabase
     .from('videos')
-    .select('*, category:categories(*)')
+    .select('*')
     .eq('slug', slug)
     .maybeSingle();
   if (error) throw error;
@@ -323,60 +426,59 @@ export interface SearchResults {
 }
 
 export async function searchAll(query: string, categorySlug?: string): Promise<SearchResults> {
-  const q = query.trim().toLowerCase();
-  if (!isSupabaseConfigured || !supabase) {
-    const match = (text?: string | null) =>
-      !q || (text ?? '').toLowerCase().includes(q);
-    const filteredArticles = PREVIEW_ARTICLES.filter(
-      (a) =>
-        (!categorySlug || a.category?.slug === categorySlug) &&
-        (match(a.title) || match(a.subtitle) || match(a.excerpt) || match(a.body_text) || match(a.author?.display_name))
-    );
-    return {
-      articles: filteredArticles.filter((a) => a.kind !== 'poem'),
-      poems: filteredArticles.filter((a) => a.kind === 'poem'),
-      authors: PREVIEW_AUTHORS.filter((a) => match(a.display_name) || match(a.bio)),
-      categories: PREVIEW_CATEGORIES.filter((c) => match(c.name_ar) || match(c.description)),
-      episodes: PREVIEW_PODCAST_EPISODES.filter((e) => match(e.title) || match(e.description)),
-      videos: PREVIEW_VIDEOS.filter((v) => match(v.title) || match(v.description)),
-    };
-  }
+  const empty: SearchResults = {
+    articles: [],
+    poems: [],
+    authors: [],
+    categories: [],
+    episodes: [],
+    videos: [],
+  };
+  if (!isSupabaseConfigured || !supabase) return empty;
 
-  const pattern = `%${q}%`;
-  const [articlesRes, authorsRes, categoriesRes, episodesRes, videosRes] = await Promise.all([
-    supabase
-      .from('articles')
-      .select(ARTICLE_SELECT)
-      .eq('status', 'published')
-      .eq('is_visible', true)
-      .or(`title.ilike.${pattern},subtitle.ilike.${pattern},excerpt.ilike.${pattern},body_text.ilike.${pattern}`)
-      .limit(30),
-    supabase
-      .from('authors')
-      .select('*')
-      .or(`display_name.ilike.${pattern},bio.ilike.${pattern}`)
-      .limit(20),
-    supabase
-      .from('categories')
-      .select('*')
-      .eq('is_active', true)
-      .or(`name_ar.ilike.${pattern},description.ilike.${pattern}`)
-      .limit(20),
-    supabase
-      .from('podcast_episodes')
-      .select('*, show:podcast_shows(*)')
-      .eq('is_published', true)
-      .or(`title.ilike.${pattern},description.ilike.${pattern}`)
-      .limit(20),
-    supabase
-      .from('videos')
-      .select('*, category:categories(*)')
-      .eq('is_published', true)
-      .or(`title.ilike.${pattern},description.ilike.${pattern}`)
-      .limit(20),
-  ]);
+  const q = query.trim();
+  const pattern = q ? `%${q}%` : '%';
 
-  let arts = (articlesRes.data ?? []) as Article[];
+  const [articlesRes, authorsRes, categoriesRes, episodesRes, videosRes] =
+    await Promise.allSettled([
+      supabase
+        .from('articles')
+        .select('*')
+        .eq('status', 'published')
+        .eq('is_visible', true)
+        .or(`title.ilike.${pattern},subtitle.ilike.${pattern},excerpt.ilike.${pattern},body_text.ilike.${pattern}`)
+        .order('published_at', { ascending: false, nullsFirst: false })
+        .limit(40),
+      supabase
+        .from('authors')
+        .select('*')
+        .or(`display_name.ilike.${pattern},bio.ilike.${pattern},title.ilike.${pattern}`)
+        .limit(20),
+      supabase
+        .from('categories')
+        .select('*')
+        .eq('is_active', true)
+        .or(`name_ar.ilike.${pattern},description.ilike.${pattern}`)
+        .limit(20),
+      supabase
+        .from('podcast_episodes')
+        .select('*, show:podcast_shows(*)')
+        .eq('is_published', true)
+        .or(`title.ilike.${pattern},description.ilike.${pattern}`)
+        .limit(20),
+      supabase
+        .from('videos')
+        .select('*')
+        .eq('is_published', true)
+        .or(`title.ilike.${pattern},description.ilike.${pattern}`)
+        .limit(20),
+    ]);
+
+  const rawArts =
+    articlesRes.status === 'fulfilled' && !articlesRes.value.error
+      ? ((articlesRes.value.data ?? []) as Article[])
+      : [];
+  let arts = await hydrateArticles(rawArts);
   if (categorySlug) {
     arts = arts.filter((a) => a.category?.slug === categorySlug);
   }
@@ -384,9 +486,21 @@ export async function searchAll(query: string, categorySlug?: string): Promise<S
   return {
     articles: arts.filter((a) => a.kind !== 'poem'),
     poems: arts.filter((a) => a.kind === 'poem'),
-    authors: (authorsRes.data ?? []) as Author[],
-    categories: (categoriesRes.data ?? []) as Category[],
-    episodes: (episodesRes.data ?? []) as PodcastEpisode[],
-    videos: (videosRes.data ?? []) as VideoItem[],
+    authors:
+      authorsRes.status === 'fulfilled' && !authorsRes.value.error
+        ? ((authorsRes.value.data ?? []) as Author[])
+        : [],
+    categories:
+      categoriesRes.status === 'fulfilled' && !categoriesRes.value.error
+        ? ((categoriesRes.value.data ?? []) as Category[])
+        : [],
+    episodes:
+      episodesRes.status === 'fulfilled' && !episodesRes.value.error
+        ? ((episodesRes.value.data ?? []) as PodcastEpisode[])
+        : [],
+    videos:
+      videosRes.status === 'fulfilled' && !videosRes.value.error
+        ? ((videosRes.value.data ?? []) as VideoItem[])
+        : [],
   };
 }

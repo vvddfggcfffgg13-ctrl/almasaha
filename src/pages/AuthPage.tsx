@@ -27,13 +27,12 @@ export function AuthPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setError('');
     setMessage('');
 
     if (!isSupabaseConfigured) {
-      setError(
-        'لم يتم ضبط متغيرات Supabase (VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY) بعد. راجع ملف SETUP.md لتفعيل تسجيل الدخول والحسابات الحقيقية.'
-      );
+      setError('أضف متغيرات Supabase (VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY) لتفعيل تسجيل الدخول الفعلي.');
       return;
     }
 
@@ -44,17 +43,13 @@ export function AuthPage() {
         toast('أهلاً بعودتك إلى المساحة.', 'success');
         navigate('/profile');
       } else if (mode === 'signup') {
-        if (fullName.trim().length < 2) {
-          throw new Error('يرجى إدخال اسمك الكامل.');
-        }
-        if (password.length < 8) {
-          throw new Error('كلمة المرور يجب أن تتكون من 8 أحرف على الأقل.');
-        }
+        if (fullName.trim().length < 2) throw new Error('يرجى إدخال اسمك الكامل.');
+        if (password.length < 8) throw new Error('كلمة المرور يجب أن تتكون من 8 أحرف على الأقل.');
         await signUp(email, password, fullName);
-        setMessage('تم إنشاء الحساب! تحقق من بريدك الإلكتروني لتأكيد الحساب إذا كان التأكيد مفعلاً في Supabase.');
+        setMessage('تم إنشاء الحساب! تحقق من بريدك الإلكتروني لتأكيد التسجيل.');
       } else {
         await resetPassword(email);
-        setMessage('تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني.');
+        setMessage('أُرسل رابط استعادة كلمة المرور إلى بريدك الإلكتروني.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذّر إتمام العملية. تحقق من بياناتك.');
@@ -66,7 +61,7 @@ export function AuthPage() {
   const handleGoogle = async () => {
     setError('');
     if (!isSupabaseConfigured) {
-      setError('اربط Supabase وفعّل مزود Google OAuth أولاً (راجع SETUP.md).');
+      setError('اربط Supabase وفعّل مزود Google OAuth أولاً.');
       return;
     }
     try {
@@ -77,52 +72,65 @@ export function AuthPage() {
   };
 
   return (
-    <div className="max-w-md mx-auto px-4 py-16 animate-soft-enter">
-      <div className="p-8 sm:p-10 rounded-xl bg-surface hairline space-y-6">
-        <div className="text-center space-y-2">
-          <h1 className="font-display text-3xl font-bold text-ink">
+    <div className="max-w-md mx-auto px-4 py-12 sm:py-16 animate-soft-enter">
+      <div className="ios-card-lg p-7 sm:p-9 space-y-6">
+        <div className="text-center space-y-1.5">
+          <p className="text-xs font-semibold text-accent">المساحة</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-ink">
             {mode === 'signin'
-              ? 'تسجيل الدخول إلى المساحة'
+              ? 'تسجيل الدخول'
               : mode === 'signup'
-              ? 'إنشاء حساب قارئ جديد'
+              ? 'إنشاء حساب جديد'
               : 'استعادة كلمة المرور'}
           </h1>
           <p className="text-xs text-ink-muted leading-relaxed">
             {mode === 'signin'
-              ? 'ادخل للتعليق وحفظ المواد ومتابعة الكتّاب وإدارة مكتبتك الخاصة.'
+              ? 'ادخل لإدارة مكتبتك والتعليق ومتابعة الكتّاب.'
               : mode === 'signup'
-              ? 'ابدأ رحلتك القرائية في مجلة المساحة مجاناً.'
-              : 'أدخل بريدك الإلكتروني لإرسال رابط إعادة التعيين.'}
+              ? 'انضم إلى مجتمع قرّاء مجلة المساحة.'
+              : 'أدخل بريدك الإلكتروني لإعادة تعيين كلمة المرور.'}
           </p>
         </div>
 
-        {!isSupabaseConfigured && (
-          <div className="p-4 rounded-lg bg-surface-subtle hairline text-xs text-ink-secondary leading-relaxed">
-            المصادقة مرتبطة حصرياً بـ <strong>Supabase Auth</strong>. أضف مفاتيح المشروع في <code>.env</code> لتفعيل تسجيل الدخول الفعلي.
-          </div>
-        )}
+        {/* Segmented Control */}
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface-subtle">
+          <button
+            type="button"
+            onClick={() => { setMode('signin'); setError(''); setMessage(''); }}
+            className={`ios-tap py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+              mode === 'signin' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+            }`}
+          >
+            دخول
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMode('signup'); setError(''); setMessage(''); }}
+            className={`ios-tap py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+              mode === 'signup' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+            }`}
+          >
+            حساب جديد
+          </button>
+        </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'signup' && (
             <div className="space-y-1.5">
-              <label htmlFor="auth-name" className="text-xs font-medium text-ink-secondary">
-                الاسم الكامل
-              </label>
+              <label htmlFor="auth-name" className="text-xs font-medium text-ink-muted">الاسم الكامل</label>
               <input
                 id="auth-name"
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 required
-                className="w-full min-h-[44px] px-3.5 rounded-lg bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+                className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
               />
             </div>
           )}
 
           <div className="space-y-1.5">
-            <label htmlFor="auth-email" className="text-xs font-medium text-ink-secondary">
-              البريد الإلكتروني
-            </label>
+            <label htmlFor="auth-email" className="text-xs font-medium text-ink-muted">البريد الإلكتروني</label>
             <input
               id="auth-email"
               type="email"
@@ -131,15 +139,13 @@ export function AuthPage() {
               onChange={(e) => setEmail(e.target.value)}
               required
               placeholder="name@example.com"
-              className="w-full min-h-[44px] px-3.5 rounded-lg bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
+              className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
             />
           </div>
 
           {mode !== 'reset' && (
             <div className="space-y-1.5">
-              <label htmlFor="auth-password" className="text-xs font-medium text-ink-secondary">
-                كلمة المرور
-              </label>
+              <label htmlFor="auth-password" className="text-xs font-medium text-ink-muted">كلمة المرور</label>
               <input
                 id="auth-password"
                 type="password"
@@ -148,7 +154,7 @@ export function AuthPage() {
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 minLength={8}
-                className="w-full min-h-[44px] px-3.5 rounded-lg bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
+                className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
               />
             </div>
           )}
@@ -159,12 +165,12 @@ export function AuthPage() {
           <button
             type="submit"
             disabled={busy}
-            className="w-full min-h-[44px] rounded-lg bg-accent hover:bg-accent-hover text-white dark:text-[#0E0F12] text-sm font-medium cursor-pointer disabled:opacity-60"
+            className="ios-tap w-full min-h-[46px] rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
           >
             {busy
               ? 'جارٍ التنفيذ...'
               : mode === 'signin'
-              ? 'دخول'
+              ? 'تسجيل الدخول'
               : mode === 'signup'
               ? 'إنشاء الحساب'
               : 'إرسال رابط الاستعادة'}
@@ -172,36 +178,25 @@ export function AuthPage() {
         </form>
 
         {mode !== 'reset' && (
-          <div className="space-y-4">
-            <div className="relative text-center text-xs text-ink-muted">
-              <span className="px-3 bg-surface relative z-10">أو</span>
-              <div className="absolute inset-x-0 top-1/2 h-px bg-line" />
-            </div>
-            <button
-              type="button"
-              onClick={handleGoogle}
-              className="w-full min-h-[44px] rounded-lg bg-surface-subtle hover:bg-line text-ink text-sm font-medium cursor-pointer transition-colors"
-            >
-              المتابعة عبر حساب Google
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleGoogle}
+            className="ios-tap w-full min-h-[44px] rounded-full bg-surface-subtle hover:bg-line text-ink text-sm font-medium cursor-pointer"
+          >
+            المتابعة عبر Google
+          </button>
         )}
 
-        <div className="pt-4 hairline-t flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+        <div className="text-center text-xs text-ink-muted">
           {mode === 'signin' ? (
-            <>
-              <button type="button" onClick={() => setMode('signup')} className="hover:text-ink cursor-pointer">
-                ليس لديك حساب؟ أنشئ حساباً
-              </button>
-              <button type="button" onClick={() => setMode('reset')} className="hover:text-ink cursor-pointer">
-                نسيت كلمة المرور؟
-              </button>
-            </>
-          ) : (
-            <button type="button" onClick={() => setMode('signin')} className="hover:text-ink cursor-pointer">
+            <button type="button" onClick={() => setMode('reset')} className="hover:text-accent cursor-pointer">
+              نسيت كلمة المرور؟
+            </button>
+          ) : mode === 'reset' ? (
+            <button type="button" onClick={() => setMode('signin')} className="hover:text-accent cursor-pointer">
               العودة إلى تسجيل الدخول
             </button>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

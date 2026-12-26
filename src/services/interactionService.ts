@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
+import { hydrateArticles } from './contentService';
 import type {
   Article,
   Author,
@@ -18,18 +19,31 @@ export async function fetchComments(
   if (!isSupabaseConfigured || !supabase) return [];
   const { data, error } = await supabase
     .from('comments')
-    .select('*, profile:profiles(id, full_name, avatar_url, username)')
+    .select('*')
     .eq('article_id', articleId)
     .order('is_pinned', { ascending: false })
     .order('created_at', { ascending: sort === 'oldest' });
 
   if (error) throw error;
   const rows = (data ?? []) as CommentItem[];
+
+  const userIds = Array.from(new Set(rows.map((r) => r.user_id).filter(Boolean)));
+  const profMap = new Map<string, CommentItem['profile']>();
+  if (userIds.length > 0) {
+    const { data: profs } = await supabase
+      .from('profiles')
+      .select('id, full_name, avatar_url, username')
+      .in('id', userIds);
+    for (const p of profs ?? []) {
+      profMap.set(p.id as string, p as CommentItem['profile']);
+    }
+  }
+
   const byId = new Map<string, CommentItem>();
   const roots: CommentItem[] = [];
 
   for (const row of rows) {
-    byId.set(row.id, { ...row, replies: [] });
+    byId.set(row.id, { ...row, profile: profMap.get(row.user_id) ?? null, replies: [] });
   }
   for (const row of rows) {
     const item = byId.get(row.id)!;
@@ -57,10 +71,15 @@ export async function addComment(
       parent_id: parentId ?? null,
       body: body.trim(),
     })
-    .select('*, profile:profiles(id, full_name, avatar_url, username)')
+    .select('*')
     .single();
   if (error) throw error;
-  return { ...(data as CommentItem), replies: [] };
+  const { data: prof } = await client
+    .from('profiles')
+    .select('id, full_name, avatar_url, username')
+    .eq('id', userId)
+    .maybeSingle();
+  return { ...(data as CommentItem), profile: (prof as CommentItem['profile']) ?? null, replies: [] };
 }
 
 export async function updateComment(commentId: string, body: string): Promise<void> {
@@ -166,13 +185,31 @@ export async function toggleBookmark(articleId: string, userId: string, bookmark
 
 export async function fetchUserBookmarks(userId: string): Promise<Array<{ id: string; note: string; article: Article }>> {
   const client = requireSupabase();
-  const { data, error } = await client
+  const { data: bms, error } = await client
     .from('bookmarks')
-    .select('id, note, article:articles(*, author:authors(*), category:categories(*))')
+    .select('id, note, article_id')
     .eq('user_id', userId)
     .order('created_at', { ascending: false });
   if (error) throw error;
-  return (data ?? []) as unknown as Array<{ id: string; note: string; article: Article }>;
+  if (!bms || bms.length === 0) return [];
+
+  const articleIds = bms.map((b) => b.article_id as string);
+  const { data: rawArts, error: artErr } = await client
+    .from('articles')
+    .select('*')
+    .in('id', articleIds);
+  if (artErr) throw artErr;
+  const hydrated = await hydrateArticles((rawArts ?? []) as Article[]);
+  const artMap = new Map<string, Article>();
+  for (const a of hydrated) artMap.set(a.id, a);
+
+  return bms
+    .map((b) => {
+      const art = artMap.get(b.article_id as string);
+      if (!art) return null;
+      return { id: b.id as string, note: (b.note as string) ?? '', article: art };
+    })
+    .filter(Boolean) as Array<{ id: string; note: string; article: Article }>;
 }
 
 /* ========================= متابعة الكتّاب ========================= */
@@ -208,15 +245,19 @@ export async function toggleFollowAuthor(authorId: string, userId: string, follo
 
 export async function fetchFollowedAuthors(userId: string): Promise<Author[]> {
   const client = requireSupabase();
-  const { data, error } = await client
+  const { data: rows, error } = await client
     .from('author_follows')
-    .select('author:authors(*)')
+    .select('author_id')
     .eq('user_id', userId)
     .order('created_at', { ascending: false });
   if (error) throw error;
-  return (data ?? [])
-    .map((r) => (r as unknown as { author: Author }).author)
-    .filter(Boolean);
+  if (!rows || rows.length === 0) return [];
+  const { data: authors, error: aErr } = await client
+    .from('authors')
+    .select('*')
+    .in('id', rows.map((r) => r.author_id as string));
+  if (aErr) throw aErr;
+  return (authors ?? []) as Author[];
 }
 
 export async function fetchFollowingFeed(userId: string): Promise<Article[]> {
@@ -225,14 +266,14 @@ export async function fetchFollowingFeed(userId: string): Promise<Article[]> {
   const client = requireSupabase();
   const { data, error } = await client
     .from('articles')
-    .select('*, author:authors(*), category:categories(*)')
+    .select('*')
     .in('author_id', authors.map((a) => a.id))
     .eq('status', 'published')
     .eq('is_visible', true)
     .order('published_at', { ascending: false })
     .limit(20);
   if (error) throw error;
-  return (data ?? []) as Article[];
+  return hydrateArticles((data ?? []) as Article[]);
 }
 
 /* ========================= البودكاست المحفوظ والمتابَع ========================= */

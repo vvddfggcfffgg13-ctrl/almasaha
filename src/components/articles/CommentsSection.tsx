@@ -173,7 +173,7 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
                   <button
                     type="button"
                     onClick={() => handleSaveEdit(item.id)}
-                    className="px-4 py-1.5 rounded-lg bg-accent text-white dark:text-[#0E0F12] text-xs font-medium cursor-pointer"
+                    className="ios-tap px-4 py-1.5 rounded-full bg-accent text-white text-xs font-semibold cursor-pointer"
                   >
                     حفظ التعديل
                   </button>
@@ -252,7 +252,7 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
                   <button
                     type="button"
                     onClick={() => handleReply(item.id)}
-                    className="px-4 py-1.5 rounded-lg bg-accent text-white dark:text-[#0E0F12] text-xs font-medium cursor-pointer"
+                    className="ios-tap px-4 py-1.5 rounded-full bg-accent text-white text-xs font-semibold cursor-pointer"
                   >
                     إرسال الرد
                   </button>
@@ -315,11 +315,11 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
             </span>
           )}
         </h2>
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface-subtle">
+        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle">
           <button
             type="button"
             onClick={() => setSort('newest')}
-            className={`px-3 py-1 text-xs rounded-md cursor-pointer ${
+            className={`px-3.5 py-1 text-xs font-medium rounded-full cursor-pointer ${
               sort === 'newest' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
             }`}
           >
@@ -328,7 +328,7 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
           <button
             type="button"
             onClick={() => setSort('oldest')}
-            className={`px-3 py-1 text-xs rounded-md cursor-pointer ${
+            className={`px-3.5 py-1 text-xs font-medium rounded-full cursor-pointer ${
               sort === 'oldest' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
             }`}
           >
@@ -338,21 +338,21 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
       </div>
 
       {!allowComments ? (
-        <p className="text-sm text-ink-muted p-4 rounded-lg bg-surface-subtle">
+        <p className="text-sm text-ink-muted p-4 rounded-2xl bg-surface-subtle">
           التعليقات مغلقة على هذه المادة من قِبل هيئة التحرير.
         </p>
       ) : !isSupabaseConfigured ? (
-        <p className="text-sm text-ink-muted p-4 rounded-lg bg-surface-subtle">
+        <p className="text-sm text-ink-muted p-4 rounded-2xl bg-surface-subtle">
           تتطلب التعليقات والردود الفعلية ربط قاعدة بيانات Supabase (راجع SETUP.md).
         </p>
       ) : !user ? (
-        <div className="p-6 rounded-lg bg-surface-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="ios-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <p className="text-sm text-ink-secondary">
             المشاركة في التعليقات والردود متاحة للأعضاء المسجلين فقط حفاظاً على رصانة النقاش.
           </p>
           <Link
             to="/auth"
-            className="px-5 py-2.5 rounded-lg bg-ink text-white dark:text-[#0E0F12] text-xs font-medium whitespace-nowrap text-center"
+            className="ios-tap px-6 py-2.5 rounded-full bg-accent text-white text-xs font-semibold whitespace-nowrap text-center"
           >
             تسجيل الدخول للمشاركة
           </Link>
@@ -365,7 +365,7 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
             rows={4}
             maxLength={2000}
             placeholder="شاركنا قراءتك أو تعليقك بلغة هادئة ومحترمة..."
-            className="w-full p-4 rounded-lg bg-surface hairline text-sm text-ink placeholder:text-ink-muted outline-none focus:border-accent transition-colors"
+            className="w-full p-4 rounded-2xl bg-surface hairline text-sm text-ink placeholder:text-ink-muted outline-none focus:border-accent transition-colors"
           />
           <div className="flex items-center justify-between">
             <span className="text-xs text-ink-muted font-mono tabular-nums">
@@ -374,7 +374,7 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
             <button
               type="submit"
               disabled={submitting || body.trim().length < 2}
-              className="px-6 py-2.5 rounded-lg bg-accent hover:bg-accent-hover text-white dark:text-[#0E0F12] text-sm font-medium cursor-pointer disabled:opacity-50"
+              className="ios-tap px-6 py-2.5 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
             >
               {submitting ? 'جارٍ الإرسال...' : 'إضافة تعليق'}
             </button>
