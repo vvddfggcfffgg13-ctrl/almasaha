@@ -1,0 +1,407 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { Bookmark, BookmarkCheck, Share2, Flag, ArrowRight } from 'lucide-react';
+import {
+  fetchArticleBySlug,
+  fetchArticles,
+  recordArticleView,
+} from '../services/contentService';
+import {
+  fetchReactions,
+  isArticleBookmarked,
+  submitReport,
+  toggleBookmark,
+  toggleReaction,
+} from '../services/interactionService';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  REACTION_META,
+  formatArabicDate,
+  formatNumber,
+  kindLabel,
+  shareContent,
+  updateDocumentSeo,
+} from '../lib/utils';
+import { EditorialImage } from '../components/ui/EditorialImage';
+import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
+import { CommentsSection } from '../components/articles/CommentsSection';
+import type { Article, ReactionSummary, ReactionType } from '../types/database';
+
+export function ArticlePage() {
+  const { slug } = useParams<{ slug: string }>();
+  const { user } = useAuth();
+  const { toast } = useToast();
+
+  const [article, setArticle] = useState<Article | null>(null);
+  const [related, setRelated] = useState<Article[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [reactions, setReactions] = useState<ReactionSummary>({
+    counts: { like: 0, inspiring: 0, surprising: 0, disagree: 0 },
+    total: 0,
+    userReaction: null,
+  });
+  const [bookmarked, setBookmarked] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const [reportReason, setReportReason] = useState('');
+  const [readProgress, setReadProgress] = useState(0);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const total = document.documentElement.scrollHeight - window.innerHeight;
+      setReadProgress(total > 0 ? Math.min(100, Math.round((window.scrollY / total) * 100)) : 0);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!slug) return;
+    setLoading(true);
+    fetchArticleBySlug(slug)
+      .then(async (art) => {
+        setArticle(art);
+        if (art) {
+          updateDocumentSeo(art.seo_title || art.title, art.seo_description || art.excerpt);
+          recordArticleView(art.id);
+          const [rel, rx, bm] = await Promise.all([
+            fetchArticles({
+              categorySlug: art.category?.slug,
+              excludeId: art.id,
+              limit: 3,
+            }),
+            fetchReactions(art.id, user?.id),
+            isArticleBookmarked(art.id, user?.id),
+          ]);
+          setRelated(rel);
+          setReactions(rx);
+          setBookmarked(bm);
+        }
+      })
+      .finally(() => setLoading(false));
+  }, [slug, user?.id]);
+
+  const handleReaction = async (type: ReactionType) => {
+    if (!article) return;
+    if (!isSupabaseConfigured) {
+      toast('اربط قاعدة بيانات Supabase لتفعيل حفظ التفاعلات.', 'info');
+      return;
+    }
+    if (!user) {
+      toast('سجّل دخولك أولاً للتفاعل مع المادة.', 'info');
+      return;
+    }
+    try {
+      const next = await toggleReaction(article.id, user.id, type, reactions.userReaction);
+      const updated = await fetchReactions(article.id, user.id);
+      setReactions(updated);
+      toast(next ? 'تم تسجيل تفاعلك.' : 'تمت إزالة تفاعلك.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تسجيل التفاعل.', 'error');
+    }
+  };
+
+  const handleBookmark = async () => {
+    if (!article) return;
+    if (!isSupabaseConfigured) {
+      toast('اربط قاعدة بيانات Supabase لحفظ المواد في مكتبتك.', 'info');
+      return;
+    }
+    if (!user) {
+      toast('سجّل دخولك لحفظ المادة في مكتبتك الخاصة.', 'info');
+      return;
+    }
+    try {
+      const next = await toggleBookmark(article.id, user.id, bookmarked);
+      setBookmarked(next);
+      toast(next ? 'أُضيفت المادة إلى مكتبتك.' : 'أُزيلت المادة من مكتبتك.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث المكتبة.', 'error');
+    }
+  };
+
+  const handleShare = async () => {
+    if (!article) return;
+    try {
+      const res = await shareContent(article.title, article.excerpt, `/article/${article.slug}`);
+      toast(res === 'copied' ? 'تم نسخ رابط المادة للمشاركة.' : 'تمت مشاركة المادة.', 'success');
+    } catch {
+      toast('تعذّر نسخ الرابط.', 'error');
+    }
+  };
+
+  const handleReportArticle = async () => {
+    if (!article || !user) {
+      toast('يرجى تسجيل الدخول لإرسال بلاغ.', 'info');
+      return;
+    }
+    if (reportReason.trim().length < 3) {
+      toast('يرجى كتابة سبب الإبلاغ.', 'error');
+      return;
+    }
+    try {
+      await submitReport({
+        reporterId: user.id,
+        targetType: 'article',
+        reportedArticleId: article.id,
+        reason: reportReason,
+      });
+      setShowReport(false);
+      setReportReason('');
+      toast('وصل بلاغك إلى هيئة التحرير لمراجعته.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر إرسال البلاغ.', 'error');
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-20 text-center text-sm text-ink-muted">
+        جارٍ فتح المادة...
+      </div>
+    );
+  }
+
+  if (!article) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-24 text-center space-y-4">
+        <h1 className="font-display text-3xl text-ink">المادة غير موجودة</h1>
+        <p className="text-sm text-ink-muted">ربما حُذف الرابط أو لم تُنشر المادة بعد.</p>
+        <Link to="/" className="inline-flex items-center gap-2 text-sm text-accent hover:underline">
+          <ArrowRight className="w-4 h-4" /> العودة إلى الرئيسية
+        </Link>
+      </div>
+    );
+  }
+
+  const isPoem = article.kind === 'poem';
+
+  return (
+    <article className="animate-soft-enter">
+      {/* Thin Reading Progress Bar */}
+      <div className="fixed top-16 inset-x-0 h-[2px] z-30 bg-transparent pointer-events-none">
+        <div
+          className="h-full bg-accent transition-[width] duration-150"
+          style={{ width: `${readProgress}%` }}
+        />
+      </div>
+
+      {/* Article Header */}
+      <header className="max-w-4xl mx-auto px-4 sm:px-6 pt-12 pb-8 text-center space-y-5">
+        <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-ink-muted">
+          {article.category && (
+            <Link to={isPoem ? '/poetry' : `/category/${article.category.slug}`} className="text-accent hover:underline font-medium">
+              {article.category.name_ar}
+            </Link>
+          )}
+          <span aria-hidden="true">·</span>
+          <span>{isPoem ? article.poetry_type || 'قصيدة' : kindLabel(article.kind)}</span>
+          <span aria-hidden="true">·</span>
+          <span>{formatArabicDate(article.published_at)}</span>
+          <span aria-hidden="true">·</span>
+          <span>{article.reading_time_minutes} دقائق قراءة</span>
+        </div>
+
+        <h1 className="font-display text-3xl sm:text-5xl font-bold text-ink leading-[1.28]">
+          {article.title}
+        </h1>
+
+        {article.subtitle && (
+          <p className="text-base sm:text-lg text-ink-secondary leading-[1.8] max-w-2xl mx-auto">
+            {article.subtitle}
+          </p>
+        )}
+
+        <div className="pt-3 flex flex-wrap items-center justify-center gap-5 text-xs text-ink-muted">
+          {article.author && (
+            <Link to={`/author/${article.author.slug}`} className="flex items-center gap-2 text-ink hover:text-accent transition-colors">
+              <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm">
+                {article.author.display_name.slice(0, 1)}
+              </span>
+              <span className="font-medium">{article.author.display_name}</span>
+            </Link>
+          )}
+          <span aria-hidden="true">·</span>
+          <span className="font-mono tabular-nums">{formatNumber(article.views_count)} قراءة</span>
+        </div>
+      </header>
+
+      {/* Cover Image */}
+      {article.cover_image_url && (
+        <figure className="max-w-5xl mx-auto px-4 sm:px-6 mb-12 space-y-2.5">
+          <EditorialImage
+            src={article.cover_image_url}
+            alt={article.title}
+            aspectClass={isPoem ? 'aspect-[16/9]' : 'aspect-[16/10]'}
+            className="rounded-lg"
+            priority
+          />
+          {article.cover_caption && (
+            <figcaption className="text-xs text-ink-muted text-center">
+              {article.cover_caption}
+            </figcaption>
+          )}
+        </figure>
+      )}
+
+      {/* Body Content */}
+      <div className="max-w-[68ch] mx-auto px-4 sm:px-6 space-y-10">
+        {isPoem ? (
+          <div className="poem-verse text-2xl sm:text-[26px] text-ink text-center py-10 px-4 bg-surface hairline rounded-xl">
+            {article.body_text || article.excerpt}
+          </div>
+        ) : article.blocks && article.blocks.length > 0 ? (
+          <ArticleBlockRenderer blocks={article.blocks} />
+        ) : (
+          <div className="space-y-6 text-[18px] leading-[1.95] text-ink-secondary whitespace-pre-line">
+            {article.body_text || article.excerpt}
+          </div>
+        )}
+
+        {/* Tags */}
+        {article.tags && article.tags.length > 0 && (
+          <div className="pt-6 hairline-t flex flex-wrap items-center gap-3 text-xs text-ink-muted">
+            <span>الوسوم:</span>
+            {article.tags.map((tag) => (
+              <Link key={tag.id} to={`/search?q=${encodeURIComponent(tag.name)}`} className="hover:text-accent">
+                #{tag.name}
+              </Link>
+            ))}
+          </div>
+        )}
+
+        {/* Reactions & Action Bar */}
+        <section className="py-6 hairline-t hairline-b space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {REACTION_META.map(({ key, label }) => {
+                const active = reactions.userReaction === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => handleReaction(key)}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-accent text-white dark:text-[#0E0F12]'
+                        : 'bg-surface-subtle text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span className="font-mono tabular-nums opacity-80">
+                      {reactions.counts[key]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleBookmark}
+                className="px-3.5 py-2 rounded-lg bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 hover:bg-line cursor-pointer"
+              >
+                {bookmarked ? <BookmarkCheck className="w-4 h-4 text-accent" /> : <Bookmark className="w-4 h-4" />}
+                <span>{bookmarked ? 'محفوظ' : 'حفظ'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleShare}
+                className="px-3.5 py-2 rounded-lg bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 hover:bg-line cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>مشاركة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowReport((p) => !p)}
+                aria-label="الإبلاغ عن المادة"
+                className="p-2 rounded-lg bg-surface-subtle text-ink-muted hover:text-red-600 cursor-pointer"
+              >
+                <Flag className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {reactions.total > 0 && (
+            <p className="text-xs text-ink-muted">
+              إجمالي التفاعلات: <span className="font-mono tabular-nums">{reactions.total}</span>
+            </p>
+          )}
+
+          {showReport && (
+            <div className="p-4 rounded-lg bg-surface-subtle space-y-2.5">
+              <input
+                type="text"
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                placeholder="اذكر سبب الإبلاغ عن هذه المادة..."
+                className="w-full px-3 py-2 rounded-md bg-surface hairline text-xs text-ink outline-none"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleReportArticle}
+                  className="px-4 py-1.5 rounded-md bg-red-600 text-white text-xs font-medium cursor-pointer"
+                >
+                  إرسال البلاغ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowReport(false)}
+                  className="px-3 py-1.5 text-xs text-ink-muted cursor-pointer"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Author Bio Box */}
+        {article.author && (
+          <Link
+            to={`/author/${article.author.slug}`}
+            className="flex items-start gap-4 p-6 rounded-xl bg-surface hairline hover:border-[var(--border-strong)] transition-colors"
+          >
+            <div className="w-14 h-14 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-2xl text-ink shrink-0 overflow-hidden">
+              {article.author.avatar_url ? (
+                <img src={article.author.avatar_url} alt={article.author.display_name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+              ) : (
+                article.author.display_name.slice(0, 1)
+              )}
+            </div>
+            <div className="space-y-1">
+              <h3 className="font-semibold text-base text-ink">{article.author.display_name}</h3>
+              <p className="text-xs text-accent">{article.author.title}</p>
+              <p className="text-sm text-ink-secondary leading-relaxed pt-1">{article.author.bio}</p>
+            </div>
+          </Link>
+        )}
+
+        {/* Comments */}
+        <CommentsSection articleId={article.id} allowComments={article.allow_comments} />
+      </div>
+
+      {/* Related Articles */}
+      {related.length > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 mt-12 hairline-t">
+          <h2 className="font-display text-2xl font-bold text-ink mb-8">مواد مرتبطة</h2>
+          <div className="grid md:grid-cols-3 gap-8">
+            {related.map((art) => (
+              <Link key={art.id} to={`/article/${art.slug}`} className="group space-y-3">
+                <EditorialImage src={art.cover_image_url} alt={art.title} aspectClass="aspect-[4/3]" className="rounded-lg" />
+                <p className="text-xs text-ink-muted">{art.category?.name_ar} · {art.reading_time_minutes} د</p>
+                <h3 className="font-display text-xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                  {art.title}
+                </h3>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+    </article>
+  );
+}

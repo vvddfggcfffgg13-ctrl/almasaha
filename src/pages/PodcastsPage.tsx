@@ -1,0 +1,182 @@
+import { useEffect, useState } from 'react';
+import { Bookmark, BookmarkCheck, Pause, Play, Plus, Check } from 'lucide-react';
+import { fetchPodcastEpisodes, fetchPodcastShows } from '../services/contentService';
+import {
+  fetchUserPodcastState,
+  toggleFollowPodcast,
+  toggleSaveEpisode,
+} from '../services/interactionService';
+import { useAudioPlayer } from '../contexts/AudioPlayerContext';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { formatArabicDate, formatDuration, updateDocumentSeo } from '../lib/utils';
+import { EditorialImage } from '../components/ui/EditorialImage';
+import type { PodcastEpisode, PodcastShow } from '../types/database';
+
+export function PodcastsPage() {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const { currentEpisode, isPlaying, playEpisode, togglePlay } = useAudioPlayer();
+  const [shows, setShows] = useState<PodcastShow[]>([]);
+  const [episodes, setEpisodes] = useState<PodcastEpisode[]>([]);
+  const [selectedShowId, setSelectedShowId] = useState<string>('all');
+  const [followedShowIds, setFollowedShowIds] = useState<string[]>([]);
+  const [savedEpisodeIds, setSavedEpisodeIds] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    updateDocumentSeo('البودكاست والحلقات الصوتية | المساحة', 'برامج صوتية وحوارات مفتوحة تُصغي للأفكار على مهل.');
+    Promise.all([fetchPodcastShows(), fetchPodcastEpisodes()])
+      .then(([s, e]) => {
+        setShows(s);
+        setEpisodes(e);
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (user && isSupabaseConfigured) {
+      fetchUserPodcastState(user.id).then((st) => {
+        setFollowedShowIds(st.followedShowIds);
+        setSavedEpisodeIds(st.savedEpisodeIds);
+      });
+    }
+  }, [user]);
+
+  const handleFollowShow = async (showId: string) => {
+    if (!isSupabaseConfigured || !user) {
+      toast('سجّل دخولك بعد ربط Supabase لمتابعة البرامج الصوتية.', 'info');
+      return;
+    }
+    const isFollowed = followedShowIds.includes(showId);
+    try {
+      const next = await toggleFollowPodcast(showId, user.id, isFollowed);
+      setFollowedShowIds((prev) => (next ? [...prev, showId] : prev.filter((id) => id !== showId)));
+      toast(next ? 'تمت متابعة البرنامج.' : 'تم إلغاء المتابعة.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر التحديث.', 'error');
+    }
+  };
+
+  const handleSaveEpisode = async (episodeId: string) => {
+    if (!isSupabaseConfigured || !user) {
+      toast('سجّل دخولك بعد ربط Supabase لحفظ الحلقات.', 'info');
+      return;
+    }
+    const isSaved = savedEpisodeIds.includes(episodeId);
+    try {
+      const next = await toggleSaveEpisode(episodeId, user.id, isSaved);
+      setSavedEpisodeIds((prev) => (next ? [...prev, episodeId] : prev.filter((id) => id !== episodeId)));
+      toast(next ? 'حُفظت الحلقة للاستماع لاحقاً.' : 'أُزيلت الحلقة من المحفوظات.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر التحديث.', 'error');
+    }
+  };
+
+  const visibleEpisodes =
+    selectedShowId === 'all' ? episodes : episodes.filter((e) => e.show_id === selectedShowId);
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-14 animate-soft-enter">
+      <header className="max-w-3xl space-y-4">
+        <p className="text-xs text-accent font-medium">الصوت والبودكاست</p>
+        <h1 className="font-display text-4xl sm:text-5xl font-bold text-ink">
+          حوارات تُصغي للأفكار على مهل
+        </h1>
+        <p className="text-base text-ink-secondary leading-relaxed">
+          برامج وحلقات صوتية مع الكتّاب والمفكرين والفنانين. يرافقك المشغل المصغّر أثناء تنقلك بين صفحات المجلة.
+        </p>
+      </header>
+
+      {/* Shows */}
+      {shows.length > 0 && (
+        <section className="grid md:grid-cols-2 gap-8 pb-12 hairline-b">
+          {shows.map((show) => {
+            const followed = followedShowIds.includes(show.id);
+            return (
+              <div key={show.id} className="p-6 rounded-xl bg-surface hairline flex flex-col sm:flex-row gap-6 items-start">
+                <div className="w-28 h-28 shrink-0">
+                  <EditorialImage src={show.cover_image_url} alt={show.title} aspectClass="aspect-square" className="rounded-lg" />
+                </div>
+                <div className="space-y-2.5 flex-1">
+                  <h2 className="font-display text-2xl font-bold text-ink">{show.title}</h2>
+                  <p className="text-xs text-accent">تقديم: {show.host_name}</p>
+                  <p className="text-sm text-ink-secondary leading-relaxed">{show.description}</p>
+                  <div className="pt-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleFollowShow(show.id)}
+                      className={`px-4 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                        followed ? 'bg-surface-subtle text-ink' : 'bg-accent text-white dark:text-[#0E0F12]'
+                      }`}
+                    >
+                      {followed ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                      <span>{followed ? 'متابَع' : 'متابعة البرنامج'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedShowId(selectedShowId === show.id ? 'all' : show.id)}
+                      className="px-4 py-1.5 rounded-lg bg-surface-subtle text-xs text-ink-secondary hover:text-ink cursor-pointer"
+                    >
+                      {selectedShowId === show.id ? 'عرض الكل' : 'حلقات البرنامج'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {/* Episodes */}
+      <section className="space-y-6">
+        <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">الحلقات الصوتية</h2>
+        {loading ? (
+          <p className="text-sm text-ink-muted">جارٍ تحميل الحلقات...</p>
+        ) : visibleEpisodes.length === 0 ? (
+          <p className="text-sm text-ink-muted">لا توجد حلقات منشورة بعد.</p>
+        ) : (
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {visibleEpisodes.map((ep) => {
+              const active = currentEpisode?.id === ep.id;
+              const saved = savedEpisodeIds.includes(ep.id);
+              return (
+                <article key={ep.id} className="py-6 flex flex-col sm:flex-row sm:items-center gap-5">
+                  <button
+                    type="button"
+                    onClick={() => (active ? togglePlay() : playEpisode(ep))}
+                    aria-label={active && isPlaying ? 'إيقاف الحلقة' : 'تشغيل الحلقة'}
+                    className={`w-12 h-12 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-accent text-white dark:text-[#0E0F12]'
+                        : 'bg-surface-subtle text-ink hover:bg-line'
+                    }`}
+                  >
+                    {active && isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 mr-0.5" />}
+                  </button>
+                  <div className="flex-1 space-y-1.5 min-w-0">
+                    <p className="text-xs text-ink-muted">
+                      {ep.show?.title || 'بودكاست المساحة'} · {formatArabicDate(ep.published_at)} ·{' '}
+                      <span className="font-mono tabular-nums">{formatDuration(ep.duration_seconds)}</span>
+                    </p>
+                    <h3 className="font-display text-2xl font-bold text-ink">{ep.title}</h3>
+                    <p className="text-sm text-ink-secondary leading-relaxed">{ep.description}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveEpisode(ep.id)}
+                    className="px-3.5 py-2 rounded-lg bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 self-start sm:self-center shrink-0 cursor-pointer"
+                  >
+                    {saved ? <BookmarkCheck className="w-4 h-4 text-accent" /> : <Bookmark className="w-4 h-4" />}
+                    <span>{saved ? 'محفوظة' : 'لاحقاً'}</span>
+                  </button>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

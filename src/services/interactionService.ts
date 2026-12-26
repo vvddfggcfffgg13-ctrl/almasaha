@@ -1,0 +1,392 @@
+import { isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
+import type {
+  Article,
+  Author,
+  CommentItem,
+  NotificationItem,
+  ReactionSummary,
+  ReactionType,
+  ReportTargetType,
+} from '../types/database';
+
+/* ========================= التعليقات والردود ========================= */
+
+export async function fetchComments(
+  articleId: string,
+  sort: 'newest' | 'oldest' = 'newest'
+): Promise<CommentItem[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const { data, error } = await supabase
+    .from('comments')
+    .select('*, profile:profiles(id, full_name, avatar_url, username)')
+    .eq('article_id', articleId)
+    .order('is_pinned', { ascending: false })
+    .order('created_at', { ascending: sort === 'oldest' });
+
+  if (error) throw error;
+  const rows = (data ?? []) as CommentItem[];
+  const byId = new Map<string, CommentItem>();
+  const roots: CommentItem[] = [];
+
+  for (const row of rows) {
+    byId.set(row.id, { ...row, replies: [] });
+  }
+  for (const row of rows) {
+    const item = byId.get(row.id)!;
+    if (row.parent_id && byId.has(row.parent_id)) {
+      byId.get(row.parent_id)!.replies!.push(item);
+    } else {
+      roots.push(item);
+    }
+  }
+  return roots;
+}
+
+export async function addComment(
+  articleId: string,
+  userId: string,
+  body: string,
+  parentId?: string | null
+): Promise<CommentItem> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('comments')
+    .insert({
+      article_id: articleId,
+      user_id: userId,
+      parent_id: parentId ?? null,
+      body: body.trim(),
+    })
+    .select('*, profile:profiles(id, full_name, avatar_url, username)')
+    .single();
+  if (error) throw error;
+  return { ...(data as CommentItem), replies: [] };
+}
+
+export async function updateComment(commentId: string, body: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('comments')
+    .update({ body: body.trim(), is_edited: true })
+    .eq('id', commentId);
+  if (error) throw error;
+}
+
+export async function deleteComment(commentId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('comments').delete().eq('id', commentId);
+  if (error) throw error;
+}
+
+/* ========================= التفاعلات ========================= */
+
+export async function fetchReactions(
+  articleId: string,
+  userId?: string | null
+): Promise<ReactionSummary> {
+  const empty: ReactionSummary = {
+    counts: { like: 0, inspiring: 0, surprising: 0, disagree: 0 },
+    total: 0,
+    userReaction: null,
+  };
+  if (!isSupabaseConfigured || !supabase) return empty;
+  const { data, error } = await supabase
+    .from('article_reactions')
+    .select('reaction, user_id')
+    .eq('article_id', articleId);
+  if (error) throw error;
+
+  for (const row of data ?? []) {
+    const r = row.reaction as ReactionType;
+    empty.counts[r] = (empty.counts[r] ?? 0) + 1;
+    empty.total += 1;
+    if (userId && row.user_id === userId) {
+      empty.userReaction = r;
+    }
+  }
+  return empty;
+}
+
+export async function toggleReaction(
+  articleId: string,
+  userId: string,
+  reaction: ReactionType,
+  currentReaction: ReactionType | null
+): Promise<ReactionType | null> {
+  const client = requireSupabase();
+  if (currentReaction === reaction) {
+    const { error } = await client
+      .from('article_reactions')
+      .delete()
+      .eq('article_id', articleId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return null;
+  }
+  const { error } = await client
+    .from('article_reactions')
+    .upsert(
+      { article_id: articleId, user_id: userId, reaction },
+      { onConflict: 'article_id,user_id' }
+    );
+  if (error) throw error;
+  return reaction;
+}
+
+/* ========================= مكتبتي (Bookmarks) ========================= */
+
+export async function isArticleBookmarked(articleId: string, userId?: string | null): Promise<boolean> {
+  if (!userId || !isSupabaseConfigured || !supabase) return false;
+  const { data } = await supabase
+    .from('bookmarks')
+    .select('id')
+    .eq('article_id', articleId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  return Boolean(data);
+}
+
+export async function toggleBookmark(articleId: string, userId: string, bookmarked: boolean): Promise<boolean> {
+  const client = requireSupabase();
+  if (bookmarked) {
+    const { error } = await client
+      .from('bookmarks')
+      .delete()
+      .eq('article_id', articleId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return false;
+  }
+  const { error } = await client
+    .from('bookmarks')
+    .insert({ article_id: articleId, user_id: userId });
+  if (error) throw error;
+  return true;
+}
+
+export async function fetchUserBookmarks(userId: string): Promise<Array<{ id: string; note: string; article: Article }>> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('bookmarks')
+    .select('id, note, article:articles(*, author:authors(*), category:categories(*))')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as unknown as Array<{ id: string; note: string; article: Article }>;
+}
+
+/* ========================= متابعة الكتّاب ========================= */
+
+export async function isFollowingAuthor(authorId: string, userId?: string | null): Promise<boolean> {
+  if (!userId || !isSupabaseConfigured || !supabase) return false;
+  const { data } = await supabase
+    .from('author_follows')
+    .select('id')
+    .eq('author_id', authorId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  return Boolean(data);
+}
+
+export async function toggleFollowAuthor(authorId: string, userId: string, following: boolean): Promise<boolean> {
+  const client = requireSupabase();
+  if (following) {
+    const { error } = await client
+      .from('author_follows')
+      .delete()
+      .eq('author_id', authorId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return false;
+  }
+  const { error } = await client
+    .from('author_follows')
+    .insert({ author_id: authorId, user_id: userId });
+  if (error) throw error;
+  return true;
+}
+
+export async function fetchFollowedAuthors(userId: string): Promise<Author[]> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('author_follows')
+    .select('author:authors(*)')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? [])
+    .map((r) => (r as unknown as { author: Author }).author)
+    .filter(Boolean);
+}
+
+export async function fetchFollowingFeed(userId: string): Promise<Article[]> {
+  const authors = await fetchFollowedAuthors(userId);
+  if (authors.length === 0) return [];
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('articles')
+    .select('*, author:authors(*), category:categories(*)')
+    .in('author_id', authors.map((a) => a.id))
+    .eq('status', 'published')
+    .eq('is_visible', true)
+    .order('published_at', { ascending: false })
+    .limit(20);
+  if (error) throw error;
+  return (data ?? []) as Article[];
+}
+
+/* ========================= البودكاست المحفوظ والمتابَع ========================= */
+
+export async function toggleFollowPodcast(showId: string, userId: string, following: boolean): Promise<boolean> {
+  const client = requireSupabase();
+  if (following) {
+    const { error } = await client
+      .from('podcast_follows')
+      .delete()
+      .eq('show_id', showId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return false;
+  }
+  const { error } = await client
+    .from('podcast_follows')
+    .insert({ show_id: showId, user_id: userId });
+  if (error) throw error;
+  return true;
+}
+
+export async function toggleSaveEpisode(episodeId: string, userId: string, saved: boolean): Promise<boolean> {
+  const client = requireSupabase();
+  if (saved) {
+    const { error } = await client
+      .from('saved_episodes')
+      .delete()
+      .eq('episode_id', episodeId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return false;
+  }
+  const { error } = await client
+    .from('saved_episodes')
+    .insert({ episode_id: episodeId, user_id: userId });
+  if (error) throw error;
+  return true;
+}
+
+export async function fetchUserPodcastState(userId: string): Promise<{
+  followedShowIds: string[];
+  savedEpisodeIds: string[];
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { followedShowIds: [], savedEpisodeIds: [] };
+  }
+  const [fRes, sRes] = await Promise.all([
+    supabase.from('podcast_follows').select('show_id').eq('user_id', userId),
+    supabase.from('saved_episodes').select('episode_id').eq('user_id', userId),
+  ]);
+  return {
+    followedShowIds: (fRes.data ?? []).map((r) => r.show_id as string),
+    savedEpisodeIds: (sRes.data ?? []).map((r) => r.episode_id as string),
+  };
+}
+
+/* ========================= البلاغات ========================= */
+
+export async function submitReport(payload: {
+  reporterId: string;
+  targetType: ReportTargetType;
+  commentId?: string;
+  reportedUserId?: string;
+  reportedArticleId?: string;
+  reason: string;
+}): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('comment_reports').insert({
+    reporter_id: payload.reporterId,
+    target_type: payload.targetType,
+    comment_id: payload.commentId ?? null,
+    reported_user_id: payload.reportedUserId ?? null,
+    reported_article_id: payload.reportedArticleId ?? null,
+    reason: payload.reason.trim(),
+  });
+  if (error) throw error;
+}
+
+/* ========================= طلبات الانضمام للكتّاب ========================= */
+
+export async function submitWriterApplication(payload: {
+  applicantUserId?: string | null;
+  fullName: string;
+  email: string;
+  specialty: string;
+  bio: string;
+  writingSamples: string;
+  portfolioLinks?: string;
+}): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('submissions').insert({
+    applicant_user_id: payload.applicantUserId ?? null,
+    full_name: payload.fullName.trim(),
+    email: payload.email.trim().toLowerCase(),
+    specialty: payload.specialty.trim(),
+    bio: payload.bio.trim(),
+    writing_samples: payload.writingSamples.trim(),
+    portfolio_links: (payload.portfolioLinks ?? '').trim(),
+    status: 'pending',
+  });
+  if (error) throw error;
+}
+
+/* ========================= النشرة البريدية ========================= */
+
+export async function subscribeNewsletter(email: string): Promise<'subscribed' | 'duplicate'> {
+  const client = requireSupabase();
+  const normalized = email.trim().toLowerCase();
+  const { error } = await client
+    .from('newsletter_subscribers')
+    .insert({ email: normalized, status: 'active' });
+  if (error) {
+    if (error.code === '23505') return 'duplicate';
+    throw error;
+  }
+  return 'subscribed';
+}
+
+/* ========================= الإشعارات ========================= */
+
+export async function fetchNotifications(userId: string): Promise<NotificationItem[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) throw error;
+  return (data ?? []) as NotificationItem[];
+}
+
+export async function markNotificationRead(notificationId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('notifications')
+    .update({ is_read: true })
+    .eq('id', notificationId);
+  if (error) throw error;
+}
+
+export async function markAllNotificationsRead(userId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('notifications')
+    .update({ is_read: true })
+    .eq('user_id', userId)
+    .eq('is_read', false);
+  if (error) throw error;
+}
+
+export async function deleteNotification(notificationId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('notifications').delete().eq('id', notificationId);
+  if (error) throw error;
+}

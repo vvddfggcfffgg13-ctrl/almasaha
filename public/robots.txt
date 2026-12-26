@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /library
+Disallow: /notifications
+Disallow: /profile
+
+Sitemap: https://almasaha.example.com/sitemap.xml

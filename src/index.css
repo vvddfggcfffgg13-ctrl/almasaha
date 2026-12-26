@@ -1,0 +1,163 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Amiri", Georgia, "Times New Roman", serif;
+  --font-sans: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-surface-subtle: var(--bg-surface-subtle);
+  --color-ink: var(--text-ink);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-line: var(--border-hairline);
+  --color-accent: var(--brand-accent);
+  --color-accent-hover: var(--brand-accent-hover);
+  --color-accent-soft: var(--brand-accent-soft);
+}
+
+:root {
+  --bg-canvas: #F8F7F4;
+  --bg-surface: #FFFFFF;
+  --bg-surface-subtle: #F0EEE9;
+  --bg-glass: rgba(248, 247, 244, 0.78);
+  --text-ink: #171614;
+  --text-secondary: #3F3C37;
+  --text-muted: #66625B;
+  --border-hairline: rgba(23, 22, 20, 0.09);
+  --border-strong: rgba(23, 22, 20, 0.16);
+  --brand-accent: #1D4B6E;
+  --brand-accent-hover: #163A56;
+  --brand-accent-soft: rgba(29, 75, 110, 0.08);
+  --shadow-soft: 0 8px 30px rgba(23, 22, 20, 0.05);
+  color-scheme: light;
+}
+
+.dark {
+  --bg-canvas: #0E0F12;
+  --bg-surface: #15171C;
+  --bg-surface-subtle: #1D2026;
+  --bg-glass: rgba(14, 15, 18, 0.76);
+  --text-ink: #F2F0EC;
+  --text-secondary: #C9C5BE;
+  --text-muted: #9B9790;
+  --border-hairline: rgba(242, 240, 236, 0.10);
+  --border-strong: rgba(242, 240, 236, 0.18);
+  --brand-accent: #74AAD4;
+  --brand-accent-hover: #90BDE0;
+  --brand-accent-soft: rgba(116, 170, 212, 0.13);
+  --shadow-soft: 0 12px 36px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    direction: rtl;
+    scroll-behavior: smooth;
+    background-color: var(--bg-canvas);
+    color: var(--text-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-ink);
+    min-height: 100vh;
+    overflow-x: hidden;
+    text-rendering: optimizeLegibility;
+  }
+
+  .dark body {
+    letter-spacing: 0.004em;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  button, a, input, textarea, select {
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  ::selection {
+    background-color: var(--brand-accent-soft);
+    color: var(--text-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--brand-accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Liquid Glass surface — restrained iOS-inspired translucency */
+.glass-surface {
+  background-color: var(--bg-glass);
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+}
+
+/* Hairline borders */
+.hairline-b {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.hairline-t {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.hairline {
+  border: 1px solid var(--border-hairline);
+}
+
+/* Poetry line preservation */
+.poem-verse {
+  font-family: var(--font-display);
+  white-space: pre-line;
+  line-height: 2.25;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+/* Smooth editorial reveal */
+@keyframes softEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-soft-enter {
+  animation: softEnter 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Subtle horizontal scrollbar hide for mobile category rails */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-soft-enter {
+    animation: none;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
