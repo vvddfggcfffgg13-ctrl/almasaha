@@ -4,7 +4,7 @@ export interface PoetryTypeOption {
   description: string;
 }
 
-/** Classical Arabic poetry forms kept cleanly separated in /poetry */
+/** Classical Arabic poetry forms unified cleanly for /poetry and the poetry editor */
 export const CLASSICAL_POETRY_TYPES: PoetryTypeOption[] = [
   {
     value: 'عمودي',
@@ -12,14 +12,9 @@ export const CLASSICAL_POETRY_TYPES: PoetryTypeOption[] = [
     description: 'قصائد موزونة على البحور الخليلية بشطرين وقافية موحّدة.',
   },
   {
-    value: 'تفعيلة',
-    label: 'تفعيلة',
-    description: 'قصيدة حديثة قائمة على وحدة التفعيلة والإيقاع الداخلي.',
-  },
-  {
-    value: 'الشعر الحر',
-    label: 'الشعر الحر',
-    description: 'نص شعري متحرر من التناظر التقليدي والقافية الموحّدة مع حفظ الإيقاع والصورة.',
+    value: 'شعر التفعيلة (الحر)',
+    label: 'شعر التفعيلة (الحر)',
+    description: 'قصيدة حديثة قائمة على وحدة التفعيلة والإيقاع الداخلي وتنويع القافية أو التحرر منها.',
   },
   {
     value: 'قصيدة نثر',
@@ -27,6 +22,42 @@ export const CLASSICAL_POETRY_TYPES: PoetryTypeOption[] = [
     description: 'نص شعري كثيف يستند إلى الصورة والموسيقى الخفية والتوتر الدلالي.',
   },
 ];
+
+/** Legacy values mapped to the unified "شعر التفعيلة (الحر)" label without altering DB records */
+export const LEGACY_TAFEELA_FREE_TYPES = new Set<string>([
+  'تفعيلة',
+  'التفعيلة',
+  'الشعر الحر',
+  'شعر حر',
+  'شعر التفعيلة',
+  'شعر التفعيلة (الحر)',
+]);
+
+/** Normalizes legacy classical poetic form names for UI display and editor selection */
+export function normalizeClassicalPoetryForm(rawType?: string | null): string {
+  const t = (rawType ?? '').trim();
+  if (!t) return 'عمودي';
+  if (t === 'العمودي') return 'عمودي';
+  if (LEGACY_TAFEELA_FREE_TYPES.has(t)) return 'شعر التفعيلة (الحر)';
+  return t;
+}
+
+/** Checks whether a stored poem poetry_type matches a filter value on /poetry */
+export function matchesClassicalPoetryFilter(
+  poemPoetryType: string | null | undefined,
+  filterValue: string
+): boolean {
+  if (filterValue === 'all') return true;
+  const raw = (poemPoetryType ?? '').trim();
+  if (!raw) return false;
+  if (filterValue === 'شعر التفعيلة (الحر)') {
+    return LEGACY_TAFEELA_FREE_TYPES.has(raw);
+  }
+  if (filterValue === 'عمودي') {
+    return raw === 'عمودي' || raw === 'العمودي';
+  }
+  return raw === filterValue;
+}
 
 /** Iraqi popular (vernacular) poetry forms for /iraqi-poetry */
 export const IRAQI_POETRY_TYPES: PoetryTypeOption[] = [
@@ -124,6 +155,26 @@ const NORMALIZED_IRAQI_KEYWORDS = [
 ];
 
 /**
+ * Arabic combining diacritics & annotation marks stripped ONLY for reader-controlled display.
+ * Preserves base Arabic letters, hamzas (أ إ آ ؤ ئ ء), Iraqi letters (گ چ ژ پ),
+ * punctuation, line breaks, blank stanza lines, and `|||`.
+ */
+const ARABIC_DIACRITICS_REGEX =
+  /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED\u08D3-\u08FF]/g;
+
+export function hasArabicDiacritics(text: string): boolean {
+  if (!text) return false;
+  ARABIC_DIACRITICS_REGEX.lastIndex = 0;
+  return ARABIC_DIACRITICS_REGEX.test(text);
+}
+
+export function stripArabicDiacritics(text: string): string {
+  if (!text) return text;
+  ARABIC_DIACRITICS_REGEX.lastIndex = 0;
+  return text.replace(ARABIC_DIACRITICS_REGEX, '');
+}
+
+/**
  * Determines whether a poem article belongs to the Iraqi Popular Poetry track
  * without modifying any stored records. Checks category slug first, then poetry_type, then tags.
  */
@@ -166,7 +217,7 @@ export type ParsedPoemLine =
   | { type: 'single'; text: string };
 
 /**
- * Parses a poem body verbatim — preserving every Iraqi letter (گ چ ژ), diacritic,
+ * Parses a poem body verbatim — preserving every Iraqi letter (گ چ ژ پ), diacritic,
  * dialect word, and line break. NEVER normalizes or rewrites spelling.
  */
 export function parsePoemLines(body: string): ParsedPoemLine[] {
@@ -225,9 +276,11 @@ export function formatPoemForCopy(params: {
   return parts.join('\n\n');
 }
 
-/** Helper to check whether a poetry type is a classical form */
+/** Helper to check whether a poetry type is a classical form (including legacy aliases) */
 export function isClassicalPoetryType(poetryType?: string | null): boolean {
   const t = (poetryType ?? '').trim();
+  if (!t) return false;
+  if (t === 'العمودي' || LEGACY_TAFEELA_FREE_TYPES.has(t)) return true;
   return CLASSICAL_POETRY_TYPES.some((c) => c.value === t);
 }
 
@@ -276,12 +329,13 @@ export const CLASSICAL_POETRY_THEMES: string[] = [
   'تجارب جديدة',
 ];
 
-const CLASSICAL_METERED_TYPES = new Set<string>(['عمودي', 'العمودي', 'تفعيلة', 'التفعيلة']);
+/** Classical metered form strictly limited to عمودي */
+const CLASSICAL_METERED_TYPES = new Set<string>(['عمودي', 'العمودي']);
+
+/** Forms with conventional rhyme/rawi metadata (excludes تفعيلة/حر/نثر/أخرى) */
 const RHYMED_TYPES = new Set<string>([
   'عمودي',
   'العمودي',
-  'تفعيلة',
-  'التفعيلة',
   'الشعر الشعبي العمودي',
   'الأبوذية',
   'الدارمي',
@@ -289,6 +343,7 @@ const RHYMED_TYPES = new Set<string>([
   'النصاوي',
   'العتابة',
 ]);
+
 const VERTICAL_HEMISTICH_TYPES = new Set<string>([
   'عمودي',
   'العمودي',
@@ -300,13 +355,13 @@ const VERTICAL_HEMISTICH_TYPES = new Set<string>([
   'العتابة',
 ]);
 
-/** Show Arabic meter selector only for classical metered forms (not prose poems or non-metered forms) */
+/** Show Arabic meter selector ONLY for classical vertical poems (عمودي) */
 export function shouldShowMeter(poetryType?: string | null): boolean {
   const t = (poetryType ?? '').trim();
   return CLASSICAL_METERED_TYPES.has(t);
 }
 
-/** Show rhyme / rawi inputs only for forms that conventionally use rhyme or structured endings */
+/** Show rhyme / rawi inputs only for forms that conventionally use fixed rhyme */
 export function shouldShowRhyme(poetryType?: string | null): boolean {
   const t = (poetryType ?? '').trim();
   return RHYMED_TYPES.has(t);
@@ -319,6 +374,7 @@ export function isVerticalHemistichType(poetryType?: string | null): boolean {
 }
 
 export interface PoemMetadata {
+  poetName?: string;
   meter?: string;
   rhyme?: string;
   rawi?: string;
@@ -346,7 +402,10 @@ export function parsePoemMetaSubtitle(subtitle?: string | null): PoemMetadata {
   const extraParts: string[] = [];
 
   for (const part of parts) {
-    if (part.startsWith('البحر:')) {
+    if (part.startsWith('الشاعر:')) {
+      const value = part.slice('الشاعر:'.length).trim();
+      if (value) meta.poetName = value;
+    } else if (part.startsWith('البحر:')) {
       meta.meter = part.slice('البحر:'.length).trim();
     } else if (part.startsWith('القافية:')) {
       meta.rhyme = part.slice('القافية:'.length).trim();
@@ -386,6 +445,7 @@ export function parsePoemMetaSubtitle(subtitle?: string | null): PoemMetadata {
  */
 export function formatPoemMetaSubtitle(meta: PoemMetadata): string {
   const parts: string[] = [];
+  if (meta.poetName?.trim()) parts.push(`الشاعر: ${meta.poetName.trim()}`);
   if (meta.meter?.trim()) parts.push(`البحر: ${meta.meter.trim()}`);
   if (meta.rhyme?.trim()) parts.push(`القافية: ${meta.rhyme.trim()}`);
   if (meta.rawi?.trim()) parts.push(`الروي: ${meta.rawi.trim()}`);
@@ -393,6 +453,38 @@ export function formatPoemMetaSubtitle(meta: PoemMetadata): string {
   if (meta.specialty?.trim()) parts.push(`الاختصاص: ${meta.specialty.trim()}`);
   if (meta.extraNote?.trim()) parts.push(meta.extraNote.trim());
   return parts.join(' · ');
+}
+
+/**
+ * Resolves the display poet name for a poem without inventing fake names:
+ * 1) Explicit manual poet name stored in subtitle metadata (`الشاعر: ...`) or future `poet_name` column
+ * 2) Linked registered author's `display_name`
+ */
+export function resolvePoemPoetName(article?: {
+  poet_name?: string | null;
+  subtitle?: string | null;
+  author?: { display_name?: string | null } | null;
+} | null): string | undefined {
+  if (!article) return undefined;
+  const directColumn = (article.poet_name ?? '').trim();
+  if (directColumn) return directColumn;
+  const parsed = parsePoemMetaSubtitle(article.subtitle);
+  if (parsed.poetName?.trim()) return parsed.poetName.trim();
+  const linked = (article.author?.display_name ?? '').trim();
+  return linked || undefined;
+}
+
+/**
+ * Returns the poem subtitle for article header display without duplicating the poet name
+ * (since poet attribution is shown in the header/byline and PoemView action bar).
+ */
+export function getPoemDisplaySubtitle(article?: {
+  subtitle?: string | null;
+} | null): string | undefined {
+  if (!article?.subtitle) return undefined;
+  const parsed = parsePoemMetaSubtitle(article.subtitle);
+  const formatted = formatPoemMetaSubtitle({ ...parsed, poetName: undefined });
+  return formatted || undefined;
 }
 
 /**
@@ -417,9 +509,8 @@ export function inferPoetrySpecialty(article: {
   if (t === 'عمودي' || t === 'العمودي' || parsed.meter) {
     return 'الشعر العمودي والبحور';
   }
-  if (t === 'قصيدة نثر' || t === 'الشعر الحر' || t === 'تفعيلة' || t === 'التفعيلة') {
+  if (t === 'قصيدة نثر' || LEGACY_TAFEELA_FREE_TYPES.has(t)) {
     return 'الشعر الحر وقصيدة النثر';
   }
   return 'الشعر الفصيح';
 }
-

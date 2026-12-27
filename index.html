@@ -58,7 +58,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=Cairo:wght@500;600;700&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Noto+Naskh+Arabic:wght@400;600;700&family=Noto+Sans+Arabic:wght@400;500;600;700&family=Tajawal:wght@400;500;700&display=swap"
       rel="stylesheet"
     />
     <script id="almasaha-site-ldjson" type="application/ld+json">
@@ -132,10 +132,50 @@
       (function () {
         try {
           var pref = localStorage.getItem('almasaha-theme') || 'system';
-          var isDark =
-            pref === 'dark' ||
-            (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-          if (isDark) document.documentElement.classList.add('dark');
+          var root = document.documentElement;
+          root.classList.remove('dark', 'blue-glass');
+          if (pref === 'blue-glass') {
+            root.classList.add('blue-glass');
+            root.setAttribute('data-theme', 'blue-glass');
+          } else {
+            var isDark =
+              pref === 'dark' ||
+              (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            if (isDark) {
+              root.classList.add('dark');
+              root.setAttribute('data-theme', 'dark');
+            } else {
+              root.setAttribute('data-theme', 'light');
+            }
+          }
+
+          var validAccents = { ocean: 1, indigo: 1, emerald: 1, violet: 1, rose: 1, graphite: 1 };
+          var accent = localStorage.getItem('almasaha-accent') || 'ocean';
+          root.setAttribute('data-accent', validAccents[accent] ? accent : 'ocean');
+
+          var rawTypo = localStorage.getItem('almasaha-typography-v1');
+          if (rawTypo) {
+            var t = JSON.parse(rawTypo);
+            var fonts = {
+              'ibm-plex': '"IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif',
+              'cairo': '"Cairo", "IBM Plex Sans Arabic", system-ui, sans-serif',
+              'amiri': '"Amiri", Georgia, "Times New Roman", serif',
+              'tajawal': '"Tajawal", "IBM Plex Sans Arabic", system-ui, sans-serif',
+              'noto-naskh': '"Noto Naskh Arabic", "Amiri", Georgia, serif',
+              'noto-sans': '"Noto Sans Arabic", "IBM Plex Sans Arabic", system-ui, sans-serif'
+            };
+            var spacings = { compact: '1.75', normal: '1.95', relaxed: '2.2' };
+            var widths = { narrow: '58ch', comfortable: '68ch', wide: '78ch' };
+            if (t.headingFont && fonts[t.headingFont]) root.style.setProperty('--font-role-heading', fonts[t.headingFont]);
+            if (t.bodyFont && fonts[t.bodyFont]) root.style.setProperty('--font-role-body', fonts[t.bodyFont]);
+            if (t.poetryFont && fonts[t.poetryFont]) root.style.setProperty('--font-role-poetry', fonts[t.poetryFont]);
+            if (typeof t.fontScale === 'number' && isFinite(t.fontScale)) {
+              var clamped = Math.min(1.25, Math.max(0.9, t.fontScale));
+              root.style.setProperty('--reading-scale', String(clamped));
+            }
+            if (t.lineSpacing && spacings[t.lineSpacing]) root.style.setProperty('--reading-line-height', spacings[t.lineSpacing]);
+            if (t.readingWidth && widths[t.readingWidth]) root.style.setProperty('--reading-max-width', widths[t.readingWidth]);
+          }
         } catch (e) {}
       })();
     </script>

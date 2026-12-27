@@ -311,7 +311,7 @@ export function SubmitPoemPage() {
           <Feather className="w-5 h-5 shrink-0 text-accent" />
           <div>
             <div className="text-sm font-bold">الشعر الفصيح</div>
-            <div className="text-[11px] text-ink-muted">عمودي، تفعيلة، قصيدة نثر</div>
+            <div className="text-[11px] text-ink-muted">عمودي، شعر التفعيلة (الحر)، قصيدة نثر</div>
           </div>
         </button>
       </div>

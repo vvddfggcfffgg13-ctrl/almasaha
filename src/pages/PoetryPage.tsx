@@ -3,7 +3,14 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Feather, PenLine, ScrollText, Search } from 'lucide-react';
 import { fetchArticles, fetchAuthors } from '../services/contentService';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
-import { CLASSICAL_POETRY_TYPES, isIraqiPopularPoem, parsePoemLines } from '../lib/poetryConfig';
+import {
+  CLASSICAL_POETRY_TYPES,
+  isIraqiPopularPoem,
+  matchesClassicalPoetryFilter,
+  normalizeClassicalPoetryForm,
+  parsePoemLines,
+  resolvePoemPoetName,
+} from '../lib/poetryConfig';
 import { EmptyState } from '../components/ui/EmptyState';
 import type { Article, Author } from '../types/database';
 
@@ -17,7 +24,7 @@ export function PoetryPage() {
   useEffect(() => {
     applyPageSeo({
       title: 'الشعر الفصيح والقصائد | المساحة',
-      description: 'ديوان المساحة للشعراء والقصائد العمودية والتفعيلة وقصيدة النثر.',
+      description: 'ديوان المساحة للشعراء والقصائد العمودية وشعر التفعيلة (الحر) وقصيدة النثر.',
       path: '/poetry',
       jsonLd: buildCollectionSchema(
         'الشعر الفصيح والقصائد',
@@ -53,12 +60,14 @@ export function PoetryPage() {
   const q = query.trim().toLowerCase();
 
   const filteredPoems = classicalPoems.filter((p) => {
-    const typeOk = typeFilter === 'الكل' || p.poetry_type === typeFilter;
+    const typeOk =
+      typeFilter === 'الكل' || matchesClassicalPoetryFilter(p.poetry_type, typeFilter);
+    const poetName = resolvePoemPoetName(p) ?? '';
     const textOk =
       !q ||
       p.title.toLowerCase().includes(q) ||
       (p.body_text ?? '').toLowerCase().includes(q) ||
-      (p.author?.display_name ?? '').toLowerCase().includes(q);
+      poetName.toLowerCase().includes(q);
     return typeOk && textOk;
   });
 
@@ -69,7 +78,7 @@ export function PoetryPage() {
           <p className="text-xs text-accent font-semibold">ديوان المساحة</p>
           <h1 className="text-3xl sm:text-4xl font-bold text-ink">الشعر الفصيح والقصائد</h1>
           <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
-            مساحة أدبية مستقلة تحتفي بالقصيدة العربية الفصيحة، عمودية وتفعيلة وقصيدة نثر، بتنسيق يليق بإيقاع البيت والسطر.
+            مساحة أدبية مستقلة تحتفي بالقصيدة العربية الفصيحة، العمودية وشعر التفعيلة (الحر) وقصيدة النثر، بتنسيق يليق بإيقاع البيت والسطر.
           </p>
         </div>
 
@@ -147,9 +156,15 @@ export function PoetryPage() {
                 className="ios-tap ios-card-lg group p-7 sm:p-8 space-y-4"
               >
                 <div className="flex items-center gap-2 text-xs text-ink-muted">
-                  <span className="text-accent font-medium">{poem.poetry_type || 'قصيدة'}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{poem.author?.display_name || 'شاعر المساحة'}</span>
+                  <span className="text-accent font-medium">
+                    {poem.poetry_type ? normalizeClassicalPoetryForm(poem.poetry_type) : 'قصيدة'}
+                  </span>
+                  {resolvePoemPoetName(poem) && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{resolvePoemPoetName(poem)}</span>
+                    </>
+                  )}
                 </div>
                 <h2 className="text-2xl font-bold text-ink group-hover:text-accent transition-colors">
                   {poem.title}

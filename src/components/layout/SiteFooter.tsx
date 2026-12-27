@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
-import { ExternalLink, Mail, Monitor, Moon, Sun } from 'lucide-react';
-import { useTheme } from '../../contexts/ThemeContext';
+import { ExternalLink, Mail } from 'lucide-react';
 import { useSiteSettings } from '../../contexts/SiteSettingsContext';
 import { sanitizeUrl } from '../../lib/utils';
+import { ThemeSelector } from '../ui/ThemeSelector';
 
 const SOCIAL_ITEMS: Array<{ key: 'x' | 'instagram' | 'youtube' | 'telegram' | 'facebook'; label: string }> = [
   { key: 'x', label: 'X' },
@@ -13,7 +13,6 @@ const SOCIAL_ITEMS: Array<{ key: 'x' | 'instagram' | 'youtube' | 'telegram' | 'f
 ];
 
 export function SiteFooter() {
-  const { preference, setPreference } = useTheme();
   const { settings, contactEmail } = useSiteSettings();
 
   const activeSocials = SOCIAL_ITEMS.map((item) => {
@@ -102,27 +101,7 @@ export function SiteFooter() {
               <li><Link to="/privacy" className="hover:text-accent transition-colors">سياسة الخصوصية</Link></li>
               <li><Link to="/terms" className="hover:text-accent transition-colors">شروط الاستخدام</Link></li>
             </ul>
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-surface-subtle">
-              {([
-                { id: 'light', label: 'فاتح', icon: Sun },
-                { id: 'dark', label: 'داكن', icon: Moon },
-                { id: 'system', label: 'تلقائي', icon: Monitor },
-              ] as const).map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setPreference(id)}
-                  className={`ios-tap px-2.5 py-1.5 text-[11px] font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                    preference === id
-                      ? 'bg-surface text-ink shadow-sm'
-                      : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
+            <ThemeSelector variant="inline" />
           </div>
         </div>
 

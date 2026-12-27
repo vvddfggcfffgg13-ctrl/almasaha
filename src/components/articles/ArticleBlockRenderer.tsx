@@ -4,7 +4,7 @@ import { EditorialImage } from '../ui/EditorialImage';
 
 export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
   return (
-    <div className="space-y-7 text-[17px] leading-[1.95] text-ink-secondary">
+    <div className="reading-prose space-y-7 text-ink-secondary">
       {blocks.map((block, index) => {
         const c = block.content || {};
         switch (block.block_type) {
@@ -14,7 +14,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 key={block.id || index}
                 className={
                   index === 0
-                    ? 'text-[18px] sm:text-[19px] leading-[1.9] text-ink font-normal'
+                    ? 'reading-lead text-ink font-normal'
                     : ''
                 }
               >

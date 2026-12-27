@@ -6,7 +6,11 @@ import { formatArabicDate, formatDuration } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 import type { Category } from '../types/database';
 
-import { isIraqiPopularPoem } from '../lib/poetryConfig';
+import {
+  isIraqiPopularPoem,
+  normalizeClassicalPoetryForm,
+  resolvePoemPoetName,
+} from '../lib/poetryConfig';
 
 const SUGGESTIONS = ['بغداد', 'الشعر', 'الشعر الشعبي العراقي', 'الأبوذية', 'الدارمي', 'الزهيري', 'الفلسفة'];
 
@@ -174,9 +178,16 @@ export function SearchPage() {
                     <Link key={p.id} to={`/article/${p.slug}`} className="block py-4 group space-y-1">
                       <p className="text-xs text-ink-muted">
                         <span className={iraqi ? 'text-amber-800 dark:text-amber-300 font-semibold' : ''}>
-                          {p.poetry_type || (iraqi ? 'شعر شعبي عراقي' : 'قصيدة')}
+                          {p.poetry_type
+                            ? iraqi
+                              ? p.poetry_type
+                              : normalizeClassicalPoetryForm(p.poetry_type)
+                            : iraqi
+                            ? 'شعر شعبي عراقي'
+                            : 'قصيدة'}
                         </span>
-                        {iraqi ? ' · شعر شعبي عراقي' : ''} · {p.author?.display_name}
+                        {iraqi ? ' · شعر شعبي عراقي' : ''}
+                        {resolvePoemPoetName(p) ? ` · ${resolvePoemPoetName(p)}` : ''}
                       </p>
                       <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{p.title}</h3>
                     </Link>

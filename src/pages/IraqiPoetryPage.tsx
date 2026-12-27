@@ -8,6 +8,7 @@ import {
   IRAQI_POETRY_TYPES,
   isIraqiPopularPoem,
   parsePoemLines,
+  resolvePoemPoetName,
 } from '../lib/poetryConfig';
 import { EmptyState } from '../components/ui/EmptyState';
 import type { Article, Author } from '../types/database';
@@ -82,12 +83,13 @@ export function IraqiPoetryPage() {
         (p.tags ?? []).some((tag) => (tag.name ?? '').includes(themeFilter)) ||
         (p.subtitle ?? '').includes(themeFilter) ||
         (p.excerpt ?? '').includes(themeFilter);
+      const poetName = resolvePoemPoetName(p) ?? '';
       const textOk =
         !q ||
         p.title.toLowerCase().includes(q) ||
         (p.body_text ?? '').toLowerCase().includes(q) ||
         (p.poetry_type ?? '').toLowerCase().includes(q) ||
-        (p.author?.display_name ?? '').toLowerCase().includes(q);
+        poetName.toLowerCase().includes(q);
       return typeOk && themeOk && textOk;
     });
   }, [iraqiPoems, typeFilter, themeFilter, q]);
@@ -264,8 +266,12 @@ export function IraqiPoetryPage() {
                     <span className="text-amber-800 dark:text-amber-300 font-semibold">
                       {poem.poetry_type || 'شعر شعبي عراقي'}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{poem.author?.display_name || 'شاعر المساحة'}</span>
+                    {resolvePoemPoetName(poem) && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{resolvePoemPoetName(poem)}</span>
+                      </>
+                    )}
                   </div>
                   <h2 className="text-2xl font-bold text-ink group-hover:text-accent transition-colors">
                     {poem.title}

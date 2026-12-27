@@ -1,13 +1,15 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
-import { DesktopSidebar, MobileBottomNav, MobileTopBar } from './SiteHeader';
+import { DesktopSidebar, DesktopTopBar, MobileBottomNav, MobileTopBar } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
 import { MiniAudioPlayer } from './MiniAudioPlayer';
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
   const { currentEpisode } = useAudioPlayer();
+  const { pathname } = useLocation();
+  const isAdminRoute = pathname.startsWith('/admin');
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
@@ -19,6 +21,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
           currentEpisode ? 'pb-36 lg:pb-20' : 'pb-20 lg:pb-0'
         }`}
       >
+        {!isAdminRoute && <DesktopTopBar />}
         {!isSupabaseConfigured && (
           <div className="mx-4 sm:mx-6 lg:mx-8 mt-4 p-4 ios-card flex flex-wrap items-center justify-between gap-3 text-xs text-ink-secondary">
             <span>

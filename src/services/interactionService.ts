@@ -380,12 +380,33 @@ export interface SubmitApplicationPayload {
   volunteerAck: boolean;
   publishingPolicyAck?: boolean;
   websiteHp?: string;
-  turnstileToken?: string;
+  requireAuthSession?: boolean;
 }
 
 export interface SubmitApplicationResult {
   saved: boolean;
   reason?: 'honeypot';
+}
+
+export async function fetchActiveWriterSubmission(
+  userId: string
+): Promise<{ id: string; status: string; created_at: string } | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('submissions')
+      .select('id, status, created_at')
+      .eq('applicant_user_id', userId)
+      .eq('application_type', 'writer')
+      .in('status', ['pending', 'under_review', 'needs_info'])
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) return null;
+    return data as { id: string; status: string; created_at: string };
+  } catch {
+    return null;
+  }
 }
 
 export async function submitApplication(
@@ -396,8 +417,31 @@ export async function submitApplication(
     return { saved: false, reason: 'honeypot' };
   }
 
-  const email = normalizeEmailInput(payload.email);
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+  const client = requireSupabase();
+  let verifiedUserId: string | null = payload.applicantUserId ?? null;
+  let verifiedEmail = normalizeEmailInput(payload.email);
+
+  if (payload.requireAuthSession) {
+    const { data: sessionData, error: sessionErr } = await client.auth.getSession();
+    const sessionUser = sessionData?.session?.user;
+    if (sessionErr || !sessionUser?.id) {
+      throw new Error('يجب تسجيل الدخول أو إنشاء حساب أولاً قبل إرسال طلب الانضمام ككاتب.');
+    }
+    verifiedUserId = sessionUser.id;
+    // Always trust the verified authenticated session email over manually entered input
+    if (sessionUser.email) {
+      verifiedEmail = normalizeEmailInput(sessionUser.email);
+    }
+
+    if (payload.applicationType === 'writer') {
+      const existing = await fetchActiveWriterSubmission(sessionUser.id);
+      if (existing) {
+        throw new Error('لديك طلب انضمام ككاتب قيد المراجعة بالفعل. يرجى انتظار قرار هيئة التحرير قبل إرسال طلب جديد.');
+      }
+    }
+  }
+
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(verifiedEmail)) {
     throw new Error('يرجى إدخال بريد إلكتروني صحيح.');
   }
   if (!payload.volunteerAck) {
@@ -407,50 +451,11 @@ export async function submitApplication(
     throw new Error('يجب الموافقة على سياسة النشر قبل إرسال طلب الكاتب.');
   }
 
-  const client = requireSupabase();
-  const useEdge = Boolean(import.meta.env.VITE_TURNSTILE_SITE_KEY);
-
-  if (useEdge) {
-    const { data: sessionData } = await client.auth.getSession();
-    const token = sessionData.session?.access_token;
-    const res = await fetch('/api/submissions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        applicationType: payload.applicationType,
-        applicantUserId: payload.applicantUserId ?? null,
-        fullName: payload.fullName.trim().slice(0, 120),
-        email: email.slice(0, 254),
-        phone: (payload.phone ?? '').trim().slice(0, 40),
-        specialty: payload.specialty.trim().slice(0, 160),
-        bio: (payload.bio ?? '').trim().slice(0, 4000),
-        experience: (payload.experience ?? '').trim().slice(0, 4000),
-        skills: (payload.skills ?? '').trim().slice(0, 3000),
-        availability: (payload.availability ?? '').trim().slice(0, 200),
-        writingSamples: (payload.writingSamples ?? '').trim().slice(0, 12000),
-        portfolioLinks: (payload.portfolioLinks ?? '').trim().slice(0, 2000),
-        messageToEditors: (payload.messageToEditors ?? '').trim().slice(0, 4000),
-        volunteerAck: true,
-        publishingPolicyAck: Boolean(payload.publishingPolicyAck),
-        website_hp: payload.websiteHp ?? '',
-        turnstileToken: payload.turnstileToken ?? '',
-      }),
-    });
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok) {
-      throw new Error(body.error || 'تعذّر إرسال الطلب حالياً. حاول لاحقاً.');
-    }
-    return { saved: true };
-  }
-
   const { error } = await client.from('submissions').insert({
     application_type: payload.applicationType,
-    applicant_user_id: payload.applicantUserId ?? null,
+    applicant_user_id: verifiedUserId,
     full_name: payload.fullName.trim().slice(0, 120),
-    email: email.slice(0, 254),
+    email: verifiedEmail.slice(0, 254),
     phone: (payload.phone ?? '').trim().slice(0, 40),
     specialty: payload.specialty.trim().slice(0, 160),
     bio: (payload.bio ?? '').trim().slice(0, 4000),
@@ -520,7 +525,7 @@ export async function submitWriterApplication(payload: {
 
 export async function subscribeNewsletter(
   email: string,
-  options?: { websiteHp?: string; turnstileToken?: string }
+  options?: { websiteHp?: string }
 ): Promise<'accepted'> {
   if (options?.websiteHp && options.websiteHp.trim().length > 0) {
     return 'accepted';
@@ -531,20 +536,6 @@ export async function subscribeNewsletter(
   }
 
   const client = requireSupabase();
-  if (import.meta.env.VITE_TURNSTILE_SITE_KEY) {
-    const res = await fetch('/api/newsletter', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: normalized,
-        website_hp: options?.websiteHp ?? '',
-        turnstileToken: options?.turnstileToken ?? '',
-      }),
-    });
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok) throw new Error(body.error || 'تعذّر إتمام الاشتراك حالياً.');
-    return 'accepted';
-  }
 
   // Prefer neutral RPC (migration 007) to prevent email enumeration
   const { error: rpcError } = await client.rpc('subscribe_newsletter_safe', {

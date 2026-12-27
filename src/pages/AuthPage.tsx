@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { normalizeEmailInput, useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { applyPageSeo } from '../lib/seo';
+import { normalizeUsername, sanitizeInternalRedirect, validateUsername } from '../lib/username';
 
 type AuthMode = 'signin' | 'signup' | 'reset' | 'update_password';
 
@@ -122,9 +123,16 @@ export function AuthPage() {
   } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const [mode, setMode] = useState<AuthMode>('signin');
+  const initialModeParam = searchParams.get('mode');
+  const redirectTarget = sanitizeInternalRedirect(searchParams.get('redirect'), '/profile');
+
+  const [mode, setMode] = useState<AuthMode>(
+    initialModeParam === 'signup' ? 'signup' : 'signin'
+  );
   const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -148,9 +156,9 @@ export function AuthPage() {
       return;
     }
     if (user && mode !== 'update_password') {
-      navigate('/profile');
+      navigate(redirectTarget, { replace: true });
     }
-  }, [user, isPasswordRecovery, mode, navigate]);
+  }, [user, isPasswordRecovery, mode, navigate, redirectTarget]);
 
   useEffect(() => {
     if (authCallbackError) {
@@ -207,6 +215,16 @@ export function AuthPage() {
         setError('يرجى إدخال اسمك الكامل (حرفان على الأقل).');
         return;
       }
+      const { username: cleanedUsername, error: usernameError } = validateUsername(username, {
+        required: true,
+      });
+      if (cleanedUsername !== username) {
+        setUsername(cleanedUsername);
+      }
+      if (usernameError) {
+        setError(usernameError);
+        return;
+      }
       if (password.length < 8) {
         setError('كلمة المرور يجب أن تتكون من 8 أحرف على الأقل.');
         return;
@@ -218,17 +236,21 @@ export function AuthPage() {
       if (mode === 'signin') {
         await signIn(normalizedEmail, password);
         toast('أهلاً بعودتك إلى المساحة.', 'success');
-        navigate('/profile');
+        navigate(redirectTarget, { replace: true });
       } else if (mode === 'signup') {
-        const outcome = await signUp(normalizedEmail, password, fullName);
+        const outcome = await signUp(normalizedEmail, password, fullName, username);
         if (outcome.status === 'already_registered') {
           setError(
             'هذا البريد الإلكتروني مسجّل بالفعل (عبر البريد وكلمة المرور أو عبر Google). حفاظاً على حسابك وأدوارك وعدم إنشاء حساب مكرر، سجّل الدخول مباشرة عبر Google أو استخدم «نسيت كلمة المرور؟» لتعيين كلمة مرور للحساب نفسه.'
           );
           setMode('signin');
         } else if (outcome.status === 'signed_in') {
-          toast('تم إنشاء الحساب وتسجيل الدخول. يُفضّل تفعيل تأكيد البريد من إعدادات Supabase لحماية الحساب.', 'info');
-          navigate('/profile');
+          toast(
+            outcome.usernameWarning ||
+              'تم إنشاء الحساب وتسجيل الدخول. يُفضّل تفعيل تأكيد البريد من إعدادات Supabase لحماية الحساب.',
+            'info'
+          );
+          navigate(redirectTarget, { replace: true });
         } else {
           setMessage(
             'تم إرسال رابط تأكيد إلى بريدك الإلكتروني. يجب تأكيد البريد أولاً قبل استخدام الحساب أو ربط هوية Google بأمان.'
@@ -255,7 +277,7 @@ export function AuthPage() {
     }
     setGoogleBusy(true);
     try {
-      await signInWithGoogle();
+      await signInWithGoogle(redirectTarget);
     } catch (err) {
       setError(formatAuthError(err));
       setGoogleBusy(false);
@@ -313,19 +335,50 @@ export function AuthPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           {mode === 'signup' && (
-            <div className="space-y-1.5">
-              <label htmlFor="auth-name" className="text-xs font-medium text-ink-muted">الاسم الكامل</label>
-              <input
-                id="auth-name"
-                name="fullName"
-                type="text"
-                autoComplete="name"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                required
-                className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
-              />
-            </div>
+            <>
+              <div className="space-y-1.5">
+                <label htmlFor="auth-name" className="text-xs font-medium text-ink-muted">الاسم الكامل</label>
+                <input
+                  id="auth-name"
+                  name="fullName"
+                  type="text"
+                  autoComplete="name"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="auth-username" className="text-xs font-medium text-ink-muted">
+                  اسم المستخدم
+                </label>
+                <input
+                  id="auth-username"
+                  name="username"
+                  type="text"
+                  dir="ltr"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  onBlur={() => {
+                    const cleaned = normalizeUsername(username);
+                    if (cleaned !== username) setUsername(cleaned);
+                  }}
+                  required
+                  minLength={3}
+                  maxLength={32}
+                  placeholder="example_writer"
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink text-right [unicode-bidi:isolate] outline-none focus:border-accent"
+                />
+                <p className="text-[11px] text-ink-muted leading-relaxed">
+                  من 3 إلى 32 حرفاً إنجليزياً أو أرقاماً أو (_ . -) بدون مسافات.
+                </p>
+              </div>
+            </>
           )}
 
           {mode !== 'update_password' && (

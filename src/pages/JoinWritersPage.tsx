@@ -6,7 +6,10 @@ import {
   ChevronDown,
   HandHeart,
   Info,
+  Lock,
+  LogIn,
   PenLine,
+  UserPlus,
 } from 'lucide-react';
 import { normalizeEmailInput, useAuth } from '../contexts/AuthContext';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
@@ -24,9 +27,10 @@ import {
   VOLUNTEER_DOMAINS,
   WRITER_SPECIALTIES,
 } from '../lib/joinConfig';
-import { submitApplication } from '../services/interactionService';
+import { fetchActiveWriterSubmission, submitApplication } from '../services/interactionService';
 import { applyPageSeo, buildBreadcrumbSchema, SITE_ORIGIN } from '../lib/seo';
 import { sanitizeUrl } from '../lib/utils';
+import { clearJoinDraft, loadJoinDraft, saveJoinDraft } from '../lib/username';
 import type { ApplicationType } from '../types/database';
 
 const TRACK_ICONS: Record<ApplicationType, typeof PenLine> = {
@@ -46,38 +50,94 @@ function validateOptionalLinks(raw: string): boolean {
 }
 
 export function JoinWritersPage() {
-  const { user } = useAuth();
+  const { user, loading: authLoading, profile } = useAuth();
   const { contactEmail } = useSiteSettings();
   const formRef = useRef<HTMLDivElement>(null);
+  const initialDraft = useRef(loadJoinDraft()).current;
 
-  const [track, setTrack] = useState<ApplicationType>('writer');
-  const [fullName, setFullName] = useState('');
+  const [track, setTrack] = useState<ApplicationType>(initialDraft?.track ?? 'writer');
+  const [fullName, setFullName] = useState(initialDraft?.fullName ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
-  const [phone, setPhone] = useState('');
-  const [specialty, setSpecialty] = useState(WRITER_SPECIALTIES[0]);
-  const [bio, setBio] = useState('');
-  const [experience, setExperience] = useState('');
-  const [skills, setSkills] = useState('');
-  const [availability, setAvailability] = useState(AVAILABILITY_OPTIONS[0]);
-  const [writingSamples, setWritingSamples] = useState('');
-  const [portfolioLinks, setPortfolioLinks] = useState('');
-  const [messageToEditors, setMessageToEditors] = useState('');
+  const [phone, setPhone] = useState(initialDraft?.phone ?? '');
+  const [specialty, setSpecialty] = useState(initialDraft?.specialty ?? WRITER_SPECIALTIES[0]);
+  const [bio, setBio] = useState(initialDraft?.bio ?? '');
+  const [experience, setExperience] = useState(initialDraft?.experience ?? '');
+  const [skills, setSkills] = useState(initialDraft?.skills ?? '');
+  const [availability, setAvailability] = useState(
+    initialDraft?.availability ?? AVAILABILITY_OPTIONS[0]
+  );
+  const [writingSamples, setWritingSamples] = useState(initialDraft?.writingSamples ?? '');
+  const [portfolioLinks, setPortfolioLinks] = useState(initialDraft?.portfolioLinks ?? '');
+  const [messageToEditors, setMessageToEditors] = useState(initialDraft?.messageToEditors ?? '');
   const [volunteerAck, setVolunteerAck] = useState(false);
   const [publishingPolicyAck, setPublishingPolicyAck] = useState(false);
   const [honeypot, setHoneypot] = useState('');
 
+  const [activeWriterSub, setActiveWriterSub] = useState<{
+    id: string;
+    status: string;
+    created_at: string;
+  } | null>(null);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [submittedTrack, setSubmittedTrack] = useState<ApplicationType>('writer');
   const [error, setError] = useState('');
 
+  // Keep draft safely across authentication redirects
   useEffect(() => {
-    if (user?.email && !email) {
+    if (done) return;
+    saveJoinDraft({
+      track,
+      fullName,
+      phone,
+      specialty,
+      bio,
+      experience,
+      skills,
+      availability,
+      writingSamples,
+      portfolioLinks,
+      messageToEditors,
+    });
+  }, [
+    done,
+    track,
+    fullName,
+    phone,
+    specialty,
+    bio,
+    experience,
+    skills,
+    availability,
+    writingSamples,
+    portfolioLinks,
+    messageToEditors,
+  ]);
+
+  useEffect(() => {
+    if (user?.email) {
       setEmail(user.email);
     }
+    if (profile?.full_name && !fullName) {
+      setFullName(profile.full_name);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.email]);
+  }, [user?.email, profile?.full_name]);
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id) {
+      setActiveWriterSub(null);
+      return;
+    }
+    fetchActiveWriterSubmission(user.id).then((sub) => {
+      if (active) setActiveWriterSub(sub);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     const desc =
@@ -130,12 +190,17 @@ export function JoinWritersPage() {
       return;
     }
 
+    if (track === 'writer' && !user) {
+      setError('يجب تسجيل الدخول أو إنشاء حساب أولاً قبل إرسال طلب الانضمام ككاتب.');
+      return;
+    }
+
     if (fullName.trim().length < 2) {
       setError('يرجى إدخال الاسم الكامل (حرفان على الأقل).');
       return;
     }
 
-    const cleanedEmail = normalizeEmailInput(email);
+    const cleanedEmail = normalizeEmailInput(track === 'writer' && user?.email ? user.email : email);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanedEmail)) {
       setError('يرجى إدخال بريد إلكتروني صحيح.');
       return;
@@ -195,6 +260,7 @@ export function JoinWritersPage() {
         volunteerAck,
         publishingPolicyAck: track === 'writer' ? publishingPolicyAck : false,
         websiteHp: honeypot,
+        requireAuthSession: track === 'writer',
       });
       if (!result.saved) {
         setError(
@@ -202,8 +268,12 @@ export function JoinWritersPage() {
         );
         return;
       }
+      clearJoinDraft();
       setSubmittedTrack(track);
       setDone(true);
+      if (track === 'writer' && user?.id) {
+        setActiveWriterSub({ id: 'submitted', status: 'pending', created_at: new Date().toISOString() });
+      }
       if (formRef.current) {
         formRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
@@ -417,6 +487,63 @@ export function JoinWritersPage() {
               </Link>
             </div>
           </div>
+        ) : track === 'writer' && !authLoading && !user ? (
+          <div className="ios-card-lg p-7 sm:p-10 text-center space-y-5">
+            <div className="w-14 h-14 rounded-2xl bg-accent-soft text-accent inline-flex items-center justify-center mx-auto">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div className="space-y-2 max-w-lg mx-auto">
+              <h3 className="text-xl sm:text-2xl font-bold text-ink">
+                يلزم تسجيل الدخول للتقديم ككاتب
+              </h3>
+              <p className="text-sm text-ink-secondary leading-relaxed">
+                لضمان ربط طلب الانضمام بحسابك الفعلي ومنع تضارب البريد الإلكتروني عند الموافقة ومنح صلاحية الكاتب، يجب إنشاء حساب أو تسجيل الدخول أولاً قبل تقديم الطلب.
+              </p>
+              <p className="text-xs text-ink-muted">
+                بعد تسجيل الدخول أو إنشاء حساب جديد ستعود مباشرةً إلى نموذج التقديم دون فقدان اختياراتك.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <Link
+                to="/auth?mode=signup&redirect=%2Fjoin"
+                className="ios-tap inline-flex items-center justify-center gap-2 min-h-[44px] px-6 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>إنشاء حساب جديد</span>
+              </Link>
+              <Link
+                to="/auth?mode=signin&redirect=%2Fjoin"
+                className="ios-tap inline-flex items-center justify-center gap-2 min-h-[44px] px-6 rounded-full bg-surface-subtle hairline text-ink text-sm font-semibold hover:bg-line"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>تسجيل الدخول</span>
+              </Link>
+            </div>
+          </div>
+        ) : track === 'writer' && activeWriterSub ? (
+          <div className="ios-card-lg p-7 sm:p-10 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-accent-soft text-accent inline-flex items-center justify-center mx-auto">
+              <Info className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold text-ink">لديك طلب انضمام ككاتب قيد المراجعة</h3>
+            <p className="text-sm text-ink-secondary leading-relaxed max-w-lg mx-auto">
+              لا حاجة لإرسال طلب مكرر؛ طلبك المرتبط بحسابك مسجّل لدى هيئة التحرير وسيصلك إشعار فور اتخاذ القرار.
+            </p>
+            <div className="pt-2 flex flex-wrap justify-center gap-3">
+              <Link
+                to="/notifications"
+                className="ios-tap inline-flex items-center px-5 min-h-[42px] rounded-full bg-accent text-white text-xs font-semibold"
+              >
+                متابعة الإشعارات
+              </Link>
+              <Link
+                to="/profile"
+                className="ios-tap inline-flex items-center px-5 min-h-[42px] rounded-full bg-surface-subtle text-xs font-semibold text-ink"
+              >
+                ملفي الشخصي
+              </Link>
+            </div>
+          </div>
         ) : (
           <form onSubmit={handleSubmit} className="ios-card-lg p-6 sm:p-8 space-y-5" noValidate>
             {/* Honeypot anti-spam field */}
@@ -469,13 +596,27 @@ export function JoinWritersPage() {
                   autoCapitalize="none"
                   autoCorrect="off"
                   required
+                  readOnly={track === 'writer' && Boolean(user?.email)}
                   maxLength={254}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  onBlur={() => setEmail((prev) => normalizeEmailInput(prev))}
+                  value={track === 'writer' && user?.email ? user.email : email}
+                  onChange={(e) => {
+                    if (track === 'writer' && user?.email) return;
+                    setEmail(e.target.value);
+                  }}
+                  onBlur={() => {
+                    if (track === 'writer' && user?.email) return;
+                    setEmail((prev) => normalizeEmailInput(prev));
+                  }}
                   placeholder="name@example.com"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink text-right [unicode-bidi:isolate] outline-none focus:border-accent"
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink text-right [unicode-bidi:isolate] outline-none focus:border-accent ${
+                    track === 'writer' && user?.email ? 'opacity-80 cursor-not-allowed' : ''
+                  }`}
                 />
+                {track === 'writer' && user?.email && (
+                  <p className="text-[11px] text-ink-muted">
+                    مرتبط تلقائياً بحسابك المسجّل الموثّق ولا يمكن تغييره لضمان سلامة ملكية الطلب.
+                  </p>
+                )}
               </div>
             </div>
 

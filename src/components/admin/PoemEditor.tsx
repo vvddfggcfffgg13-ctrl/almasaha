@@ -34,6 +34,8 @@ import {
   isClassicalPoetryType,
   isIraqiPopularPoem,
   isVerticalHemistichType,
+  LEGACY_TAFEELA_FREE_TYPES,
+  normalizeClassicalPoetryForm,
   parsePoemMetaSubtitle,
   POETRY_SPECIALTIES,
   shouldShowMeter,
@@ -99,7 +101,7 @@ export function PoemEditor({
       return { selected: 'أخرى', custom: rawType };
     }
     if (isClassicalPoetryType(rawType)) {
-      return { selected: rawType, custom: '' };
+      return { selected: normalizeClassicalPoetryForm(rawType), custom: '' };
     }
     return { selected: 'أخرى', custom: rawType };
   }, [initial?.poetry_type, initialTrack]);
@@ -138,9 +140,10 @@ export function PoemEditor({
   );
   const [bodyText, setBodyText] = useState(initial?.body_text ?? '');
   const [excerpt, setExcerpt] = useState(initial?.excerpt ?? '');
-  const [authorId, setAuthorId] = useState(
-    initial?.author_id ?? (canPublish ? authors[0]?.id ?? '' : availableAuthors[0]?.id ?? '')
+  const [poetName, setPoetName] = useState(
+    () => initialParsedMeta.poetName ?? initial?.author?.display_name ?? ''
   );
+  const [authorId, setAuthorId] = useState(initial?.author_id ?? '');
   const [categoryId, setCategoryId] = useState(defaultCategoryId);
   const [status, setStatus] = useState<ArticleStatus>(initial?.status ?? 'draft');
   const [coverUrl, setCoverUrl] = useState(initial?.cover_image_url ?? '');
@@ -179,21 +182,20 @@ export function PoemEditor({
 
   const suggestSpecialtyFor = (nextTrack: PoetryTrack, nextForm: string): PoetrySpecialty => {
     if (nextTrack === 'iraqi') return 'الشعر الشعبي العراقي';
-    if (nextForm === 'عمودي') return 'الشعر العمودي والبحور';
-    if (nextForm === 'قصيدة نثر' || nextForm === 'الشعر الحر' || nextForm === 'تفعيلة') {
+    if (nextForm === 'عمودي' || nextForm === 'العمودي') return 'الشعر العمودي والبحور';
+    if (nextForm === 'قصيدة نثر' || LEGACY_TAFEELA_FREE_TYPES.has(nextForm)) {
       return 'الشعر الحر وقصيدة النثر';
     }
     return 'الشعر الفصيح';
   };
 
+  // Non-destructive switching: preserve entered meter/rhyme/rawi in state so switching forms
+  // and returning back never wipes out the editor's work.
   const handleTrackChange = (nextTrack: PoetryTrack) => {
     setTrack(nextTrack);
     const defaultForm = nextTrack === 'iraqi' ? 'الشعر الشعبي العمودي' : 'عمودي';
     setSelectedForm(defaultForm);
     setCustomForm('');
-    if (nextTrack === 'iraqi') {
-      setMeter('');
-    }
     setSpecialty(suggestSpecialtyFor(nextTrack, defaultForm));
 
     const targetSlug = nextTrack === 'iraqi' ? IRAQI_POETRY_CATEGORY_SLUG : 'poetry';
@@ -205,13 +207,6 @@ export function PoemEditor({
     setSelectedForm(nextForm);
     if (nextForm !== 'أخرى') {
       setCustomForm('');
-    }
-    if (!shouldShowMeter(nextForm)) {
-      setMeter('');
-    }
-    if (!shouldShowRhyme(nextForm)) {
-      setRhyme('');
-      setRawi('');
     }
     setSpecialty(suggestSpecialtyFor(track, nextForm));
   };
@@ -256,8 +251,12 @@ export function PoemEditor({
     }
   };
 
+  const selectedAuthorName = authors.find((a) => a.id === authorId)?.display_name;
+  const effectivePoetName = poetName.trim() || selectedAuthorName || undefined;
+
   const currentMeta = useMemo(
     () => ({
+      poetName: poetName.trim() || undefined,
       meter: showMeterField ? meter.trim() || undefined : undefined,
       rhyme: showRhymeFields ? rhyme.trim() || undefined : undefined,
       rawi: showRhymeFields ? rawi.trim() || undefined : undefined,
@@ -265,7 +264,7 @@ export function PoemEditor({
       specialty,
       extraNote: extraNote.trim() || undefined,
     }),
-    [showMeterField, meter, showRhymeFields, rhyme, rawi, theme, specialty, extraNote]
+    [poetName, showMeterField, meter, showRhymeFields, rhyme, rawi, theme, specialty, extraNote]
   );
 
   const handleSave = async (targetStatus: ArticleStatus) => {
@@ -371,7 +370,6 @@ export function PoemEditor({
     }
   };
 
-  const selectedAuthorName = authors.find((a) => a.id === authorId)?.display_name;
   const selectedCategorySlug = categories.find((c) => c.id === categoryId)?.slug;
 
   return (
@@ -463,7 +461,7 @@ export function PoemEditor({
             title={title || 'عنوان القصيدة'}
             body={bodyText}
             poetryType={effectivePoetryType}
-            poetName={selectedAuthorName}
+            poetName={effectivePoetName}
             categorySlug={selectedCategorySlug}
             meta={currentMeta}
             showRightsNotice
@@ -585,7 +583,7 @@ export function PoemEditor({
               <p className="text-[11px] leading-relaxed text-ink-muted">
                 {isIraqi
                   ? 'التصحيح الإملائي التلقائي معطّل حفاظاً على اللهجة العراقية وترتيب الأبيات وحروف گ، چ، ژ، پ.'
-                  : 'يُحفظ ترتيب الأسطر والفراغات بين المقاطع كما تكتبها تماماً. فاصل صدر وعجز اختياري ولا يُفرض على الشعر الحر أو قصيدة النثر.'}
+                  : 'يُحفظ ترتيب الأسطر والفراغات بين المقاطع والتشكيل كما تكتبها تماماً. فاصل صدر وعجز اختياري ولا يُفرض على شعر التفعيلة (الحر) أو قصيدة النثر.'}
               </p>
             </div>
 
@@ -745,15 +743,36 @@ export function PoemEditor({
             <div className="ios-card p-4 sm:p-5 space-y-4">
               <h3 className="text-sm font-bold text-ink">بيانات القصيدة</h3>
 
-              {/* Poet */}
+              {/* Manual Poet Name (supports classical, historical, and external poets) */}
               <div className="space-y-1.5">
-                <label className="text-xs text-ink-muted">اسم الشاعر</label>
+                <label className="text-xs font-semibold text-ink-muted">اسم الشاعر</label>
+                <input
+                  type="text"
+                  dir="rtl"
+                  spellCheck={false}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  value={poetName}
+                  onChange={(e) => setPoetName(e.target.value)}
+                  placeholder="مثال: مظفر النواب، بدر شاكر السياب، نازك الملائكة، محمد مهدي الجواهري"
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+                />
+                <p className="text-[11px] text-ink-muted leading-relaxed">
+                  يُكتب اسم الشاعر بحرية دون الحاجة إلى حساب مسجّل أو ربطه بالمشرف الذي أدخل النص.
+                </p>
+              </div>
+
+              {/* Optional Linked Registered Author Account */}
+              <div className="space-y-1.5">
+                <label className="text-xs text-ink-muted">
+                  ربط بحساب كاتب مسجّل (اختياري)
+                </label>
                 <select
                   value={authorId}
                   onChange={(e) => setAuthorId(e.target.value)}
                   className="w-full min-h-[42px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
                 >
-                  <option value="">{canPublish ? 'هيئة التحرير / غير محدد' : 'بدون ملف كاتب مرتبط'}</option>
+                  <option value="">بدون ربط بحساب (شاعر خارجي / تاريخي أو اسم يدوي)</option>
                   {availableAuthors.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.display_name}
@@ -762,7 +781,7 @@ export function PoemEditor({
                 </select>
                 {!canPublish && availableAuthors.length === 0 && (
                   <p className="text-[11px] text-ink-muted leading-relaxed">
-                    حسابك غير مرتبط بملف شاعر بعد؛ يمكنك إرسال القصيدة للمراجعة وستربط الإدارة اسمك قبل النشر.
+                    يمكنك كتابة اسمك أعلاه وإرسال القصيدة للمراجعة؛ ولن يُربط النص بحساب آخر تلقائياً.
                   </p>
                 )}
               </div>
@@ -791,9 +810,16 @@ export function PoemEditor({
                     className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
                   />
                 )}
+                {!showMeterField && !showRhymeFields && (
+                  <p className="text-[11px] text-ink-muted leading-relaxed">
+                    {isIraqi
+                      ? 'لا تُفرض حقول البحر أو القافية الموحّدة على هذا الشكل الشعبي، وتبقى القيم المدخلة سابقاً محفوظة إذا عدت لشكل آخر.'
+                      : 'في شعر التفعيلة (الحر) وقصيدة النثر والأشكال الأخرى تُخفى حقول البحر والقافية والروي ولا يُفرض فصل صدر وعجز؛ وتبقى أي قيم أدخلتها سابقاً محفوظة مؤقتاً أثناء التبديل.'}
+                  </p>
+                )}
               </div>
 
-              {/* Conditional Arabic Meter (hidden for prose poems & non-metered forms) */}
+              {/* Conditional Arabic Meter (ONLY for classical vertical poems) */}
               {showMeterField && (
                 <div className="space-y-1.5">
                   <label className="text-xs text-ink-muted">البحر الشعري (اختياري)</label>

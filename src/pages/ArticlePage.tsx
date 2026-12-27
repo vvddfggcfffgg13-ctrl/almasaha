@@ -29,6 +29,7 @@ import { applyPageSeo, buildArticleSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
+import { getPoemDisplaySubtitle, resolvePoemPoetName } from '../lib/poetryConfig';
 import { PoemView } from '../components/articles/PoemView';
 import { CommentsSection } from '../components/articles/CommentsSection';
 import type { Article, ReactionSummary, ReactionType } from '../types/database';
@@ -85,7 +86,10 @@ export function ArticlePage() {
             publishedTime: art.published_at,
             modifiedTime: art.updated_at || art.published_at,
             section: art.category?.name_ar,
-            authorName: art.author?.display_name,
+            authorName:
+              art.kind === 'poem'
+                ? resolvePoemPoetName(art)
+                : art.author?.display_name,
             jsonLd: isPublic ? buildArticleSchema(art) : null,
           });
           if (isPublic) {
@@ -210,11 +214,13 @@ export function ArticlePage() {
   }
 
   const isPoem = article.kind === 'poem';
+  const resolvedPoetName = isPoem ? resolvePoemPoetName(article) : article.author?.display_name;
+  const headerSubtitle = isPoem ? getPoemDisplaySubtitle(article) : article.subtitle;
 
   return (
     <article className="animate-soft-enter">
-      {/* Thin Reading Progress Bar aligned with desktop sidebar & mobile top bar */}
-      <div className="fixed top-14 lg:top-0 right-0 lg:right-64 left-0 h-[3px] z-30 bg-transparent pointer-events-none">
+      {/* Thin Reading Progress Bar aligned with desktop sidebar & top bar */}
+      <div className="fixed top-14 right-0 lg:right-64 left-0 h-[3px] z-30 bg-transparent pointer-events-none">
         <div
           className="h-full bg-accent transition-[width] duration-150"
           style={{ width: `${readProgress}%` }}
@@ -241,22 +247,29 @@ export function ArticlePage() {
           {article.title}
         </h1>
 
-        {article.subtitle && (
+        {headerSubtitle && (
           <p className="text-base sm:text-lg text-ink-secondary leading-[1.8] max-w-2xl mx-auto">
-            {article.subtitle}
+            {headerSubtitle}
           </p>
         )}
 
         <div className="pt-3 flex flex-wrap items-center justify-center gap-5 text-xs text-ink-muted">
-          {article.author && (
+          {article.author ? (
             <Link to={`/author/${article.author.slug}`} className="flex items-center gap-2 text-ink hover:text-accent transition-colors">
               <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm">
-                {article.author.display_name.slice(0, 1)}
+                {(resolvedPoetName || article.author.display_name).slice(0, 1)}
               </span>
-              <span className="font-medium">{article.author.display_name}</span>
+              <span className="font-medium">{resolvedPoetName || article.author.display_name}</span>
             </Link>
-          )}
-          <span aria-hidden="true">·</span>
+          ) : resolvedPoetName ? (
+            <span className="flex items-center gap-2 text-ink">
+              <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm">
+                {resolvedPoetName.slice(0, 1)}
+              </span>
+              <span className="font-medium">{resolvedPoetName}</span>
+            </span>
+          ) : null}
+          {resolvedPoetName && <span aria-hidden="true">·</span>}
           <span className="font-mono tabular-nums">{formatNumber(article.views_count)} قراءة</span>
         </div>
       </header>
@@ -282,14 +295,14 @@ export function ArticlePage() {
       )}
 
       {/* Body Content */}
-      <div className="max-w-[68ch] mx-auto px-4 sm:px-6 space-y-10">
+      <div className="reading-container mx-auto px-4 sm:px-6 space-y-10">
         {isPoem ? (
           <div className="ios-card-lg p-6 sm:p-10">
             <PoemView
               title={article.title}
               body={article.body_text || article.excerpt || ''}
               poetryType={article.poetry_type}
-              poetName={article.author?.display_name}
+              poetName={resolvedPoetName}
               categorySlug={article.category?.slug}
               subtitle={article.subtitle}
               tags={article.tags}
@@ -299,7 +312,7 @@ export function ArticlePage() {
         ) : article.blocks && article.blocks.length > 0 ? (
           <ArticleBlockRenderer blocks={article.blocks} />
         ) : (
-          <div className="space-y-6 text-[18px] leading-[1.95] text-ink-secondary whitespace-pre-line">
+          <div className="reading-prose space-y-6 text-ink-secondary whitespace-pre-line">
             {article.body_text || article.excerpt}
           </div>
         )}

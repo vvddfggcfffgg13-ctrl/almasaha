@@ -1,11 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { formatSupabaseError, isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
+import { sanitizeInternalRedirect, validateUsername } from '../lib/username';
 import type { AppRole, Profile } from '../types/database';
 
 export interface SignUpOutcome {
   status: 'confirmation_required' | 'already_registered' | 'signed_in';
   email: string;
+  usernameWarning?: string;
 }
 
 interface AuthContextValue {
@@ -22,8 +24,13 @@ interface AuthContextValue {
   isEmailVerified: boolean;
   unreadNotifications: number;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, fullName: string) => Promise<SignUpOutcome>;
-  signInWithGoogle: () => Promise<void>;
+  signUp: (
+    email: string,
+    password: string,
+    fullName: string,
+    username?: string
+  ) => Promise<SignUpOutcome>;
+  signInWithGoogle: (redirectPath?: string) => Promise<void>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   updatePassword: (newPassword: string) => Promise<void>;
@@ -383,15 +390,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signUp = async (
     email: string,
     password: string,
-    fullName: string
+    fullName: string,
+    username?: string
   ): Promise<SignUpOutcome> => {
     const client = requireSupabase();
     const normalized = normalizeEmailInput(email);
+    const { username: cleanUsername, error: usernameError } = validateUsername(username ?? '', {
+      required: Boolean(username !== undefined),
+    });
+    if (usernameError) {
+      throw new Error(usernameError);
+    }
+
+    // Best-effort uniqueness check before creating an auth account (RLS-safe; falls back to DB constraint)
+    if (cleanUsername) {
+      try {
+        const { count, error: checkErr } = await client
+          .from('profiles')
+          .select('id', { count: 'exact', head: true })
+          .ilike('username', cleanUsername);
+        if (!checkErr && typeof count === 'number' && count > 0) {
+          throw new Error('اسم المستخدم هذا مستخدم بالفعل. يرجى اختيار اسم مستخدم آخر.');
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('مستخدم بالفعل')) {
+          throw err;
+        }
+        // Ignore read restriction errors and rely on DB unique constraint after signup
+      }
+    }
+
     const { data, error } = await client.auth.signUp({
       email: normalized,
       password,
       options: {
-        data: { full_name: fullName.trim() },
+        data: {
+          full_name: fullName.trim(),
+          ...(cleanUsername ? { username: cleanUsername } : {}),
+        },
         emailRedirectTo: `${window.location.origin}/auth`,
       },
     });
@@ -404,21 +440,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (data.session && data.user?.id) {
+      let usernameWarning: string | undefined;
+      if (cleanUsername) {
+        const { error: uErr } = await client
+          .from('profiles')
+          .update({ username: cleanUsername })
+          .eq('id', data.user.id);
+        if (uErr) {
+          usernameWarning =
+            uErr.code === '23505'
+              ? 'تم إنشاء الحساب لكن اسم المستخدم حُجز للتو؛ يمكنك تعيين اسم آخر من الملف الشخصي.'
+              : 'تم إنشاء الحساب لكن تعذّر حفظ اسم المستخدم الآن؛ يمكنك تحديثه من الملف الشخصي.';
+        }
+      }
       activeUidRef.current = data.user.id;
       await loadProfileAndRole(data.user.id);
-      return { status: 'signed_in', email: normalized };
+      return { status: 'signed_in', email: normalized, usernameWarning };
     }
 
     return { status: 'confirmation_required', email: normalized };
   };
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = async (redirectPath?: string) => {
     const client = requireSupabase();
     setAuthCallbackError(null);
+    const safeTarget = sanitizeInternalRedirect(redirectPath, '/profile');
     const { error } = await client.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: `${window.location.origin}/profile`,
+        redirectTo: `${window.location.origin}${safeTarget}`,
       },
     });
     if (error) throw error;

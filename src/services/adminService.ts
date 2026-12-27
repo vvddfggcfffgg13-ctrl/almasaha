@@ -198,7 +198,7 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
     .join('\n\n');
 
   const resolvedBodyText =
-    input.kind === 'poem' ? (input.body_text ?? '').trim() : blocksPlainText || (input.body_text ?? '').trim();
+    input.kind === 'poem' ? (input.body_text ?? '') : blocksPlainText || (input.body_text ?? '').trim();
 
   const combinedText = [input.excerpt, resolvedBodyText].join(' ');
   const reading_time_minutes = estimateReadingTime(combinedText);
@@ -1145,6 +1145,8 @@ export async function grantWriterFromSubmission(
     prevRole === undefined
       ? currentRole === 'contributor'
       : prevRole === 'reader' && (currentRole === undefined || currentRole === 'contributor');
+  // Note: the live 1-arg RPC returns only the author uuid (not a created/reused flag),
+  // so this indicates whether the submission became newly linked to that author record.
   const authorCreated =
     !options?.previousLinkedAuthorId || options.previousLinkedAuthorId !== returnedAuthorId;
 

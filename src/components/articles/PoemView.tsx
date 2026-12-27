@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Check, Copy, ShieldAlert } from 'lucide-react';
+import { Check, Copy, Languages, ShieldAlert } from 'lucide-react';
 import {
   formatPoemForCopy,
+  hasArabicDiacritics,
   isIraqiPopularPoem,
   parsePoemLines,
   parsePoemMetaSubtitle,
+  stripArabicDiacritics,
   type PoemMetadata,
 } from '../../lib/poetryConfig';
 import { useToast } from '../../contexts/ToastContext';
@@ -25,6 +27,7 @@ interface PoemViewProps {
 /**
  * Displays classical and Iraqi popular poems while strictly preserving
  * line breaks, Iraqi vernacular letters (گ چ ژ پ), and optional صدر / عجز pairing.
+ * Supports a reversible display-only toggle to hide/show Arabic diacritics.
  */
 export function PoemView({
   title,
@@ -40,6 +43,7 @@ export function PoemView({
 }: PoemViewProps) {
   const { toast } = useToast();
   const [copied, setCopied] = useState(false);
+  const [showDiacritics, setShowDiacritics] = useState(true);
 
   const isIraqi = useMemo(
     () =>
@@ -57,14 +61,25 @@ export function PoemView({
     [meta, subtitle]
   );
 
-  const parsedLines = useMemo(() => parsePoemLines(body), [body]);
+  const containsDiacritics = useMemo(() => hasArabicDiacritics(body), [body]);
+  const displayBody = useMemo(
+    () => (showDiacritics || !containsDiacritics ? body : stripArabicDiacritics(body)),
+    [body, showDiacritics, containsDiacritics]
+  );
+
+  const parsedLines = useMemo(() => parsePoemLines(displayBody), [displayBody]);
   const hasHemistichs = useMemo(
     () => parsedLines.some((l) => l.type === 'hemistich'),
     [parsedLines]
   );
 
   const handleCopy = async () => {
-    const formatted = formatPoemForCopy({ title, body, poetName, poetryType });
+    const formatted = formatPoemForCopy({
+      title,
+      body: displayBody,
+      poetName,
+      poetryType,
+    });
     try {
       await navigator.clipboard.writeText(formatted);
       setCopied(true);
@@ -117,14 +132,37 @@ export function PoemView({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-surface-subtle border border-divider text-[12px] font-medium text-ink hover:border-accent/40 hover:text-accent transition-colors cursor-pointer"
-        >
-          {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-          <span>{copied ? 'تم النسخ' : 'نسخ القصيدة'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {containsDiacritics && (
+            <button
+              type="button"
+              onClick={() => setShowDiacritics((prev) => !prev)}
+              aria-pressed={!showDiacritics}
+              title={
+                showDiacritics
+                  ? 'إخفاء الحركات والتشكيل أثناء القراءة فقط دون تعديل النص الأصلي'
+                  : 'إعادة إظهار الحركات والتشكيل الأصلي للقصيدة'
+              }
+              className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border text-[12px] font-medium transition-colors cursor-pointer ${
+                !showDiacritics
+                  ? 'bg-accent-soft border-accent/40 text-accent'
+                  : 'bg-surface-subtle border-divider text-ink hover:border-accent/40 hover:text-accent'
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>{showDiacritics ? 'إزالة التشكيل' : 'إظهار التشكيل'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-surface-subtle border border-divider text-[12px] font-medium text-ink hover:border-accent/40 hover:text-accent transition-colors cursor-pointer"
+          >
+            {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>{copied ? 'تم النسخ' : 'نسخ القصيدة'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Poem lines */}
@@ -145,7 +183,7 @@ export function PoemView({
             return (
               <div
                 key={idx}
-                className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-x-10 sm:gap-y-0 items-baseline text-center sm:text-right py-0.5"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-x-10 sm:gap-y-0 items-baseline text-center sm:text-right py-0.5 text-[1.12em] sm:text-[1.22em]"
               >
                 <span className="block sm:text-left whitespace-pre-wrap leading-[2.15]">
                   {line.sadr}
@@ -160,7 +198,7 @@ export function PoemView({
           return (
             <p
               key={idx}
-              className="m-0 whitespace-pre-wrap text-center leading-[2.15] text-[1.22rem] sm:text-[1.4rem]"
+              className="m-0 whitespace-pre-wrap text-center leading-[2.15] text-[1.22em] sm:text-[1.4em]"
             >
               {line.text}
             </p>

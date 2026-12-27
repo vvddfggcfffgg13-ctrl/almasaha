@@ -3,7 +3,6 @@ interface Env {
   SUPABASE_URL?: string;
   VITE_SUPABASE_ANON_KEY?: string;
   SUPABASE_ANON_KEY?: string;
-  TURNSTILE_SECRET_KEY?: string;
 }
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -16,20 +15,6 @@ function json(data: unknown, status = 200) {
       'Cache-Control': 'no-store',
     },
   });
-}
-
-async function verifyTurnstile(secret: string, token: string, ip: string | null): Promise<boolean> {
-  if (!token) return false;
-  const body = new URLSearchParams({ secret, response: token });
-  if (ip) body.set('remoteip', ip);
-  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body,
-  });
-  if (!res.ok) return false;
-  const data = (await res.json()) as { success?: boolean };
-  return Boolean(data.success);
 }
 
 export async function onRequestPost(context: { request: Request; env: Env }) {
@@ -50,15 +35,6 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
 
   if (typeof payload.website_hp === 'string' && payload.website_hp.trim().length > 0) {
     return json({ ok: true, status: 'accepted' }, 200);
-  }
-
-  if (env.TURNSTILE_SECRET_KEY) {
-    const token = typeof payload.turnstileToken === 'string' ? payload.turnstileToken.trim() : '';
-    const ip = request.headers.get('CF-Connecting-IP');
-    const valid = await verifyTurnstile(env.TURNSTILE_SECRET_KEY, token, ip);
-    if (!valid) {
-      return json({ error: 'تعذّر التحقق الأمني (CAPTCHA). أعد المحاولة.' }, 400);
-    }
   }
 
   const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';

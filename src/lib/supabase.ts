@@ -68,6 +68,9 @@ export function formatSupabaseError(err: unknown, fallback = 'حدث خطأ غي
   if (code === '42501') {
     return `صلاحية القراءة أو الكتابة مرفوضة عبر سياسة RLS (${msg}).`;
   }
+  if (code === 'PGRST202') {
+    return `توقيع الدالة في قاعدة البيانات غير مطابق للمتوقع (${msg}). تحقق من معاملات الدالة وتحديث ذاكرة PostgREST.`;
+  }
   if (code === 'PGRST205' || code === 'PGRST204') {
     return `تحتاج ذاكرة المخطط في PostgREST إلى تحديث (${msg}). نفّذ: notify pgrst, 'reload schema';`;
   }

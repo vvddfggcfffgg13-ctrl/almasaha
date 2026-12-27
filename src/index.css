@@ -2,8 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-poetry: "Amiri", Georgia, "Times New Roman", serif;
+  --font-display: var(--font-role-heading, "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
+  --font-poetry: var(--font-role-poetry, "Amiri", Georgia, "Times New Roman", serif);
   --font-sans: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
@@ -35,10 +35,18 @@
   --border-hairline: rgba(60, 60, 67, 0.12);
   --border-strong: rgba(60, 60, 67, 0.22);
 
-  /* Apple iOS System Blue */
+  /* Default Accent Palette (Ocean) */
   --brand-accent: #007AFF;
   --brand-accent-hover: #0066D6;
   --brand-accent-soft: rgba(0, 122, 255, 0.10);
+
+  /* Visitor Reading Typography Defaults */
+  --font-role-heading: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-role-body: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-role-poetry: "Amiri", Georgia, "Times New Roman", serif;
+  --reading-scale: 1;
+  --reading-line-height: 1.95;
+  --reading-max-width: 68ch;
 
   --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(60, 60, 67, 0.06);
   --shadow-float: 0 12px 36px rgba(0, 0, 0, 0.10), 0 2px 8px rgba(0, 0, 0, 0.05);
@@ -71,6 +79,113 @@
   color-scheme: dark;
 }
 
+.blue-glass {
+  /* Luminous Editorial Blue-Glass Mode — tuned for comfortable long-form Arabic reading */
+  --bg-canvas: #eaf2fc;
+  --bg-surface: rgba(255, 255, 255, 0.80);
+  --bg-surface-subtle: rgba(219, 234, 254, 0.64);
+  --bg-glass: rgba(244, 249, 255, 0.72);
+  --bg-glass-strong: rgba(246, 250, 255, 0.88);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.86);
+
+  --text-ink: #0c1a30;
+  --text-secondary: #223856;
+  --text-muted: #4b6587;
+
+  --border-hairline: rgba(37, 99, 235, 0.14);
+  --border-strong: rgba(37, 99, 235, 0.24);
+
+  --brand-accent: #1d4ed8;
+  --brand-accent-hover: #1e40af;
+  --brand-accent-soft: rgba(29, 78, 216, 0.11);
+
+  --shadow-card: 0 8px 28px -12px rgba(15, 58, 125, 0.14), 0 0 0 1px rgba(37, 99, 235, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --shadow-float: 0 16px 44px -14px rgba(15, 58, 125, 0.22), 0 0 0 1px rgba(37, 99, 235, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  color-scheme: light;
+}
+
+/* =====================================================================
+   SIX COHERENT ACCENT PALETTES (Light, Blue-Glass, and Dark modes)
+   Strictly overridden back to blue-glass defaults inside .admin-glass-shell
+   ===================================================================== */
+
+:root[data-accent="ocean"],
+.blue-glass[data-accent="ocean"] {
+  --brand-accent: #007AFF;
+  --brand-accent-hover: #0062CC;
+  --brand-accent-soft: rgba(0, 122, 255, 0.11);
+}
+.blue-glass[data-accent="ocean"] {
+  --brand-accent: #1D4ED8;
+  --brand-accent-hover: #1E40AF;
+  --brand-accent-soft: rgba(29, 78, 216, 0.12);
+}
+.dark[data-accent="ocean"] {
+  --brand-accent: #0A84FF;
+  --brand-accent-hover: #409CFF;
+  --brand-accent-soft: rgba(10, 132, 255, 0.18);
+}
+
+:root[data-accent="indigo"],
+.blue-glass[data-accent="indigo"] {
+  --brand-accent: #4F46E5;
+  --brand-accent-hover: #4338CA;
+  --brand-accent-soft: rgba(79, 70, 229, 0.11);
+}
+.dark[data-accent="indigo"] {
+  --brand-accent: #818CF8;
+  --brand-accent-hover: #A5B4FC;
+  --brand-accent-soft: rgba(129, 140, 248, 0.18);
+}
+
+:root[data-accent="emerald"],
+.blue-glass[data-accent="emerald"] {
+  --brand-accent: #047857;
+  --brand-accent-hover: #065F46;
+  --brand-accent-soft: rgba(5, 150, 105, 0.11);
+}
+.dark[data-accent="emerald"] {
+  --brand-accent: #34D399;
+  --brand-accent-hover: #6EE7B7;
+  --brand-accent-soft: rgba(52, 211, 153, 0.17);
+}
+
+:root[data-accent="violet"],
+.blue-glass[data-accent="violet"] {
+  --brand-accent: #6D28D9;
+  --brand-accent-hover: #5B21B6;
+  --brand-accent-soft: rgba(124, 58, 237, 0.11);
+}
+.dark[data-accent="violet"] {
+  --brand-accent: #A78BFA;
+  --brand-accent-hover: #C4B5FD;
+  --brand-accent-soft: rgba(167, 139, 250, 0.18);
+}
+
+:root[data-accent="rose"],
+.blue-glass[data-accent="rose"] {
+  --brand-accent: #BE123C;
+  --brand-accent-hover: #9F1239;
+  --brand-accent-soft: rgba(190, 18, 60, 0.10);
+}
+.dark[data-accent="rose"] {
+  --brand-accent: #FB7185;
+  --brand-accent-hover: #FDA4AF;
+  --brand-accent-soft: rgba(251, 113, 133, 0.17);
+}
+
+:root[data-accent="graphite"],
+.blue-glass[data-accent="graphite"] {
+  --brand-accent: #334155;
+  --brand-accent-hover: #1E293B;
+  --brand-accent-soft: rgba(51, 65, 85, 0.11);
+}
+.dark[data-accent="graphite"] {
+  --brand-accent: #94A3B8;
+  --brand-accent-hover: #CBD5E1;
+  --brand-accent-soft: rgba(148, 163, 184, 0.19);
+}
+
 @layer base {
   html {
     direction: rtl;
@@ -93,6 +208,21 @@
 
   .dark body {
     letter-spacing: 0.004em;
+  }
+
+  .blue-glass body {
+    background-image:
+      radial-gradient(ellipse 80% 50% at 86% 2%, rgba(56, 132, 255, 0.16), transparent 62%),
+      radial-gradient(ellipse 68% 48% at 10% 18%, rgba(14, 165, 233, 0.12), transparent 60%),
+      radial-gradient(ellipse 72% 58% at 50% 98%, rgba(37, 99, 235, 0.10), transparent 65%),
+      linear-gradient(180deg, #eef5fe 0%, #e4eefb 50%, #edf4fc 100%);
+    background-attachment: fixed;
+  }
+
+  .blue-glass .ios-card,
+  .blue-glass .ios-card-lg {
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
   }
 
   h1, h2, h3 {
@@ -163,9 +293,26 @@
   border: 1px solid var(--border-hairline);
 }
 
+/* Article reading prose honoring visitor font, size, and spacing preferences */
+.reading-prose {
+  font-family: var(--font-role-body, var(--font-sans));
+  font-size: calc(17px * var(--reading-scale, 1));
+  line-height: var(--reading-line-height, 1.95);
+}
+
+.reading-lead {
+  font-size: calc(18.5px * var(--reading-scale, 1));
+  line-height: var(--reading-line-height, 1.92);
+}
+
+.reading-container {
+  max-width: var(--reading-max-width, 68ch);
+}
+
 /* Poetry display preserving Arabic line breaks */
 .poem-verse {
-  font-family: var(--font-poetry);
+  font-family: var(--font-role-poetry, var(--font-poetry));
+  font-size: calc(1rem * var(--reading-scale, 1));
   white-space: pre-line;
   line-height: 2.25;
   word-break: normal;
@@ -227,6 +374,27 @@
    ===================================================================== */
 
 .admin-glass-shell {
+  /* Self-contained blue-glass tokens: never overridden by public light/blue-glass visitor themes */
+  --bg-canvas: #eaf2fc;
+  --bg-surface: rgba(255, 255, 255, 0.82);
+  --bg-surface-subtle: rgba(219, 234, 254, 0.62);
+  --text-ink: #0f172a;
+  --text-secondary: #243b5c;
+  --text-muted: #4b6587;
+  --border-hairline: rgba(37, 99, 235, 0.14);
+  --border-strong: rgba(37, 99, 235, 0.26);
+  --brand-accent: #1d4ed8;
+  --brand-accent-hover: #1e40af;
+  --brand-accent-soft: rgba(29, 78, 216, 0.11);
+
+  /* Isolate /admin typography & reading controls from visitor customizations */
+  --font-role-heading: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-role-body: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-role-poetry: "Amiri", Georgia, "Times New Roman", serif;
+  --reading-scale: 1;
+  --reading-line-height: 1.95;
+  --reading-max-width: 68ch;
+
   --admin-bg-base: #eaf2fc;
   --admin-bg-mesh:
     radial-gradient(ellipse 80% 55% at 88% 4%, rgba(56, 132, 255, 0.16), transparent 62%),
@@ -258,6 +426,27 @@
 }
 
 .dark .admin-glass-shell {
+  /* Self-contained dark blue-glass tokens so /admin never reverts to flat OLED black */
+  --bg-canvas: #071120;
+  --bg-surface: rgba(14, 30, 56, 0.80);
+  --bg-surface-subtle: rgba(24, 48, 86, 0.65);
+  --text-ink: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #93a7c4;
+  --border-hairline: rgba(125, 175, 245, 0.17);
+  --border-strong: rgba(125, 175, 245, 0.28);
+  --brand-accent: #3b82f6;
+  --brand-accent-hover: #60a5fa;
+  --brand-accent-soft: rgba(59, 130, 246, 0.18);
+
+  /* Isolate /admin typography & reading controls from visitor customizations */
+  --font-role-heading: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-role-body: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-role-poetry: "Amiri", Georgia, "Times New Roman", serif;
+  --reading-scale: 1;
+  --reading-line-height: 1.95;
+  --reading-max-width: 68ch;
+
   --admin-bg-base: #071120;
   --admin-bg-mesh:
     radial-gradient(ellipse 80% 55% at 88% 4%, rgba(37, 99, 235, 0.24), transparent 62%),

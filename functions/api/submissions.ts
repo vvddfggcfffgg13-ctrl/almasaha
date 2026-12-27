@@ -3,7 +3,6 @@ interface Env {
   SUPABASE_URL?: string;
   VITE_SUPABASE_ANON_KEY?: string;
   SUPABASE_ANON_KEY?: string;
-  TURNSTILE_SECRET_KEY?: string;
 }
 
 const VALID_TYPES = new Set(['writer', 'editor', 'volunteer']);
@@ -22,21 +21,6 @@ function json(data: unknown, status = 200) {
 function clean(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, max);
-}
-
-async function verifyTurnstile(secret: string, token: string, ip: string | null): Promise<boolean> {
-  if (!token) return false;
-  const body = new URLSearchParams({ secret, response: token });
-  if (ip) body.set('remoteip', ip);
-
-  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body,
-  });
-  if (!res.ok) return false;
-  const data = (await res.json()) as { success?: boolean };
-  return Boolean(data.success);
 }
 
 export async function onRequestPost(context: { request: Request; env: Env }) {
@@ -58,15 +42,6 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
   // Honeypot field for simple automated bots
   if (clean(payload.website_hp, 200).length > 0) {
     return json({ ok: true }, 200);
-  }
-
-  if (env.TURNSTILE_SECRET_KEY) {
-    const token = clean(payload.turnstileToken, 4096);
-    const ip = request.headers.get('CF-Connecting-IP');
-    const valid = await verifyTurnstile(env.TURNSTILE_SECRET_KEY, token, ip);
-    if (!valid) {
-      return json({ error: 'تعذّر التحقق الأمني (CAPTCHA). أعد المحاولة.' }, 400);
-    }
   }
 
   const application_type = clean(payload.applicationType, 20);

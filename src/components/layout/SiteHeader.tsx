@@ -10,23 +10,20 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Mail,
-  Monitor,
-  Moon,
   PenLine,
   ScrollText,
   Search,
-  Sun,
   User,
   Users,
   Video,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { useTheme } from '../../contexts/ThemeContext';
 import { canAccessAdmin, roleLabel } from '../../lib/utils';
+import { ThemeSelector } from '../ui/ThemeSelector';
+import { AppearancePanel } from '../ui/AppearancePanel';
 
 export function DesktopSidebar() {
   const { user, profile, role, unreadNotifications } = useAuth();
-  const { preference, setPreference } = useTheme();
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `ios-tap flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
@@ -174,41 +171,84 @@ export function DesktopSidebar() {
             {roleLabel(role)}
           </p>
         )}
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-subtle">
-          {([
-            { id: 'light', label: 'فاتح', icon: Sun },
-            { id: 'dark', label: 'داكن', icon: Moon },
-            { id: 'system', label: 'تلقائي', icon: Monitor },
-          ] as const).map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setPreference(id)}
-              title={label}
-              className={`ios-tap py-1.5 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                preference === id
-                  ? 'bg-surface text-ink shadow-sm'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
+        <ThemeSelector variant="grid" />
       </div>
     </aside>
   );
 }
 
+export function DesktopTopBar() {
+  const { user, profile, unreadNotifications } = useAuth();
+
+  return (
+    <header
+      aria-label="الشريط العلوي"
+      className="hidden lg:block sticky top-0 z-20 h-14 glass-surface hairline-b"
+    >
+      <div className="h-full max-w-7xl mx-auto px-8 flex items-center justify-between gap-4">
+        <Link
+          to="/search"
+          className="ios-tap h-9 w-72 px-3.5 rounded-full bg-surface/75 hairline inline-flex items-center gap-2 text-xs text-ink-muted hover:text-ink hover:bg-surface transition-colors"
+        >
+          <Search className="w-4 h-4 shrink-0" />
+          <span className="truncate">ابحث في المقالات، القصائد، والكتّاب...</span>
+        </Link>
+
+        <div className="flex items-center gap-2">
+          <AppearancePanel variant="desktop" />
+
+          {user && (
+            <Link
+              to="/notifications"
+              aria-label="الإشعارات"
+              title="الإشعارات"
+              className="ios-tap relative w-9 h-9 rounded-full bg-surface/75 hairline inline-flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface transition-colors"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadNotifications > 0 && (
+                <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-accent text-white font-mono tabular-nums text-[10px] font-semibold inline-flex items-center justify-center">
+                  {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                </span>
+              )}
+            </Link>
+          )}
+
+          <Link
+            to={user ? '/profile' : '/auth'}
+            aria-label={user ? 'الملف الشخصي' : 'تسجيل الدخول'}
+            className="ios-tap h-9 pl-3 pr-1.5 rounded-full bg-surface/75 hairline inline-flex items-center gap-2 text-xs font-medium text-ink hover:bg-surface transition-colors whitespace-nowrap"
+          >
+            <span className="w-6 h-6 rounded-full bg-surface-subtle inline-flex items-center justify-center overflow-hidden text-[11px] font-semibold text-ink shrink-0">
+              {profile?.avatar_url ? (
+                <img
+                  src={profile.avatar_url}
+                  alt={profile.full_name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : user ? (
+                (profile?.full_name || 'ع').slice(0, 1)
+              ) : (
+                <User className="w-3.5 h-3.5 text-ink-secondary" />
+              )}
+            </span>
+            <span className="max-w-[120px] truncate">
+              {user ? profile?.full_name || 'حسابي' : 'تسجيل الدخول'}
+            </span>
+          </Link>
+        </div>
+      </div>
+    </header>
+  );
+}
+
 export function MobileTopBar() {
   const { user, profile, unreadNotifications } = useAuth();
-  const { resolvedTheme, setPreference } = useTheme();
 
   return (
     <header className="lg:hidden sticky top-0 z-30 h-14 glass-surface hairline-b">
-      <div className="h-full px-4 flex items-center justify-between gap-3">
-        <Link to="/" className="inline-flex items-center gap-2 text-xl font-bold tracking-tight text-ink whitespace-nowrap">
+      <div className="h-full px-3.5 flex items-center justify-between gap-2">
+        <Link to="/" className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-ink whitespace-nowrap shrink-0">
           <img
             src="/almasaha-symbol-black.svg"
             alt="شعار مجلة المساحة"
@@ -226,25 +266,27 @@ export function MobileTopBar() {
           <span>المساحة</span>
         </Link>
 
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setPreference(resolvedTheme === 'dark' ? 'light' : 'dark')}
-            aria-label="تبديل المظهر"
-            className="ios-tap w-10 h-10 rounded-full inline-flex items-center justify-center text-ink-secondary hover:bg-surface-subtle cursor-pointer"
+        <div className="flex items-center gap-1 shrink-0">
+          <Link
+            to="/search"
+            aria-label="البحث"
+            title="البحث"
+            className="ios-tap w-9 h-9 rounded-full inline-flex items-center justify-center text-ink-secondary hover:bg-surface-subtle hover:text-ink"
           >
-            {resolvedTheme === 'dark' ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
-          </button>
+            <Search className="w-[17px] h-[17px]" />
+          </Link>
+
+          <AppearancePanel variant="mobile" />
 
           {user && (
             <Link
               to="/notifications"
               aria-label="الإشعارات"
-              className="ios-tap relative w-10 h-10 rounded-full inline-flex items-center justify-center text-ink-secondary hover:bg-surface-subtle"
+              className="ios-tap relative w-9 h-9 rounded-full inline-flex items-center justify-center text-ink-secondary hover:bg-surface-subtle"
             >
-              <Bell className="w-[18px] h-[18px]" />
+              <Bell className="w-[17px] h-[17px]" />
               {unreadNotifications > 0 && (
-                <span className="absolute top-2 left-2 w-2 h-2 rounded-full bg-accent" />
+                <span className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-accent" />
               )}
             </Link>
           )}
@@ -252,7 +294,7 @@ export function MobileTopBar() {
           <Link
             to={user ? '/profile' : '/auth'}
             aria-label="الحساب"
-            className="ios-tap w-9 h-9 rounded-full bg-surface-subtle hairline inline-flex items-center justify-center overflow-hidden text-xs font-semibold text-ink shrink-0"
+            className="ios-tap w-8 h-8 rounded-full bg-surface-subtle hairline inline-flex items-center justify-center overflow-hidden text-xs font-semibold text-ink shrink-0"
           >
             {profile?.avatar_url ? (
               <img
@@ -264,7 +306,7 @@ export function MobileTopBar() {
             ) : user ? (
               (profile?.full_name || 'ع').slice(0, 1)
             ) : (
-              <User className="w-4 h-4 text-ink-secondary" />
+              <User className="w-3.5 h-3.5 text-ink-secondary" />
             )}
           </Link>
         </div>

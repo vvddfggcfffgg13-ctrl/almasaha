@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, requireSupabase } from '../lib/supabase';
+import { validateUsername } from '../lib/username';
 import { uploadUserAvatar } from '../services/adminService';
 import { canAccessAdmin, roleLabel } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
@@ -89,12 +90,16 @@ export function ProfilePage() {
     if (saving) return;
     setSaving(true);
     try {
+      const { username: cleanedUsername, error: usernameError } = validateUsername(username);
+      if (usernameError) {
+        throw new Error(usernameError);
+      }
       const client = requireSupabase();
       const { error } = await client
         .from('profiles')
         .update({
           full_name: fullName.trim(),
-          username: username.trim() || null,
+          username: cleanedUsername || null,
           bio: bio.trim(),
         })
         .eq('id', user.id);

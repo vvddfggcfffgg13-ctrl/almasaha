@@ -84,8 +84,11 @@ import { applyPageSeo } from '../lib/seo';
 import { EDITORIAL_CATEGORIES } from '../lib/editorialCategories';
 import {
   inferPoetrySpecialty,
+  isIraqiPopularPoem,
+  normalizeClassicalPoetryForm,
   parsePoemMetaSubtitle,
   POETRY_SPECIALTIES,
+  resolvePoemPoetName,
   type PoetrySpecialty,
 } from '../lib/poetryConfig';
 import { ArticleEditor } from '../components/admin/ArticleEditor';
@@ -858,7 +861,8 @@ export function AdminDashboard() {
       return false;
     }
     if (normalizedPoemSearch) {
-      const hay = `${p.title} ${p.author?.display_name ?? ''} ${p.poetry_type ?? ''} ${p.subtitle ?? ''}`.toLowerCase();
+      const poetLabel = resolvePoemPoetName(p) ?? '';
+      const hay = `${p.title} ${poetLabel} ${p.poetry_type ?? ''} ${p.subtitle ?? ''}`.toLowerCase();
       if (!hay.includes(normalizedPoemSearch)) return false;
     }
     return true;
@@ -905,8 +909,17 @@ export function AdminDashboard() {
 
   const renderContentRow = (art: Article) => {
     const isPoemItem = art.kind === 'poem';
+    const isIraqiItem = isPoemItem ? isIraqiPopularPoem(art) : false;
     const poemMeta = isPoemItem ? parsePoemMetaSubtitle(art.subtitle) : null;
     const poemSpecialty = isPoemItem ? inferPoetrySpecialty(art) : null;
+    const displayPoetName = isPoemItem ? resolvePoemPoetName(art) : art.author?.display_name;
+    const displayTypeLabel = isPoemItem
+      ? art.poetry_type
+        ? isIraqiItem
+          ? art.poetry_type
+          : normalizeClassicalPoetryForm(art.poetry_type)
+        : 'قصيدة'
+      : kindLabel(art.kind);
 
     return (
       <div
@@ -926,7 +939,7 @@ export function AdminDashboard() {
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-muted">
               <span className="font-semibold text-accent">{statusLabel(art.status)}</span>
               {art.scheduled_at && new Date(art.scheduled_at) > new Date() && <span>· مجدول</span>}
-              <span>· {isPoemItem ? art.poetry_type || 'قصيدة' : kindLabel(art.kind)}</span>
+              <span>· {displayTypeLabel}</span>
               {poemSpecialty && (
                 <span className="px-2 py-0.5 rounded-full bg-surface-subtle text-ink-secondary">
                   {poemSpecialty}
@@ -934,7 +947,7 @@ export function AdminDashboard() {
               )}
               {poemMeta?.meter && <span>· بحر {poemMeta.meter}</span>}
               {!isPoemItem && <span>· {art.category?.name_ar || 'بدون قسم'}</span>}
-              {art.author?.display_name && <span>· {art.author.display_name}</span>}
+              {displayPoetName && <span>· {displayPoetName}</span>}
             </div>
             <p className="font-bold text-sm text-ink truncate">{art.title}</p>
           </div>
@@ -1633,6 +1646,20 @@ export function AdminDashboard() {
                   <div className="divide-y admin-glass-divider text-xs">
                     {logs.slice(0, 10).map((l) => {
                       const actor = l.actor_id ? userNameById.get(l.actor_id) ?? 'مشرف' : 'النظام';
+                      const detailsObj =
+                        l.details && typeof l.details === 'object'
+                          ? (l.details as Record<string, unknown>)
+                          : null;
+                      const detailLabel =
+                        typeof detailsObj?.title === 'string' && detailsObj.title.trim()
+                          ? detailsObj.title.trim()
+                          : typeof detailsObj?.name === 'string' && detailsObj.name.trim()
+                          ? detailsObj.name.trim()
+                          : typeof detailsObj?.file === 'string' && detailsObj.file.trim()
+                          ? detailsObj.file.trim()
+                          : typeof detailsObj?.to_status === 'string' && detailsObj.to_status.trim()
+                          ? statusLabel(detailsObj.to_status.trim() as ArticleStatus)
+                          : '';
                       return (
                         <div
                           key={l.id}
@@ -1641,6 +1668,12 @@ export function AdminDashboard() {
                           <div className="space-y-0.5 min-w-0">
                             <p className="text-[13px] font-semibold text-ink truncate">
                               {auditActionLabel(l.action)}
+                              {detailLabel && (
+                                <span className="font-normal text-ink-secondary">
+                                  {' — '}
+                                  {detailLabel}
+                                </span>
+                              )}
                             </p>
                             <p className="text-xs text-ink-muted">
                               {actor}
@@ -1738,7 +1771,7 @@ export function AdminDashboard() {
                 <button
                   type="button"
                   onClick={openNewPoem}
-                  className="ios-tap min-h-[40px] px-4 rounded-full bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                  className="ios-tap min-h-[40px] px-4 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
                 >
                   <Feather className="w-3.5 h-3.5" /> قصيدة جديدة
                 </button>
@@ -1751,7 +1784,7 @@ export function AdminDashboard() {
                   onClick={() => setPoemSpecialtyFilter('all')}
                   className={`ios-tap min-h-[34px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer border transition-colors ${
                     poemSpecialtyFilter === 'all'
-                      ? 'bg-amber-700 text-white border-amber-700'
+                      ? 'bg-accent text-white border-accent'
                       : 'bg-surface text-ink-secondary border-divider hover:text-ink'
                   }`}
                 >
@@ -1767,7 +1800,7 @@ export function AdminDashboard() {
                       onClick={() => setPoemSpecialtyFilter(sp)}
                       className={`ios-tap min-h-[34px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer border transition-colors ${
                         active
-                          ? 'bg-amber-700 text-white border-amber-700'
+                          ? 'bg-accent text-white border-accent'
                           : 'bg-surface text-ink-secondary border-divider hover:text-ink'
                       }`}
                     >

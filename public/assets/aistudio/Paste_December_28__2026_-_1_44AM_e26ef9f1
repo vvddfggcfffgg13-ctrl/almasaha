@@ -1,0 +1,854 @@
+ALMASAHA — COMPLETE ADMIN DASHBOARD, EDITORIAL WORKFLOW, POETRY EXPERIENCE & PERSONALIZATION UPGRADE
+
+You are working on the EXISTING ALMASAHA magazine project.
+
+Your mission is to improve, repair, and enhance the existing application through carefully scoped changes to its current codebase.
+
+This task includes the following objectives:
+
+1. Repair the writer application approval and author attribution workflow.
+2. Redesign the administration dashboard with a premium vertical blue-glass interface.
+3. Improve the poetry editor and its metadata according to actual poetic forms.
+4. Introduce reader-controlled Arabic diacritics.
+5. Build a global appearance customization system inspired by Apple's iOS design language.
+6. Add multiple elegant color themes, typography options, font controls, and reading preferences.
+7. Improve the public website header and its top-level controls.
+8. Require users to register and sign in before submitting writer applications.
+9. Improve registration by supporting a username.
+10. Preserve the existing ALMASAHA identity, architecture, data, and functionality.
+
+IMPORTANT: Implement these changes inside the EXISTING project. Do not rebuild the website.
+
+---
+
+PART 1 — ABSOLUTE PROJECT PROTECTION
+
+The following restrictions are mandatory:
+
+- Do not rebuild the application from scratch.
+- Do not replace React, TypeScript, Vite, Tailwind, Supabase, or the existing routing architecture.
+- Do not redesign unrelated public pages.
+- Preserve the ALMASAHA brand identity, logo, existing content, and editorial character.
+- Do not delete existing files, records, users, authors, articles, poems, or settings.
+- Do not modify existing database schemas, SQL functions, RLS policies, triggers, permissions, or live data without explicit approval.
+- Do not execute SQL or migrations against the live Supabase database.
+- Do not perform Git commits or pushes.
+- Do not deploy to Cloudflare.
+- Do not change DNS or existing environment secrets.
+- Do not introduce unnecessary external dependencies.
+- Preserve all existing functionality outside the requested scope.
+
+You may inspect and modify existing project files for the requested changes.
+
+Database changes must be presented as proposals and must wait for explicit approval.
+
+API keys and environment variables — STRICT REQUIREMENT
+
+Do not request unnecessary API keys.
+
+The ONLY project credentials you may request or use, if genuinely required, are:
+
+1. Supabase Project URL.
+2. Supabase anon/public/publishable key.
+
+These are the only credentials that should be requested from the user for this project.
+
+Do not request any of the following:
+
+- Google AI API key.
+- Gemini API key.
+- Anthropic API key.
+- OpenAI API key.
+- Cloudflare API token.
+- Turnstile keys.
+- CAPTCHA secret keys.
+- Any unrelated third-party API key.
+- Supabase service_role key.
+
+Do not introduce a new third-party service that requires additional credentials.
+
+If the existing application already works with its current Supabase configuration, reuse the existing configuration.
+
+Do not stop implementation to ask for keys that are not required.
+
+Never expose secret values in source code, logs, or public files.
+
+---
+
+PART 2 — REPAIR THE WRITER APPLICATION WORKFLOW
+
+Confirmed live Supabase finding:
+
+The live database contains:
+
+"public.grant_writer_from_submission(target_submission_id uuid)"
+
+The function:
+
+- Returns uuid.
+- Uses SECURITY DEFINER.
+- Has search_path public, auth, pg_temp.
+- Checks public.is_admin().
+- Locks the submission using FOR UPDATE.
+- Requires approved status.
+- Requires application_type = writer.
+- Finds the registered account by matching email.
+- Checks applicant_user_id consistency.
+- Grants contributor if the user has no role or currently has reader.
+- Preserves existing administrative roles.
+- Creates or reuses an author record using ON CONFLICT(user_id).
+- Links the applicant account and author record to the submission.
+
+However, "src/services/adminService.ts" currently invokes the RPC with TWO arguments:
+
+- target_submission_id
+- create_author_profile
+
+The live function accepts only ONE argument.
+
+This signature mismatch is the confirmed cause of PGRST202.
+
+Required work
+
+1. Inspect all relevant services, components, migration files, TypeScript types, and approval handlers.
+2. Compare the actual live function definition with migrations 007 and 008.
+3. Identify every place where approval, role granting, author creation, or author linking occurs.
+4. Repair the client-side RPC invocation where appropriate.
+5. Verify the order of approval and role-granting operations.
+6. Check whether approval and granting can become inconsistent if one operation succeeds and the other fails.
+7. If a database-side change is necessary, prepare a precise compatible SQL migration proposal, but do not execute it.
+
+The complete workflow must ensure:
+
+- Administrators can review writer applications.
+- Approval and granting do not become inconsistent.
+- The applicant's registered account is identified correctly.
+- Contributor role is granted without overwriting higher administrative roles.
+- An author profile is created or reused without duplication.
+- The author profile is linked to the correct account.
+- The submission is linked to the correct user and author.
+- The new author automatically appears in author-selection lists when creating articles, books, and other supported content.
+- Retrying an operation does not create duplicate authors or inconsistent roles.
+- Errors are accurate and understandable.
+
+Where possible, the approval and granting process should be atomic.
+
+Do not claim that live database operations have been tested unless they actually have been tested.
+
+---
+
+PART 3 — AUTHOR MANAGEMENT POLICY
+
+The magazine uses an application-based writer recruitment process.
+
+Remove the manual "Add Author" workflow from the administration interface.
+
+New authors must apply through the public join form and be approved by administration.
+
+However:
+
+- Preserve all existing author records.
+- Preserve required author editing and management functionality.
+- Do not delete existing authors.
+- Do not create fake user accounts for external or historical poets.
+- Keep author account relationships separate from poem attribution.
+
+---
+
+PART 4 — USER REGISTRATION, USERNAMES & WRITER APPLICATIONS
+
+Improve the existing authentication and registration experience without replacing the current authentication system.
+
+A. Writer application access
+
+A visitor must be registered and signed in before submitting an application to join the magazine as a writer.
+
+Required behavior:
+
+- Visitors who are not signed in cannot submit a writer application.
+- If a visitor opens the writer application page while signed out, show a clear message explaining that registration or login is required.
+- Provide a direct route to registration and login.
+- After successful registration or login, allow the user to continue to the writer application.
+- Do not silently discard application form data if authentication interrupts the process, where safely possible.
+- Verify the authenticated user's identity through the existing Supabase authentication session.
+- Associate the application with the authenticated user ID.
+- Do not trust a manually entered email as proof of account ownership.
+- Prevent duplicate or conflicting applications according to the existing application rules.
+- Preserve the current administration review and approval process.
+
+B. Registration username
+
+Inspect the existing registration flow and add a username field if the current system does not already support one.
+
+Requirements:
+
+- Users can choose a username during registration.
+- Validate the username appropriately.
+- Prevent duplicate usernames using the existing safe mechanisms.
+- Preserve the existing email/password registration process.
+- Preserve Google sign-in if it already exists.
+- Do not create duplicate accounts when the same person signs in through different supported methods.
+- Do not break existing accounts.
+- Do not modify the authentication database or profile schema without approval.
+
+If the current Supabase schema cannot safely store or validate usernames, explain the limitation and prepare the smallest required database proposal. Do not execute it.
+
+---
+
+PART 5 — ADMINISTRATION DASHBOARD REDESIGN
+
+Design concept:
+
+PREMIUM BLUE GLASS EDITORIAL DASHBOARD
+
+The administration interface must have a professional, elegant, vertically organized structure.
+
+A. Desktop layout
+
+- Create a vertical right-side sidebar compatible with Arabic RTL.
+- Use translucent blue glass panels.
+- Apply subtle backdrop blur.
+- Use elegant blue gradients, restrained shadows, and soft borders.
+- Keep navigation labels and icons clear.
+- Highlight the active section elegantly.
+- Keep the main workspace spacious and readable.
+- Use consistent spacing and carefully structured cards.
+- Avoid excessive gradients, oversized elements, and visual clutter.
+
+B. Organize existing navigation vertically
+
+- Overview
+- Articles
+- Poems
+- Reviews
+- Drafts
+- Categories
+- Authors
+- Editorial Board
+- Users
+- Submissions
+- Email Logs
+- Comments
+- Media
+- Audit Logs
+- Settings
+
+Every navigation item must open its actual existing section.
+
+Do not create fake or nonfunctional pages.
+
+C. Dashboard statistics
+
+Present existing real statistics in organized cards:
+
+- Articles
+- Poems
+- Pending Reviews
+- Drafts
+- Published Content
+- Categories
+- Authors
+- Editorial Board
+- Users
+- Comments
+- Join Applications
+- Total Reads
+
+Preserve existing data sources. Do not replace real statistics with mock data.
+
+D. Recent activity
+
+Improve the presentation of administrative activity records with readable action names, entity names, and timestamps.
+
+E. Mobile layout
+
+- Provide a suitable collapsible vertical navigation drawer.
+- Prevent horizontal overflow.
+- Make tables and forms usable on mobile.
+- Ensure buttons and dialogs fit mobile screens.
+- Preserve all existing administrative functions.
+
+F. Functional integrity
+
+All existing sections, forms, buttons, tables, modals, and operations must continue working.
+
+Do not break authentication, authorization, routing, Supabase queries, CRUD operations, or audit logging.
+
+---
+
+PART 6 — POETRY EDITOR IMPROVEMENT
+
+Improve the existing "New Poem" editor without rebuilding it.
+
+A. Poet attribution — manual entry
+
+Replace the current default poet field "هيئة التحرير / غير محدد" with a manually editable poet name field.
+
+The administrator or authorized editorial team member must be able to type the actual poet's name.
+
+Examples:
+
+- مظفر النواب
+- بدر شاكر السياب
+- نازك الملائكة
+- محمد مهدي الجواهري
+
+These are examples only, not predefined options.
+
+Important requirements:
+
+- A poem may belong to a famous, historical, contemporary, or external poet.
+- The poet does not need an ALMASAHA account.
+- The poet does not need to belong to the editorial board.
+- Never automatically assign the logged-in administrator as the poet.
+- Never require a registered author account for external poet attribution.
+- Preserve the exact manually entered name when saving and editing poems.
+- The manual poet name must work for authorized editorial board members who have permission to create and publish poems, not only the main administrator.
+
+Inspect the existing database model and author relationships.
+
+If the current author_id relationship requires a registered author record, do not invent accounts or silently create fake authors.
+
+Propose a safe way to store the displayed poet name while preserving existing relationships and historical records. Do not execute database changes without approval.
+
+B. Poetic form selector
+
+Use exactly these options:
+
+1. عمودي
+2. شعر التفعيلة (الحر)
+3. قصيدة نثر
+4. شكل شعري آخر
+
+Do not present "الشعر الحر" and "شعر التفعيلة" as two separate options.
+
+Treat شعر التفعيلة and free verse as one unified option, while keeping prose poetry separate.
+
+Make sure the option "شعر التفعيلة (الحر)" is actually implemented in the editor, saved correctly, restored when editing, and displayed correctly in the published poem.
+
+C. Conditional metadata
+
+For عمودي:
+
+- البحر الشعري.
+- القافية.
+- الروي.
+- Relevant classical prosody information.
+
+For شعر التفعيلة (الحر):
+
+- Hide classical meter selection.
+- Hide the rawi field.
+- Do not require a fixed صدر وعجز separator.
+- Preserve line and stanza formatting.
+- Allow the editor to retain any optional general metadata supported by the current model.
+
+For قصيدة نثر:
+
+- Hide the classical meter selector.
+- Hide rhyme and rawi fields.
+- Do not require a صدر وعجز separator.
+
+For شكل شعري آخر:
+
+- Display only relevant general metadata.
+- Do not force classical prosody fields.
+
+When the administrator switches poetic forms, do not silently destroy previously entered metadata. Preserve it safely, and save only applicable fields according to the existing data model.
+
+D. Original poem text preservation
+
+The editor must preserve:
+
+- Iraqi letters: گ چ ژ پ.
+- Arabic letters and hamzas.
+- Punctuation.
+- Diacritics.
+- Line breaks.
+- Blank lines between stanzas.
+- Exact order of verses.
+- Original spaces and formatting.
+
+Do not apply automatic correction, normalization, rewriting, or unwanted formatting.
+
+Keep the optional صدر/عجز separator for vertical poetry.
+
+Never force vertical-poem formatting onto free verse or prose poetry.
+
+E. Existing editor functions
+
+Keep working:
+
+- Preview.
+- Save Draft.
+- Approve and Publish.
+- Cancel.
+- Edit existing poems.
+- Publication status.
+- Poet attribution.
+- Section assignment.
+
+Verify that authorized editorial board members can enter a poet's name manually when creating a poem.
+
+---
+
+PART 7 — READER-CONTROLLED ARABIC DIACRITICS
+
+Introduce a reader-facing control on public poem pages.
+
+The reader should be able to switch between:
+
+- إزالة التشكيل
+- إظهار التشكيل
+
+When the reader chooses إزالة التشكيل, hide Arabic diacritical marks from the displayed poem.
+
+Support the removal of:
+
+- Fatha.
+- Damma.
+- Kasra.
+- Sukun.
+- Shadda.
+- Tanween.
+- Other applicable Arabic combining and Quranic annotation marks.
+
+CRITICAL REQUIREMENTS:
+
+1. Never modify the original poem text stored in Supabase.
+2. Never overwrite or delete original diacritics.
+3. Use a reversible display-only transformation.
+4. When the reader restores the original view, display the exact original text.
+5. Preserve all Arabic letters, hamzas, punctuation, and Iraqi characters.
+6. Preserve all line breaks, stanza spacing, and poem formatting.
+7. Do not change the actual wording.
+8. Apply the feature to both classical Arabic and Iraqi popular poetry.
+9. Make the control accessible and easy to use on mobile and desktop.
+
+The toggle must work correctly even when a poem contains mixed text, punctuation, and multiple stanzas.
+
+Use a reliable Unicode-aware approach that removes combining marks without removing actual Arabic letters.
+
+---
+
+PART 8 — GLOBAL APPEARANCE SYSTEM INSPIRED BY APPLE iOS
+
+This is an important new requirement.
+
+Do not limit customization to the existing Light, Dark, System, and Blue Glass modes.
+
+Build a polished appearance customization system inspired by the elegance, clarity, and usability of Apple's iOS interface.
+
+The design should feel premium, modern, restrained, and consistent.
+
+Do not copy Apple's interface literally or use Apple's branding. Use its design principles as inspiration.
+
+A. Appearance modes
+
+Provide these four main modes:
+
+1. Light — الوضع الفاتح
+2. Dark — الوضع الداكن
+3. System — حسب إعدادات الجهاز
+4. Blue Glass — الأزرق الزجاجي
+
+Requirements:
+
+- Light mode: clean light surfaces and comfortable reading contrast.
+- Dark mode: elegant dark surfaces and readable text.
+- System mode: automatically follow the device's appearance preference and respond when it changes.
+- Blue Glass mode: translucent blue surfaces, subtle blur, and refined blue accents.
+
+Blue Glass must be suitable for reading articles and poems. Do not sacrifice readability for visual effects.
+
+B. Add five or six elegant color themes
+
+In addition to the four appearance modes, introduce a separate accent-color selection system.
+
+Provide approximately six carefully designed color choices inspired by polished iOS-style interfaces.
+
+Suggested palette:
+
+1. Ocean Blue — أزرق بحري.
+2. Indigo — نيلي.
+3. Emerald — زمردي.
+4. Violet — بنفسجي.
+5. Rose — وردي هادئ.
+6. Graphite — رمادي فحمي.
+
+These colors should be implemented as coherent design palettes, not merely isolated button colors.
+
+Each palette should consistently affect:
+
+- Accent colors.
+- Active navigation states.
+- Selected tabs.
+- Buttons.
+- Links.
+- Focus indicators.
+- Selected controls.
+- Subtle highlights.
+- Appropriate card accents.
+
+Maintain accessible contrast in both light and dark modes.
+
+Important:
+
+- Keep the ALMASAHA logo and core brand identity intact.
+- Do not replace the magazine identity with a generic template.
+- Do not use excessive gradients.
+- Keep colors elegant and restrained.
+- The color choices must be visually distinct and easy to preview.
+
+C. Remove the unwanted AI sparkle/star decoration
+
+Do not use the decorative AI sparkle/star symbol as a general design element in the appearance system, theme controls, navigation, or interface decorations.
+
+Do not scatter AI-style sparkle icons across the interface.
+
+Use clean, familiar, minimal interface icons where appropriate.
+
+If a genuine AI feature already exists, preserve its actual AI functionality and its clear AI identity. Do not replace functional AI features with decorative symbols or pretend that ordinary features are AI-powered.
+
+The overall design should remain professional and editorial.
+
+D. Appearance selector location
+
+Place the main appearance controls in the upper area of the public website interface.
+
+The controls should be easy to discover without overwhelming the header.
+
+Use a polished top-level control or compact settings panel that opens when selected.
+
+Include:
+
+- Appearance mode.
+- Accent color.
+- Font selection.
+- Reading preferences.
+
+On mobile, provide a compact, well-organized interface that does not crowd the header.
+
+On desktop, keep the controls aligned with the existing header layout.
+
+Do not introduce a large permanent settings panel that takes up valuable reading space.
+
+E. Persistence and separation
+
+- Save visitor preferences locally using the existing project mechanisms where possible.
+- Preserve preferences after refresh and navigation.
+- Apply preferences consistently across public pages.
+- Prevent flashes of the wrong theme during page loading where reasonably possible.
+- Support mobile and desktop.
+- Respect Arabic RTL.
+- Do not create unnecessary database tables for appearance preferences.
+- Do not let one visitor's preference affect another visitor.
+- Do not let visitor theme preferences override the administration dashboard's dedicated appearance.
+- Keep administration's blue-glass identity separate from public appearance customization.
+
+---
+
+PART 9 — TYPOGRAPHY & FONT CUSTOMIZATION
+
+Introduce a carefully designed typography system.
+
+The magazine needs a strong editorial hierarchy, especially for Arabic articles, poems, titles, and long-form reading.
+
+A. Font selection
+
+Allow visitors to choose from a curated collection of elegant Arabic-compatible fonts.
+
+Inspect available fonts and existing project assets first.
+
+Use existing local fonts whenever possible.
+
+Suggested font choices, only if they are available and properly licensed or already integrated:
+
+- Noto Naskh Arabic.
+- Amiri.
+- Noto Sans Arabic.
+- IBM Plex Sans Arabic.
+- Tajawal.
+- Cairo.
+- Readex Pro.
+
+Do not add unnecessary external dependencies or unreliable font-loading services.
+
+If a font is not available locally and adding it requires an external resource, evaluate the impact and use a safe alternative.
+
+The font selector should clearly display font names and, where practical, a small Arabic preview.
+
+B. Separate typography roles
+
+Do not apply one font indiscriminately to every part of the website.
+
+Build a clear typography hierarchy:
+
+1. Main page titles.
+2. Article and poem titles.
+3. Section headings.
+4. Subheadings.
+5. Article body text.
+6. Poem text.
+7. Metadata and captions.
+8. Navigation and interface labels.
+
+Allow appropriate differences between heading typography and reading typography.
+
+For example:
+
+- Use an elegant, distinctive Arabic heading font for titles.
+- Use a highly readable font for long article paragraphs.
+- Use a suitable literary font for poems.
+- Keep metadata and interface labels clear and compact.
+
+The typography should make titles visually distinctive without becoming oversized or difficult to read.
+
+C. Font size and reading controls
+
+Provide practical reading controls:
+
+- Increase text size.
+- Decrease text size.
+- Restore default size.
+- Comfortable reading width where appropriate.
+- Adjustable line spacing where appropriate.
+
+These controls must not distort the page layout.
+
+Use sensible minimum and maximum values.
+
+Keep Arabic typography, punctuation, and RTL alignment correct.
+
+D. Reading presentation
+
+Improve the visual presentation of content:
+
+- Clear distinction between title and body.
+- Comfortable paragraph spacing.
+- Balanced line height.
+- Readable article width.
+- Clear separation between paragraphs.
+- Appropriate heading hierarchy.
+- Better poem line spacing and stanza separation.
+- Responsive text sizing for mobile and desktop.
+
+For poems, preserve the author's original line breaks and stanza structure.
+
+Typography settings must not alter the stored article or poem content.
+
+E. Persistence
+
+- Save the selected font locally.
+- Save the selected reading size locally.
+- Save applicable reading preferences locally.
+- Restore settings after refresh.
+- Apply consistently across public pages.
+- Keep administration typography independent unless existing settings explicitly require otherwise.
+
+---
+
+PART 10 — PUBLIC WEBSITE HEADER & TOP CONTROLS
+
+Improve the existing public website header carefully.
+
+Do not replace the existing navigation or brand identity.
+
+Add a clean, polished top-level control area.
+
+It should accommodate appropriate existing actions and the new customization features.
+
+Examples of suitable controls, depending on existing functionality:
+
+- Search.
+- User account/profile.
+- Notifications, if already implemented.
+- Appearance settings.
+- Font and reading preferences.
+- Existing navigation actions.
+
+Requirements:
+
+- Keep the ALMASAHA logo recognizable.
+- Maintain a balanced Arabic RTL layout.
+- Use simple, consistent icons.
+- Avoid unnecessary decorative stars or sparkle symbols.
+- Keep buttons visually consistent.
+- Use subtle hover, focus, and pressed states.
+- Ensure accessible labels.
+- Ensure all controls have real functionality.
+- Do not add fake notifications, fake user data, or nonfunctional buttons.
+- Do not crowd the header.
+- Make the controls usable on mobile and desktop.
+
+On mobile, organize the controls into a compact layout or accessible menu without horizontal overflow.
+
+---
+
+PART 11 — GLOBAL INTEGRATION
+
+Inspect the existing project before implementation.
+
+Pay special attention to:
+
+- Existing poem types and metadata.
+- Author and poet relationships.
+- Article author selectors.
+- Existing database column definitions.
+- Existing theme and CSS variables.
+- Existing routing and layout components.
+- Existing authentication and authorization.
+- Existing Supabase services and RPC calls.
+- Existing registration and profile systems.
+- Existing header and navigation components.
+- Existing font assets and typography styles.
+
+Do not duplicate existing functionality.
+
+Reuse existing components and utilities when appropriate.
+
+If the current schema cannot support a requested feature, explain the limitation and prepare the smallest safe database change proposal.
+
+Do not modify live database structures without approval.
+
+---
+
+PART 12 — TESTING AND VERIFICATION
+
+After implementation, perform real checks within the available environment.
+
+1. Run the production build.
+2. Run TypeScript checks.
+3. Check imports and runtime errors.
+4. Test the administration sidebar and all existing sections.
+5. Test the desktop dashboard.
+6. Test the mobile dashboard.
+7. Test writer application approval and author linking where a safe test environment exists.
+8. Test registration and username validation.
+9. Verify that signed-out visitors cannot submit writer applications.
+10. Verify that signed-in users can submit writer applications.
+11. Test manual poet attribution.
+12. Test poem creation by authorized editorial board members.
+13. Test all poetic forms.
+14. Verify that شعر التفعيلة (الحر) is a single unified option.
+15. Verify Iraqi letters گ چ ژ پ are preserved.
+16. Test switching between poetic forms without losing entered data.
+17. Test poem preview, draft saving, and publishing in a safe test environment.
+18. Test removal and restoration of Arabic diacritics.
+19. Verify that original stored poem text remains unchanged.
+20. Test all four appearance modes.
+21. Test all six accent-color palettes.
+22. Test font selection and Arabic font rendering.
+23. Test heading and body typography separately.
+24. Test font-size and reading controls.
+25. Test theme and typography persistence after refresh.
+26. Test appearance consistency across articles, poems, authors, search, and categories.
+27. Test the public header controls on desktop and mobile.
+28. Verify that administration appearance remains independent of visitor preferences.
+29. Verify that real data remains connected to Supabase.
+
+Do not claim that a feature has been tested against the live database if it has only been tested locally.
+
+Do not use mock data to claim successful functionality.
+
+---
+
+PART 13 — IMPLEMENTATION PROCESS
+
+Follow this process:
+
+1. Inspect the existing codebase and identify the relevant files.
+2. Understand the current architecture and data flow.
+3. Identify which requested features can be implemented safely through code changes alone.
+4. Identify any features that require database changes.
+5. Implement all safe code-level changes in the existing project.
+6. Preserve existing functionality.
+7. Run the available checks and tests.
+8. Review the final changes for regressions.
+9. Present any database changes as proposals only.
+
+Do not stop after writing a plan or describing the proposed design.
+
+Proceed with the safe code changes for all requested objectives.
+
+If a requirement cannot be implemented safely because the existing database schema does not support it, do not invent a workaround that corrupts existing relationships. Explain the limitation and provide the smallest precise proposal.
+
+Do not ask for additional API keys.
+
+Do not ask for credentials unrelated to Supabase.
+
+---
+
+PART 14 — FINAL REPORT
+
+At completion, provide:
+
+- All inspected files.
+- All modified files.
+- Exact changes made.
+- Writer workflow status.
+- Dashboard redesign status.
+- Registration and username status.
+- Writer application access-control status.
+- Poetry editor status.
+- Manual poet attribution status.
+- Editorial board poem-creation status.
+- Diacritics toggle status.
+- Appearance system status.
+- Six color palettes status.
+- Font customization status.
+- Typography hierarchy status.
+- Header controls status.
+- Build results.
+- TypeScript results.
+- Runtime test results.
+- Any remaining database-side requirements.
+- Exact SQL proposals, if necessary.
+- Risks and unresolved issues.
+
+Clearly classify each item as:
+
+- Implemented and verified.
+- Implemented but not verified against live Supabase.
+- Requires database approval.
+- Not implemented.
+
+Do not claim completion for features that were only partially implemented.
+
+---
+
+FINAL EXECUTION INSTRUCTIONS
+
+The final result must be a coherent, fully functional ALMASAHA magazine with:
+
+- A premium administration experience.
+- Reliable editorial workflows.
+- Correct writer application approval.
+- Secure user registration and username handling.
+- Manual and accurate poet attribution.
+- Correct poetic form support, including شعر التفعيلة (الحر).
+- Preservation of Iraqi Arabic letters and original poem formatting.
+- Reader-controlled diacritics.
+- Four appearance modes.
+- Six elegant color palettes.
+- Multiple Arabic typography options.
+- Separate heading, body, and poetry typography.
+- Adjustable reading preferences.
+- A polished and functional public header.
+- Responsive iOS-inspired interface design.
+
+Preserve the existing ALMASAHA system. Improve it; do not replace it.
+
+Do not execute SQL, migrations, or live database changes.
+
+Do not push to GitHub.
+
+Do not deploy.
+
+Do not alter existing data.
+
+Do not request unnecessary API keys.
+
+Only Supabase Project URL and Supabase anon/public/publishable key may be requested if genuinely necessary. Reuse the existing configuration whenever possible.
+
+Implement all safe changes now, then provide the complete implementation report and any database proposals requiring approval.
