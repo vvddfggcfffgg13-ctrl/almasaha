@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { fetchCategories, searchAll, type SearchResults } from '../services/contentService';
-import { formatArabicDate, formatDuration, updateDocumentSeo } from '../lib/utils';
+import { formatArabicDate, formatDuration } from '../lib/utils';
+import { applyPageSeo } from '../lib/seo';
 import type { Category } from '../types/database';
 
 const SUGGESTIONS = ['بغداد', 'الشعر', 'القراءة', 'السينما', 'العمارة', 'الفلسفة'];
@@ -25,7 +26,12 @@ export function SearchPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    updateDocumentSeo('البحث في المساحة | المساحة', 'ابحث في المقالات والقصائد والشعراء والكتّاب والبودكاست والمرئيات.');
+    applyPageSeo({
+      title: 'البحث في المساحة | المساحة',
+      description: 'ابحث في المقالات والقصائد والشعراء والكتّاب والبودكاست والمرئيات.',
+      path: '/search',
+      robots: 'noindex, follow',
+    });
     fetchCategories().then(setCategories);
   }, []);
 

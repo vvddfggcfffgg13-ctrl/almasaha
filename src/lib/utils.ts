@@ -1,4 +1,5 @@
 import type { AppRole, ArticleStatus, ContentKind, ReactionType } from '../types/database';
+import { applyPageSeo } from './seo';
 
 export function formatArabicDate(dateStr?: string | null): string {
   if (!dateStr) return 'قيد الإعداد';
@@ -147,15 +148,7 @@ export function estimateReadingTime(text: string): number {
 }
 
 export function updateDocumentSeo(title: string, description?: string) {
-  document.title = title.includes('المساحة') ? title : `${title} | المساحة`;
-  if (description) {
-    const descMeta = document.querySelector('meta[name="description"]');
-    if (descMeta) descMeta.setAttribute('content', description);
-    const ogDesc = document.querySelector('meta[property="og:description"]');
-    if (ogDesc) ogDesc.setAttribute('content', description);
-  }
-  const ogTitle = document.querySelector('meta[property="og:title"]');
-  if (ogTitle) ogTitle.setAttribute('content', document.title);
+  applyPageSeo({ title, description });
 }
 
 export async function shareContent(title: string, text: string, path: string): Promise<'shared' | 'copied'> {

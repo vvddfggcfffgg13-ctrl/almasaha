@@ -1,8 +1,16 @@
 User-agent: *
 Allow: /
+Allow: /googlebd860bd2dacb232e.html
 Disallow: /admin
-Disallow: /library
-Disallow: /notifications
+Disallow: /admin/
 Disallow: /profile
+Disallow: /profile/
+Disallow: /library
+Disallow: /library/
+Disallow: /notifications
+Disallow: /notifications/
+Disallow: /auth
+Disallow: /auth/
+Disallow: /search
 
-Sitemap: https://almasaha.example.com/sitemap.xml
+Sitemap: https://almasaha.pages.dev/sitemap.xml

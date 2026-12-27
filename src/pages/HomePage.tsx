@@ -20,8 +20,8 @@ import {
   formatArabicDate,
   formatNumber,
   kindLabel,
-  updateDocumentSeo,
 } from '../lib/utils';
+import { applyPageSeo, buildHomeSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
 import { HomePageSkeleton } from '../components/ui/Skeleton';
@@ -146,11 +146,17 @@ export function HomePage() {
   }, []);
 
   useEffect(() => {
-    updateDocumentSeo(
-      settings.seo.default_title || 'المساحة | مجلة ثقافية وفكرية وأدبية معاصرة',
+    const homeTitle = settings.seo.default_title || 'المساحة | مجلة ثقافية وفكرية وأدبية معاصرة';
+    const homeDesc =
       settings.seo.default_description ||
-        'منصة ثقافية فكرية مستقلة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.'
-    );
+      'منصة ثقافية فكرية مستقلة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+    applyPageSeo({
+      title: homeTitle,
+      description: homeDesc,
+      path: '/',
+      type: 'website',
+      jsonLd: buildHomeSchema(homeDesc),
+    });
     loadHome();
   }, [loadHome, settings.seo.default_title, settings.seo.default_description]);
 

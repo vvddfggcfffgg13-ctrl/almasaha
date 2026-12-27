@@ -9,7 +9,8 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from '../services/interactionService';
-import { formatArabicDate, updateDocumentSeo } from '../lib/utils';
+import { formatArabicDate } from '../lib/utils';
+import { applyPageSeo } from '../lib/seo';
 import type { NotificationItem } from '../types/database';
 
 export function NotificationsPage() {
@@ -35,7 +36,11 @@ export function NotificationsPage() {
   };
 
   useEffect(() => {
-    updateDocumentSeo('الإشعارات | المساحة');
+    applyPageSeo({
+      title: 'الإشعارات | المساحة',
+      path: '/notifications',
+      noindex: true,
+    });
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);

@@ -8,7 +8,8 @@ import {
   getCategoryRoute,
   getCategoryVisual,
 } from '../lib/editorialCategories';
-import { canAccessAdmin, formatArabicDate, kindLabel, updateDocumentSeo } from '../lib/utils';
+import { canAccessAdmin, formatArabicDate, kindLabel } from '../lib/utils';
+import { applyPageSeo, buildBreadcrumbSchema, buildCollectionSchema } from '../lib/seo';
 import { useAuth } from '../contexts/AuthContext';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
@@ -45,15 +46,34 @@ export function CategoryPage() {
           setAllCategories(catsRes.value);
           const current = catsRes.value.find((c) => c.slug === slug) ?? null;
           setCategory(current);
-          updateDocumentSeo(
-            `${current?.name_ar || fallbackSpec?.name_ar || 'القسم'} | المساحة`,
-            current?.description || fallbackSpec?.description
-          );
+          const name = current?.name_ar || fallbackSpec?.name_ar || 'القسم';
+          const desc =
+            current?.description ||
+            fallbackSpec?.description ||
+            `تصفّح المواد المنشورة في قسم ${name} بمجلة المساحة.`;
+          const path = `/category/${slug}`;
+          applyPageSeo({
+            title: name,
+            description: desc,
+            path,
+            jsonLd: [
+              buildCollectionSchema(name, desc, path),
+              buildBreadcrumbSchema([
+                { name: 'الرئيسية', path: '/' },
+                { name: 'الأقسام', path: '/categories' },
+                { name, path },
+              ]),
+            ],
+          });
         } else {
-          updateDocumentSeo(
-            `${fallbackSpec?.name_ar || 'القسم'} | المساحة`,
-            fallbackSpec?.description
-          );
+          const name = fallbackSpec?.name_ar || 'القسم';
+          const desc = fallbackSpec?.description || `مواد قسم ${name} في مجلة المساحة.`;
+          applyPageSeo({
+            title: name,
+            description: desc,
+            path: `/category/${slug}`,
+            jsonLd: buildCollectionSchema(name, desc, `/category/${slug}`),
+          });
         }
         if (artsRes.status === 'fulfilled') {
           setArticles(artsRes.value);

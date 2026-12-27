@@ -8,7 +8,8 @@ import {
   getCategoryRoute,
   getCategoryVisual,
 } from '../lib/editorialCategories';
-import { canAccessAdmin, formatNumber, updateDocumentSeo } from '../lib/utils';
+import { canAccessAdmin, formatNumber } from '../lib/utils';
+import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { useAuth } from '../contexts/AuthContext';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
 import type { Category } from '../types/database';
@@ -39,7 +40,16 @@ export function CategoriesPage() {
   }, []);
 
   useEffect(() => {
-    updateDocumentSeo('الأقسام | المساحة', 'تصفّح الأقسام الثقافية والفكرية والأدبية لمجلة المساحة.');
+    applyPageSeo({
+      title: 'الأقسام التحريرية',
+      description: 'تصفّح الأقسام الثقافية والفكرية والأدبية الـ 15 في مجلة المساحة.',
+      path: '/categories',
+      jsonLd: buildCollectionSchema(
+        'الأقسام التحريرية',
+        'خريطة الأقسام الثقافية والفكرية والأدبية في مجلة المساحة.',
+        '/categories'
+      ),
+    });
     load();
   }, [load]);
 

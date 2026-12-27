@@ -10,7 +10,8 @@ import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { formatArabicDate, formatDuration, updateDocumentSeo } from '../lib/utils';
+import { formatArabicDate, formatDuration } from '../lib/utils';
+import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Headphones } from 'lucide-react';
@@ -28,7 +29,12 @@ export function PodcastsPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    updateDocumentSeo('البودكاست والحلقات الصوتية | المساحة', 'برامج صوتية وحوارات مفتوحة تُصغي للأفكار على مهل.');
+    applyPageSeo({
+      title: 'البودكاست والحلقات الصوتية | المساحة',
+      description: 'برامج صوتية وحوارات مفتوحة تُصغي للأفكار على مهل.',
+      path: '/podcasts',
+      jsonLd: buildCollectionSchema('البودكاست والحلقات الصوتية', 'برامج صوتية وحوارات مفتوحة في مجلة المساحة.', '/podcasts'),
+    });
     Promise.all([fetchPodcastShows(), fetchPodcastEpisodes()])
       .then(([s, e]) => {
         setShows(s);

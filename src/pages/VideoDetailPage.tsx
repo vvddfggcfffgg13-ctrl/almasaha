@@ -7,8 +7,8 @@ import {
   formatDuration,
   getEmbedUrl,
   sanitizeUrl,
-  updateDocumentSeo,
 } from '../lib/utils';
+import { applyPageSeo, buildVideoSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import type { VideoItem } from '../types/database';
 
@@ -23,7 +23,22 @@ export function VideoDetailPage() {
     fetchVideoBySlug(slug)
       .then((v) => {
         setVideo(v);
-        if (v) updateDocumentSeo(`${v.title} | المساحة`, v.description);
+        if (v) {
+          applyPageSeo({
+            title: v.title,
+            description: v.description || `شاهد «${v.title}» على مجلة المساحة.`,
+            path: `/video/${v.slug}`,
+            image: v.cover_image_url,
+            noindex: !v.is_published,
+            jsonLd: v.is_published ? buildVideoSchema(v) : null,
+          });
+        } else {
+          applyPageSeo({
+            title: 'المادة المرئية غير موجودة',
+            path: `/video/${slug}`,
+            noindex: true,
+          });
+        }
       })
       .finally(() => setLoading(false));
   }, [slug]);

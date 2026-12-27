@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Mail, Users } from 'lucide-react';
 import { fetchAuthors } from '../services/contentService';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
-import { updateDocumentSeo } from '../lib/utils';
+import { applyPageSeo, buildBreadcrumbSchema, SITE_ORIGIN } from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
 import type { Author } from '../types/database';
 
@@ -66,15 +66,54 @@ export function StaticPage({
         .catch((err) => setBoardError(err instanceof Error ? err.message : 'تعذّر تحميل هيئة التحرير.'))
         .finally(() => setBoardLoading(false));
     }
-    const titles: Record<typeof page, string> = {
-      about: 'من نحن | المساحة',
-      'editorial-board': 'هيئة التحرير | المساحة',
-      privacy: 'سياسة الخصوصية | المساحة',
-      terms: 'شروط الاستخدام | المساحة',
-      'editorial-policy': 'سياسة النشر | المساحة',
+    const pageMeta: Record<typeof page, { title: string; description: string; schemaType: string }> = {
+      about: {
+        title: 'من نحن | المساحة',
+        description: settings.pages.about_intro,
+        schemaType: 'AboutPage',
+      },
+      'editorial-board': {
+        title: 'هيئة التحرير | المساحة',
+        description: 'تعرّف على أعضاء هيئة التحرير في مجلة المساحة الثقافية والفكرية.',
+        schemaType: 'CollectionPage',
+      },
+      privacy: {
+        title: 'سياسة الخصوصية | المساحة',
+        description: 'كيف تتعامل مجلة المساحة مع بيانات الحسابات والمراسلات والتعليقات والنشرة البريدية.',
+        schemaType: 'WebPage',
+      },
+      terms: {
+        title: 'شروط الاستخدام | المساحة',
+        description: 'القواعد والشروط المنظمة لاستخدام منصة مجلة المساحة وحقوق الملكية الفكرية.',
+        schemaType: 'WebPage',
+      },
+      'editorial-policy': {
+        title: 'سياسة النشر | المساحة',
+        description: 'المعايير التحريرية والضوابط المهنية المعتمدة للنشر في مجلة المساحة.',
+        schemaType: 'WebPage',
+      },
     };
-    updateDocumentSeo(titles[page]);
-  }, [page]);
+    const meta = pageMeta[page];
+    applyPageSeo({
+      title: meta.title,
+      description: meta.description,
+      path: `/${page}`,
+      jsonLd: [
+        {
+          '@context': 'https://schema.org',
+          '@type': meta.schemaType,
+          name: meta.title,
+          description: meta.description,
+          url: `${SITE_ORIGIN}/${page}`,
+          inLanguage: 'ar',
+        },
+        buildBreadcrumbSchema([
+          { name: 'الرئيسية', path: '/' },
+          { name: meta.title.replace(/\s*\|\s*المساحة$/, ''), path: `/${page}` },
+        ]),
+      ],
+    });
+  }, [page, settings.pages.about_intro]);
 
   if (page === 'editorial-board') {
     return (
@@ -247,7 +286,11 @@ export function StaticPage({
 
 export function NotFoundPage() {
   useEffect(() => {
-    updateDocumentSeo('الصفحة غير موجودة | المساحة');
+    applyPageSeo({
+      title: 'الصفحة غير موجودة | المساحة',
+      description: 'الصفحة التي تبحث عنها غير متوفرة.',
+      noindex: true,
+    });
   }, []);
 
   return (

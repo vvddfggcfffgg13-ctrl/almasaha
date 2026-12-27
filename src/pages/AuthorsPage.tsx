@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import { fetchAuthors } from '../services/contentService';
-import { formatNumber, updateDocumentSeo } from '../lib/utils';
+import { formatNumber } from '../lib/utils';
+import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
 import type { Author } from '../types/database';
 
@@ -12,7 +13,12 @@ export function AuthorsPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    updateDocumentSeo('كتّاب المساحة | المساحة', 'الأقلام والباحثون والشعراء الذين يشكّلون هوية مجلة المساحة.');
+    applyPageSeo({
+      title: 'كتّاب المساحة | المساحة',
+      description: 'الأقلام والباحثون والشعراء الذين يشكّلون هوية مجلة المساحة.',
+      path: '/authors',
+      jsonLd: buildCollectionSchema('كتّاب المساحة', 'الأقلام والباحثون والشعراء في مجلة المساحة.', '/authors'),
+    });
     fetchAuthors()
       .then(setAuthors)
       .catch(() => setAuthors([]))

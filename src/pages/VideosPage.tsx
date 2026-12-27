@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Film } from 'lucide-react';
 import { fetchVideos } from '../services/contentService';
-import { formatArabicDate, formatDuration, updateDocumentSeo } from '../lib/utils';
+import { formatArabicDate, formatDuration } from '../lib/utils';
+import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
 import type { VideoItem } from '../types/database';
@@ -12,7 +13,12 @@ export function VideosPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    updateDocumentSeo('المرئيات والفيديو | المساحة', 'أفلام قصيرة وتقارير بصرية ولقاءات مصوّرة من المساحة.');
+    applyPageSeo({
+      title: 'المرئيات والفيديو | المساحة',
+      description: 'أفلام قصيرة وتقارير بصرية ولقاءات مصوّرة من المساحة.',
+      path: '/videos',
+      jsonLd: buildCollectionSchema('المرئيات والفيديو', 'أفلام قصيرة وتقارير بصرية ولقاءات مصوّرة من مجلة المساحة.', '/videos'),
+    });
     fetchVideos()
       .then(setVideos)
       .catch(() => setVideos([]))

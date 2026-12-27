@@ -3,7 +3,7 @@ import { Check } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { submitWriterApplication } from '../services/interactionService';
-import { updateDocumentSeo } from '../lib/utils';
+import { applyPageSeo, buildBreadcrumbSchema, SITE_ORIGIN } from '../lib/seo';
 
 export function JoinWritersPage() {
   const { user } = useAuth();
@@ -18,7 +18,26 @@ export function JoinWritersPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    updateDocumentSeo('انضم إلى كتّاب المساحة | المساحة', 'قدّم طلب انضمام للمساهمة في الكتابة الثقافية والفكرية والأدبية.');
+    const desc = 'قدّم طلب انضمام للمساهمة في الكتابة الثقافية والفكرية والأدبية في مجلة المساحة.';
+    applyPageSeo({
+      title: 'انضم إلى كتّاب المساحة | المساحة',
+      description: desc,
+      path: '/join',
+      jsonLd: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'WebPage',
+          name: 'انضم إلى كتّاب المساحة',
+          description: desc,
+          url: `${SITE_ORIGIN}/join`,
+          inLanguage: 'ar',
+        },
+        buildBreadcrumbSchema([
+          { name: 'الرئيسية', path: '/' },
+          { name: 'انضم إلى كتّابنا', path: '/join' },
+        ]),
+      ],
+    });
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {

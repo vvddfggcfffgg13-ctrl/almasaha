@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { updateDocumentSeo } from '../lib/utils';
+import { applyPageSeo } from '../lib/seo';
 
 type AuthMode = 'signin' | 'signup' | 'reset';
 
@@ -21,7 +21,11 @@ export function AuthPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    updateDocumentSeo('تسجيل الدخول | المساحة');
+    applyPageSeo({
+      title: 'تسجيل الدخول | المساحة',
+      path: '/auth',
+      noindex: true,
+    });
     if (user) navigate('/profile');
   }, [user, navigate]);
 

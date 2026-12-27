@@ -11,8 +11,8 @@ import {
   formatNumber,
   kindLabel,
   shareContent,
-  updateDocumentSeo,
 } from '../lib/utils';
+import { applyPageSeo, buildPersonSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import type { Article, Author } from '../types/database';
 
@@ -35,9 +35,22 @@ export function AuthorProfilePage() {
         setArticles(arts);
         setFollowersCount(authRow?.followers_count ?? 0);
         if (authRow) {
-          updateDocumentSeo(`${authRow.display_name} | المساحة`, authRow.bio);
+          applyPageSeo({
+            title: authRow.display_name,
+            description: authRow.bio || authRow.literary_biography || `صفحة الكاتب ${authRow.display_name} في مجلة المساحة.`,
+            path: `/author/${authRow.slug}`,
+            type: 'profile',
+            image: authRow.avatar_url,
+            jsonLd: buildPersonSchema(authRow),
+          });
           const f = await isFollowingAuthor(authRow.id, user?.id);
           setFollowing(f);
+        } else {
+          applyPageSeo({
+            title: 'صفحة الكاتب غير موجودة',
+            path: `/author/${slug}`,
+            noindex: true,
+          });
         }
       })
       .finally(() => setLoading(false));

@@ -22,8 +22,8 @@ import {
   formatNumber,
   kindLabel,
   shareContent,
-  updateDocumentSeo,
 } from '../lib/utils';
+import { applyPageSeo, buildArticleSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
@@ -64,7 +64,26 @@ export function ArticlePage() {
       .then(async (art) => {
         setArticle(art);
         if (art) {
-          updateDocumentSeo(art.seo_title || art.title, art.seo_description || art.excerpt);
+          const isPublic = art.status === 'published' && art.is_visible;
+          const desc =
+            art.seo_description?.trim() ||
+            art.excerpt?.trim() ||
+            art.subtitle?.trim() ||
+            art.body_text?.slice(0, 160) ||
+            '';
+          applyPageSeo({
+            title: art.seo_title?.trim() || art.title,
+            description: desc,
+            path: `/article/${art.slug}`,
+            type: 'article',
+            image: art.cover_image_url,
+            noindex: !isPublic,
+            publishedTime: art.published_at,
+            modifiedTime: art.updated_at || art.published_at,
+            section: art.category?.name_ar,
+            authorName: art.author?.display_name,
+            jsonLd: isPublic ? buildArticleSchema(art) : null,
+          });
           recordArticleView(art.id);
           const [rel, rx, bm] = await Promise.all([
             fetchArticles({
@@ -78,6 +97,13 @@ export function ArticlePage() {
           setRelated(rel);
           setReactions(rx);
           setBookmarked(bm);
+        } else {
+          applyPageSeo({
+            title: 'المادة غير موجودة',
+            description: 'تعذّر العثور على هذه المادة أو قد تكون غير منشورة.',
+            path: `/article/${slug}`,
+            noindex: true,
+          });
         }
       })
       .finally(() => setLoading(false));

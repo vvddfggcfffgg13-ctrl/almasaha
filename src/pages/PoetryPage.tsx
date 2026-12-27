@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Feather, Search } from 'lucide-react';
 import { fetchArticles, fetchAuthors } from '../services/contentService';
-import { updateDocumentSeo } from '../lib/utils';
+import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
 import type { Article, Author } from '../types/database';
 
@@ -14,7 +14,12 @@ export function PoetryPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    updateDocumentSeo('الشعر والقصائد | المساحة', 'ديوان المساحة للشعراء والقصائد المعاصرة والكلاسيكية.');
+    applyPageSeo({
+      title: 'الشعر والقصائد | المساحة',
+      description: 'ديوان المساحة للشعراء والقصائد العمودية والتفعيلة وقصيدة النثر.',
+      path: '/poetry',
+      jsonLd: buildCollectionSchema('الشعر والقصائد', 'ديوان المساحة للشعراء والقصائد المعاصرة والكلاسيكية.', '/poetry'),
+    });
     Promise.allSettled([fetchArticles({ kind: 'poem' }), fetchAuthors({ poetsOnly: true })])
       .then(([pRes, ptsRes]) => {
         if (pRes.status === 'fulfilled') setPoems(pRes.value);

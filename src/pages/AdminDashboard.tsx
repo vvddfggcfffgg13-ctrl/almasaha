@@ -68,8 +68,8 @@ import {
   kindLabel,
   roleLabel,
   statusLabel,
-  updateDocumentSeo,
 } from '../lib/utils';
+import { applyPageSeo } from '../lib/seo';
 import { ArticleEditor } from '../components/admin/ArticleEditor';
 import { EmptyState } from '../components/ui/EmptyState';
 import type {
@@ -164,7 +164,11 @@ export function AdminDashboard() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    updateDocumentSeo('لوحة التحرير والإدارة | المساحة');
+    applyPageSeo({
+      title: 'لوحة التحرير والإدارة | المساحة',
+      path: '/admin',
+      noindex: true,
+    });
     if (isSupabaseConfigured) {
       checkHasFounder().then(setHasFounder);
     }

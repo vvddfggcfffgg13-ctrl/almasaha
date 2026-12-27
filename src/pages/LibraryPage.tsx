@@ -10,7 +10,8 @@ import {
   fetchUserBookmarks,
   toggleBookmark,
 } from '../services/interactionService';
-import { formatArabicDate, kindLabel, updateDocumentSeo } from '../lib/utils';
+import { formatArabicDate, kindLabel } from '../lib/utils';
+import { applyPageSeo } from '../lib/seo';
 import type { Article, Author } from '../types/database';
 
 export function LibraryPage() {
@@ -45,7 +46,11 @@ export function LibraryPage() {
   };
 
   useEffect(() => {
-    updateDocumentSeo('مكتبتي | المساحة');
+    applyPageSeo({
+      title: 'مكتبتي | المساحة',
+      path: '/library',
+      noindex: true,
+    });
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);

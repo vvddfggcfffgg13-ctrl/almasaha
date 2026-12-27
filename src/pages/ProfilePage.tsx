@@ -6,7 +6,8 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
 import { requireSupabase } from '../lib/supabase';
 import { uploadUserAvatar } from '../services/adminService';
-import { canAccessAdmin, roleLabel, updateDocumentSeo } from '../lib/utils';
+import { canAccessAdmin, roleLabel } from '../lib/utils';
+import { applyPageSeo } from '../lib/seo';
 
 export function ProfilePage() {
   const { user, profile, role, loading, signOut, refreshProfile, unreadNotifications } = useAuth();
@@ -22,7 +23,11 @@ export function ProfilePage() {
   const [avatarError, setAvatarError] = useState('');
 
   useEffect(() => {
-    updateDocumentSeo('الملف الشخصي | المساحة');
+    applyPageSeo({
+      title: 'الملف الشخصي | المساحة',
+      path: '/profile',
+      noindex: true,
+    });
   }, []);
 
   useEffect(() => {

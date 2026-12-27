@@ -1,0 +1,259 @@
+/**
+ * Cloudflare Pages Function: Dynamic XML Sitemap for ALMASAHA Magazine
+ * Endpoint: https://almasaha.pages.dev/sitemap.xml
+ *
+ * Uses ONLY the public Supabase anon key (never service_role).
+ * Automatically includes published, visible, non-scheduled articles,
+ * active categories, authors, and published videos.
+ * Strictly excludes drafts, archived items, admin, auth, profile, library, notifications, and search.
+ */
+
+interface SitemapEnv {
+  VITE_SUPABASE_URL?: string;
+  VITE_SUPABASE_ANON_KEY?: string;
+  VITE_SITE_URL?: string;
+}
+
+interface SitemapEntry {
+  loc: string;
+  lastmod?: string;
+  changefreq?: 'daily' | 'weekly' | 'monthly' | 'yearly';
+  priority?: string;
+}
+
+const DEFAULT_ORIGIN = 'https://almasaha.pages.dev';
+
+const CORE_STATIC_PATHS: Array<{ path: string; changefreq: SitemapEntry['changefreq']; priority: string }> = [
+  { path: '/', changefreq: 'daily', priority: '1.0' },
+  { path: '/categories', changefreq: 'weekly', priority: '0.9' },
+  { path: '/poetry', changefreq: 'weekly', priority: '0.9' },
+  { path: '/authors', changefreq: 'weekly', priority: '0.8' },
+  { path: '/podcasts', changefreq: 'weekly', priority: '0.8' },
+  { path: '/videos', changefreq: 'weekly', priority: '0.8' },
+  { path: '/join', changefreq: 'monthly', priority: '0.7' },
+  { path: '/about', changefreq: 'monthly', priority: '0.7' },
+  { path: '/editorial-board', changefreq: 'monthly', priority: '0.6' },
+  { path: '/contact', changefreq: 'monthly', priority: '0.6' },
+  { path: '/privacy', changefreq: 'yearly', priority: '0.4' },
+  { path: '/terms', changefreq: 'yearly', priority: '0.4' },
+  { path: '/editorial-policy', changefreq: 'yearly', priority: '0.4' },
+];
+
+const FALLBACK_CATEGORY_SLUGS = [
+  'philosophy',
+  'literature',
+  'literary-criticism',
+  'opinion',
+  'society',
+  'politics-culture',
+  'history',
+  'culture-arts',
+  'dialogues',
+  'reviews',
+  'translations',
+  'special-dossiers',
+  'contemporary-issues',
+  'studies-research',
+];
+
+function resolveOrigin(raw?: string): string {
+  const cleaned = (raw ?? '').trim().replace(/\/+$/, '');
+  if (
+    cleaned &&
+    /^https:\/\//i.test(cleaned) &&
+    !cleaned.includes('example.com') &&
+    !cleaned.includes('localhost') &&
+    !cleaned.includes('127.0.0.1') &&
+    !cleaned.includes('0.0.0.0')
+  ) {
+    return cleaned;
+  }
+  return DEFAULT_ORIGIN;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function toIsoDate(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return d.toISOString().split('T')[0];
+}
+
+function categoryRoute(slug: string): string {
+  if (slug === 'poetry') return '/poetry';
+  if (slug === 'podcasts') return '/podcasts';
+  if (slug === 'videos') return '/videos';
+  return `/category/${encodeURIComponent(slug)}`;
+}
+
+async function fetchSupabaseRest<T>(
+  baseUrl: string,
+  anonKey: string,
+  pathAndQuery: string
+): Promise<T[]> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`${baseUrl}/rest/v1/${pathAndQuery}`, {
+      headers: {
+        apikey: anonKey,
+        Authorization: `Bearer ${anonKey}`,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? (data as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function onRequestGet(context: { env: SitemapEnv }): Promise<Response> {
+  const origin = resolveOrigin(context.env?.VITE_SITE_URL);
+  const supabaseUrl = (context.env?.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const supabaseAnonKey = (context.env?.VITE_SUPABASE_ANON_KEY ?? '').trim();
+
+  const seen = new Set<string>();
+  const entries: SitemapEntry[] = [];
+
+  const add = (entry: SitemapEntry) => {
+    if (seen.has(entry.loc)) return;
+    seen.add(entry.loc);
+    entries.push(entry);
+  };
+
+  for (const page of CORE_STATIC_PATHS) {
+    add({
+      loc: `${origin}${page.path}`,
+      changefreq: page.changefreq,
+      priority: page.priority,
+    });
+  }
+
+  const hasValidSupabase =
+    Boolean(supabaseUrl && supabaseAnonKey) &&
+    !supabaseUrl.includes('YOUR_PROJECT_ID') &&
+    !supabaseAnonKey.includes('YOUR_SUPABASE_ANON_KEY');
+
+  let loadedLiveCategories = false;
+
+  if (hasValidSupabase) {
+    const now = Date.now();
+    const [categories, articles, authors, videos] = await Promise.all([
+      fetchSupabaseRest<{ slug: string; updated_at?: string | null }>(
+        supabaseUrl,
+        supabaseAnonKey,
+        'categories?select=slug,updated_at&is_active=eq.true&order=display_order.asc&limit=200'
+      ),
+      fetchSupabaseRest<{
+        slug: string;
+        updated_at?: string | null;
+        published_at?: string | null;
+        scheduled_at?: string | null;
+      }>(
+        supabaseUrl,
+        supabaseAnonKey,
+        'articles?select=slug,updated_at,published_at,scheduled_at&status=eq.published&is_visible=eq.true&order=published_at.desc.nullslast&limit=5000'
+      ),
+      fetchSupabaseRest<{ slug: string; updated_at?: string | null }>(
+        supabaseUrl,
+        supabaseAnonKey,
+        'authors?select=slug,updated_at&order=display_name.asc&limit=1000'
+      ),
+      fetchSupabaseRest<{ slug: string; updated_at?: string | null; published_at?: string | null }>(
+        supabaseUrl,
+        supabaseAnonKey,
+        'videos?select=slug,updated_at,published_at&is_published=eq.true&order=published_at.desc.nullslast&limit=1000'
+      ),
+    ]);
+
+    if (categories.length > 0) {
+      loadedLiveCategories = true;
+      for (const c of categories) {
+        if (!c.slug) continue;
+        add({
+          loc: `${origin}${categoryRoute(c.slug)}`,
+          lastmod: toIsoDate(c.updated_at),
+          changefreq: 'weekly',
+          priority: '0.8',
+        });
+      }
+    }
+
+    for (const a of articles) {
+      if (!a.slug) continue;
+      if (a.scheduled_at) {
+        const scheduledMs = new Date(a.scheduled_at).getTime();
+        if (!Number.isNaN(scheduledMs) && scheduledMs > now) continue;
+      }
+      add({
+        loc: `${origin}/article/${encodeURIComponent(a.slug)}`,
+        lastmod: toIsoDate(a.updated_at || a.published_at),
+        changefreq: 'weekly',
+        priority: '0.9',
+      });
+    }
+
+    for (const au of authors) {
+      if (!au.slug) continue;
+      add({
+        loc: `${origin}/author/${encodeURIComponent(au.slug)}`,
+        lastmod: toIsoDate(au.updated_at),
+        changefreq: 'monthly',
+        priority: '0.6',
+      });
+    }
+
+    for (const v of videos) {
+      if (!v.slug) continue;
+      add({
+        loc: `${origin}/video/${encodeURIComponent(v.slug)}`,
+        lastmod: toIsoDate(v.updated_at || v.published_at),
+        changefreq: 'monthly',
+        priority: '0.7',
+      });
+    }
+  }
+
+  if (!loadedLiveCategories) {
+    for (const slug of FALLBACK_CATEGORY_SLUGS) {
+      add({
+        loc: `${origin}/category/${slug}`,
+        changefreq: 'weekly',
+        priority: '0.8',
+      });
+    }
+  }
+
+  const urlsXml = entries
+    .map((e) => {
+      const lines = [`    <loc>${escapeXml(e.loc)}</loc>`];
+      if (e.lastmod) lines.push(`    <lastmod>${escapeXml(e.lastmod)}</lastmod>`);
+      if (e.changefreq) lines.push(`    <changefreq>${e.changefreq}</changefreq>`);
+      if (e.priority) lines.push(`    <priority>${e.priority}</priority>`);
+      return `  <url>\n${lines.join('\n')}\n  </url>`;
+    })
+    .join('\n');
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>\n`;
+
+  return new Response(xml, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=600, s-maxage=600',
+      'X-Robots-Tag': 'all',
+    },
+  });
+}

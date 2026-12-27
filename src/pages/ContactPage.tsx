@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { useToast } from '../contexts/ToastContext';
-import { sanitizeUrl, updateDocumentSeo } from '../lib/utils';
+import { sanitizeUrl } from '../lib/utils';
+import { applyPageSeo, buildBreadcrumbSchema, SITE_ORIGIN } from '../lib/seo';
 
 type InquiryType = 'استفسار' | 'اقتراح' | 'شكوى' | 'مراسلة تحريرية';
 
@@ -38,10 +39,26 @@ export function ContactPage() {
   const [copiedEmail, setCopiedEmail] = useState(false);
 
   useEffect(() => {
-    updateDocumentSeo(
-      'اتصل بنا | المساحة',
-      `تواصل مع مجلة المساحة للاستفسارات والاقتراحات والشكاوى عبر البريد الرسمي ${contactEmail}`
-    );
+    const desc = `تواصل مع مجلة المساحة للاستفسارات والاقتراحات والشكاوى عبر البريد الرسمي ${contactEmail}.`;
+    applyPageSeo({
+      title: 'اتصل بنا | المساحة',
+      description: desc,
+      path: '/contact',
+      jsonLd: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'ContactPage',
+          name: 'اتصل بنا — مجلة المساحة',
+          description: desc,
+          url: `${SITE_ORIGIN}/contact`,
+          inLanguage: 'ar',
+        },
+        buildBreadcrumbSchema([
+          { name: 'الرئيسية', path: '/' },
+          { name: 'اتصل بنا', path: '/contact' },
+        ]),
+      ],
+    });
   }, [contactEmail]);
 
   const activeSocials = useMemo(() => {
