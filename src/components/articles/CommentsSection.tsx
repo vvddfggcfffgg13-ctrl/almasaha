@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Flag, Pin, Reply, Trash2, Edit3 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { isSupabaseConfigured } from '../../lib/supabase';
+import { formatSupabaseError, isSupabaseConfigured } from '../../lib/supabase';
 import {
   addComment,
   deleteComment,
@@ -65,7 +65,7 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
       toast('نُشر تعليقك بنجاح.', 'success');
       await load();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر نشر التعليق.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر نشر التعليق.'), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -80,7 +80,7 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
       toast('أُضيف ردّك بنجاح.', 'success');
       await load();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر إضافة الرد.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر إضافة الرد.'), 'error');
     }
   };
 
@@ -92,7 +92,7 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
       toast('تم تعديل التعليق.', 'success');
       await load();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر التعديل.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر التعديل.'), 'error');
     }
   };
 
@@ -102,7 +102,7 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
       toast('تم حذف التعليق.', 'success');
       await load();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حذف التعليق.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر حذف التعليق.'), 'error');
     }
   };
 
@@ -122,7 +122,7 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
       setReportReason('');
       toast('تم إرسال البلاغ إلى هيئة التحرير لمراجعته.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر إرسال البلاغ.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر إرسال البلاغ.'), 'error');
     }
   };
 

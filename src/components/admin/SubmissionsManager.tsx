@@ -17,6 +17,7 @@ import {
   grantWriterFromSubmission,
   resolveVerifiedAccountForSubmission,
   reviewSubmission,
+  rollbackSubmissionStatus,
   triggerSubmissionEmail,
   updateSubmissionVolunteerStatus,
   type VerifiedSubmissionAccount,
@@ -459,12 +460,17 @@ export function SubmissionsManager({
     onConfirm({
       title: `منح «${sub.full_name}» صفة كاتب مساهم؟`,
       description:
-        'سيتم التحقق من وجود حساب مرتبط بهذا البريد، وترقية دوره من قارئ إلى كاتب مساهم فقط، وإنشاء ملف كاتب غير مكرر عند الحاجة. لن تُنشر أي مقالات تلقائياً ولن تُمنح صلاحيات محرر.',
+        'سيتم التحقق من وجود حساب مرتبط بهذا البريد، وترقية دوره من قارئ إلى كاتب مساهم فقط دون المساس بالأدوار الإدارية، وإنشاء ملف كاتب غير مكرر وربطه بالحساب والطلب. لن تُنشر أي مقالات تلقائياً.',
       confirmLabel: 'ربط الحساب ومنح الصلاحية',
       onConfirm: async () => {
         setBusyId(sub.id);
         try {
-          const res = await grantWriterFromSubmission(sub.id, true);
+          const previousRole = lookupResult[sub.id]?.current_role;
+          const res = await grantWriterFromSubmission(sub.id, {
+            previousLinkedAuthorId: sub.linked_author_id,
+            previousRole,
+            email: sub.email,
+          });
           if (!res || !res.account_found) {
             toast(
               res?.message ||
@@ -473,10 +479,12 @@ export function SubmissionsManager({
             );
             return;
           }
+          const authorText = res.author_name ? ` («${res.author_name}»)` : '';
+          const roleText = res.current_role ? ` · الدور الحالي: ${roleLabel(res.current_role)}` : '';
           toast(
             res.role_granted
-              ? 'تم ربط الطلب ومنح دور الكاتب المساهم وإنشاء ملف الكاتب عند الحاجة.'
-              : 'تم ربط الطلب بالحساب وملف الكاتب (الدور الحالي أعلى أو مساهم مسبقاً).',
+              ? `تم ربط الطلب ومنح دور الكاتب المساهم وربط ملف الكاتب${authorText}${roleText}.`
+              : `تم ربط الطلب بالحساب وملف الكاتب${authorText}${roleText} (مع الحفاظ على الدور الحالي دون تكرار).`,
             'success'
           );
           await onRefresh();
@@ -547,55 +555,99 @@ export function SubmissionsManager({
           const applicantMessage = (applicantMessages[sub.id] ?? '').trim();
           const shouldEmail = sub.status !== 'approved';
 
-          // Step 1: Accept the request first. Suppress duplicate in-app notice ONLY when
-          // writer activation will run immediately and emit the activation notice itself.
+          // Step 1: Approve first. When writer activation is required, hold email/in-app notice
+          // until granting succeeds so a failed grant never leaves a silently approved request.
           let emailResult: Awaited<ReturnType<typeof reviewSubmission>>['emailResult'] = null;
+          let approvedLocally = false;
           try {
             const reviewRes = await reviewSubmission(sub, 'approved', note, currentUserId, {
               notifyApplicant: willActivateWriter ? false : notifyApplicant,
-              sendEmail: shouldEmail,
+              sendEmail: willActivateWriter ? false : shouldEmail,
               applicantMessage,
             });
+            approvedLocally = true;
             emailResult = reviewRes.emailResult;
           } catch (approveErr) {
             throw new Error(formatSupabaseError(approveErr, 'تعذّر قبول الطلب.'));
           }
 
-          if (emailResult?.ok && emailResult.status === 'sent') {
-            setApplicantMessages((prev) => ({ ...prev, [sub.id]: '' }));
-          }
-
           // Step 2: Activate writer ONLY when a matching, non-conflicting verified account exists.
           let activationFeedback: { kind: 'success' | 'info' | 'error'; text: string } | null =
             null;
+          let grantSucceeded = false;
+
           if (willActivateWriter) {
             try {
-              const grantRes = await grantWriterFromSubmission(sub.id, true);
+              const grantRes = await grantWriterFromSubmission(sub.id, {
+                previousLinkedAuthorId: sub.linked_author_id,
+                previousRole: verified.current_role,
+                email: sub.email,
+              });
               if (!grantRes || !grantRes.account_found) {
+                // Attempt rollback so request is not silently marked approved without linking
+                let rolledBack = false;
+                if (approvedLocally && sub.status !== 'approved') {
+                  try {
+                    await rollbackSubmissionStatus(sub, currentUserId);
+                    rolledBack = true;
+                  } catch {
+                    rolledBack = false;
+                  }
+                }
                 activationFeedback = {
-                  kind: 'info',
-                  text:
-                    grantRes?.message ||
-                    'تم قبول الطلب، لكن لا يوجد حساب مسجّل بهذا البريد حالياً. يمكنك إعادة المحاولة لاحقاً عبر زر «ربط الحساب ومنح صفة كاتب مساهم».',
+                  kind: rolledBack ? 'error' : 'info',
+                  text: rolledBack
+                    ? `تعذّر العثور على حساب مرتبط لإتمام التفعيل، لذا أُعيدت حالة الطلب إلى «${submissionStatusLabel(sub.status)}» ولم يُرسل بريد قبول.`
+                    : grantRes?.message ||
+                      'تم قبول الطلب، لكن تعذّر التحقق من وجود حساب مسجّل حالياً. استخدم زر «ربط الحساب ومنح صفة كاتب مساهم» بعد تسجيل المتقدم.',
                 };
               } else {
+                grantSucceeded = true;
+                const authorLabel = grantRes.author_name ? ` («${grantRes.author_name}»)` : '';
+                const roleSuffix = grantRes.current_role
+                  ? ` · الدور الحالي: ${roleLabel(grantRes.current_role)}`
+                  : '';
                 activationFeedback = {
                   kind: 'success',
                   text: grantRes.role_granted
-                    ? 'وتم ربط الحساب ومنح صفة «كاتب مساهم» وإنشاء ملف الكاتب عند الحاجة.'
-                    : 'وتم ربط الطلب بالحساب وملف الكاتب (الدور الحالي أعلى أو مساهم مسبقاً دون تكرار).',
+                    ? `وتم ربط الحساب ومنح صفة «كاتب مساهم» وإنشاء/ربط ملف الكاتب${authorLabel}${roleSuffix}.`
+                    : `وتم ربط الطلب بالحساب وملف الكاتب${authorLabel}${roleSuffix} (مع الحفاظ على الدور الحالي دون تكرار).`,
                 };
               }
             } catch (grantErr) {
-              // Approval already succeeded; never roll back or hide the activation error.
+              const reason = formatSupabaseError(grantErr, 'خطأ غير متوقع.');
+              // Roll back approval so the request is NOT silently left approved when granting fails
+              let rolledBack = false;
+              if (approvedLocally && sub.status !== 'approved') {
+                try {
+                  await rollbackSubmissionStatus(sub, currentUserId);
+                  rolledBack = true;
+                } catch {
+                  rolledBack = false;
+                }
+              }
               activationFeedback = {
                 kind: 'error',
-                text: `تم قبول الطلب بنجاح، لكن تعذّر تفعيل الكاتب: ${formatSupabaseError(
-                  grantErr,
-                  'خطأ غير متوقع.'
-                )} يمكنك إعادة المحاولة عبر زر «ربط الحساب ومنح صفة كاتب مساهم».`,
+                text: rolledBack
+                  ? `فشل تفعيل الكاتب وربط الحساب (${reason})، لذا أُعيدت حالة الطلب تلقائياً إلى «${submissionStatusLabel(sub.status)}» ولم يُرسل بريد قبول.`
+                  : `تم تسجيل حالة «مقبول» لكن تعذّر تفعيل الكاتب وتراجع الحالة تلقائياً: ${reason} استخدم زر «ربط الحساب ومنح صفة كاتب مساهم» لإعادة المحاولة.`,
               };
             }
+
+            // Send approval email ONLY after writer granting/linking has succeeded
+            if (grantSucceeded && shouldEmail) {
+              emailResult = await triggerSubmissionEmail({
+                submissionId: sub.id,
+                newStatus: 'approved',
+                previousStatus: sub.status,
+                applicantMessage,
+                isRetry: false,
+              });
+            }
+          }
+
+          if (emailResult?.ok && emailResult.status === 'sent') {
+            setApplicantMessages((prev) => ({ ...prev, [sub.id]: '' }));
           }
 
           // Step 3: Present clear, non-conflicting feedback.
@@ -644,7 +696,7 @@ export function SubmissionsManager({
             }
           }
 
-          // Always refresh so status updates to approved and retry button becomes visible if needed.
+          // Always refresh so authors, users, roles, stats, and submission statuses stay synced.
           await onRefresh();
         } finally {
           setBusyId(null);

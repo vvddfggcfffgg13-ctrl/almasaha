@@ -220,3 +220,192 @@
     animation-duration: 0.01ms !important;
   }
 }
+
+/* =====================================================================
+   BLUE GLASS EDITORIAL DASHBOARD — strictly scoped to /admin (.admin-glass-shell)
+   Zero impact on public website pages, typography, logo, or colors.
+   ===================================================================== */
+
+.admin-glass-shell {
+  --admin-bg-base: #eaf2fc;
+  --admin-bg-mesh:
+    radial-gradient(ellipse 80% 55% at 88% 4%, rgba(56, 132, 255, 0.16), transparent 62%),
+    radial-gradient(ellipse 65% 50% at 12% 18%, rgba(14, 165, 233, 0.12), transparent 60%),
+    radial-gradient(ellipse 70% 60% at 50% 96%, rgba(37, 99, 235, 0.10), transparent 65%),
+    linear-gradient(180deg, #edf4fd 0%, #e5effb 52%, #edf3fb 100%);
+  --admin-glass-bg: rgba(255, 255, 255, 0.72);
+  --admin-glass-strong-bg: rgba(255, 255, 255, 0.86);
+  --admin-glass-sidebar-bg: rgba(244, 249, 255, 0.76);
+  --admin-glass-stat-bg: rgba(255, 255, 255, 0.74);
+  --admin-glass-stat-hover: rgba(255, 255, 255, 0.90);
+  --admin-glass-hover: rgba(37, 99, 235, 0.07);
+  --admin-glass-active-bg: rgba(29, 108, 242, 0.14);
+  --admin-glass-active-border: rgba(29, 108, 242, 0.28);
+  --admin-glass-active-text: #0f4cb5;
+  --admin-glass-border: rgba(37, 99, 235, 0.14);
+  --admin-glass-border-strong: rgba(37, 99, 235, 0.24);
+  --admin-glass-divider: rgba(37, 99, 235, 0.11);
+  --admin-glass-shadow: 0 10px 30px -14px rgba(15, 58, 125, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --admin-glass-shadow-sm: 0 4px 16px -10px rgba(15, 58, 125, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --admin-icon-bg: rgba(37, 99, 235, 0.10);
+  --admin-icon-ink: #1d4ed8;
+  --admin-subtle-bg: rgba(226, 238, 252, 0.72);
+
+  background-color: var(--admin-bg-base);
+  background-image: var(--admin-bg-mesh);
+  background-attachment: fixed;
+  color: #0f172a;
+}
+
+.dark .admin-glass-shell {
+  --admin-bg-base: #071120;
+  --admin-bg-mesh:
+    radial-gradient(ellipse 80% 55% at 88% 4%, rgba(37, 99, 235, 0.24), transparent 62%),
+    radial-gradient(ellipse 65% 50% at 12% 20%, rgba(14, 165, 233, 0.16), transparent 60%),
+    radial-gradient(ellipse 75% 60% at 50% 96%, rgba(30, 64, 175, 0.22), transparent 68%),
+    linear-gradient(180deg, #071222 0%, #09182e 52%, #06101f 100%);
+  --admin-glass-bg: rgba(14, 30, 56, 0.66);
+  --admin-glass-strong-bg: rgba(12, 27, 50, 0.88);
+  --admin-glass-sidebar-bg: rgba(11, 25, 48, 0.74);
+  --admin-glass-stat-bg: rgba(16, 35, 65, 0.64);
+  --admin-glass-stat-hover: rgba(22, 46, 84, 0.78);
+  --admin-glass-hover: rgba(96, 165, 250, 0.11);
+  --admin-glass-active-bg: rgba(59, 130, 246, 0.22);
+  --admin-glass-active-border: rgba(96, 165, 250, 0.36);
+  --admin-glass-active-text: #bfdbfe;
+  --admin-glass-border: rgba(125, 175, 245, 0.17);
+  --admin-glass-border-strong: rgba(125, 175, 245, 0.28);
+  --admin-glass-divider: rgba(125, 175, 245, 0.13);
+  --admin-glass-shadow: 0 14px 36px -14px rgba(0, 6, 18, 0.62), inset 0 1px 0 rgba(186, 218, 255, 0.10);
+  --admin-glass-shadow-sm: 0 6px 20px -10px rgba(0, 6, 18, 0.50), inset 0 1px 0 rgba(186, 218, 255, 0.08);
+  --admin-icon-bg: rgba(59, 130, 246, 0.18);
+  --admin-icon-ink: #93c5fd;
+  --admin-subtle-bg: rgba(28, 52, 92, 0.64);
+
+  color: #f1f5f9;
+}
+
+/* Override card surfaces strictly inside the admin workspace so every sub-module matches */
+.admin-glass-shell .ios-card,
+.admin-glass-shell .ios-card-lg {
+  background-color: var(--admin-glass-bg);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid var(--admin-glass-border);
+  box-shadow: var(--admin-glass-shadow);
+}
+
+.admin-glass-shell .hairline,
+.admin-glass-shell .hairline-t,
+.admin-glass-shell .hairline-b,
+.admin-glass-shell .hairline-l,
+.admin-glass-shell .hairline-r {
+  border-color: var(--admin-glass-divider);
+}
+
+.admin-glass-panel {
+  background-color: var(--admin-glass-bg);
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  border: 1px solid var(--admin-glass-border);
+  box-shadow: var(--admin-glass-shadow);
+  border-radius: 1.25rem;
+}
+
+.admin-glass-sidebar {
+  background-color: var(--admin-glass-sidebar-bg);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid var(--admin-glass-border);
+  box-shadow: var(--admin-glass-shadow);
+  border-radius: 1.25rem;
+}
+
+.admin-glass-drawer {
+  background-color: var(--admin-glass-strong-bg);
+  backdrop-filter: blur(28px) saturate(170%);
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  border-inline-start: 1px solid var(--admin-glass-border-strong);
+  box-shadow: -12px 0 40px rgba(4, 18, 42, 0.24);
+}
+
+.admin-glass-stat {
+  background-color: var(--admin-glass-stat-bg);
+  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  border: 1px solid var(--admin-glass-border);
+  box-shadow: var(--admin-glass-shadow-sm);
+  border-radius: 1rem;
+  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button.admin-glass-stat:hover {
+  background-color: var(--admin-glass-stat-hover);
+  border-color: var(--admin-glass-border-strong);
+  transform: translateY(-1px);
+}
+
+.admin-glass-icon-box {
+  background-color: var(--admin-icon-bg);
+  color: var(--admin-icon-ink);
+  border: 1px solid var(--admin-glass-border);
+}
+
+.admin-glass-nav-item {
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.admin-glass-nav-item:hover {
+  background-color: var(--admin-glass-hover);
+  color: var(--text-ink);
+}
+
+.admin-glass-nav-active {
+  background-color: var(--admin-glass-active-bg);
+  border: 1px solid var(--admin-glass-active-border);
+  color: var(--admin-glass-active-text);
+  font-weight: 600;
+}
+
+.admin-glass-subtle-btn {
+  background-color: var(--admin-subtle-bg);
+  border: 1px solid var(--admin-glass-border);
+  color: var(--text-ink);
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.admin-glass-subtle-btn:hover {
+  background-color: var(--admin-glass-hover);
+  border-color: var(--admin-glass-border-strong);
+}
+
+.admin-glass-divider {
+  border-color: var(--admin-glass-divider);
+}
+
+@keyframes adminDrawerIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.admin-drawer-enter {
+  animation: adminDrawerIn 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-drawer-enter {
+    animation: none;
+  }
+  button.admin-glass-stat:hover {
+    transform: none;
+  }
+}
+

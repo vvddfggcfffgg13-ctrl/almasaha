@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Mail, Users } from 'lucide-react';
 import { fetchAuthors } from '../services/contentService';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
+import { formatSupabaseError } from '../lib/supabase';
 import { applyPageSeo, buildBreadcrumbSchema, SITE_ORIGIN } from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
 import type { Author } from '../types/database';
@@ -63,7 +64,7 @@ export function StaticPage({
       setBoardError('');
       fetchAuthors({ editorialBoardOnly: true })
         .then(setBoard)
-        .catch((err) => setBoardError(err instanceof Error ? err.message : 'تعذّر تحميل هيئة التحرير.'))
+        .catch((err) => setBoardError(formatSupabaseError(err, 'تعذّر تحميل هيئة التحرير.')))
         .finally(() => setBoardLoading(false));
     }
     const pageMeta: Record<typeof page, { title: string; description: string; schemaType: string }> = {

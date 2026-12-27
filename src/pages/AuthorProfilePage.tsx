@@ -5,7 +5,7 @@ import { fetchArticles, fetchAuthorBySlug } from '../services/contentService';
 import { isFollowingAuthor, toggleFollowAuthor } from '../services/interactionService';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import {
   formatArabicDate,
   formatNumber,
@@ -73,7 +73,7 @@ export function AuthorProfilePage() {
       setFollowersCount((prev) => Math.max(0, prev + (next ? 1 : -1)));
       toast(next ? `أصبحت تتابع ${author.display_name}.` : 'أُلغيت المتابعة.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تحديث المتابعة.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر تحديث المتابعة.'), 'error');
     }
   };
 

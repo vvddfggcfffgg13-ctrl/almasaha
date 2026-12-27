@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { normalizeEmailInput, useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { fetchCategories } from '../services/contentService';
+import { fetchAuthors, fetchCategories } from '../services/contentService';
 import { saveArticle } from '../services/adminService';
 import { submitApplication } from '../services/interactionService';
 import { applyPageSeo } from '../lib/seo';
@@ -138,12 +138,15 @@ export function SubmitPoemPage() {
           categories.find((c) => c.slug.toLowerCase() === 'poetry') ??
           null;
 
+        const allAuthors = await fetchAuthors().catch(() => []);
+        const linkedAuthor = allAuthors.find((a) => a.user_id === user.id) ?? null;
+
         await saveArticle({
           title: cleanTitle,
           subtitle: track === 'iraqi' ? `شعر شعبي عراقي · ${theme}` : effectivePoetryType,
           excerpt: bodyText.trim().split('\n').slice(0, 2).join(' / ').slice(0, 180),
           cover_image_url: null,
-          author_id: null,
+          author_id: linkedAuthor?.id ?? null,
           category_id: matchedCat?.id ?? null,
           kind: 'poem',
           poetry_type: effectivePoetryType,

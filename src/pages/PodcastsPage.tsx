@@ -9,7 +9,7 @@ import {
 import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import { formatArabicDate, formatDuration } from '../lib/utils';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
@@ -63,7 +63,7 @@ export function PodcastsPage() {
       setFollowedShowIds((prev) => (next ? [...prev, showId] : prev.filter((id) => id !== showId)));
       toast(next ? 'تمت متابعة البرنامج.' : 'تم إلغاء المتابعة.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر التحديث.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر التحديث.'), 'error');
     }
   };
 
@@ -78,7 +78,7 @@ export function PodcastsPage() {
       setSavedEpisodeIds((prev) => (next ? [...prev, episodeId] : prev.filter((id) => id !== episodeId)));
       toast(next ? 'حُفظت الحلقة للاستماع لاحقاً.' : 'أُزيلت الحلقة من المحفوظات.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر التحديث.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر التحديث.'), 'error');
     }
   };
 

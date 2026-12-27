@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { STORAGE_BUCKETS } from '../../lib/supabase';
+import { formatSupabaseError, STORAGE_BUCKETS } from '../../lib/supabase';
 import {
   createEditorialReview,
   fetchEditorialReviews,
@@ -250,7 +250,7 @@ export function PoemEditor({
       setCoverUrl(asset.public_url);
       toast('تم رفع صورة القصيدة بنجاح.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر رفع الصورة.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر رفع الصورة.'), 'error');
     } finally {
       setUploadingCover(false);
     }
@@ -341,7 +341,7 @@ export function PoemEditor({
       );
       onSaved();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حفظ القصيدة.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر حفظ القصيدة.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -365,7 +365,7 @@ export function PoemEditor({
       }
       toast('تم تسجيل قرار المراجعة للقصيدة.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حفظ قرار المراجعة.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر حفظ قرار المراجعة.'), 'error');
     } finally {
       setSubmittingReview(false);
     }

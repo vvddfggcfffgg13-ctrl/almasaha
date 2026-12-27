@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { STORAGE_BUCKETS } from '../../lib/supabase';
+import { formatSupabaseError, STORAGE_BUCKETS } from '../../lib/supabase';
 import {
   createEditorialReview,
   fetchEditorialReviews,
@@ -150,7 +150,7 @@ export function ArticleEditor({
       }
       toast('تم تسجيل ملاحظة المراجعة التحريرية.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حفظ المراجعة التحريرية.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر حفظ المراجعة التحريرية.'), 'error');
     } finally {
       setSubmittingReview(false);
     }
@@ -199,7 +199,7 @@ export function ArticleEditor({
       setCoverUrl(asset.public_url);
       toast('تم رفع صورة الغلاف بنجاح.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر رفع الغلاف.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر رفع الغلاف.'), 'error');
     } finally {
       setUploadingCover(false);
     }
@@ -273,7 +273,7 @@ export function ArticleEditor({
       );
       onSaved();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حفظ المقال.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر حفظ المقال.'), 'error');
     } finally {
       setSaving(false);
     }

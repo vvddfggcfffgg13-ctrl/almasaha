@@ -16,7 +16,7 @@ import {
 } from '../services/interactionService';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import {
   REACTION_META,
   formatArabicDate,
@@ -131,7 +131,7 @@ export function ArticlePage() {
       setReactions(updated);
       toast(next ? 'تم تسجيل تفاعلك.' : 'تمت إزالة تفاعلك.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تسجيل التفاعل.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر تسجيل التفاعل.'), 'error');
     }
   };
 
@@ -150,7 +150,7 @@ export function ArticlePage() {
       setBookmarked(next);
       toast(next ? 'أُضيفت المادة إلى مكتبتك.' : 'أُزيلت المادة من مكتبتك.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تحديث المكتبة.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر تحديث المكتبة.'), 'error');
     }
   };
 
@@ -184,7 +184,7 @@ export function ArticlePage() {
       setReportReason('');
       toast('وصل بلاغك إلى هيئة التحرير لمراجعته.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر إرسال البلاغ.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر إرسال البلاغ.'), 'error');
     }
   };
 

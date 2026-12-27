@@ -1035,21 +1035,153 @@ export interface GrantWriterResult {
   user_id?: string;
   role_granted: boolean;
   author_id?: string;
+  author_name?: string;
   author_created: boolean;
+  current_role?: AppRole;
   message?: string;
 }
 
+export interface GrantWriterOptions {
+  previousLinkedAuthorId?: string | null;
+  previousRole?: AppRole;
+  email?: string;
+}
+
+/**
+ * Calls the confirmed live 1-argument RPC:
+ *   public.grant_writer_from_submission(target_submission_id uuid) -> uuid
+ * Also remains forward-compatible if the DB is later upgraded to return jsonb.
+ */
 export async function grantWriterFromSubmission(
   submissionId: string,
-  createAuthorProfile = true
+  options?: GrantWriterOptions
 ): Promise<GrantWriterResult> {
   const client = requireSupabase();
   const { data, error } = await client.rpc('grant_writer_from_submission', {
     target_submission_id: submissionId,
-    create_author_profile: createAuthorProfile,
   });
   if (error) throw error;
-  return data as GrantWriterResult;
+
+  // Forward-compatible handling if a future migration returns jsonb metadata
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    const obj = data as Partial<GrantWriterResult>;
+    return {
+      account_found: Boolean(obj.account_found),
+      user_id: obj.user_id,
+      role_granted: Boolean(obj.role_granted),
+      author_id: obj.author_id,
+      author_name: obj.author_name,
+      author_created: Boolean(obj.author_created),
+      current_role: obj.current_role,
+      message: obj.message,
+    };
+  }
+
+  // Confirmed live return type: uuid (author_id) or null
+  const returnedAuthorId = typeof data === 'string' ? data.trim() : '';
+  if (!returnedAuthorId) {
+    return {
+      account_found: false,
+      role_granted: false,
+      author_created: false,
+      message:
+        'لم تُرجع قاعدة البيانات معرّف ملف كاتب مرتبط. تأكد من تسجيل حساب مطابق بنفس البريد الإلكتروني ثم أعد المحاولة.',
+    };
+  }
+
+  // Verify persisted links in submissions & authors (read-only follow-up)
+  let linkedUserId: string | undefined;
+  let authorName: string | undefined;
+  let currentRole: AppRole | undefined;
+  let subEmail = options?.email?.trim() || '';
+
+  try {
+    const [subRes, authorRes] = await Promise.allSettled([
+      client
+        .from('submissions')
+        .select('applicant_user_id, linked_author_id, email')
+        .eq('id', submissionId)
+        .maybeSingle(),
+      client
+        .from('authors')
+        .select('id, user_id, display_name')
+        .eq('id', returnedAuthorId)
+        .maybeSingle(),
+    ]);
+
+    if (subRes.status === 'fulfilled' && subRes.value.data) {
+      const s = subRes.value.data as {
+        applicant_user_id?: string | null;
+        linked_author_id?: string | null;
+        email?: string | null;
+      };
+      if (s.applicant_user_id) linkedUserId = s.applicant_user_id;
+      if (!subEmail && s.email) subEmail = s.email;
+    }
+
+    if (authorRes.status === 'fulfilled' && authorRes.value.data) {
+      const a = authorRes.value.data as {
+        id: string;
+        user_id?: string | null;
+        display_name?: string | null;
+      };
+      if (!linkedUserId && a.user_id) linkedUserId = a.user_id;
+      if (a.display_name) authorName = a.display_name;
+    }
+
+    if (subEmail) {
+      const lookedUp = await lookupProfileByEmail(subEmail);
+      if (lookedUp) {
+        currentRole = lookedUp.current_role;
+        if (!linkedUserId) linkedUserId = lookedUp.user_id;
+      }
+    }
+  } catch {
+    // RPC already committed atomically; follow-up metadata lookup is best-effort
+  }
+
+  const prevRole = options?.previousRole;
+  const roleGranted =
+    prevRole === undefined
+      ? currentRole === 'contributor'
+      : prevRole === 'reader' && (currentRole === undefined || currentRole === 'contributor');
+  const authorCreated =
+    !options?.previousLinkedAuthorId || options.previousLinkedAuthorId !== returnedAuthorId;
+
+  return {
+    account_found: true,
+    user_id: linkedUserId,
+    role_granted: roleGranted,
+    author_id: returnedAuthorId,
+    author_name: authorName,
+    author_created: authorCreated,
+    current_role: currentRole,
+  };
+}
+
+export async function rollbackSubmissionStatus(
+  submission: Submission,
+  actorId: string
+): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('submissions')
+    .update({
+      status: submission.status,
+      internal_note: submission.internal_note ?? '',
+      reviewed_by: submission.reviewed_by ?? null,
+      reviewed_at: submission.reviewed_at ?? null,
+    })
+    .eq('id', submission.id);
+  if (error) throw error;
+  try {
+    await logAuditAction(actorId, 'submission_status_changed', 'submissions', submission.id, {
+      reason: 'rollback_after_grant_writer_failure',
+      reverted_to_status: submission.status,
+    });
+  } catch {
+    // Status rollback already succeeded
+  }
 }
 
 export async function fetchEditorialReviews(articleId: string): Promise<EditorialReview[]> {

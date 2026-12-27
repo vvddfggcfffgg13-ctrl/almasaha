@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Check, Trash2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { formatSupabaseError } from '../lib/supabase';
 import {
   deleteNotification,
   fetchNotifications,
@@ -46,22 +47,34 @@ export function NotificationsPage() {
   }, [user?.id]);
 
   const handleMarkRead = async (id: string) => {
-    await markNotificationRead(id);
-    setItems((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
-    setUnreadNotifications((c) => Math.max(0, c - 1));
+    try {
+      await markNotificationRead(id);
+      setItems((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+      setUnreadNotifications((c) => Math.max(0, c - 1));
+    } catch (err) {
+      toast(formatSupabaseError(err, 'تعذّر تحديث حالة الإشعار.'), 'error');
+    }
   };
 
   const handleMarkAll = async () => {
     if (!user) return;
-    await markAllNotificationsRead(user.id);
-    setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
-    setUnreadNotifications(0);
-    toast('تم تعليم جميع الإشعارات كمقروءة.', 'success');
+    try {
+      await markAllNotificationsRead(user.id);
+      setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      setUnreadNotifications(0);
+      toast('تم تعليم جميع الإشعارات كمقروءة.', 'success');
+    } catch (err) {
+      toast(formatSupabaseError(err, 'تعذّر تعليم الإشعارات كمقروءة.'), 'error');
+    }
   };
 
   const handleDelete = async (id: string) => {
-    await deleteNotification(id);
-    setItems((prev) => prev.filter((n) => n.id !== id));
+    try {
+      await deleteNotification(id);
+      setItems((prev) => prev.filter((n) => n.id !== id));
+    } catch (err) {
+      toast(formatSupabaseError(err, 'تعذّر حذف الإشعار.'), 'error');
+    }
   };
 
   if (!user) {

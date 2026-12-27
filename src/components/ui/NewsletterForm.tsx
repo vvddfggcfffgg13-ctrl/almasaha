@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Check } from 'lucide-react';
-import { isSupabaseConfigured } from '../../lib/supabase';
+import { formatSupabaseError, isSupabaseConfigured } from '../../lib/supabase';
 import { subscribeNewsletter } from '../../services/interactionService';
 
 export function NewsletterForm({ compact = false }: { compact?: boolean }) {
@@ -32,7 +32,7 @@ export function NewsletterForm({ compact = false }: { compact?: boolean }) {
       setEmail('');
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'تعذّر إتمام الاشتراك حالياً.');
+      setMessage(formatSupabaseError(err, 'تعذّر إتمام الاشتراك حالياً.'));
     }
   };
 

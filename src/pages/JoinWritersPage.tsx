@@ -9,6 +9,7 @@ import {
   PenLine,
 } from 'lucide-react';
 import { normalizeEmailInput, useAuth } from '../contexts/AuthContext';
+import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import {
   AVAILABILITY_OPTIONS,
@@ -46,6 +47,7 @@ function validateOptionalLinks(raw: string): boolean {
 
 export function JoinWritersPage() {
   const { user } = useAuth();
+  const { contactEmail } = useSiteSettings();
   const formRef = useRef<HTMLDivElement>(null);
 
   const [track, setTrack] = useState<ApplicationType>('writer');
@@ -384,8 +386,8 @@ export function JoinWritersPage() {
                 لا يُرسل الموقع بريداً إلكترونياً تلقائياً في المرحلة الحالية؛
               </span>{' '}
               سيتواصل معك فريق المجلة عبر البريد الرسمي{' '}
-              <a href="mailto:fdm42143@gmail.com" dir="ltr" className="text-accent hover:underline">
-                fdm42143@gmail.com
+              <a href={`mailto:${contactEmail}`} dir="ltr" className="text-accent hover:underline">
+                {contactEmail}
               </a>{' '}
               أو من خلال إشعارات حسابك عند اتخاذ القرار.
             </p>
@@ -762,8 +764,8 @@ export function JoinWritersPage() {
               </button>
               <span className="text-[11px] text-ink-muted">
                 الاستفسارات المباشرة:{' '}
-                <a href="mailto:fdm42143@gmail.com" dir="ltr" className="text-accent hover:underline">
-                  fdm42143@gmail.com
+                <a href={`mailto:${contactEmail}`} dir="ltr" className="text-accent hover:underline">
+                  {contactEmail}
                 </a>
               </span>
             </div>

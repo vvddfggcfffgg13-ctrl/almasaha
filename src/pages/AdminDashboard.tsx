@@ -6,6 +6,8 @@ import {
   ArrowUp,
   Award,
   Check,
+  CheckCircle2,
+  ChevronLeft,
   ClipboardCheck,
   Copy,
   Edit3,
@@ -17,6 +19,7 @@ import {
   History,
   LayoutDashboard,
   Mail,
+  Menu,
   MessageSquare,
   Plus,
   RefreshCw,
@@ -24,6 +27,7 @@ import {
   Settings,
   ShieldCheck,
   Trash2,
+  TrendingUp,
   Upload,
   UserCheck,
   Users,
@@ -66,6 +70,7 @@ import {
 } from '../services/adminService';
 import { fetchAuthors, fetchCategories, fetchSiteSettings } from '../services/contentService';
 import {
+  auditActionLabel,
   canAccessAdmin,
   formatArabicDate,
   formatNumber,
@@ -155,6 +160,44 @@ const getEditorialOrder = (author: Author): number => {
   return Number.isFinite(n) ? n : 9999;
 };
 
+const entityTypeLabel = (entityType: string): string => {
+  switch (entityType) {
+    case 'article':
+    case 'articles':
+      return 'مقال / قصيدة';
+    case 'author':
+    case 'authors':
+      return 'كاتب';
+    case 'category':
+    case 'categories':
+      return 'قسم';
+    case 'submission':
+    case 'submissions':
+      return 'طلب انضمام';
+    case 'user_role':
+    case 'user_roles':
+    case 'profile':
+    case 'profiles':
+      return 'مستخدم / دور';
+    case 'comment':
+    case 'comments':
+      return 'تعليق';
+    case 'report':
+    case 'reports':
+      return 'بلاغ';
+    case 'media':
+    case 'media_asset':
+    case 'media_assets':
+      return 'وسائط';
+    case 'site_settings':
+    case 'setting':
+    case 'settings':
+      return 'إعدادات';
+    default:
+      return entityType;
+  }
+};
+
 export function AdminDashboard() {
   const { user, role, loading: authLoading, roleLoading, roleError, refreshProfile } = useAuth();
   const { refreshSettings } = useSiteSettings();
@@ -183,6 +226,21 @@ export function AdminDashboard() {
   }, [requestedTab, requestedSubmissionId]);
   const [hasFounder, setHasFounder] = useState<boolean>(true);
   const [claimingFounder, setClaimingFounder] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileNavOpen]);
 
   const [loading, setLoading] = useState(false);
   const [sectionErrors, setSectionErrors] = useState<Partial<Record<string, string>>>({});
@@ -213,6 +271,7 @@ export function AdminDashboard() {
   const [authors, setAuthors] = useState<Author[]>([]);
   const [editingAuthor, setEditingAuthor] = useState<Partial<Author> | null>(null);
   const [authorMode, setAuthorMode] = useState<'author' | 'board'>('author');
+  const [selectedBoardCandidateId, setSelectedBoardCandidateId] = useState('');
   const [authorAvatarUploading, setAuthorAvatarUploading] = useState(false);
   const authorFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -339,7 +398,7 @@ export function AdminDashboard() {
       await refreshProfile();
       toast('تم تعيين حسابك بوصفه المؤسس والمدير الأعلى بنجاح وأُغلقت آلية التفعيل.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تفعيل حساب المؤسس.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر تفعيل حساب المؤسس.'), 'error');
     } finally {
       setClaimingFounder(false);
     }
@@ -362,26 +421,28 @@ export function AdminDashboard() {
 
   if (!isSupabaseConfigured) {
     return (
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-14 space-y-6 animate-soft-enter">
-        <div className="ios-card-lg p-7 sm:p-10 space-y-6">
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-accent">إعداد النظام الخلفي</p>
-            <h1 className="text-2xl sm:text-3xl font-bold text-ink">
-              لوحة الإدارة بانتظار ربط Supabase
-            </h1>
-            <p className="text-sm text-ink-secondary leading-relaxed">
-              تعتمد مجلة المساحة حصرياً على Supabase لإدارة المستخدمين والصلاحيات والمقالات والوسائط وسياسات الأمان (RLS). لا يُسمح بالدخول الإداري الوهمي أو عرض بيانات تجريبية بدلاً من البيانات الحقيقية.
-            </p>
-          </div>
-          <ol className="list-decimal list-inside space-y-2 text-sm text-ink-secondary leading-relaxed">
-            <li>نفّذ ملفات SQL في <code>supabase/migrations/</code> (001 إلى 006) عبر SQL Editor.</li>
-            <li>أضف <code>VITE_SUPABASE_URL</code> و <code>VITE_SUPABASE_ANON_KEY</code> في متغيرات البيئة.</li>
-            <li>سجّل حساب المؤسس الأول (مصطفى ناظم) وفعّله بأمان من هنا.</li>
-          </ol>
-          <div className="flex flex-wrap gap-3">
-            <Link to="/" className="ios-tap inline-flex items-center min-h-[44px] px-6 rounded-full bg-accent text-white text-sm font-medium">
-              العودة إلى الرئيسية
-            </Link>
+      <div className="admin-glass-shell min-h-[calc(100vh-4rem)] py-14 px-4 sm:px-6">
+        <div className="max-w-3xl mx-auto space-y-6 animate-soft-enter">
+          <div className="ios-card-lg p-7 sm:p-10 space-y-6">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-accent">إعداد النظام الخلفي</p>
+              <h1 className="text-2xl sm:text-3xl font-bold text-ink">
+                لوحة الإدارة بانتظار ربط Supabase
+              </h1>
+              <p className="text-sm text-ink-secondary leading-relaxed">
+                تعتمد مجلة المساحة حصرياً على Supabase لإدارة المستخدمين والصلاحيات والمقالات والوسائط وسياسات الأمان (RLS). لا يُسمح بالدخول الإداري الوهمي أو عرض بيانات تجريبية بدلاً من البيانات الحقيقية.
+              </p>
+            </div>
+            <ol className="list-decimal list-inside space-y-2 text-sm text-ink-secondary leading-relaxed">
+              <li>نفّذ ملفات SQL في <code>supabase/migrations/</code> (001 إلى 006) عبر SQL Editor.</li>
+              <li>أضف <code>VITE_SUPABASE_URL</code> و <code>VITE_SUPABASE_ANON_KEY</code> في متغيرات البيئة.</li>
+              <li>سجّل حساب المؤسس الأول (مصطفى ناظم) وفعّله بأمان من هنا.</li>
+            </ol>
+            <div className="flex flex-wrap gap-3">
+              <Link to="/" className="ios-tap inline-flex items-center min-h-[44px] px-6 rounded-full bg-accent text-white text-sm font-medium">
+                العودة إلى الرئيسية
+              </Link>
+            </div>
           </div>
         </div>
       </div>
@@ -390,45 +451,51 @@ export function AdminDashboard() {
 
   if (authLoading || (Boolean(user) && roleLoading)) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center text-sm text-ink-muted">
-        جارٍ التحقق من الجلسة والصلاحيات من قاعدة البيانات...
+      <div className="admin-glass-shell min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-20">
+        <div className="admin-glass-panel px-8 py-6 text-center text-sm text-ink-secondary">
+          جارٍ التحقق من الجلسة والصلاحيات من قاعدة البيانات...
+        </div>
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-16">
-        <EmptyState
-          icon={<ShieldCheck className="w-7 h-7" />}
-          title="بوابة التحرير والإدارة"
-          description="يرجى تسجيل الدخول بحساب مخوّل للوصول إلى لوحة التحكم وإدارة محتوى المساحة."
-          actionLabel="تسجيل الدخول"
-          actionTo="/auth"
-        />
+      <div className="admin-glass-shell min-h-[calc(100vh-4rem)] py-16 px-4">
+        <div className="max-w-xl mx-auto">
+          <EmptyState
+            icon={<ShieldCheck className="w-7 h-7" />}
+            title="بوابة التحرير والإدارة"
+            description="يرجى تسجيل الدخول بحساب مخوّل للوصول إلى لوحة التحكم وإدارة محتوى المساحة."
+            actionLabel="تسجيل الدخول"
+            actionTo="/auth"
+          />
+        </div>
       </div>
     );
   }
 
   if (!hasFounder && role !== 'founder') {
     return (
-      <div className="max-w-xl mx-auto px-4 py-16 animate-soft-enter">
-        <div className="ios-card-lg p-8 space-y-5 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-accent-soft text-accent inline-flex items-center justify-center mx-auto">
-            <ShieldCheck className="w-7 h-7" />
+      <div className="admin-glass-shell min-h-[calc(100vh-4rem)] py-16 px-4">
+        <div className="max-w-xl mx-auto animate-soft-enter">
+          <div className="ios-card-lg p-8 space-y-5 text-center">
+            <div className="w-14 h-14 rounded-2xl admin-glass-icon-box inline-flex items-center justify-center mx-auto">
+              <ShieldCheck className="w-7 h-7" />
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-ink">تفعيل حساب المؤسس الأول</h1>
+            <p className="text-sm text-ink-secondary leading-relaxed">
+              لا يوجد حالياً أي حساب بصلاحية «المؤسس / المدير الأعلى» في قاعدة البيانات. يمكنك تفعيل هذا الحساب ({user.email}) الآن، وستُقفل هذه الآلية نهائياً بعد التفعيل.
+            </p>
+            <button
+              type="button"
+              disabled={claimingFounder}
+              onClick={handleClaimFounder}
+              className="ios-tap w-full min-h-[46px] rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {claimingFounder ? 'جارٍ التفعيل...' : 'تعيين هذا الحساب كمؤسس ومدير أعلى'}
+            </button>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-ink">تفعيل حساب المؤسس الأول</h1>
-          <p className="text-sm text-ink-secondary leading-relaxed">
-            لا يوجد حالياً أي حساب بصلاحية «المؤسس / المدير الأعلى» في قاعدة البيانات. يمكنك تفعيل هذا الحساب ({user.email}) الآن، وستُقفل هذه الآلية نهائياً بعد التفعيل.
-          </p>
-          <button
-            type="button"
-            disabled={claimingFounder}
-            onClick={handleClaimFounder}
-            className="ios-tap w-full min-h-[46px] rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
-          >
-            {claimingFounder ? 'جارٍ التفعيل...' : 'تعيين هذا الحساب كمؤسس ومدير أعلى'}
-          </button>
         </div>
       </div>
     );
@@ -436,21 +503,23 @@ export function AdminDashboard() {
 
   if (roleError) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-16">
-        <div className="ios-card-lg p-8 text-center space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-700 dark:text-amber-300 inline-flex items-center justify-center mx-auto">
-            <AlertTriangle className="w-6 h-6" />
+      <div className="admin-glass-shell min-h-[calc(100vh-4rem)] py-16 px-4">
+        <div className="max-w-xl mx-auto">
+          <div className="ios-card-lg p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-700 dark:text-amber-300 inline-flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold text-ink">تعذّر التحقق من صلاحيات الحساب</h1>
+            <p className="text-sm text-ink-secondary leading-relaxed">{roleError}</p>
+            <button
+              type="button"
+              onClick={() => refreshProfile()}
+              className="ios-tap px-6 min-h-[42px] rounded-full bg-accent text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>إعادة التحقق من الدور</span>
+            </button>
           </div>
-          <h1 className="text-xl font-bold text-ink">تعذّر التحقق من صلاحيات الحساب</h1>
-          <p className="text-sm text-ink-secondary leading-relaxed">{roleError}</p>
-          <button
-            type="button"
-            onClick={() => refreshProfile()}
-            className="ios-tap px-6 min-h-[42px] rounded-full bg-accent text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw className="w-4 h-4" />
-            <span>إعادة التحقق من الدور</span>
-          </button>
         </div>
       </div>
     );
@@ -458,14 +527,16 @@ export function AdminDashboard() {
 
   if (!canAccessAdmin(role)) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-16">
-        <EmptyState
-          icon={<ShieldCheck className="w-7 h-7" />}
-          title="غير مصرّح لك بالدخول"
-          description={`دورك الحالي المسجّل في قاعدة البيانات هو «${roleLabel(role)}». تقتصر لوحة التحرير على الكتّاب المساهمين والمحررين ورئيس التحرير والمؤسس.`}
-          actionLabel="تقديم طلب انضمام"
-          actionTo="/join"
-        />
+      <div className="admin-glass-shell min-h-[calc(100vh-4rem)] py-16 px-4">
+        <div className="max-w-xl mx-auto">
+          <EmptyState
+            icon={<ShieldCheck className="w-7 h-7" />}
+            title="غير مصرّح لك بالدخول"
+            description={`دورك الحالي المسجّل في قاعدة البيانات هو «${roleLabel(role)}». تقتصر لوحة التحرير على الكتّاب المساهمين والمحررين ورئيس التحرير والمؤسس.`}
+            actionLabel="تقديم طلب انضمام"
+            actionTo="/join"
+          />
+        </div>
       </div>
     );
   }
@@ -513,7 +584,7 @@ export function AdminDashboard() {
       resetCategoryForm();
       await loadData();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حفظ القسم.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر حفظ القسم.'), 'error');
     } finally {
       setBusy(false);
     }
@@ -531,7 +602,7 @@ export function AdminDashboard() {
       }
       await loadData();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر إضافة الأقسام الأساسية.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر إضافة الأقسام الأساسية.'), 'error');
     } finally {
       setBusy(false);
     }
@@ -555,33 +626,41 @@ export function AdminDashboard() {
         },
       });
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر فحص القسم.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر فحص القسم.'), 'error');
     }
   };
 
   /* ========== دوال إدارة الكتّاب وهيئة التحرير ========== */
 
-  const startNewAuthor = (boardMember: boolean) => {
-    setAuthorMode(boardMember ? 'board' : 'author');
-    const boardCount = authors.filter((a) => a.is_editorial_board).length;
-    setEditingAuthor({
-      display_name: '',
-      slug: '',
-      title: boardMember ? 'محرر' : 'كاتب مساهم',
-      bio: '',
-      literary_biography: '',
-      avatar_url: '',
-      is_poet: false,
-      is_featured: false,
-      is_editorial_board: boardMember,
-      website_url: '',
-      social_links: boardMember ? { editorial_order: String(boardCount + 1) } : {},
-    });
-  };
-
   const startEditAuthor = (a: Author, boardMember: boolean) => {
     setAuthorMode(boardMember ? 'board' : 'author');
     setEditingAuthor({ ...a });
+  };
+
+  const handleAddExistingToBoard = async () => {
+    if (!selectedBoardCandidateId || busy) return;
+    const candidate = authors.find((a) => a.id === selectedBoardCandidateId);
+    if (!candidate) return;
+    const boardCount = authors.filter((a) => a.is_editorial_board).length;
+    setBusy(true);
+    try {
+      await saveAuthor(
+        {
+          ...candidate,
+          display_name: candidate.display_name,
+          is_editorial_board: true,
+          editorial_order: boardCount + 1,
+        },
+        user.id
+      );
+      setSelectedBoardCandidateId('');
+      toast(`تمت إضافة «${candidate.display_name}» إلى هيئة التحرير.`, 'success');
+      await loadData();
+    } catch (err) {
+      toast(formatSupabaseError(err, 'تعذّر إضافة العضو إلى هيئة التحرير.'), 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleAuthorAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -594,7 +673,7 @@ export function AdminDashboard() {
       setEditingAuthor((prev) => (prev ? { ...prev, avatar_url: asset.public_url } : prev));
       toast('تم رفع صورة الكاتب بنجاح.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر رفع الصورة.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر رفع الصورة.'), 'error');
     } finally {
       setAuthorAvatarUploading(false);
     }
@@ -602,7 +681,7 @@ export function AdminDashboard() {
 
   const handleSaveAuthor = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingAuthor?.display_name?.trim() || busy || authorAvatarUploading) return;
+    if (!editingAuthor?.id || !editingAuthor?.display_name?.trim() || busy || authorAvatarUploading) return;
     setBusy(true);
     try {
       await saveAuthor(
@@ -619,7 +698,7 @@ export function AdminDashboard() {
       setEditingAuthor(null);
       await loadData();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حفظ بيانات الكاتب.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر حفظ بيانات الكاتب.'), 'error');
     } finally {
       setBusy(false);
     }
@@ -653,7 +732,7 @@ export function AdminDashboard() {
       toast('تم تحديث ترتيب هيئة التحرير.', 'success');
       await loadData();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تغيير الترتيب.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر تغيير الترتيب.'), 'error');
     } finally {
       setBusy(false);
     }
@@ -671,7 +750,7 @@ export function AdminDashboard() {
       toast('تم رفع الملف إلى Supabase Storage.', 'success');
       await loadData();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر رفع الملف.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر رفع الملف.'), 'error');
     } finally {
       setBusy(false);
     }
@@ -697,12 +776,18 @@ export function AdminDashboard() {
 
   const totalInReview = articlesInReview.length + poemsInReview.length;
   const totalDrafts = articleDrafts.length + poemDrafts.length;
+  const pendingSubmissionsCount =
+    submissions.length > 0
+      ? submissions.filter((s) => s.status === 'pending' || s.status === 'under_review').length
+      : stats?.submissionsPendingCount ?? 0;
+
+  type NavGroupId = 'editorial' | 'structure' | 'members' | 'system';
 
   const tabs: Array<{
     id: AdminTab;
     label: string;
     icon: typeof LayoutDashboard;
-    group: 'editorial' | 'admin';
+    group: NavGroupId;
     adminOnly?: boolean;
     badge?: number;
   }> = [
@@ -723,22 +808,38 @@ export function AdminDashboard() {
       group: 'editorial',
       badge: totalDrafts > 0 ? totalDrafts : undefined,
     },
-    { id: 'categories', label: 'الأقسام', icon: FolderKanban, group: 'admin', adminOnly: true },
-    { id: 'authors', label: 'الكتّاب', icon: Users, group: 'admin', adminOnly: true },
-    { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, group: 'admin', adminOnly: true },
-    { id: 'users', label: 'المستخدمون', icon: ShieldCheck, group: 'admin', adminOnly: true },
-    { id: 'submissions', label: 'الطلبات', icon: UserCheck, group: 'admin', adminOnly: true },
-    { id: 'emails', label: 'سجل البريد', icon: Mail, group: 'admin', adminOnly: true },
-    { id: 'comments', label: 'التعليقات', icon: MessageSquare, group: 'admin', adminOnly: true },
-    { id: 'media', label: 'الوسائط', icon: Upload, group: 'admin', adminOnly: true },
-    { id: 'audit-logs', label: 'سجل التدقيق', icon: History, group: 'admin', adminOnly: true },
-    { id: 'settings', label: 'الإعدادات', icon: Settings, group: 'admin', adminOnly: true },
+    { id: 'categories', label: 'الأقسام', icon: FolderKanban, group: 'structure', adminOnly: true },
+    { id: 'authors', label: 'الكتّاب', icon: Users, group: 'structure', adminOnly: true },
+    { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, group: 'structure', adminOnly: true },
+    { id: 'users', label: 'المستخدمون', icon: ShieldCheck, group: 'members', adminOnly: true },
+    {
+      id: 'submissions',
+      label: 'الطلبات',
+      icon: UserCheck,
+      group: 'members',
+      adminOnly: true,
+      badge: pendingSubmissionsCount > 0 ? pendingSubmissionsCount : undefined,
+    },
+    { id: 'emails', label: 'سجل البريد', icon: Mail, group: 'members', adminOnly: true },
+    { id: 'comments', label: 'التعليقات', icon: MessageSquare, group: 'system', adminOnly: true },
+    { id: 'media', label: 'الوسائط', icon: Upload, group: 'system', adminOnly: true },
+    { id: 'audit-logs', label: 'سجل التدقيق', icon: History, group: 'system', adminOnly: true },
+    { id: 'settings', label: 'الإعدادات', icon: Settings, group: 'system', adminOnly: true },
+  ];
+
+  const navGroups: Array<{ id: NavGroupId; label: string }> = [
+    { id: 'editorial', label: 'التحرير والمحتوى' },
+    { id: 'structure', label: 'البنية والكتّاب' },
+    { id: 'members', label: 'الأعضاء والطلبات' },
+    { id: 'system', label: 'التفاعل والنظام' },
   ];
 
   const visibleTabs = tabs.filter((t) => !t.adminOnly || isAdminOrFounder(role));
-  const editorialTabs = visibleTabs.filter((t) => t.group === 'editorial');
-  const adminTabs = visibleTabs.filter((t) => t.group === 'admin');
   const effectiveTab: AdminTab = visibleTabs.some((t) => t.id === tab) ? tab : 'overview';
+  const activeTabMeta = visibleTabs.find((t) => t.id === effectiveTab);
+  const userNameById = new Map(
+    users.map((u) => [u.id, u.full_name || u.username || u.id.slice(0, 8)])
+  );
 
   const normalizedArticleSearch = articleSearch.trim().toLowerCase();
   const filteredArticles = onlyArticles.filter((a) => {
@@ -860,7 +961,7 @@ export function AdminDashboard() {
                     toast(isPoemItem ? 'تم اعتماد القصيدة ونشرها.' : 'تم اعتماد المقال ونشره.', 'success');
                     await loadData();
                   } catch (err) {
-                    toast(err instanceof Error ? err.message : 'تعذّر اعتماد المادة.', 'error');
+                    toast(formatSupabaseError(err, 'تعذّر اعتماد المادة.'), 'error');
                   } finally {
                     setBusy(false);
                   }
@@ -909,7 +1010,7 @@ export function AdminDashboard() {
                   );
                   await loadData();
                 } catch (err) {
-                  toast(err instanceof Error ? err.message : 'تعذّر تحديث الحالة.', 'error');
+                  toast(formatSupabaseError(err, 'تعذّر تحديث الحالة.'), 'error');
                 } finally {
                   setBusy(false);
                 }
@@ -937,7 +1038,7 @@ export function AdminDashboard() {
                   );
                   await loadData();
                 } catch (err) {
-                  toast(err instanceof Error ? err.message : 'تعذّر إرسال المادة.', 'error');
+                  toast(formatSupabaseError(err, 'تعذّر إرسال المادة.'), 'error');
                 } finally {
                   setBusy(false);
                 }
@@ -958,7 +1059,7 @@ export function AdminDashboard() {
                   toast('تمت أرشفة المادة.', 'info');
                   await loadData();
                 } catch (err) {
-                  toast(err instanceof Error ? err.message : 'تعذّر أرشفة المادة.', 'error');
+                  toast(formatSupabaseError(err, 'تعذّر أرشفة المادة.'), 'error');
                 } finally {
                   setBusy(false);
                 }
@@ -1025,107 +1126,160 @@ export function AdminDashboard() {
           setEditingArticle(null);
           setEditingPoem(null);
           setEditingAuthor(null);
+          setMobileNavOpen(false);
         }}
-        className={`ios-tap min-h-[42px] px-3.5 rounded-xl text-sm font-medium inline-flex items-center justify-between gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-          active
-            ? 'bg-accent text-white'
-            : 'text-ink-secondary hover:bg-surface-subtle hover:text-ink'
+        className={`ios-tap w-full min-h-[40px] px-3 rounded-xl text-[13px] inline-flex items-center justify-between gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+          active ? 'admin-glass-nav-active' : 'admin-glass-nav-item font-medium'
         }`}
       >
-        <span className="inline-flex items-center gap-2.5">
+        <span className="inline-flex items-center gap-2.5 min-w-0">
           <Icon className="w-4 h-4 shrink-0" />
-          <span>{label}</span>
+          <span className="truncate">{label}</span>
         </span>
-        <span className="inline-flex items-center gap-1.5">
+        <span className="inline-flex items-center gap-1.5 shrink-0">
           {badge !== undefined && (
             <span
-              className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold inline-flex items-center justify-center tabular-nums ${
-                active ? 'bg-white/25 text-white' : 'bg-accent-soft text-accent'
+              className={`min-w-[20px] h-5 px-1.5 rounded-md text-[11px] font-bold inline-flex items-center justify-center tabular-nums ${
+                active
+                  ? 'bg-accent text-white'
+                  : 'bg-blue-500/15 text-blue-700 dark:text-blue-200'
               }`}
             >
               {formatNumber(badge)}
             </span>
           )}
           {hasErr && (
-            <AlertTriangle
-              className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-amber-500'}`}
-            />
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-500" />
           )}
         </span>
       </button>
     );
   };
 
+  const renderSidebarGroups = () => (
+    <div className="space-y-4">
+      {navGroups.map((group) => {
+        const items = visibleTabs.filter((t) => t.group === group.id);
+        if (items.length === 0) return null;
+        return (
+          <div
+            key={group.id}
+            className={group.id === 'editorial' ? 'space-y-1' : 'pt-3 border-t admin-glass-divider space-y-1'}
+          >
+            <p className="px-3 pb-1 text-[11px] font-semibold text-ink-muted">
+              {group.label}
+            </p>
+            <div className="flex flex-col gap-1">{items.map(renderTabButton)}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-6 animate-soft-enter">
-      {/* Header Bar */}
-      <div className="ios-card p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-xs font-semibold text-accent">{roleLabel(role)}</p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-ink">{dashboardTitle}</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={loadData}
-            disabled={loading}
-            className="ios-tap min-h-[40px] px-3.5 rounded-full bg-surface-subtle hover:bg-line text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>تحديث</span>
-          </button>
-          <button
-            type="button"
-            onClick={openNewArticle}
-            className="ios-tap min-h-[40px] px-4 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>مقال جديد</span>
-          </button>
-          <button
-            type="button"
-            onClick={openNewPoem}
-            className="ios-tap min-h-[40px] px-4 rounded-full bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Feather className="w-3.5 h-3.5" />
-            <span>قصيدة جديدة</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="grid lg:grid-cols-12 gap-6 items-start">
-        {/* Navigation */}
-        <aside className="lg:col-span-3">
-          <nav
-            aria-label="أقسام لوحة التحرير والإدارة"
-            className="ios-card p-2 space-y-2"
-          >
-            {/* Main Editorial Group */}
-            <div className="space-y-1">
-              <p className="hidden lg:block px-3.5 pt-2 pb-1 text-[11px] font-semibold text-ink-muted">
-                التحرير
-              </p>
-              <div className="flex lg:flex-col gap-1 overflow-x-auto no-scrollbar">
-                {editorialTabs.map(renderTabButton)}
+    <div className="admin-glass-shell min-h-[calc(100vh-4rem)] overflow-x-clip">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-7 py-5 sm:py-7 space-y-5 animate-soft-enter">
+        {/* Compact Blue Glass Top Header Bar */}
+        <header className="admin-glass-panel px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="فتح قائمة أقسام لوحة الإدارة"
+              className="lg:hidden ios-tap w-10 h-10 rounded-xl admin-glass-subtle-btn inline-flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-2 text-xs text-ink-muted min-w-0">
+                <span className="font-semibold text-accent whitespace-nowrap shrink-0">
+                  {roleLabel(role)}
+                </span>
+                {activeTabMeta && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="truncate">{activeTabMeta.label}</span>
+                  </>
+                )}
               </div>
+              <h1 className="text-xl sm:text-2xl font-bold text-ink truncate">
+                {dashboardTitle}
+              </h1>
             </div>
+          </div>
 
-            {/* Admin-Only Management Group */}
-            {adminTabs.length > 0 && (
-              <div className="pt-2 border-t border-divider space-y-1">
-                <p className="hidden lg:block px-3.5 pt-1 pb-1 text-[11px] font-semibold text-ink-muted">
-                  إدارة المجلة
-                </p>
-                <div className="flex lg:flex-col gap-1 overflow-x-auto no-scrollbar">
-                  {adminTabs.map(renderTabButton)}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={loadData}
+              disabled={loading}
+              className="ios-tap min-h-[38px] px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>تحديث</span>
+            </button>
+            <button
+              type="button"
+              onClick={openNewArticle}
+              className="ios-tap min-h-[38px] px-4 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>مقال جديد</span>
+            </button>
+            <button
+              type="button"
+              onClick={openNewPoem}
+              className="ios-tap min-h-[38px] px-4 rounded-xl bg-blue-900 hover:bg-blue-950 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Feather className="w-3.5 h-3.5" />
+              <span>قصيدة جديدة</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Slide-In Vertical Drawer */}
+        {mobileNavOpen && (
+          <div className="lg:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="قائمة أقسام لوحة الإدارة">
+            <div
+              className="fixed inset-0 bg-slate-950/45 backdrop-blur-xs"
+              onClick={() => setMobileNavOpen(false)}
+              aria-hidden="true"
+            />
+            <aside className="admin-glass-drawer admin-drawer-enter relative z-10 w-[min(82vw,300px)] h-full overflow-y-auto p-4 flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b admin-glass-divider">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-accent">{roleLabel(role)}</p>
+                  <p className="text-sm font-bold text-ink truncate">{dashboardTitle}</p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(false)}
+                  aria-label="إغلاق القائمة"
+                  className="w-9 h-9 rounded-xl admin-glass-subtle-btn inline-flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-            )}
-          </nav>
-        </aside>
+              <nav aria-label="أقسام لوحة التحرير والإدارة (الجوال)" className="flex-1">
+                {renderSidebarGroups()}
+              </nav>
+            </aside>
+          </div>
+        )}
 
-        {/* Active Panel */}
-        <div className="lg:col-span-9 space-y-5 min-w-0">
+        {/* Main Workspace: Sticky Vertical Sidebar (Desktop) + Active Content */}
+        <div className="flex flex-col lg:flex-row gap-5 items-start">
+          <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-6">
+            <nav
+              aria-label="أقسام لوحة التحرير والإدارة"
+              className="admin-glass-sidebar p-3"
+            >
+              {renderSidebarGroups()}
+            </nav>
+          </aside>
+
+          {/* Active Panel */}
+          <div className="flex-1 w-full space-y-5 min-w-0">
           {activeTabError && (
             <div className="ios-card p-4 border border-amber-500/30 bg-amber-500/5 flex items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-300">
               <div className="flex items-center gap-2">
@@ -1162,18 +1316,14 @@ export function AdminDashboard() {
                 loadData();
               }}
             />
-          ) : editingAuthor ? (
-            /* محرر الكاتب / عضو هيئة التحرير */
+          ) : editingAuthor?.id ? (
+            /* محرر الكاتب / عضو هيئة التحرير (تعديل السجلات المعتمدة فقط) */
             <form onSubmit={handleSaveAuthor} className="ios-card-lg p-6 sm:p-8 space-y-6 animate-soft-enter">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-xl font-bold text-ink">
-                  {editingAuthor.id
-                    ? authorMode === 'board'
-                      ? 'تعديل عضو هيئة التحرير'
-                      : 'تعديل بيانات الكاتب'
-                    : authorMode === 'board'
-                    ? 'إضافة عضو إلى هيئة التحرير'
-                    : 'إضافة كاتب جديد'}
+                  {authorMode === 'board'
+                    ? 'تعديل عضو هيئة التحرير'
+                    : 'تعديل بيانات الكاتب'}
                 </h2>
                 <button
                   type="button"
@@ -1339,11 +1489,11 @@ export function AdminDashboard() {
             </form>
           ) : effectiveTab === 'overview' ? (
             /* 1. الرئيسية والإحصائيات */
-            <div className="space-y-6">
-              <section className="ios-card p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-                <div className="space-y-1">
+            <div className="space-y-5">
+              <section className="admin-glass-panel p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1 max-w-xl">
                   <h2 className="text-base sm:text-lg font-bold text-ink">إدارة التحرير السريعة</h2>
-                  <p className="text-xs text-ink-muted">
+                  <p className="text-xs text-ink-secondary leading-relaxed">
                     {categories.length < EDITORIAL_CATEGORIES.length
                       ? `يتوفر حالياً ${categories.length} قسماً في قاعدة البيانات. يمكنك تجهيز جميع الأقسام الـ ${EDITORIAL_CATEGORIES.length} بنقرة واحدة.`
                       : 'اختر نوع العمل لفتحه في محرره المخصّص مباشرة دون خلط بين المقالات والقصائد.'}
@@ -1355,7 +1505,7 @@ export function AdminDashboard() {
                       type="button"
                       disabled={busy}
                       onClick={handleEnsureCoreCategories}
-                      className="ios-tap px-4 min-h-[40px] rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="ios-tap px-4 min-h-[38px] rounded-xl admin-glass-subtle-btn text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" />
                       <span>تجهيز الأقسام ({EDITORIAL_CATEGORIES.length})</span>
@@ -1364,7 +1514,7 @@ export function AdminDashboard() {
                   <button
                     type="button"
                     onClick={openNewArticle}
-                    className="ios-tap px-4 min-h-[40px] rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="ios-tap px-4 min-h-[38px] rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>مقال جديد</span>
@@ -1372,7 +1522,7 @@ export function AdminDashboard() {
                   <button
                     type="button"
                     onClick={openNewPoem}
-                    className="ios-tap px-4 min-h-[40px] rounded-full bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="ios-tap px-4 min-h-[38px] rounded-xl bg-blue-900 hover:bg-blue-950 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Feather className="w-3.5 h-3.5" />
                     <span>قصيدة جديدة</span>
@@ -1381,61 +1531,129 @@ export function AdminDashboard() {
               </section>
 
               {/* Editorial Split Counters */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-                {[
-                  { label: 'المقالات', value: onlyArticles.length, target: 'articles' as AdminTab },
-                  { label: 'القصائد', value: onlyPoems.length, target: 'poems' as AdminTab },
-                  { label: 'بانتظار المراجعة', value: totalInReview, target: 'reviews' as AdminTab },
-                  { label: 'المسودات', value: totalDrafts, target: 'drafts' as AdminTab },
-                ].map((card) => (
-                  <button
-                    key={card.label}
-                    type="button"
-                    onClick={() => setTab(card.target)}
-                    className="ios-card p-4 sm:p-5 space-y-1 text-right hover:border-accent/40 transition-colors cursor-pointer"
-                  >
-                    <p className="text-xs text-ink-muted">{card.label}</p>
-                    <p className="text-2xl font-bold tabular-nums text-ink">
-                      {formatNumber(card.value)}
-                    </p>
-                  </button>
-                ))}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                {([
+                  { label: 'المقالات', value: onlyArticles.length, target: 'articles' as AdminTab, icon: FileText },
+                  { label: 'القصائد', value: onlyPoems.length, target: 'poems' as AdminTab, icon: Feather },
+                  { label: 'بانتظار المراجعة', value: totalInReview, target: 'reviews' as AdminTab, icon: ClipboardCheck },
+                  { label: 'المسودات', value: totalDrafts, target: 'drafts' as AdminTab, icon: FileEdit },
+                ]).map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.label}
+                      type="button"
+                      onClick={() => setTab(card.target)}
+                      className="admin-glass-stat p-4 sm:p-5 text-right flex flex-col justify-between gap-3 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2 w-full">
+                        <span className="text-xs font-medium text-ink-muted">{card.label}</span>
+                        <span className="w-8 h-8 rounded-lg admin-glass-icon-box inline-flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </span>
+                      </div>
+                      <p className="text-2xl sm:text-3xl font-bold tabular-nums text-ink">
+                        {formatNumber(card.value)}
+                      </p>
+                    </button>
+                  );
+                })}
               </div>
 
               {stats && (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-                  {[
-                    { label: 'المنشورة', value: stats.publishedCount },
-                    { label: 'الأقسام', value: stats.categoriesCount },
-                    { label: 'الكتّاب', value: stats.authorsCount },
-                    { label: 'هيئة التحرير', value: stats.editorialBoardCount },
-                    { label: 'المستخدمون', value: stats.usersCount },
-                    { label: 'التعليقات', value: stats.commentsCount },
-                    { label: 'طلبات الانضمام', value: stats.submissionsPendingCount },
-                    { label: 'إجمالي القراءات', value: stats.totalViews },
-                  ].map((k) => (
-                    <div key={k.label} className="ios-card p-4 sm:p-5 space-y-1">
-                      <p className="text-xs text-ink-muted">{k.label}</p>
-                      <p className="text-2xl font-bold tabular-nums text-ink">
-                        {formatNumber(k.value)}
-                      </p>
-                    </div>
-                  ))}
-                </div>
+                <section className="space-y-2.5">
+                  <h2 className="px-1 text-xs font-semibold text-ink-muted">مؤشرات المنصة</h2>
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    {([
+                      { label: 'المنشورة', value: stats.publishedCount, icon: CheckCircle2, target: 'articles' as AdminTab },
+                      { label: 'الأقسام', value: stats.categoriesCount, icon: FolderKanban, target: 'categories' as AdminTab },
+                      { label: 'الكتّاب', value: stats.authorsCount, icon: Users, target: 'authors' as AdminTab },
+                      { label: 'هيئة التحرير', value: stats.editorialBoardCount, icon: Award, target: 'editorial-board' as AdminTab },
+                      { label: 'المستخدمون', value: stats.usersCount, icon: ShieldCheck, target: 'users' as AdminTab },
+                      { label: 'التعليقات', value: stats.commentsCount, icon: MessageSquare, target: 'comments' as AdminTab },
+                      { label: 'طلبات الانضمام', value: stats.submissionsPendingCount, icon: UserCheck, target: 'submissions' as AdminTab },
+                      { label: 'إجمالي القراءات', value: stats.totalViews, icon: TrendingUp },
+                    ] as Array<{
+                      label: string;
+                      value: number;
+                      icon: typeof LayoutDashboard;
+                      target?: AdminTab;
+                    }>).map((k) => {
+                      const Icon = k.icon;
+                      const inner = (
+                        <>
+                          <div className="flex items-center justify-between gap-2 w-full">
+                            <span className="text-xs font-medium text-ink-muted">{k.label}</span>
+                            <span className="w-8 h-8 rounded-lg admin-glass-icon-box inline-flex items-center justify-center shrink-0">
+                              <Icon className="w-4 h-4" />
+                            </span>
+                          </div>
+                          <p className="text-2xl font-bold tabular-nums text-ink">
+                            {formatNumber(k.value)}
+                          </p>
+                        </>
+                      );
+                      return k.target ? (
+                        <button
+                          key={k.label}
+                          type="button"
+                          onClick={() => setTab(k.target!)}
+                          className="admin-glass-stat p-4 sm:p-5 text-right flex flex-col justify-between gap-3 cursor-pointer"
+                        >
+                          {inner}
+                        </button>
+                      ) : (
+                        <div
+                          key={k.label}
+                          className="admin-glass-stat p-4 sm:p-5 flex flex-col justify-between gap-3"
+                        >
+                          {inner}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
               )}
 
               {logs.length > 0 && (
-                <section className="ios-card p-5 sm:p-6 space-y-3">
-                  <h2 className="text-base font-bold text-ink">أحدث النشاطات الإدارية</h2>
-                  <div className="divide-y divide-[var(--border-hairline)] text-xs">
-                    {logs.slice(0, 10).map((l) => (
-                      <div key={l.id} className="py-2.5 flex items-center justify-between gap-4">
-                        <span className="text-ink-secondary">
-                          {l.action} · {l.entity_type}
-                        </span>
-                        <span className="text-ink-muted shrink-0">{formatArabicDate(l.created_at)}</span>
-                      </div>
-                    ))}
+                <section className="admin-glass-panel p-5 sm:p-6 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-base font-bold text-ink">أحدث النشاطات الإدارية</h2>
+                    {isAdminOrFounder(role) && (
+                      <button
+                        type="button"
+                        onClick={() => setTab('audit-logs')}
+                        className="text-xs font-semibold text-accent inline-flex items-center gap-1 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <span>عرض السجل الكامل</span>
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="divide-y admin-glass-divider text-xs">
+                    {logs.slice(0, 10).map((l) => {
+                      const actor = l.actor_id ? userNameById.get(l.actor_id) ?? 'مشرف' : 'النظام';
+                      return (
+                        <div
+                          key={l.id}
+                          className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="text-[13px] font-semibold text-ink truncate">
+                              {auditActionLabel(l.action)}
+                            </p>
+                            <p className="text-xs text-ink-muted">
+                              {actor}
+                              <span aria-hidden="true"> · </span>
+                              {entityTypeLabel(l.entity_type)}
+                            </p>
+                          </div>
+                          <span className="text-[11px] text-ink-muted tabular-nums shrink-0">
+                            {formatArabicDate(l.created_at)}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </section>
               )}
@@ -1711,7 +1929,7 @@ export function AdminDashboard() {
                 </div>
               )}
             </div>
-          ) : tab === 'categories' ? (
+          ) : effectiveTab === 'categories' ? (
             /* 3. الأقسام */
             <div className="space-y-5">
               <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
@@ -1841,26 +2059,31 @@ export function AdminDashboard() {
                 )}
               </div>
             </div>
-          ) : tab === 'authors' ? (
-            /* 4. الكتّاب والمؤلفين */
+          ) : effectiveTab === 'authors' ? (
+            /* 4. الكتّاب والمؤلفون — الانضمام عبر طلبات الانضمام وموافقة الإدارة فقط */
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-xl font-bold text-ink">الكتّاب والشعراء ({authors.length})</h2>
+              <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <h2 className="text-xl font-bold text-ink">الكتّاب والشعراء ({authors.length})</h2>
+                  <p className="text-xs text-ink-muted">
+                    يتم انضمام الكتّاب الجدد حصراً عبر تقديم طلب من صفحة «انضم إلى المساحة» ثم اعتماده وربط حسابه من قسم «الطلبات».
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => startNewAuthor(false)}
-                  className="ios-tap px-4 py-2 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => setTab('submissions')}
+                  className="ios-tap px-4 py-2 rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" /> إضافة كاتب
+                  <UserCheck className="w-3.5 h-3.5" /> مراجعة طلبات الانضمام
                 </button>
               </div>
               {authors.length === 0 ? (
                 <EmptyState
                   icon={<Users className="w-7 h-7" />}
-                  title="لا يوجد كتّاب مضافون بعد"
-                  description="أضف الكتّاب والشعراء لربطهم بالمقالات والقصائد وعرض صفحاتهم المستقلة."
-                  actionLabel="إضافة أول كاتب"
-                  onAction={() => startNewAuthor(false)}
+                  title="لا يوجد كتّاب معتمدون بعد"
+                  description="أُلغيت الإضافة اليدوية للكتّاب لضمان ربط كل ملف كاتب بحساب موثّق. عند قبول طلب كاتب وتفعيل حسابه من قسم «الطلبات» سيظهر هنا تلقائياً."
+                  actionLabel="الانتقال إلى طلبات الانضمام"
+                  onAction={() => setTab('submissions')}
                 />
               ) : (
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
@@ -1917,31 +2140,62 @@ export function AdminDashboard() {
                 </div>
               )}
             </div>
-          ) : tab === 'editorial-board' ? (
-            /* 5. هيئة التحرير (على نفس جدول authors دون أي جدول جديد) */
+          ) : effectiveTab === 'editorial-board' ? (
+            /* 5. هيئة التحرير (تُختار من الكتّاب المعتمدين على نفس جدول authors) */
             <div className="space-y-4">
-              <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="ios-card p-5 space-y-3">
                 <div>
                   <h2 className="text-xl font-bold text-ink">هيئة التحرير ({editorialBoard.length})</h2>
                   <p className="text-xs text-ink-muted">
-                    رتّب أعضاء هيئة التحرير وأضف صورهم ومسمياتهم ونبذهم التعريفية.
+                    رتّب أعضاء هيئة التحرير وعدّل مسمياتهم ونبذهم، أو اختر كاتباً معتمداً لإدراجه ضمن الهيئة.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => startNewAuthor(true)}
-                  className="ios-tap px-4 py-2 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" /> إضافة عضو
-                </button>
+                {authors.some((a) => !a.is_editorial_board) ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <select
+                      value={selectedBoardCandidateId}
+                      onChange={(e) => setSelectedBoardCandidateId(e.target.value)}
+                      className="flex-1 min-w-[200px] min-h-[40px] px-3.5 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+                    >
+                      <option value="">اختر كاتباً معتمداً لإضافته إلى الهيئة...</option>
+                      {authors
+                        .filter((a) => !a.is_editorial_board)
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.display_name} ({a.title})
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!selectedBoardCandidateId || busy}
+                      onClick={handleAddExistingToBoard}
+                      className="ios-tap min-h-[40px] px-4 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> إدراج في الهيئة
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-ink-muted">
+                    لإضافة عضو جديد غير موجود في القائمة، يجب تقديم طلب انضمام واعتماده أولاً من قسم{' '}
+                    <button
+                      type="button"
+                      onClick={() => setTab('submissions')}
+                      className="text-accent font-semibold hover:underline cursor-pointer"
+                    >
+                      طلبات الانضمام
+                    </button>
+                    .
+                  </p>
+                )}
               </div>
               {editorialBoard.length === 0 ? (
                 <EmptyState
                   icon={<Award className="w-7 h-7" />}
                   title="لم تُضف أسماء هيئة التحرير بعد"
-                  description="أضف أعضاء هيئة التحرير ليظهروا في الصفحة الرئيسية وصفحة هيئة التحرير."
-                  actionLabel="إضافة عضو هيئة تحرير"
-                  onAction={() => startNewAuthor(true)}
+                  description="بعد قبول طلبات الكتّاب أو المحررين وربط ملفاتهم من قسم «الطلبات»، يمكنك اختيارهم هنا ليظهروا ضمن هيئة التحرير."
+                  actionLabel="الانتقال إلى طلبات الانضمام"
+                  onAction={() => setTab('submissions')}
                 />
               ) : (
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
@@ -2035,8 +2289,13 @@ export function AdminDashboard() {
               initialSubmissionId={selectedSubmissionId}
               onRefresh={loadData}
               onToggleArchiveEmail={async (enabled) => {
-                await updateArchiveEmailSetting(enabled, user.id);
-                setSendEmailOnArchive(enabled);
+                try {
+                  await updateArchiveEmailSetting(enabled, user.id);
+                  setSendEmailOnArchive(enabled);
+                  toast(enabled ? 'تم تفعيل بريد الأرشفة.' : 'تم إيقاف بريد الأرشفة.', 'success');
+                } catch (err) {
+                  toast(formatSupabaseError(err, 'تعذّر تحديث إعداد بريد الأرشفة.'), 'error');
+                }
               }}
               onOpenUsersTab={(targetUserId) => {
                 if (targetUserId) setSelectedUserIdForTab(targetUserId);
@@ -2044,7 +2303,7 @@ export function AdminDashboard() {
               }}
               onConfirm={(cfg) => setConfirmState(cfg)}
             />
-          ) : tab === 'emails' ? (
+          ) : effectiveTab === 'emails' ? (
             /* 7.5 سجل المراسلات البريدية */
             <EmailLogsTab
               logs={emailLogs}
@@ -2054,8 +2313,13 @@ export function AdminDashboard() {
               currentRole={role}
               onRefresh={loadData}
               onToggleArchiveEmail={async (enabled) => {
-                await updateArchiveEmailSetting(enabled, user.id);
-                setSendEmailOnArchive(enabled);
+                try {
+                  await updateArchiveEmailSetting(enabled, user.id);
+                  setSendEmailOnArchive(enabled);
+                  toast(enabled ? 'تم تفعيل بريد الأرشفة.' : 'تم إيقاف بريد الأرشفة.', 'success');
+                } catch (err) {
+                  toast(formatSupabaseError(err, 'تعذّر تحديث إعداد بريد الأرشفة.'), 'error');
+                }
               }}
               onOpenSubmission={(subId) => {
                 setSelectedSubmissionId(subId);
@@ -2063,7 +2327,7 @@ export function AdminDashboard() {
               }}
               onConfirm={(cfg) => setConfirmState(cfg)}
             />
-          ) : tab === 'comments' ? (
+          ) : effectiveTab === 'comments' ? (
             /* 8. التعليقات والبلاغات */
             <div className="space-y-6">
               <section className="space-y-3">
@@ -2086,8 +2350,13 @@ export function AdminDashboard() {
                           <button
                             type="button"
                             onClick={async () => {
-                              await moderateComment(c.id, { is_pinned: !c.is_pinned }, user.id);
-                              await loadData();
+                              try {
+                                await moderateComment(c.id, { is_pinned: !c.is_pinned }, user.id);
+                                toast(c.is_pinned ? 'تم إلغاء تثبيت التعليق.' : 'تم تثبيت التعليق.', 'success');
+                                await loadData();
+                              } catch (err) {
+                                toast(formatSupabaseError(err, 'تعذّر تحديث التعليق.'), 'error');
+                              }
                             }}
                             className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle cursor-pointer"
                           >
@@ -2096,8 +2365,13 @@ export function AdminDashboard() {
                           <button
                             type="button"
                             onClick={async () => {
-                              await moderateComment(c.id, { is_hidden: !c.is_hidden }, user.id);
-                              await loadData();
+                              try {
+                                await moderateComment(c.id, { is_hidden: !c.is_hidden }, user.id);
+                                toast(c.is_hidden ? 'تم إظهار التعليق.' : 'تم إخفاء التعليق.', 'success');
+                                await loadData();
+                              } catch (err) {
+                                toast(formatSupabaseError(err, 'تعذّر تحديث التعليق.'), 'error');
+                              }
                             }}
                             className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle cursor-pointer"
                           >
@@ -2147,9 +2421,13 @@ export function AdminDashboard() {
                         <button
                           type="button"
                           onClick={async () => {
-                            await resolveReport(r.id, 'resolved', 'تمت المراجعة', user.id);
-                            toast('تم إغلاق البلاغ.', 'success');
-                            await loadData();
+                            try {
+                              await resolveReport(r.id, 'resolved', 'تمت المراجعة', user.id);
+                              toast('تم إغلاق البلاغ.', 'success');
+                              await loadData();
+                            } catch (err) {
+                              toast(formatSupabaseError(err, 'تعذّر معالجة البلاغ.'), 'error');
+                            }
                           }}
                           className="ios-tap px-4 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer"
                         >
@@ -2161,7 +2439,7 @@ export function AdminDashboard() {
                 </div>
               </section>
             </div>
-          ) : tab === 'media' ? (
+          ) : effectiveTab === 'media' ? (
             /* 9. مكتبة الوسائط */
             <div className="space-y-5">
               <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
@@ -2247,7 +2525,7 @@ export function AdminDashboard() {
                 </div>
               )}
             </div>
-          ) : tab === 'audit-logs' ? (
+          ) : effectiveTab === 'audit-logs' ? (
             /* 10. سجل التدقيق */
             <AuditLogsTab logs={logs} users={users} />
           ) : (
@@ -2517,7 +2795,7 @@ export function AdminDashboard() {
                         await refreshSettings();
                         toast('تم حفظ الإعدادات بنجاح وتحديثها في كامل الموقع.', 'success');
                       } catch (err) {
-                        toast(err instanceof Error ? err.message : 'تعذّر حفظ الإعدادات.', 'error');
+                        toast(formatSupabaseError(err, 'تعذّر حفظ الإعدادات.'), 'error');
                       } finally {
                         setBusy(false);
                       }
@@ -2540,7 +2818,7 @@ export function AdminDashboard() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div className="ios-card-lg max-w-sm w-full p-6 space-y-5 text-center animate-soft-enter">
             <div className="space-y-2">
@@ -2562,7 +2840,7 @@ export function AdminDashboard() {
                 type="button"
                 disabled={confirmBusy}
                 onClick={() => setConfirmState(null)}
-                className="flex-1 min-h-[44px] rounded-full bg-surface-subtle text-sm font-medium text-ink cursor-pointer"
+                className="flex-1 min-h-[44px] rounded-full admin-glass-subtle-btn text-sm font-medium cursor-pointer"
               >
                 إلغاء
               </button>
@@ -2570,6 +2848,7 @@ export function AdminDashboard() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

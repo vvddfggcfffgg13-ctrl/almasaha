@@ -4,7 +4,7 @@ import { Bell, Bookmark, Camera, Check, Copy, LayoutDashboard, LogOut, Monitor, 
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
-import { requireSupabase } from '../lib/supabase';
+import { formatSupabaseError, requireSupabase } from '../lib/supabase';
 import { uploadUserAvatar } from '../services/adminService';
 import { canAccessAdmin, roleLabel } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
@@ -107,7 +107,7 @@ export function ProfilePage() {
       await refreshProfile();
       toast('تم حفظ تحديثات الملف الشخصي بنجاح.', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حفظ التعديلات.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر حفظ التعديلات.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -131,7 +131,7 @@ export function ProfilePage() {
       await refreshProfile();
       toast('تم تحديث الصورة الشخصية بنجاح.', 'success');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذّر رفع الصورة الشخصية.';
+      const msg = formatSupabaseError(err, 'تعذّر رفع الصورة الشخصية.');
       setAvatarError(msg);
       toast(msg, 'error');
     } finally {
