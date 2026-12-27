@@ -4,7 +4,7 @@
 @theme {
   --font-display: var(--font-role-heading, "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
   --font-poetry: var(--font-role-poetry, "Amiri", Georgia, "Times New Roman", serif);
-  --font-sans: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-sans: var(--font-role-ui, "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
   --color-canvas: var(--bg-canvas);
@@ -41,6 +41,7 @@
   --brand-accent-soft: rgba(0, 122, 255, 0.10);
 
   /* Visitor Reading Typography Defaults */
+  --font-role-ui: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-role-heading: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-role-body: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-role-poetry: "Amiri", Georgia, "Times New Roman", serif;
@@ -186,6 +187,19 @@
   --brand-accent-soft: rgba(148, 163, 184, 0.19);
 }
 
+/* Custom full-screen background preset overrides (public site only; reset in /admin) */
+html[data-bg-preset] {
+  --bg-canvas: var(--custom-bg-canvas);
+  --bg-surface: var(--custom-bg-surface);
+  --bg-surface-subtle: var(--custom-bg-surface-subtle);
+  --bg-glass: var(--custom-bg-glass);
+  --bg-glass-strong: var(--custom-bg-glass-strong);
+}
+
+html[data-bg-preset] body {
+  background-image: none;
+}
+
 @layer base {
   html {
     direction: rtl;
@@ -227,6 +241,18 @@
 
   h1, h2, h3 {
     text-wrap: balance;
+    font-family: var(--font-role-heading, var(--font-sans));
+  }
+
+  /* Apply visitor custom heading/meta colors on public reading pages */
+  main h1,
+  main h2,
+  main h3 {
+    color: var(--text-heading-custom, var(--text-ink));
+  }
+
+  main .text-ink-muted {
+    color: var(--text-muted-custom, var(--text-muted));
   }
 
   button, a, input, textarea, select {
@@ -293,16 +319,18 @@
   border: 1px solid var(--border-hairline);
 }
 
-/* Article reading prose honoring visitor font, size, and spacing preferences */
+/* Article reading prose honoring visitor font, size, color, and spacing preferences */
 .reading-prose {
   font-family: var(--font-role-body, var(--font-sans));
   font-size: calc(17px * var(--reading-scale, 1));
   line-height: var(--reading-line-height, 1.95);
+  color: var(--text-body-custom, var(--text-secondary));
 }
 
 .reading-lead {
   font-size: calc(18.5px * var(--reading-scale, 1));
   line-height: var(--reading-line-height, 1.92);
+  color: var(--text-body-custom, var(--text-ink));
 }
 
 .reading-container {
@@ -313,6 +341,7 @@
 .poem-verse {
   font-family: var(--font-role-poetry, var(--font-poetry));
   font-size: calc(1rem * var(--reading-scale, 1));
+  color: var(--text-poetry-custom, var(--text-ink));
   white-space: pre-line;
   line-height: 2.25;
   word-break: normal;
@@ -388,9 +417,14 @@
   --brand-accent-soft: rgba(29, 78, 216, 0.11);
 
   /* Isolate /admin typography & reading controls from visitor customizations */
+  --font-role-ui: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-role-heading: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-role-body: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-role-poetry: "Amiri", Georgia, "Times New Roman", serif;
+  --text-body-custom: initial;
+  --text-heading-custom: initial;
+  --text-poetry-custom: initial;
+  --text-muted-custom: initial;
   --reading-scale: 1;
   --reading-line-height: 1.95;
   --reading-max-width: 68ch;
@@ -440,9 +474,14 @@
   --brand-accent-soft: rgba(59, 130, 246, 0.18);
 
   /* Isolate /admin typography & reading controls from visitor customizations */
+  --font-role-ui: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-role-heading: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-role-body: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-role-poetry: "Amiri", Georgia, "Times New Roman", serif;
+  --text-body-custom: initial;
+  --text-heading-custom: initial;
+  --text-poetry-custom: initial;
+  --text-muted-custom: initial;
   --reading-scale: 1;
   --reading-line-height: 1.95;
   --reading-max-width: 68ch;

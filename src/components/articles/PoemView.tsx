@@ -73,19 +73,49 @@ export function PoemView({
     [parsedLines]
   );
 
-  const handleCopy = async () => {
+  const copyToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCopy = async (useOriginalDiacritics = false) => {
     const formatted = formatPoemForCopy({
       title,
-      body: displayBody,
+      body: useOriginalDiacritics ? body : displayBody,
       poetName,
       poetryType,
     });
-    try {
-      await navigator.clipboard.writeText(formatted);
+    const ok = await copyToClipboard(formatted);
+    if (ok) {
       setCopied(true);
-      toast('تم نسخ القصيدة مع الحفاظ على تنسيقها.', 'success');
+      toast(
+        useOriginalDiacritics
+          ? 'تم نسخ القصيدة بالتشكيل الأصلي بنجاح.'
+          : 'تم نسخ القصيدة بنجاح مع الحفاظ على تنسيقها.',
+        'success'
+      );
       setTimeout(() => setCopied(false), 2200);
-    } catch {
+    } else {
       toast('تعذّر نسخ القصيدة تلقائياً، يمكنك تحديد النص ونسخه يدوياً.', 'error');
     }
   };
@@ -156,12 +186,23 @@ export function PoemView({
 
           <button
             type="button"
-            onClick={handleCopy}
+            onClick={() => handleCopy(false)}
             className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-surface-subtle border border-divider text-[12px] font-medium text-ink hover:border-accent/40 hover:text-accent transition-colors cursor-pointer"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copied ? 'تم النسخ' : 'نسخ القصيدة'}</span>
+            <span>{copied ? 'تم النسخ بنجاح' : !showDiacritics && containsDiacritics ? 'نسخ النص المعروض' : 'نسخ القصيدة'}</span>
           </button>
+
+          {!showDiacritics && containsDiacritics && (
+            <button
+              type="button"
+              onClick={() => handleCopy(true)}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-surface-subtle border border-divider text-[12px] font-medium text-ink-secondary hover:border-accent/40 hover:text-accent transition-colors cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>نسخ بالتشكيل الأصلي</span>
+            </button>
+          )}
         </div>
       </div>
 

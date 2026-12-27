@@ -78,11 +78,54 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
     return json({ error: 'يجب الموافقة على سياسة النشر قبل إرسال طلب الكاتب.' }, 400);
   }
 
+  const authHeader = request.headers.get('Authorization');
+  const hasBearer = Boolean(authHeader?.startsWith('Bearer '));
+  let verifiedUserId: string | null = null;
+  let verifiedEmail = email;
+
+  if (application_type === 'writer') {
+    if (!hasBearer || !authHeader) {
+      return json({ error: 'يجب تسجيل الدخول أو إنشاء حساب أولاً قبل إرسال طلب الانضمام ككاتب.' }, 401);
+    }
+    const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      method: 'GET',
+      headers: {
+        apikey: anonKey,
+        Authorization: authHeader,
+      },
+    });
+    if (!userRes.ok) {
+      return json({ error: 'انتهت صلاحية الجلسة أو أنها غير صالحة. يرجى تسجيل الدخول مجدداً.' }, 401);
+    }
+    const authUser = (await userRes.json()) as { id?: string; email?: string };
+    if (!authUser?.id) {
+      return json({ error: 'تعذّر التحقق من هوية الحساب.' }, 401);
+    }
+    verifiedUserId = authUser.id;
+    if (typeof authUser.email === 'string' && EMAIL_RE.test(authUser.email.trim().toLowerCase())) {
+      verifiedEmail = authUser.email.trim().toLowerCase();
+    }
+  } else if (hasBearer && authHeader) {
+    const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      method: 'GET',
+      headers: {
+        apikey: anonKey,
+        Authorization: authHeader,
+      },
+    });
+    if (userRes.ok) {
+      const authUser = (await userRes.json()) as { id?: string };
+      if (authUser?.id) {
+        verifiedUserId = authUser.id;
+      }
+    }
+  }
+
   const dbPayload = {
     application_type,
-    applicant_user_id: null,
+    applicant_user_id: verifiedUserId,
     full_name,
-    email,
+    email: verifiedEmail,
     phone,
     specialty,
     bio,
@@ -99,19 +142,14 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
     volunteer_role_status: 'none',
   };
 
-  const authHeader = request.headers.get('Authorization');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     apikey: anonKey,
-    Authorization: authHeader?.startsWith('Bearer ') ? authHeader : `Bearer ${anonKey}`,
+    Authorization: hasBearer && authHeader ? authHeader : `Bearer ${anonKey}`,
     Prefer: 'return=minimal',
   };
 
-  // Only forward applicant_user_id when request is authenticated with Supabase JWT
-  const safeBody =
-    authHeader?.startsWith('Bearer ') && typeof payload.applicantUserId === 'string'
-      ? { ...dbPayload, applicant_user_id: payload.applicantUserId }
-      : dbPayload;
+  const safeBody = dbPayload;
 
   const res = await fetch(`${supabaseUrl}/rest/v1/submissions`, {
     method: 'POST',

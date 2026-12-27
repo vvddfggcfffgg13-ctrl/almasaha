@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Bookmark, BookmarkCheck, Share2, Flag } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Check, Copy, Share2, Flag } from 'lucide-react';
 import {
   fetchArticleBySlug,
   fetchArticles,
@@ -51,6 +51,7 @@ export function ArticlePage() {
   const [showReport, setShowReport] = useState(false);
   const [reportReason, setReportReason] = useState('');
   const [readProgress, setReadProgress] = useState(0);
+  const [copiedArticle, setCopiedArticle] = useState(false);
 
   useEffect(() => {
     const onScroll = () => {
@@ -165,6 +166,65 @@ export function ArticlePage() {
       toast(res === 'copied' ? 'تم نسخ رابط المادة للمشاركة.' : 'تمت مشاركة المادة.', 'success');
     } catch {
       toast('تعذّر نسخ الرابط.', 'error');
+    }
+  };
+
+  const handleCopyArticle = async () => {
+    if (!article) return;
+    const chunks: string[] = [article.title.trim()];
+    const byline = article.kind === 'poem' ? resolvePoemPoetName(article) : article.author?.display_name;
+    if (byline?.trim()) chunks.push(`بقلم: ${byline.trim()}`);
+    if (article.blocks && article.blocks.length > 0) {
+      for (const b of article.blocks) {
+        const c = b.content || {};
+        if (b.block_type === 'list' && Array.isArray(c.items)) {
+          chunks.push(c.items.map((item) => `• ${item}`).join('\n'));
+        } else if (typeof c.text === 'string' && c.text.trim()) {
+          chunks.push(
+            b.block_type === 'quote'
+              ? `«${c.text.trim()}»${c.attribution ? ` — ${c.attribution}` : ''}`
+              : c.text.trim()
+          );
+        }
+      }
+    } else if (article.body_text?.trim()) {
+      chunks.push(article.body_text.trim());
+    } else if (article.excerpt?.trim()) {
+      chunks.push(article.excerpt.trim());
+    }
+    chunks.push('— من مجلة المساحة | ALMASAHA');
+    const text = chunks.join('\n\n');
+
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopiedArticle(true);
+      toast('تم نسخ المقال بنجاح.', 'success');
+      window.setTimeout(() => setCopiedArticle(false), 2200);
+    } else {
+      toast('تعذّر نسخ المقال تلقائياً، يمكنك تحديد النص ونسخه يدوياً.', 'error');
     }
   };
 
@@ -355,7 +415,21 @@ export function ArticlePage() {
               })}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {!isPoem && (
+                <button
+                  type="button"
+                  onClick={handleCopyArticle}
+                  className="ios-tap px-4 py-2 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 hover:bg-line cursor-pointer"
+                >
+                  {copiedArticle ? (
+                    <Check className="w-4 h-4 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-4 h-4" />
+                  )}
+                  <span>{copiedArticle ? 'تم النسخ بنجاح' : 'نسخ المقال'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleBookmark}
