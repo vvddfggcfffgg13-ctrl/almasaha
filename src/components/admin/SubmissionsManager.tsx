@@ -5,6 +5,7 @@ import {
   Clock,
   ExternalLink,
   Mail,
+  RotateCcw,
   Search,
   ShieldAlert,
   UserCheck,
@@ -15,6 +16,7 @@ import {
   grantWriterFromSubmission,
   lookupProfileByEmail,
   reviewSubmission,
+  triggerSubmissionEmail,
   updateSubmissionVolunteerStatus,
 } from '../../services/adminService';
 import { useToast } from '../../contexts/ToastContext';
@@ -25,6 +27,7 @@ import {
   formatArabicDate,
   roleLabel,
   sanitizeUrl,
+  submissionEmailStatusLabel,
   submissionStatusLabel,
   volunteerStatusLabel,
 } from '../../lib/utils';
@@ -34,16 +37,22 @@ import type {
   ApplicationType,
   AuditLog,
   Submission,
+  SubmissionEmailLog,
+  SubmissionEmailStatus,
   SubmissionStatus,
 } from '../../types/database';
 
 interface SubmissionsManagerProps {
   submissions: Submission[];
+  emailLogs: SubmissionEmailLog[];
+  emailMigrationMissing?: boolean;
+  sendEmailOnArchive: boolean;
   logs: AuditLog[];
   currentUserId: string;
   currentRole?: AppRole;
   initialSubmissionId?: string | null;
   onRefresh: () => Promise<void>;
+  onToggleArchiveEmail: (enabled: boolean) => Promise<void>;
   onOpenUsersTab: () => void;
   onConfirm: (config: {
     title: string;
@@ -61,6 +70,12 @@ const STATUS_BADGE_CLASS: Record<SubmissionStatus, string> = {
   approved: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   rejected: 'bg-red-500/10 text-red-700 dark:text-red-300',
   archived: 'bg-surface-subtle text-ink-muted',
+};
+
+const EMAIL_STATUS_BADGE_CLASS: Record<SubmissionEmailStatus, string> = {
+  sent: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  failed: 'bg-red-500/10 text-red-700 dark:text-red-400',
+  pending: 'bg-amber-500/10 text-amber-800 dark:text-amber-300',
 };
 
 const STATUS_ORDER: Record<SubmissionStatus, number> = {
@@ -82,11 +97,15 @@ function parseLinks(raw?: string): string[] {
 
 export function SubmissionsManager({
   submissions,
+  emailLogs,
+  emailMigrationMissing,
+  sendEmailOnArchive,
   logs,
   currentUserId,
   currentRole,
   initialSubmissionId,
   onRefresh,
+  onToggleArchiveEmail,
   onOpenUsersTab,
   onConfirm,
 }: SubmissionsManagerProps) {
@@ -111,11 +130,23 @@ export function SubmissionsManager({
     }
   }, [initialSubmissionId, submissions]);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [applicantMessages, setApplicantMessages] = useState<Record<string, string>>({});
   const [notifyApplicant, setNotifyApplicant] = useState(true);
+  const [archiveToggleBusy, setArchiveToggleBusy] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [lookupResult, setLookupResult] = useState<
     Record<string, { found: boolean; full_name?: string; current_role?: AppRole; user_id?: string }>
   >({});
+
+  const emailLogsBySubmission = useMemo(() => {
+    const map = new Map<string, SubmissionEmailLog[]>();
+    for (const row of emailLogs) {
+      const list = map.get(row.submission_id) ?? [];
+      list.push(row);
+      map.set(row.submission_id, list);
+    }
+    return map;
+  }, [emailLogs]);
 
   const counts = useMemo(() => {
     const byStatus: Record<string, number> = {};
@@ -157,6 +188,10 @@ export function SubmissionsManager({
   }, [submissions, search, typeFilter, statusFilter, sortBy]);
 
   const selected = filtered.find((s) => s.id === selectedId) ?? filtered[0] ?? null;
+  const selectedEmailLogs = useMemo(
+    () => (selected ? emailLogsBySubmission.get(selected.id) ?? [] : []),
+    [emailLogsBySubmission, selected]
+  );
   const selectedLogs = useMemo(
     () =>
       selected
@@ -170,15 +205,107 @@ export function SubmissionsManager({
     setBusyId(sub.id);
     try {
       const note = notes[sub.id] ?? sub.internal_note ?? '';
-      await reviewSubmission(sub, nextStatus, note, currentUserId, {
-        notifyApplicant: notifyApplicant && nextStatus !== 'archived',
-      });
-      toast(`تم تحديث حالة الطلب إلى «${submissionStatusLabel(nextStatus)}».`, 'success');
+      const applicantMessage = (applicantMessages[sub.id] ?? '').trim();
+      const shouldEmail =
+        sub.status !== nextStatus &&
+        nextStatus !== 'pending' &&
+        (nextStatus !== 'archived' || sendEmailOnArchive);
+
+      const { statusChanged, emailResult } = await reviewSubmission(
+        sub,
+        nextStatus,
+        note,
+        currentUserId,
+        {
+          notifyApplicant: notifyApplicant && nextStatus !== 'archived',
+          sendEmail: shouldEmail,
+          applicantMessage,
+        }
+      );
+
+      if (!statusChanged) {
+        toast('تم حفظ الملاحظة الداخلية (لم تتغير الحالة لذا لم يُرسل بريد جديد).', 'info');
+      } else if (!shouldEmail && nextStatus === 'archived') {
+        toast('تمت أرشفة الطلب (البريد التلقائي عند الأرشفة معطّل).', 'success');
+      } else if (emailResult?.ok && emailResult.status === 'sent') {
+        toast(
+          `تم تحديث الحالة إلى «${submissionStatusLabel(nextStatus)}» وإرسال البريد الإلكتروني بنجاح.`,
+          'success'
+        );
+        setApplicantMessages((prev) => ({ ...prev, [sub.id]: '' }));
+      } else if (emailResult?.skipped) {
+        toast(
+          `تم تحديث الحالة إلى «${submissionStatusLabel(nextStatus)}» (تم تخطي إرسال البريد لمنع التكرار أو حسب الإعداد).`,
+          'info'
+        );
+      } else if (emailResult && !emailResult.ok) {
+        toast(
+          `تم تحديث الحالة إلى «${submissionStatusLabel(nextStatus)}»، لكن فشل إرسال البريد: ${
+            emailResult.error || 'خطأ غير معروف'
+          }`,
+          'error'
+        );
+      } else {
+        toast(`تم تحديث حالة الطلب إلى «${submissionStatusLabel(nextStatus)}».`, 'success');
+      }
+
       await onRefresh();
     } catch (err) {
       toast(formatSupabaseError(err, 'تعذّر تحديث حالة الطلب.'), 'error');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleRetryEmail = (sub: Submission, emailLog: SubmissionEmailLog) => {
+    if (emailLog.status !== 'failed' || busyId) return;
+    onConfirm({
+      title: 'إعادة إرسال الرسالة البريدية؟',
+      description: `سيتم إعادة إرسال رسالة «${submissionStatusLabel(
+        emailLog.new_status
+      )}» إلى ${emailLog.recipient_email}.`,
+      confirmLabel: 'تأكيد إعادة الإرسال',
+      onConfirm: async () => {
+        setBusyId(sub.id);
+        try {
+          const result = await triggerSubmissionEmail({
+            submissionId: sub.id,
+            newStatus: emailLog.new_status,
+            previousStatus: (emailLog.previous_status as SubmissionStatus | null) ?? undefined,
+            applicantMessage:
+              (applicantMessages[sub.id] ?? '').trim() || emailLog.editor_note || '',
+            isRetry: true,
+          });
+          if (result.ok && (result.status === 'sent' || result.reason === 'already_sent')) {
+            toast('تم إرسال الرسالة البريدية بنجاح.', 'success');
+          } else {
+            toast(
+              `فشلت إعادة الإرسال: ${result.error || 'تحقق من إعدادات خدمة البريد.'}`,
+              'error'
+            );
+          }
+          await onRefresh();
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
+  };
+
+  const handleArchiveSettingToggle = async (next: boolean) => {
+    setArchiveToggleBusy(true);
+    try {
+      await onToggleArchiveEmail(next);
+      toast(
+        next
+          ? 'تم تفعيل إرسال البريد التلقائي عند أرشفة الطلب.'
+          : 'تم تعطيل إرسال البريد التلقائي عند أرشفة الطلب.',
+        'success'
+      );
+    } catch (err) {
+      toast(formatSupabaseError(err, 'تعذّر حفظ إعداد البريد.'), 'error');
+    } finally {
+      setArchiveToggleBusy(false);
     }
   };
 
@@ -290,6 +417,25 @@ export function SubmissionsManager({
         </div>
       </div>
 
+      {/* Configurable Archive Email Toggle & Migration Notice */}
+      <div className="ios-card p-3.5 px-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <label className="flex items-center gap-2 text-ink-secondary cursor-pointer">
+          <input
+            type="checkbox"
+            checked={sendEmailOnArchive}
+            disabled={archiveToggleBusy}
+            onChange={(e) => handleArchiveSettingToggle(e.target.checked)}
+            className="accent-[var(--brand-accent)]"
+          />
+          <span>إرسال بريد إلكتروني تلقائي عند أرشفة الطلب (مُعطّل افتراضياً)</span>
+        </label>
+        {emailMigrationMissing && (
+          <span className="text-amber-700 dark:text-amber-300 font-medium">
+            تنبيه: نفّذ الهجرة 010 في Supabase لتفعيل سجل المراسلات البريدية.
+          </span>
+        )}
+      </div>
+
       {/* Search, Filters & Sort */}
       <div className="ios-card p-4 grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="relative">
@@ -352,6 +498,7 @@ export function SubmissionsManager({
           <div className="xl:col-span-5 ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
             {filtered.map((s) => {
               const active = selected?.id === s.id;
+              const latestEmail = (emailLogsBySubmission.get(s.id) ?? [])[0] ?? null;
               return (
                 <button
                   key={s.id}
@@ -380,6 +527,18 @@ export function SubmissionsManager({
                     </span>
                     <span className="shrink-0">{formatArabicDate(s.created_at)}</span>
                   </p>
+                  {latestEmail && (
+                    <div className="pt-0.5 flex items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          EMAIL_STATUS_BADGE_CLASS[latestEmail.status]
+                        }`}
+                      >
+                        <Mail className="w-2.5 h-2.5" />
+                        {submissionEmailStatusLabel(latestEmail.status)}
+                      </span>
+                    </div>
+                  )}
                 </button>
               );
             })}
@@ -536,17 +695,36 @@ export function SubmissionsManager({
               </div>
 
               {/* Internal Note (Never shared with applicant) */}
-              <div className="space-y-2 pt-3 hairline-t">
-                <label className="text-xs font-semibold text-ink-muted block">
-                  ملاحظة داخلية لهيئة التحرير (سرية — لا تُرسل للمتقدم)
-                </label>
-                <textarea
-                  rows={2}
-                  value={notes[selected.id] ?? selected.internal_note ?? ''}
-                  onChange={(e) => setNotes({ ...notes, [selected.id]: e.target.value })}
-                  placeholder="أضف ملاحظة داخلية أو سبب القرار للمراجعة..."
-                  className="w-full p-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
-                />
+              <div className="space-y-3 pt-3 hairline-t">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-ink-muted block">
+                    ملاحظة داخلية لهيئة التحرير (سرية — لا تُرسل للمتقدم)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={notes[selected.id] ?? selected.internal_note ?? ''}
+                    onChange={(e) => setNotes({ ...notes, [selected.id]: e.target.value })}
+                    placeholder="أضف ملاحظة داخلية للتداول بين هيئة التحرير فقط..."
+                    className="w-full p-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-ink-secondary block">
+                    رسالة اختيارية للمتقدم عبر البريد الإلكتروني (سبب الرفض أو المعلومات المطلوبة)
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={2000}
+                    value={applicantMessages[selected.id] ?? ''}
+                    onChange={(e) =>
+                      setApplicantMessages({ ...applicantMessages, [selected.id]: e.target.value })
+                    }
+                    placeholder="تُضمَّن هذه الرسالة فقط في البريد المرسل للمتقدم عند تغيير الحالة (مثل سبب الرفض إن وُجد، أو التفاصيل المطلوب استكمالها)."
+                    className="w-full p-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+                  />
+                </div>
+
                 <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
                   <input
                     type="checkbox"
@@ -707,6 +885,68 @@ export function SubmissionsManager({
                   )}
                 </div>
               )}
+
+              {/* Email Communication Log for this Submission */}
+              <div className="space-y-2.5 pt-3 hairline-t">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold text-ink-muted inline-flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>سجل المراسلات البريدية ({selectedEmailLogs.length})</span>
+                  </h4>
+                </div>
+                {selectedEmailLogs.length === 0 ? (
+                  <p className="text-[11px] text-ink-muted bg-canvas px-3.5 py-2.5 rounded-xl">
+                    {emailMigrationMissing
+                      ? 'سجل المراسلات غير مفعّل بعد (يتطلب تطبيق الهجرة 010 في Supabase).'
+                      : 'لم تُرسل أي رسالة بريدية تلقائية لهذا الطلب بعد.'}
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {selectedEmailLogs.map((row) => (
+                      <li
+                        key={row.id}
+                        className="bg-canvas px-3.5 py-3 rounded-xl space-y-1.5 text-[11px]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="font-bold text-ink truncate">{row.subject}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                                EMAIL_STATUS_BADGE_CLASS[row.status]
+                              }`}
+                            >
+                              {submissionEmailStatusLabel(row.status)}
+                            </span>
+                          </div>
+                          <span className="text-ink-muted shrink-0">
+                            {formatArabicDate(row.sent_at ?? row.created_at)}
+                          </span>
+                        </div>
+                        <p className="text-ink-secondary">
+                          الحالة المسبِّبة: <strong>{submissionStatusLabel(row.new_status)}</strong> ·
+                          المحاولات: {row.attempt_count}
+                        </p>
+                        {row.status === 'failed' && row.error_message && (
+                          <p className="text-red-700 dark:text-red-400 leading-relaxed">
+                            سبب الفشل: {row.error_message}
+                          </p>
+                        )}
+                        {row.status === 'failed' && (
+                          <button
+                            type="button"
+                            disabled={busyId === selected.id}
+                            onClick={() => handleRetryEmail(selected, row)}
+                            className="ios-tap mt-1 px-3 py-1.5 rounded-full bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>إعادة إرسال الرسالة</span>
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
 
               {/* Audit History for this Submission */}
               {selectedLogs.length > 0 && (

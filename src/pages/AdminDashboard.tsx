@@ -44,18 +44,19 @@ import {
   fetchAdminReports,
   fetchAdminSubmissions,
   fetchAdminUsers,
+  fetchArchiveEmailSetting,
   fetchAuditLogs,
   fetchDashboardStats,
   fetchMediaLibrary,
   fetchNewsletterSubscribers,
+  fetchSubmissionEmailLogs,
   moderateComment,
   resolveReport,
   saveAuthor,
   saveCategory,
+  updateArchiveEmailSetting,
   updateArticleStatus,
   updateSiteSettings,
-  updateUserRestriction,
-  updateUserRole,
   uploadMediaFile,
   type DashboardStats,
 } from '../services/adminService';
@@ -72,6 +73,7 @@ import {
 import { applyPageSeo } from '../lib/seo';
 import { ArticleEditor } from '../components/admin/ArticleEditor';
 import { SubmissionsManager } from '../components/admin/SubmissionsManager';
+import { UsersManager } from '../components/admin/UsersManager';
 import { AuditLogsTab } from '../components/admin/AuditLogsTab';
 import { EmptyState } from '../components/ui/EmptyState';
 import type {
@@ -88,6 +90,7 @@ import type {
   ReportItem,
   SiteSettingsMap,
   Submission,
+  SubmissionEmailLog,
 } from '../types/database';
 
 type AdminTab =
@@ -178,6 +181,9 @@ export function AdminDashboard() {
   const authorFileInputRef = useRef<HTMLInputElement>(null);
 
   const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [emailLogs, setEmailLogs] = useState<SubmissionEmailLog[]>([]);
+  const [emailMigrationMissing, setEmailMigrationMissing] = useState(false);
+  const [sendEmailOnArchive, setSendEmailOnArchive] = useState(false);
   const [users, setUsers] = useState<Profile[]>([]);
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
@@ -240,6 +246,8 @@ export function AdminDashboard() {
         fetchNewsletterSubscribers(),
         fetchAuditLogs(),
         fetchSiteSettings(),
+        fetchSubmissionEmailLogs(),
+        fetchArchiveEmailSetting(),
       ]);
 
       if (adminResults[0].status === 'fulfilled') setStats(adminResults[0].value);
@@ -268,6 +276,14 @@ export function AdminDashboard() {
 
       if (adminResults[8].status === 'fulfilled') setSettings(adminResults[8].value);
       else errors.settings = extractMsg(adminResults[8].reason, 'تعذّر تحميل إعدادات المجلة.');
+
+      if (adminResults[9].status === 'fulfilled') {
+        setEmailLogs(adminResults[9].value.logs);
+        setEmailMigrationMissing(adminResults[9].value.migrationMissing);
+      }
+      if (adminResults[10].status === 'fulfilled') {
+        setSendEmailOnArchive(adminResults[10].value);
+      }
     }
 
     setSectionErrors(errors);
@@ -1509,100 +1525,29 @@ export function AdminDashboard() {
             </div>
           ) : tab === 'users' ? (
             /* 6. المستخدمون والأدوار */
-            <div className="space-y-4">
-              <h2 className="text-xl font-bold text-ink">المستخدمون والأدوار ({users.length})</h2>
-              <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                {users.length === 0 ? (
-                  <p className="p-8 text-center text-sm text-ink-muted">لا يوجد مستخدمون لعرضهم.</p>
-                ) : (
-                  users.map((u) => (
-                    <div key={u.id} className="p-4 flex flex-wrap items-center justify-between gap-4">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-ink truncate">{u.full_name || 'عضو المساحة'}</p>
-                        <p className="text-xs text-ink-muted">
-                          {roleLabel(u.role)}
-                          {u.is_banned ? ' · محظور' : u.is_restricted ? ' · مقيّد' : ''}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {role === 'founder' && u.id !== user.id && (
-                          <select
-                            value={u.role ?? 'reader'}
-                            onChange={async (e) => {
-                              try {
-                                await updateUserRole(u.id, e.target.value as AppRole, user.id);
-                                toast('تم تحديث دور المستخدم.', 'success');
-                                await loadData();
-                              } catch (err) {
-                                toast(err instanceof Error ? err.message : 'تعذّر تحديث الدور.', 'error');
-                              }
-                            }}
-                            className="px-3 py-1.5 rounded-full bg-canvas hairline text-xs text-ink"
-                          >
-                            <option value="reader">قارئ / عضو</option>
-                            <option value="contributor">كاتب مساهم</option>
-                            <option value="editor">محرر</option>
-                            <option value="editor_in_chief">رئيس التحرير</option>
-                            <option value="founder">المؤسس</option>
-                          </select>
-                        )}
-                        {u.id !== user.id && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await updateUserRestriction(u.id, { is_restricted: !u.is_restricted }, user.id);
-                                  toast('تم تحديث حالة التقييد.', 'success');
-                                  await loadData();
-                                } catch (err) {
-                                  toast(err instanceof Error ? err.message : 'تعذّر التحديث.', 'error');
-                                }
-                              }}
-                              className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer"
-                            >
-                              {u.is_restricted ? 'فك التقييد' : 'تقييد'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfirmState({
-                                  title: u.is_banned ? `إلغاء حظر «${u.full_name}»؟` : `حظر «${u.full_name}»؟`,
-                                  description: u.is_banned
-                                    ? 'سيتمكن المستخدم من التفاعل مجدداً.'
-                                    : 'سيُمنع هذا المستخدم من التعليق أو إرسال المساهمات.',
-                                  confirmLabel: u.is_banned ? 'إلغاء الحظر' : 'تأكيد الحظر',
-                                  destructive: !u.is_banned,
-                                  onConfirm: async () => {
-                                    await updateUserRestriction(u.id, { is_banned: !u.is_banned }, user.id);
-                                    toast(u.is_banned ? 'أُلغي الحظر.' : 'تم حظر المستخدم.', 'success');
-                                    await loadData();
-                                  },
-                                })
-                              }
-                              className={`ios-tap px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer ${
-                                u.is_banned ? 'bg-surface-subtle text-ink' : 'bg-red-500/10 text-red-600 dark:text-red-400'
-                              }`}
-                            >
-                              {u.is_banned ? 'إلغاء الحظر' : 'حظر'}
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            <UsersManager
+              users={users}
+              currentUserId={user.id}
+              currentRole={role}
+              onRefresh={loadData}
+              onConfirm={(cfg) => setConfirmState(cfg)}
+            />
           ) : tab === 'submissions' ? (
             /* 7. طلبات الانضمام */
             <SubmissionsManager
               submissions={submissions}
+              emailLogs={emailLogs}
+              emailMigrationMissing={emailMigrationMissing}
+              sendEmailOnArchive={sendEmailOnArchive}
               logs={logs}
               currentUserId={user.id}
               currentRole={role}
               initialSubmissionId={requestedSubmissionId}
               onRefresh={loadData}
+              onToggleArchiveEmail={async (enabled) => {
+                await updateArchiveEmailSetting(enabled, user.id);
+                setSendEmailOnArchive(enabled);
+              }}
               onOpenUsersTab={() => setTab('users')}
               onConfirm={(cfg) => setConfirmState(cfg)}
             />

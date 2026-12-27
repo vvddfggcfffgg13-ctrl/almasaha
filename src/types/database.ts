@@ -239,6 +239,32 @@ export interface Submission {
   updated_at?: string;
 }
 
+export type SubmissionEmailStatus = 'pending' | 'sent' | 'failed';
+
+export interface SubmissionEmailLog {
+  id: string;
+  submission_id: string;
+  recipient_email: string;
+  event_type: Exclude<SubmissionStatus, 'pending'>;
+  previous_status: string | null;
+  new_status: Exclude<SubmissionStatus, 'pending'>;
+  subject: string;
+  provider: string;
+  provider_message_id: string | null;
+  status: SubmissionEmailStatus;
+  error_message: string | null;
+  editor_note: string | null;
+  attempt_count: number;
+  triggered_by: string | null;
+  sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EmailSettings {
+  send_email_on_archive: boolean;
+}
+
 export type EditorialDecision = 'approved' | 'changes_requested' | 'rejected';
 
 export interface EditorialReview {

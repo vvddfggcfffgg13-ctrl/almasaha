@@ -21,6 +21,8 @@ import type {
   ReportStatus,
   SiteSettingsMap,
   Submission,
+  SubmissionEmailLog,
+  SubmissionEmailStatus,
   SubmissionStatus,
   VolunteerRoleStatus,
 } from '../types/database';
@@ -437,11 +439,11 @@ export async function fetchAdminUsers(): Promise<Profile[]> {
     client.from('user_roles').select('user_id, role'),
   ]);
   if (profilesRes.error) throw profilesRes.error;
+  if (rolesRes.error) throw rolesRes.error;
+
   const roleMap = new Map<string, AppRole>();
-  if (!rolesRes.error) {
-    for (const r of rolesRes.data ?? []) {
-      roleMap.set(r.user_id as string, r.role as AppRole);
-    }
+  for (const r of rolesRes.data ?? []) {
+    roleMap.set(r.user_id as string, r.role as AppRole);
   }
   return (profilesRes.data ?? []).map((p) => ({
     ...(p as Profile),
@@ -449,13 +451,53 @@ export async function fetchAdminUsers(): Promise<Profile[]> {
   }));
 }
 
-export async function updateUserRole(targetUserId: string, role: AppRole, actorId: string): Promise<void> {
+export async function updateUserRole(
+  targetUserId: string,
+  nextRole: AppRole,
+  actorId: string,
+  currentTargetRole?: AppRole
+): Promise<void> {
+  if (targetUserId === actorId) {
+    throw new Error('لا يمكنك تغيير دور حسابك الشخصي من هذه الشاشة.');
+  }
+  if (currentTargetRole === 'founder') {
+    throw new Error('لا يمكن إزالة دور المؤسس أو تغييره من هذه الشاشة.');
+  }
+  if (nextRole === 'founder') {
+    throw new Error('لا يمكن منح دور المؤسس أو نقل ملكية التأسيس من هذه الشاشة.');
+  }
+
   const client = requireSupabase();
+
+  // Prefer server-side founder-verified RPC from migration 010
+  const { error: rpcError } = await client.rpc('set_user_role_safe', {
+    target_user_id: targetUserId,
+    new_role: nextRole,
+  });
+
+  if (!rpcError) return;
+
+  const code = (rpcError.code ?? '').trim();
+  const msg = (rpcError.message ?? '').toLowerCase();
+  const rpcMissing =
+    code === 'PGRST202' ||
+    code === '42883' ||
+    msg.includes('could not find the function') ||
+    (msg.includes('function') && msg.includes('does not exist'));
+
+  if (!rpcMissing) {
+    throw rpcError;
+  }
+
+  // Fallback before migration 010 is applied — still protected by RLS (public.is_founder())
   const { error } = await client
     .from('user_roles')
-    .upsert({ user_id: targetUserId, role, assigned_by: actorId }, { onConflict: 'user_id' });
+    .upsert({ user_id: targetUserId, role: nextRole, assigned_by: actorId }, { onConflict: 'user_id' });
   if (error) throw error;
-  await logAuditAction(actorId, 'update_user_role', 'user_roles', targetUserId, { role });
+  await logAuditAction(actorId, 'update_user_role', 'user_roles', targetUserId, {
+    from_role: currentTargetRole ?? 'reader',
+    to_role: nextRole,
+  });
 }
 
 export async function updateUserRestriction(
@@ -552,14 +594,155 @@ export async function fetchAdminSubmissions(): Promise<Submission[]> {
   return (data ?? []) as Submission[];
 }
 
+export interface SubmissionEmailResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?:
+    | 'status_unchanged'
+    | 'archive_email_disabled'
+    | 'already_sent'
+    | 'duplicate_prevented'
+    | 'unsupported_status';
+  status?: SubmissionEmailStatus;
+  error?: string;
+  log?: SubmissionEmailLog;
+}
+
+export async function fetchSubmissionEmailLogs(
+  submissionId?: string
+): Promise<{ logs: SubmissionEmailLog[]; migrationMissing: boolean }> {
+  const client = requireSupabase();
+  let query = client
+    .from('submission_email_logs')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(500);
+
+  if (submissionId) {
+    query = query.eq('submission_id', submissionId);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    const code = (error.code ?? '').trim();
+    const msg = (error.message ?? '').toLowerCase();
+    if (
+      code === '42P01' ||
+      code === 'PGRST205' ||
+      (msg.includes('relation') && msg.includes('does not exist')) ||
+      msg.includes('could not find the table')
+    ) {
+      return { logs: [], migrationMissing: true };
+    }
+    throw error;
+  }
+
+  return { logs: (data ?? []) as SubmissionEmailLog[], migrationMissing: false };
+}
+
+export async function fetchArchiveEmailSetting(): Promise<boolean> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('site_settings')
+    .select('value')
+    .eq('key', 'email')
+    .maybeSingle();
+  if (error || !data?.value) return false;
+  return Boolean((data.value as Record<string, unknown>).send_email_on_archive);
+}
+
+export async function updateArchiveEmailSetting(
+  enabled: boolean,
+  actorId: string
+): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('site_settings').upsert(
+    {
+      key: 'email',
+      value: { send_email_on_archive: enabled },
+      updated_by: actorId,
+    },
+    { onConflict: 'key' }
+  );
+  if (error) throw error;
+  await logAuditAction(actorId, 'update_site_settings', 'site_settings', 'email', {
+    send_email_on_archive: enabled,
+  });
+}
+
+export async function triggerSubmissionEmail(params: {
+  submissionId: string;
+  newStatus: SubmissionStatus;
+  previousStatus?: SubmissionStatus;
+  applicantMessage?: string;
+  isRetry?: boolean;
+}): Promise<SubmissionEmailResult> {
+  const client = requireSupabase();
+  try {
+    const { data, error } = await client.functions.invoke('send-submission-email', {
+      body: {
+        submissionId: params.submissionId,
+        newStatus: params.newStatus,
+        previousStatus: params.previousStatus,
+        applicantMessage: (params.applicantMessage ?? '').trim(),
+        isRetry: Boolean(params.isRetry),
+      },
+    });
+
+    if (error) {
+      // FunctionsHttpError may include a JSON response payload in context
+      const ctx = (error as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const parsed = (await ctx.json().catch(() => null)) as SubmissionEmailResult | null;
+        if (parsed && typeof parsed.ok === 'boolean') {
+          return parsed;
+        }
+      }
+      return {
+        ok: false,
+        status: 'failed',
+        error:
+          error.message?.includes('Failed to send a request')
+            ? 'خدمة إرسال البريد (Edge Function: send-submission-email) غير منشورة أو غير متاحة حالياً.'
+            : error.message || 'تعذّر الاتصال بخدمة إرسال البريد الإلكتروني.',
+      };
+    }
+
+    if (data && typeof data === 'object') {
+      return data as SubmissionEmailResult;
+    }
+
+    return {
+      ok: false,
+      status: 'failed',
+      error: 'استجابة غير متوقعة من خدمة إرسال البريد.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'failed',
+      error:
+        err instanceof Error
+          ? err.message
+          : 'تعذّر الاتصال بخدمة إرسال البريد الإلكتروني.',
+    };
+  }
+}
+
 export async function reviewSubmission(
   submission: Submission,
   status: SubmissionStatus,
   internalNote: string,
   actorId: string,
-  options?: { notifyApplicant?: boolean }
-): Promise<void> {
+  options?: {
+    notifyApplicant?: boolean;
+    sendEmail?: boolean;
+    applicantMessage?: string;
+  }
+): Promise<{ statusChanged: boolean; emailResult: SubmissionEmailResult | null }> {
   const client = requireSupabase();
+  const statusChanged = submission.status !== status;
+
   const { error } = await client
     .from('submissions')
     .update({
@@ -572,7 +755,7 @@ export async function reviewSubmission(
   if (error) throw error;
 
   // Optionally notify applicant via in-app notifications ONLY (never exposing internal_note)
-  if (options?.notifyApplicant && submission.applicant_user_id) {
+  if (statusChanged && options?.notifyApplicant && submission.applicant_user_id) {
     const titleMap: Partial<Record<SubmissionStatus, string>> = {
       under_review: 'طلبك قيد المراجعة في المساحة',
       needs_info: 'نحتاج معلومات إضافية حول طلبك',
@@ -609,6 +792,20 @@ export async function reviewSubmission(
     from_status: submission.status,
     to_status: status,
   });
+
+  // Trigger transactional email ONLY when status actually changed
+  let emailResult: SubmissionEmailResult | null = null;
+  if (statusChanged && options?.sendEmail !== false && status !== 'pending') {
+    emailResult = await triggerSubmissionEmail({
+      submissionId: submission.id,
+      newStatus: status,
+      previousStatus: submission.status,
+      applicantMessage: options?.applicantMessage ?? '',
+      isRetry: false,
+    });
+  }
+
+  return { statusChanged, emailResult };
 }
 
 export async function updateSubmissionVolunteerStatus(

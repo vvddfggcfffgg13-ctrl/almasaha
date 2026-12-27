@@ -157,6 +157,19 @@ export function submissionStatusLabel(status: SubmissionStatus): string {
   }
 }
 
+export function submissionEmailStatusLabel(status?: 'pending' | 'sent' | 'failed' | null): string {
+  switch (status) {
+    case 'sent':
+      return 'أُرسلت الرسالة';
+    case 'failed':
+      return 'فشل الإرسال';
+    case 'pending':
+      return 'بانتظار الإرسال';
+    default:
+      return 'لم تُرسل بعد';
+  }
+}
+
 export function volunteerStatusLabel(status?: VolunteerRoleStatus): string {
   switch (status) {
     case 'active':
