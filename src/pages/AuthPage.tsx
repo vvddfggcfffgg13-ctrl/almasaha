@@ -5,7 +5,7 @@ import { useToast } from '../contexts/ToastContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { applyPageSeo } from '../lib/seo';
 
-type AuthMode = 'signin' | 'signup' | 'reset';
+type AuthMode = 'signin' | 'signup' | 'reset' | 'update_password';
 
 function validateEmail(raw: string): { email: string; error: string | null } {
   const email = normalizeEmailInput(raw);
@@ -67,12 +67,24 @@ function formatAuthError(err: unknown): string {
     return 'هذا البريد الإلكتروني مسجّل بالفعل. يمكنك تسجيل الدخول أو استعادة كلمة المرور.';
   }
   if (lower.includes('email not confirmed')) {
-    return 'لم يتم تأكيد البريد الإلكتروني بعد. تحقق من صندوق الوارد أو الرسائل غير المرغوب فيها.';
+    return 'لم يتم تأكيد البريد الإلكتروني بعد. تحقق من صندوق الوارد أو الرسائل غير المرغوب فيها قبل ربط هوية أخرى أو تسجيل الدخول.';
+  }
+  if (lower.includes('identity_already_exists') || lower.includes('identity is already linked')) {
+    return 'هوية Google هذه مرتبطة بالفعل بحساب آخر. يرجى تسجيل الدخول بالحساب المرتبط لتجنّب إنشاء حساب مكرر.';
+  }
+  if (lower.includes('manual linking is disabled')) {
+    return 'إعداد ربط الهويات يحتاج مراجعة من لوحة Supabase. يعتمد الموقع على الربط التلقائي الرسمي للبريد الإلكتروني الموثّق.';
+  }
+  if (lower.includes('multiple accounts')) {
+    return 'يوجد أكثر من حساب بنفس البريد الإلكتروني في قاعدة البيانات. لن يتم الدمج تلقائياً؛ يرجى الدخول بحسابك الأصلي أو التواصل مع الإدارة.';
+  }
+  if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
+    return 'تسجيل الدخول عبر Google غير مفعّل حالياً في إعدادات Supabase Auth.';
   }
   if (
     lower.includes('unable to validate email address') ||
     lower.includes('invalid email') ||
-    lower.includes('email address') && lower.includes('invalid')
+    (lower.includes('email address') && lower.includes('invalid'))
   ) {
     return `صيغة البريد الإلكتروني غير صالحة لدى خادم المصادقة (${raw}).`;
   }
@@ -96,7 +108,18 @@ function formatAuthError(err: unknown): string {
 }
 
 export function AuthPage() {
-  const { user, signIn, signUp, signInWithGoogle, resetPassword } = useAuth();
+  const {
+    user,
+    authCallbackError,
+    isPasswordRecovery,
+    signIn,
+    signUp,
+    signInWithGoogle,
+    resetPassword,
+    updatePassword,
+    clearAuthCallbackError,
+    clearPasswordRecovery,
+  } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -105,6 +128,7 @@ export function AuthPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -114,17 +138,54 @@ export function AuthPage() {
       path: '/auth',
       noindex: true,
     });
-    if (user) navigate('/profile');
-  }, [user, navigate]);
+  }, []);
+
+  useEffect(() => {
+    if (isPasswordRecovery) {
+      setMode('update_password');
+      setError('');
+      setMessage('أدخل كلمة المرور الجديدة لتعيينها على حسابك الحالي دون تغيير معرّف الحساب أو أدوارك.');
+      return;
+    }
+    if (user && mode !== 'update_password') {
+      navigate('/profile');
+    }
+  }, [user, isPasswordRecovery, mode, navigate]);
+
+  useEffect(() => {
+    if (authCallbackError) {
+      setError(authCallbackError);
+      clearAuthCallbackError();
+    }
+  }, [authCallbackError, clearAuthCallbackError]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || googleBusy) return;
     setError('');
     setMessage('');
 
     if (!isSupabaseConfigured) {
       setError('أضف متغيرات Supabase (VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY) لتفعيل تسجيل الدخول الفعلي.');
+      return;
+    }
+
+    if (mode === 'update_password') {
+      if (password.length < 8) {
+        setError('كلمة المرور الجديدة يجب أن تتكون من 8 أحرف على الأقل.');
+        return;
+      }
+      setBusy(true);
+      try {
+        await updatePassword(password);
+        toast('تم تحديث كلمة المرور بنجاح على حسابك الحالي.', 'success');
+        setPassword('');
+        navigate('/profile');
+      } catch (err) {
+        setError(formatAuthError(err));
+      } finally {
+        setBusy(false);
+      }
       return;
     }
 
@@ -159,11 +220,23 @@ export function AuthPage() {
         toast('أهلاً بعودتك إلى المساحة.', 'success');
         navigate('/profile');
       } else if (mode === 'signup') {
-        await signUp(normalizedEmail, password, fullName);
-        setMessage('تم إنشاء الحساب! تحقق من بريدك الإلكتروني لتأكيد التسجيل.');
+        const outcome = await signUp(normalizedEmail, password, fullName);
+        if (outcome.status === 'already_registered') {
+          setError(
+            'هذا البريد الإلكتروني مسجّل بالفعل (عبر البريد وكلمة المرور أو عبر Google). حفاظاً على حسابك وأدوارك وعدم إنشاء حساب مكرر، سجّل الدخول مباشرة عبر Google أو استخدم «نسيت كلمة المرور؟» لتعيين كلمة مرور للحساب نفسه.'
+          );
+          setMode('signin');
+        } else if (outcome.status === 'signed_in') {
+          toast('تم إنشاء الحساب وتسجيل الدخول. يُفضّل تفعيل تأكيد البريد من إعدادات Supabase لحماية الحساب.', 'info');
+          navigate('/profile');
+        } else {
+          setMessage(
+            'تم إرسال رابط تأكيد إلى بريدك الإلكتروني. يجب تأكيد البريد أولاً قبل استخدام الحساب أو ربط هوية Google بأمان.'
+          );
+        }
       } else {
         await resetPassword(normalizedEmail);
-        setMessage('أُرسل رابط استعادة كلمة المرور إلى بريدك الإلكتروني.');
+        setMessage('أُرسل رابط تعيين/استعادة كلمة المرور إلى بريدك الإلكتروني. استخدمه لإضافة كلمة مرور إلى حسابك الحالي نفسه.');
       }
     } catch (err) {
       setError(formatAuthError(err));
@@ -173,15 +246,19 @@ export function AuthPage() {
   };
 
   const handleGoogle = async () => {
+    if (busy || googleBusy) return;
     setError('');
+    setMessage('');
     if (!isSupabaseConfigured) {
       setError('اربط Supabase وفعّل مزود Google OAuth أولاً.');
       return;
     }
+    setGoogleBusy(true);
     try {
       await signInWithGoogle();
     } catch (err) {
       setError(formatAuthError(err));
+      setGoogleBusy(false);
     }
   };
 
@@ -195,38 +272,44 @@ export function AuthPage() {
               ? 'تسجيل الدخول'
               : mode === 'signup'
               ? 'إنشاء حساب جديد'
+              : mode === 'update_password'
+              ? 'تعيين كلمة مرور جديدة'
               : 'استعادة كلمة المرور'}
           </h1>
           <p className="text-xs text-ink-muted leading-relaxed">
             {mode === 'signin'
               ? 'ادخل لإدارة مكتبتك والتعليق ومتابعة الكتّاب.'
               : mode === 'signup'
-              ? 'انضم إلى مجتمع قرّاء مجلة المساحة.'
-              : 'أدخل بريدك الإلكتروني لإعادة تعيين كلمة المرور.'}
+              ? 'انضم إلى مجتمع قرّاء مجلة المساحة. إذا سجّلت سابقاً عبر Google فاستخدم «دخول» أو «نسيت كلمة المرور؟» للحفاظ على حسابك نفسه.'
+              : mode === 'update_password'
+              ? 'ستُحفظ كلمة المرور على حسابك الأصلي نفسه مع بقاء صلاحياتك وبياناتك كما هي.'
+              : 'أدخل بريدك الإلكتروني لتعيين أو إعادة تعيين كلمة المرور لحسابك.'}
           </p>
         </div>
 
         {/* Segmented Control */}
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface-subtle">
-          <button
-            type="button"
-            onClick={() => { setMode('signin'); setError(''); setMessage(''); }}
-            className={`ios-tap py-2 rounded-lg text-xs font-semibold cursor-pointer ${
-              mode === 'signin' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-            }`}
-          >
-            دخول
-          </button>
-          <button
-            type="button"
-            onClick={() => { setMode('signup'); setError(''); setMessage(''); }}
-            className={`ios-tap py-2 rounded-lg text-xs font-semibold cursor-pointer ${
-              mode === 'signup' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-            }`}
-          >
-            حساب جديد
-          </button>
-        </div>
+        {mode !== 'update_password' && (
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface-subtle">
+            <button
+              type="button"
+              onClick={() => { setMode('signin'); setError(''); setMessage(''); }}
+              className={`ios-tap py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                mode === 'signin' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+              }`}
+            >
+              دخول
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('signup'); setError(''); setMessage(''); }}
+              className={`ios-tap py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                mode === 'signup' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+              }`}
+            >
+              حساب جديد
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           {mode === 'signup' && (
@@ -245,38 +328,46 @@ export function AuthPage() {
             </div>
           )}
 
-          <div className="space-y-1.5">
-            <label htmlFor="auth-email" className="text-xs font-medium text-ink-muted">البريد الإلكتروني</label>
-            <input
-              id="auth-email"
-              name="email"
-              type="email"
-              inputMode="email"
-              autoComplete="email"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              dir="ltr"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              onBlur={() => {
-                const cleaned = normalizeEmailInput(email);
-                if (cleaned !== email) setEmail(cleaned);
-              }}
-              required
-              placeholder="name@example.com"
-              className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink text-right [unicode-bidi:isolate] outline-none focus:border-accent"
-            />
-          </div>
+          {mode !== 'update_password' && (
+            <div className="space-y-1.5">
+              <label htmlFor="auth-email" className="text-xs font-medium text-ink-muted">البريد الإلكتروني</label>
+              <input
+                id="auth-email"
+                name="email"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                dir="ltr"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                onBlur={() => {
+                  const cleaned = normalizeEmailInput(email);
+                  if (cleaned !== email) setEmail(cleaned);
+                }}
+                required
+                placeholder="name@example.com"
+                className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink text-right [unicode-bidi:isolate] outline-none focus:border-accent"
+              />
+            </div>
+          )}
 
           {mode !== 'reset' && (
             <div className="space-y-1.5">
-              <label htmlFor="auth-password" className="text-xs font-medium text-ink-muted">كلمة المرور</label>
+              <label htmlFor="auth-password" className="text-xs font-medium text-ink-muted">
+                {mode === 'update_password' ? 'كلمة المرور الجديدة' : 'كلمة المرور'}
+              </label>
               <input
                 id="auth-password"
                 name="password"
                 type="password"
-                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                autoComplete={
+                  mode === 'signup' || mode === 'update_password'
+                    ? 'new-password'
+                    : 'current-password'
+                }
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
@@ -290,12 +381,12 @@ export function AuthPage() {
             </div>
           )}
 
-          {error && <p className="text-xs text-red-700 dark:text-red-400 leading-relaxed">{error}</p>}
-          {message && <p className="text-xs text-emerald-700 dark:text-emerald-400 leading-relaxed">{message}</p>}
+          {error && <p role="alert" className="text-xs text-red-700 dark:text-red-400 leading-relaxed">{error}</p>}
+          {message && <p role="status" className="text-xs text-emerald-700 dark:text-emerald-400 leading-relaxed">{message}</p>}
 
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || googleBusy}
             className="ios-tap w-full min-h-[46px] rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
           >
             {busy
@@ -304,28 +395,42 @@ export function AuthPage() {
               ? 'تسجيل الدخول'
               : mode === 'signup'
               ? 'إنشاء الحساب'
+              : mode === 'update_password'
+              ? 'حفظ كلمة المرور الجديدة'
               : 'إرسال رابط الاستعادة'}
           </button>
         </form>
 
-        {mode !== 'reset' && (
+        {mode !== 'reset' && mode !== 'update_password' && (
           <button
             type="button"
+            disabled={busy || googleBusy}
             onClick={handleGoogle}
-            className="ios-tap w-full min-h-[44px] rounded-full bg-surface-subtle hover:bg-line text-ink text-sm font-medium cursor-pointer"
+            className="ios-tap w-full min-h-[44px] rounded-full bg-surface-subtle hover:bg-line text-ink text-sm font-medium cursor-pointer disabled:opacity-60"
           >
-            المتابعة عبر Google
+            {googleBusy ? 'جارٍ التحويل إلى Google...' : 'المتابعة عبر Google'}
           </button>
         )}
 
         <div className="text-center text-xs text-ink-muted">
           {mode === 'signin' ? (
             <button type="button" onClick={() => { setMode('reset'); setError(''); setMessage(''); }} className="hover:text-accent cursor-pointer">
-              نسيت كلمة المرور؟
+              نسيت كلمة المرور؟ أو أضف كلمة مرور لحساب Google
             </button>
           ) : mode === 'reset' ? (
             <button type="button" onClick={() => { setMode('signin'); setError(''); setMessage(''); }} className="hover:text-accent cursor-pointer">
               العودة إلى تسجيل الدخول
+            </button>
+          ) : mode === 'update_password' ? (
+            <button
+              type="button"
+              onClick={() => {
+                clearPasswordRecovery();
+                navigate('/profile');
+              }}
+              className="hover:text-accent cursor-pointer"
+            >
+              تخطي والانتقال إلى الملف الشخصي
             </button>
           ) : null}
         </div>

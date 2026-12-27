@@ -3,6 +3,11 @@ import type { Session, User } from '@supabase/supabase-js';
 import { formatSupabaseError, isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
 import type { AppRole, Profile } from '../types/database';
 
+export interface SignUpOutcome {
+  status: 'confirmation_required' | 'already_registered' | 'signed_in';
+  email: string;
+}
+
 interface AuthContextValue {
   user: User | null;
   session: Session | null;
@@ -11,12 +16,19 @@ interface AuthContextValue {
   loading: boolean;
   roleLoading: boolean;
   roleError: string | null;
+  authCallbackError: string | null;
+  isPasswordRecovery: boolean;
+  authProviders: string[];
+  isEmailVerified: boolean;
   unreadNotifications: number;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, fullName: string) => Promise<void>;
+  signUp: (email: string, password: string, fullName: string) => Promise<SignUpOutcome>;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
+  updatePassword: (newPassword: string) => Promise<void>;
+  clearAuthCallbackError: () => void;
+  clearPasswordRecovery: () => void;
   refreshProfile: () => Promise<AppRole | null>;
   setUnreadNotifications: React.Dispatch<React.SetStateAction<number>>;
 }
@@ -43,6 +55,83 @@ export function normalizeEmailInput(raw: string): string {
     .toLowerCase();
 }
 
+function mapOAuthCallbackError(code: string, description: string): string {
+  const c = code.trim().toLowerCase();
+  const d = description.trim().toLowerCase();
+
+  if (c === 'identity_already_exists' || d.includes('identity is already linked')) {
+    return 'هوية Google هذه مرتبطة بالفعل بحساب آخر. يرجى تسجيل الدخول بالحساب المرتبط أو مراجعة الإدارة دون إنشاء حساب جديد.';
+  }
+  if (c === 'manual_linking_disabled' || d.includes('manual linking is disabled')) {
+    return 'إعداد ربط الهويات في Supabase يحتاج مراجعة. يعتمد الموقع على الربط التلقائي الرسمي للبريد الإلكتروني الموثّق.';
+  }
+  if (c === 'email_not_confirmed' || d.includes('email not confirmed')) {
+    return 'يجب تأكيد البريد الإلكتروني أولاً قبل إتمام تسجيل الدخول أو ربط الهوية.';
+  }
+  if (c === 'access_denied' || d.includes('access_denied') || d.includes('user cancelled')) {
+    return 'تم إلغاء عملية تسجيل الدخول عبر Google.';
+  }
+  if (d.includes('multiple accounts') || d.includes('already exists')) {
+    return 'يوجد تعارض بين أكثر من حساب بنفس البريد الإلكتروني. لن يتم دمج الحسابات تلقائياً؛ يرجى تسجيل الدخول بطريقتك الأصلية أو مراجعة الإدارة.';
+  }
+  if (d.includes('provider is not enabled') || d.includes('unsupported provider')) {
+    return 'تسجيل الدخول عبر Google غير مفعّل حالياً في إعدادات Supabase Auth.';
+  }
+  if (d.includes('unverified') || d.includes('not verified')) {
+    return 'رفض خادم المصادقة ربط الهوية لأن البريد الإلكتروني غير موثّق لحماية الحساب.';
+  }
+  return description.trim() || 'تعذّر إتمام تسجيل الدخول عبر المزوّد الخارجي.';
+}
+
+function readAndClearOAuthErrorFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const url = new URL(window.location.href);
+  const hashRaw = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
+  const hashParams = new URLSearchParams(hashRaw);
+
+  const errorCode =
+    url.searchParams.get('error_code') ?? hashParams.get('error_code') ?? '';
+  const error = url.searchParams.get('error') ?? hashParams.get('error') ?? '';
+  const errorDesc =
+    url.searchParams.get('error_description') ?? hashParams.get('error_description') ?? '';
+
+  if (!error && !errorCode && !errorDesc) {
+    return null;
+  }
+
+  // Strip only OAuth error parameters so reloading the page does not replay stale errors
+  url.searchParams.delete('error');
+  url.searchParams.delete('error_code');
+  url.searchParams.delete('error_description');
+  hashParams.delete('error');
+  hashParams.delete('error_code');
+  hashParams.delete('error_description');
+  const nextHash = hashParams.toString();
+  const nextUrl = `${url.pathname}${url.search}${nextHash ? `#${nextHash}` : ''}`;
+  window.history.replaceState({}, document.title, nextUrl);
+
+  return mapOAuthCallbackError(errorCode || error, errorDesc.replace(/\+/g, ' '));
+}
+
+function extractAuthProviders(currentUser: User | null): string[] {
+  if (!currentUser) return [];
+  const providers = new Set<string>();
+  if (Array.isArray(currentUser.identities)) {
+    for (const id of currentUser.identities) {
+      if (id?.provider) providers.add(id.provider);
+    }
+  }
+  const metaProviders = currentUser.app_metadata?.providers;
+  if (Array.isArray(metaProviders)) {
+    for (const p of metaProviders) {
+      if (typeof p === 'string' && p) providers.add(p);
+    }
+  } else if (typeof currentUser.app_metadata?.provider === 'string') {
+    providers.add(currentUser.app_metadata.provider);
+  }
+  return Array.from(providers);
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -51,6 +140,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
   const [roleLoading, setRoleLoading] = useState<boolean>(false);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const [authCallbackError, setAuthCallbackError] = useState<string | null>(() =>
+    readAndClearOAuthErrorFromUrl()
+  );
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
   const [unreadNotifications, setUnreadNotifications] = useState<number>(0);
 
   // Monotonic sequence & active UID guards prevent stale async responses from overwriting newer roles
@@ -162,12 +255,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(nextSession?.user ?? null);
       activeUidRef.current = nextUid;
 
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true);
+      }
+
       if (!nextSession?.user) {
         loadSeqRef.current += 1;
         setProfile(null);
         setRole('reader');
         setRoleError(null);
         setRoleLoading(false);
+        setIsPasswordRecovery(false);
         setUnreadNotifications(0);
         return;
       }
@@ -179,6 +277,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setRoleError(null);
       }
 
+      // Never call signUp or insert into profiles on OAuth return; only read existing user_id data
       // Defer DB query outside the synchronous auth callback to guarantee JWT is settled
       if (
         event === 'SIGNED_IN' ||
@@ -281,10 +380,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const signUp = async (email: string, password: string, fullName: string) => {
+  const signUp = async (
+    email: string,
+    password: string,
+    fullName: string
+  ): Promise<SignUpOutcome> => {
     const client = requireSupabase();
-    const { error } = await client.auth.signUp({
-      email: normalizeEmailInput(email),
+    const normalized = normalizeEmailInput(email);
+    const { data, error } = await client.auth.signUp({
+      email: normalized,
       password,
       options: {
         data: { full_name: fullName.trim() },
@@ -292,10 +396,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
     });
     if (error) throw error;
+
+    // When Confirm Email is ON and the email already belongs to a confirmed account
+    // (including a Google OAuth account), Supabase returns an obfuscated user with empty identities.
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      return { status: 'already_registered', email: normalized };
+    }
+
+    if (data.session && data.user?.id) {
+      activeUidRef.current = data.user.id;
+      await loadProfileAndRole(data.user.id);
+      return { status: 'signed_in', email: normalized };
+    }
+
+    return { status: 'confirmation_required', email: normalized };
   };
 
   const signInWithGoogle = async () => {
     const client = requireSupabase();
+    setAuthCallbackError(null);
     const { error } = await client.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -317,6 +436,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setRole('reader');
     setRoleError(null);
     setRoleLoading(false);
+    setIsPasswordRecovery(false);
+    setAuthCallbackError(null);
     setUnreadNotifications(0);
   };
 
@@ -328,11 +449,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (error) throw error;
   };
 
+  // Official Supabase path to add or change a password on the SAME authenticated UUID (e.g. Google-first users)
+  const updatePassword = async (newPassword: string) => {
+    const client = requireSupabase();
+    const { error } = await client.auth.updateUser({ password: newPassword });
+    if (error) throw error;
+    setIsPasswordRecovery(false);
+  };
+
+  const clearAuthCallbackError = useCallback(() => setAuthCallbackError(null), []);
+  const clearPasswordRecovery = useCallback(() => setIsPasswordRecovery(false), []);
+
   const refreshProfile = useCallback(async (): Promise<AppRole | null> => {
     const uid = activeUidRef.current ?? user?.id;
     if (!uid) return null;
     return loadProfileAndRole(uid);
   }, [user?.id, loadProfileAndRole]);
+
+  const authProviders = extractAuthProviders(user);
+  const isEmailVerified = Boolean(user?.email_confirmed_at);
 
   return (
     <AuthContext.Provider
@@ -344,12 +479,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         roleLoading,
         roleError,
+        authCallbackError,
+        isPasswordRecovery,
+        authProviders,
+        isEmailVerified,
         unreadNotifications,
         signIn,
         signUp,
         signInWithGoogle,
         signOut,
         resetPassword,
+        updatePassword,
+        clearAuthCallbackError,
+        clearPasswordRecovery,
         refreshProfile,
         setUnreadNotifications,
       }}
