@@ -1,4 +1,10 @@
-import { isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
+import {
+  formatSupabaseError,
+  isSupabaseConfigured,
+  requireSupabase,
+  supabase,
+} from '../lib/supabase';
+import { normalizeEmailInput } from '../contexts/AuthContext';
 import { hydrateArticles, isArticlePubliclyVisible } from './contentService';
 import type {
   ApplicationType,
@@ -377,13 +383,20 @@ export interface SubmitApplicationPayload {
   turnstileToken?: string;
 }
 
-export async function submitApplication(payload: SubmitApplicationPayload): Promise<void> {
-  // Honeypot silently drops automated spam without exposing detection
+export interface SubmitApplicationResult {
+  saved: boolean;
+  reason?: 'honeypot';
+}
+
+export async function submitApplication(
+  payload: SubmitApplicationPayload
+): Promise<SubmitApplicationResult> {
+  // Never report fake success when honeypot is populated (e.g. aggressive browser autofill)
   if (payload.websiteHp && payload.websiteHp.trim().length > 0) {
-    return;
+    return { saved: false, reason: 'honeypot' };
   }
 
-  const email = payload.email.trim().toLowerCase();
+  const email = normalizeEmailInput(payload.email);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     throw new Error('يرجى إدخال بريد إلكتروني صحيح.');
   }
@@ -430,7 +443,7 @@ export async function submitApplication(payload: SubmitApplicationPayload): Prom
     if (!res.ok) {
       throw new Error(body.error || 'تعذّر إرسال الطلب حالياً. حاول لاحقاً.');
     }
-    return;
+    return { saved: true };
   }
 
   const { error } = await client.from('submissions').insert({
@@ -453,13 +466,34 @@ export async function submitApplication(payload: SubmitApplicationPayload): Prom
   });
 
   if (error) {
-    if (error.message?.includes('column') && error.message?.includes('does not exist')) {
+    // Log diagnostic code/message only — never log applicant email, phone, or content
+    console.error('[submitApplication]', { code: error.code, message: error.message });
+
+    const code = (error.code ?? '').trim();
+    const msg = (error.message ?? '').toLowerCase();
+
+    if (
+      code === 'PGRST204' ||
+      code === 'PGRST205' ||
+      code === '42703' ||
+      msg.includes('could not find') ||
+      (msg.includes('column') && msg.includes('does not exist'))
+    ) {
       throw new Error(
-        'يتطلب إرسال الطلبات الجديدة تطبيق ملف الترقية (supabase/migrations/007_join_workflow_and_security_hardening.sql) على قاعدة بيانات Supabase أولاً.'
+        "يتطلب حفظ الطلبات الجديدة تطبيق الهجرة 007 (ثم تحديث ذاكرة المخطط عبر notify pgrst, 'reload schema';) في Supabase أولاً."
       );
     }
-    throw error;
+
+    if (code === '42501') {
+      throw new Error(
+        'تعذّر حفظ الطلب بسبب رفض الصلاحية في سياسة الأمان (RLS). يرجى التواصل مع إدارة المجلة.'
+      );
+    }
+
+    throw new Error(formatSupabaseError(error, 'تعذّر حفظ الطلب حالياً. حاول لاحقاً.'));
   }
+
+  return { saved: true };
 }
 
 export async function submitWriterApplication(payload: {
@@ -471,12 +505,15 @@ export async function submitWriterApplication(payload: {
   writingSamples: string;
   portfolioLinks?: string;
 }): Promise<void> {
-  return submitApplication({
+  const result = await submitApplication({
     applicationType: 'writer',
     ...payload,
     volunteerAck: true,
     publishingPolicyAck: true,
   });
+  if (!result.saved) {
+    throw new Error('تعذّر إرسال الطلب. حدّث الصفحة وحاول مرة أخرى.');
+  }
 }
 
 /* ========================= النشرة البريدية ========================= */

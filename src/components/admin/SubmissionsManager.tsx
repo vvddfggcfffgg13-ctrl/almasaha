@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   CheckCircle2,
@@ -18,6 +18,7 @@ import {
   updateSubmissionVolunteerStatus,
 } from '../../services/adminService';
 import { useToast } from '../../contexts/ToastContext';
+import { formatSupabaseError } from '../../lib/supabase';
 import {
   applicationTypeLabel,
   auditActionLabel,
@@ -41,6 +42,7 @@ interface SubmissionsManagerProps {
   logs: AuditLog[];
   currentUserId: string;
   currentRole?: AppRole;
+  initialSubmissionId?: string | null;
   onRefresh: () => Promise<void>;
   onOpenUsersTab: () => void;
   onConfirm: (config: {
@@ -83,6 +85,7 @@ export function SubmissionsManager({
   logs,
   currentUserId,
   currentRole,
+  initialSubmissionId,
   onRefresh,
   onOpenUsersTab,
   onConfirm,
@@ -92,7 +95,21 @@ export function SubmissionsManager({
   const [typeFilter, setTypeFilter] = useState<'all' | ApplicationType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | SubmissionStatus>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'status'>('newest');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSubmissionId ?? null);
+  const appliedInitialIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      initialSubmissionId &&
+      appliedInitialIdRef.current !== initialSubmissionId &&
+      submissions.some((s) => s.id === initialSubmissionId)
+    ) {
+      appliedInitialIdRef.current = initialSubmissionId;
+      setSelectedId(initialSubmissionId);
+      setTypeFilter('all');
+      setStatusFilter('all');
+    }
+  }, [initialSubmissionId, submissions]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [notifyApplicant, setNotifyApplicant] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -159,7 +176,7 @@ export function SubmissionsManager({
       toast(`تم تحديث حالة الطلب إلى «${submissionStatusLabel(nextStatus)}».`, 'success');
       await onRefresh();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة الطلب.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر تحديث حالة الطلب.'), 'error');
     } finally {
       setBusyId(null);
     }
@@ -181,9 +198,7 @@ export function SubmissionsManager({
       }
     } catch (err) {
       toast(
-        err instanceof Error
-          ? err.message
-          : 'تعذّر فحص الحساب. تأكد من تطبيق الترقية 007 على Supabase.',
+        formatSupabaseError(err, 'تعذّر فحص الحساب. تأكد من تطبيق الترقية 007 على Supabase.'),
         'error'
       );
     } finally {
@@ -230,7 +245,7 @@ export function SubmissionsManager({
       );
       await onRefresh();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة المتطوع.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر تحديث حالة المتطوع.'), 'error');
     } finally {
       setBusyId(null);
     }

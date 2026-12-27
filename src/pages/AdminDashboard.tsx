@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowDown,
@@ -103,6 +103,20 @@ type AdminTab =
   | 'audit-logs'
   | 'settings';
 
+const VALID_ADMIN_TABS: readonly AdminTab[] = [
+  'overview',
+  'articles',
+  'categories',
+  'authors',
+  'editorial-board',
+  'users',
+  'submissions',
+  'comments',
+  'media',
+  'audit-logs',
+  'settings',
+];
+
 interface ConfirmState {
   title: string;
   description: string;
@@ -120,8 +134,21 @@ export function AdminDashboard() {
   const { user, role, loading: authLoading, refreshProfile } = useAuth();
   const { refreshSettings } = useSiteSettings();
   const { toast } = useToast();
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const requestedSubmissionId = searchParams.get('submission');
+  const initialTab: AdminTab =
+    requestedTab && (VALID_ADMIN_TABS as readonly string[]).includes(requestedTab)
+      ? (requestedTab as AdminTab)
+      : 'overview';
 
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const [tab, setTab] = useState<AdminTab>(initialTab);
+
+  useEffect(() => {
+    if (requestedTab && (VALID_ADMIN_TABS as readonly string[]).includes(requestedTab)) {
+      setTab(requestedTab as AdminTab);
+    }
+  }, [requestedTab]);
   const [hasFounder, setHasFounder] = useState<boolean>(true);
   const [claimingFounder, setClaimingFounder] = useState(false);
 
@@ -1574,6 +1601,7 @@ export function AdminDashboard() {
               logs={logs}
               currentUserId={user.id}
               currentRole={role}
+              initialSubmissionId={requestedSubmissionId}
               onRefresh={loadData}
               onOpenUsersTab={() => setTab('users')}
               onConfirm={(cfg) => setConfirmState(cfg)}

@@ -8,8 +8,8 @@ import {
   Info,
   PenLine,
 } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { normalizeEmailInput, useAuth } from '../contexts/AuthContext';
+import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import {
   AVAILABILITY_OPTIONS,
   EDITOR_DOMAINS,
@@ -133,7 +133,7 @@ export function JoinWritersPage() {
       return;
     }
 
-    const cleanedEmail = email.trim().toLowerCase();
+    const cleanedEmail = normalizeEmailInput(email);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanedEmail)) {
       setError('يرجى إدخال بريد إلكتروني صحيح.');
       return;
@@ -176,7 +176,7 @@ export function JoinWritersPage() {
 
     setBusy(true);
     try {
-      await submitApplication({
+      const result = await submitApplication({
         applicationType: track,
         applicantUserId: user?.id ?? null,
         fullName,
@@ -194,13 +194,19 @@ export function JoinWritersPage() {
         publishingPolicyAck: track === 'writer' ? publishingPolicyAck : false,
         websiteHp: honeypot,
       });
+      if (!result.saved) {
+        setError(
+          'لم يُحفظ الطلب لأن متصفحك قد يكون ملأ حقلاً مخفياً تلقائياً. يرجى تحديث الصفحة والمحاولة مجدداً.'
+        );
+        return;
+      }
       setSubmittedTrack(track);
       setDone(true);
       if (formRef.current) {
         formRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذّر إرسال الطلب حالياً. حاول لاحقاً.');
+      setError(formatSupabaseError(err, 'تعذّر إرسال الطلب حالياً. حاول لاحقاً.'));
     } finally {
       setBusy(false);
     }
@@ -413,13 +419,18 @@ export function JoinWritersPage() {
           <form onSubmit={handleSubmit} className="ios-card-lg p-6 sm:p-8 space-y-5" noValidate>
             {/* Honeypot anti-spam field */}
             <div className="sr-only" aria-hidden="true">
-              <label htmlFor="jw-website-hp">لا تملأ هذا الحقل</label>
+              <label htmlFor="jw-extra-blank-check">لا تملأ هذا الحقل</label>
               <input
-                id="jw-website-hp"
+                id="jw-extra-blank-check"
+                name="extra_blank_check"
                 type="text"
                 tabIndex={-1}
                 autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 value={honeypot}
+                onFocus={(e) => e.currentTarget.blur()}
                 onChange={(e) => setHoneypot(e.target.value)}
               />
             </div>
@@ -432,6 +443,7 @@ export function JoinWritersPage() {
                 <input
                   id="jw-name"
                   type="text"
+                  autoComplete="name"
                   required
                   maxLength={120}
                   value={fullName}
@@ -449,12 +461,18 @@ export function JoinWritersPage() {
                   id="jw-email"
                   type="email"
                   dir="ltr"
+                  inputMode="email"
+                  autoComplete="email"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  autoCorrect="off"
                   required
                   maxLength={254}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  onBlur={() => setEmail((prev) => normalizeEmailInput(prev))}
                   placeholder="name@example.com"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink text-right [unicode-bidi:isolate] outline-none focus:border-accent"
                 />
               </div>
             </div>
@@ -468,11 +486,14 @@ export function JoinWritersPage() {
                   id="jw-phone"
                   type="tel"
                   dir="ltr"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  spellCheck={false}
                   maxLength={40}
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="+964 ..."
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink text-right [unicode-bidi:isolate] outline-none focus:border-accent"
                 />
               </div>
 
