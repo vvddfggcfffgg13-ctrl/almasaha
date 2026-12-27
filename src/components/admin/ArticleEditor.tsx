@@ -1,11 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Eye,
   PenLine,
   Plus,
-  SplitSquareHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -21,16 +20,8 @@ import {
 import { fetchArticleBlocks } from '../../services/contentService';
 import { editorialDecisionLabel, formatArabicDate, isEditorOrHigher } from '../../lib/utils';
 import { EDITORIAL_CATEGORIES } from '../../lib/editorialCategories';
-import {
-  CLASSICAL_POETRY_TYPES,
-  HEMISTICH_SEPARATOR,
-  IRAQI_EXTRA_LETTERS,
-  IRAQI_POETRY_CATEGORY_SLUG,
-  IRAQI_POETRY_TYPE_VALUES,
-  IRAQI_POETRY_TYPES,
-} from '../../lib/poetryConfig';
 import { ArticleBlockRenderer } from '../articles/ArticleBlockRenderer';
-import { PoemView } from '../articles/PoemView';
+import { PoemEditor } from './PoemEditor';
 import type {
   Article,
   ArticleBlock,
@@ -94,30 +85,10 @@ export function ArticleEditor({
   const [authorId, setAuthorId] = useState(
     initial?.author_id ?? (canPublish ? authors[0]?.id ?? '' : availableAuthors[0]?.id ?? '')
   );
-  const poemTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const [kind, setKind] = useState<ContentKind>(initial?.kind ?? 'article');
-  const [poetryType, setPoetryType] = useState(initial?.poetry_type ?? 'قصيدة نثر');
-  const [bodyText, setBodyText] = useState(initial?.body_text ?? '');
-
-  const isSelectedIraqiType =
-    IRAQI_POETRY_TYPE_VALUES.has(poetryType) ||
-    categories.find((c) => c.id === categoryId)?.slug?.toLowerCase() === IRAQI_POETRY_CATEGORY_SLUG;
-
-  const insertIntoPoem = (snippet: string) => {
-    const el = poemTextareaRef.current;
-    if (!el) {
-      setBodyText((prev) => prev + snippet);
-      return;
-    }
-    const start = el.selectionStart ?? bodyText.length;
-    const end = el.selectionEnd ?? bodyText.length;
-    setBodyText(bodyText.slice(0, start) + snippet + bodyText.slice(end));
-    requestAnimationFrame(() => {
-      el.focus();
-      const pos = start + snippet.length;
-      el.setSelectionRange(pos, pos);
-    });
-  };
+  const [kind, setKind] = useState<Exclude<ContentKind, 'poem'>>(
+    initial?.kind && initial.kind !== 'poem' ? initial.kind : 'article'
+  );
+  const bodyText = initial?.body_text ?? '';
   const [status, setStatus] = useState<ArticleStatus>(initial?.status ?? 'draft');
   const [scheduledAt, setScheduledAt] = useState(
     initial?.scheduled_at ? initial.scheduled_at.slice(0, 16) : ''
@@ -138,7 +109,7 @@ export function ArticleEditor({
   const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
-    if (!initial?.id) {
+    if (!initial?.id || initial.kind === 'poem') {
       setLoadingBlocks(false);
       return;
     }
@@ -163,7 +134,7 @@ export function ArticleEditor({
         // Table may not yet have records visible to this role
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial?.id, initial?.body_text]);
+  }, [initial?.id, initial?.body_text, initial?.kind]);
 
   const handleAddEditorialReview = async () => {
     if (!initial?.id || !user || !canPublish || submittingReview) return;
@@ -252,18 +223,15 @@ export function ArticleEditor({
 
     // Validate non-empty content before publishing
     if (effectiveStatus === 'published') {
-      const hasPoem = kind === 'poem' && bodyText.trim().length > 0;
-      const hasBlocks =
-        kind !== 'poem' &&
-        blocks.some((b) =>
-          b.block_type === 'divider'
-            ? false
-            : b.block_type === 'list'
-            ? (b.content.items ?? []).some((x) => x.trim().length > 0)
-            : Boolean(b.content.text?.trim() || b.content.url?.trim())
-        );
-      if (!hasPoem && !hasBlocks) {
-        toast('لا يمكن نشر مقال بدون محتوى. أضف فقرة أو نص القصيدة أولاً.', 'error');
+      const hasBlocks = blocks.some((b) =>
+        b.block_type === 'divider'
+          ? false
+          : b.block_type === 'list'
+          ? (b.content.items ?? []).some((x) => x.trim().length > 0)
+          : Boolean(b.content.text?.trim() || b.content.url?.trim())
+      );
+      if (!hasBlocks) {
+        toast('لا يمكن نشر مقال بدون محتوى. أضف فقرة أو كتلة نصية أولاً.', 'error');
         return;
       }
     }
@@ -282,7 +250,7 @@ export function ArticleEditor({
         author_id: authorId || null,
         category_id: categoryId || null,
         kind,
-        poetry_type: kind === 'poem' ? poetryType : null,
+        poetry_type: null,
         body_text: bodyText,
         status: effectiveStatus,
         is_featured: canPublish ? isFeatured : false,
@@ -292,7 +260,7 @@ export function ArticleEditor({
         scheduled_at: canPublish ? scheduledAt || null : null,
         seo_title: seoTitle,
         seo_description: seoDescription,
-        blocks: kind === 'poem' ? [] : blocks,
+        blocks,
         actorId: user.id,
       });
       toast(
@@ -310,6 +278,18 @@ export function ArticleEditor({
       setSaving(false);
     }
   };
+
+  if (initial?.kind === 'poem') {
+    return (
+      <PoemEditor
+        initial={initial}
+        categories={categories}
+        authors={authors}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6 animate-soft-enter">
@@ -375,18 +355,7 @@ export function ArticleEditor({
           {coverUrl && (
             <img src={coverUrl} alt={title} referrerPolicy="no-referrer" className="w-full rounded-2xl aspect-[16/10] object-cover" />
           )}
-          {kind === 'poem' ? (
-            <PoemView
-              title={title || 'عنوان القصيدة'}
-              body={bodyText}
-              poetryType={poetryType}
-              poetName={authors.find((a) => a.id === authorId)?.display_name}
-              categorySlug={categories.find((c) => c.id === categoryId)?.slug}
-              showRightsNotice
-            />
-          ) : (
-            <ArticleBlockRenderer blocks={blocks} />
-          )}
+          <ArticleBlockRenderer blocks={blocks} />
         </div>
       ) : (
         <div className="grid lg:grid-cols-12 gap-6">
@@ -415,54 +384,7 @@ export function ArticleEditor({
               />
             </div>
 
-            {kind === 'poem' ? (
-              <div className="ios-card p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-ink-muted">
-                    نص القصيدة {isSelectedIraqiType ? '(شعر شعبي عراقي — يحفظ النص كما هو دون تصحيح)' : ''}
-                  </label>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-surface-subtle hairline">
-                  <button
-                    type="button"
-                    onClick={() => insertIntoPoem(` ${HEMISTICH_SEPARATOR} `)}
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-surface hairline text-xs font-medium text-ink hover:border-accent/40 cursor-pointer"
-                  >
-                    <SplitSquareHorizontal className="w-3.5 h-3.5 text-accent" />
-                    <span>فاصل صدر وعجز</span>
-                  </button>
-                  <span className="text-[11px] text-ink-muted mr-1">حروف عراقية:</span>
-                  {IRAQI_EXTRA_LETTERS.map((item) => (
-                    <button
-                      key={item.char}
-                      type="button"
-                      onClick={() => insertIntoPoem(item.char)}
-                      title={item.label}
-                      className="w-8 h-8 rounded-lg bg-surface hairline text-sm font-bold text-ink hover:text-accent cursor-pointer"
-                    >
-                      {item.char}
-                    </button>
-                  ))}
-                </div>
-                <textarea
-                  ref={poemTextareaRef}
-                  dir="rtl"
-                  lang={isSelectedIraqiType ? 'ar-IQ' : 'ar'}
-                  spellCheck={false}
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  value={bodyText}
-                  onChange={(e) => setBodyText(e.target.value)}
-                  rows={14}
-                  placeholder={`اكتب أبيات القصيدة هنا...\nللفصل بين الصدر والعجز استخدم زر «فاصل صدر وعجز» (${HEMISTICH_SEPARATOR}).`}
-                  className="w-full p-4 rounded-xl bg-canvas hairline poem-verse text-xl text-ink outline-none focus:border-accent"
-                />
-                <p className="text-[11px] text-ink-muted">
-                  التصحيح الإملائي التلقائي معطّل حفاظاً على اللهجة العراقية والوزن وحروف گ، چ، ژ.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-3">
+            <div className="space-y-3">
                 {blocks.map((block, idx) => (
                   <div key={block.id || idx} className="ios-card p-4 space-y-3">
                     <div className="flex items-center justify-between text-xs text-ink-muted">
@@ -547,9 +469,8 @@ export function ArticleEditor({
                       <Plus className="w-3 h-3 text-accent" /> {b.label}
                     </button>
                   ))}
-                </div>
               </div>
-            )}
+            </div>
           </div>
 
           <aside className="lg:col-span-4 space-y-4">
@@ -557,52 +478,20 @@ export function ArticleEditor({
               <h3 className="text-sm font-bold text-ink">إعدادات النشر</h3>
               <div className="space-y-1">
                 <label className="text-xs text-ink-muted">نوع المادة</label>
-                <select value={kind} onChange={(e) => setKind(e.target.value as ContentKind)} className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink">
+                <select
+                  value={kind}
+                  onChange={(e) => setKind(e.target.value as Exclude<ContentKind, 'poem'>)}
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
+                >
                   <option value="article">مقال</option>
-                  <option value="poem">قصيدة</option>
                   <option value="dialogue">حوار</option>
                   <option value="investigation">دراسة / بحث</option>
                   <option value="dossier">ملف خاص</option>
                 </select>
+                <p className="text-[11px] text-ink-muted">
+                  لتحرير أو نشر قصيدة، استخدم قسم «القصائد» ومحرر الشعر المستقل.
+                </p>
               </div>
-              {kind === 'poem' && (
-                <div className="space-y-2">
-                  <label className="text-xs text-ink-muted">نوع الشعر / الشكل الشعري</label>
-                  <select
-                    value={poetryType}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setPoetryType(next);
-                      // Suggest matching editorial category automatically when switching tracks
-                      const targetSlug = IRAQI_POETRY_TYPE_VALUES.has(next)
-                        ? IRAQI_POETRY_CATEGORY_SLUG
-                        : 'poetry';
-                      const matched = categories.find((c) => c.slug.toLowerCase() === targetSlug);
-                      if (matched) setCategoryId(matched.id);
-                    }}
-                    className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
-                  >
-                    <optgroup label="الشعر الفصيح">
-                      {CLASSICAL_POETRY_TYPES.map((t) => (
-                        <option key={t.value} value={t.value}>{t.label}</option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="الشعر الشعبي العراقي">
-                      {IRAQI_POETRY_TYPES.map((t) => (
-                        <option key={t.value} value={t.value}>{t.label}</option>
-                      ))}
-                    </optgroup>
-                  </select>
-                  <input
-                    type="text"
-                    spellCheck={false}
-                    value={poetryType}
-                    onChange={(e) => setPoetryType(e.target.value)}
-                    placeholder="أو اكتب شكلاً شعرياً مخصّصاً..."
-                    className="w-full min-h-[36px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
-                  />
-                </div>
-              )}
               <div className="space-y-1">
                 <label className="text-xs text-ink-muted">القسم</label>
                 <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink">

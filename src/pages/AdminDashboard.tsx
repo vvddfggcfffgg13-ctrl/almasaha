@@ -6,9 +6,12 @@ import {
   ArrowUp,
   Award,
   Check,
+  ClipboardCheck,
   Copy,
   Edit3,
   Eye,
+  Feather,
+  FileEdit,
   FileText,
   FolderKanban,
   History,
@@ -17,6 +20,7 @@ import {
   MessageSquare,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   ShieldCheck,
   Trash2,
@@ -73,7 +77,14 @@ import {
 } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 import { EDITORIAL_CATEGORIES } from '../lib/editorialCategories';
+import {
+  inferPoetrySpecialty,
+  parsePoemMetaSubtitle,
+  POETRY_SPECIALTIES,
+  type PoetrySpecialty,
+} from '../lib/poetryConfig';
 import { ArticleEditor } from '../components/admin/ArticleEditor';
+import { PoemEditor } from '../components/admin/PoemEditor';
 import { SubmissionsManager } from '../components/admin/SubmissionsManager';
 import { EmailLogsTab } from '../components/admin/EmailLogsTab';
 import { UsersManager } from '../components/admin/UsersManager';
@@ -99,6 +110,9 @@ import type {
 type AdminTab =
   | 'overview'
   | 'articles'
+  | 'poems'
+  | 'reviews'
+  | 'drafts'
   | 'categories'
   | 'authors'
   | 'editorial-board'
@@ -113,6 +127,9 @@ type AdminTab =
 const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'overview',
   'articles',
+  'poems',
+  'reviews',
+  'drafts',
   'categories',
   'authors',
   'editorial-board',
@@ -175,7 +192,14 @@ export function AdminDashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [articles, setArticles] = useState<Article[]>([]);
   const [articleFilter, setArticleFilter] = useState<'all' | ArticleStatus>('all');
+  const [articleSearch, setArticleSearch] = useState('');
+  const [poemFilter, setPoemFilter] = useState<'all' | ArticleStatus>('all');
+  const [poemSpecialtyFilter, setPoemSpecialtyFilter] = useState<'all' | PoetrySpecialty>('all');
+  const [poemSearch, setPoemSearch] = useState('');
+  const [reviewKindTab, setReviewKindTab] = useState<'articles' | 'poems'>('articles');
+  const [draftKindTab, setDraftKindTab] = useState<'articles' | 'poems'>('articles');
   const [editingArticle, setEditingArticle] = useState<Article | null | 'new'>(null);
+  const [editingPoem, setEditingPoem] = useState<Article | null | 'new'>(null);
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
@@ -664,64 +688,407 @@ export function AdminDashboard() {
 
   /* ========== تعريف التبويبات ========== */
 
-  const tabs: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboard; adminOnly?: boolean }> = [
-    { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard },
-    { id: 'articles', label: 'المقالات', icon: FileText },
-    { id: 'categories', label: 'الأقسام', icon: FolderKanban, adminOnly: true },
-    { id: 'authors', label: 'الكتّاب', icon: Users, adminOnly: true },
-    { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, adminOnly: true },
-    { id: 'users', label: 'المستخدمون', icon: ShieldCheck, adminOnly: true },
-    { id: 'submissions', label: 'الطلبات', icon: UserCheck, adminOnly: true },
-    { id: 'emails', label: 'سجل البريد', icon: Mail, adminOnly: true },
-    { id: 'comments', label: 'التعليقات', icon: MessageSquare, adminOnly: true },
-    { id: 'media', label: 'الوسائط', icon: Upload, adminOnly: true },
-    { id: 'audit-logs', label: 'سجل التدقيق', icon: History, adminOnly: true },
-    { id: 'settings', label: 'الإعدادات', icon: Settings, adminOnly: true },
+  const onlyArticles = articles.filter((a) => a.kind !== 'poem');
+  const onlyPoems = articles.filter((a) => a.kind === 'poem');
+  const articlesInReview = onlyArticles.filter((a) => a.status === 'in_review');
+  const poemsInReview = onlyPoems.filter((a) => a.status === 'in_review');
+  const articleDrafts = onlyArticles.filter((a) => a.status === 'draft');
+  const poemDrafts = onlyPoems.filter((a) => a.status === 'draft');
+
+  const totalInReview = articlesInReview.length + poemsInReview.length;
+  const totalDrafts = articleDrafts.length + poemDrafts.length;
+
+  const tabs: Array<{
+    id: AdminTab;
+    label: string;
+    icon: typeof LayoutDashboard;
+    group: 'editorial' | 'admin';
+    adminOnly?: boolean;
+    badge?: number;
+  }> = [
+    { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard, group: 'editorial' },
+    { id: 'articles', label: 'المقالات', icon: FileText, group: 'editorial' },
+    { id: 'poems', label: 'القصائد', icon: Feather, group: 'editorial' },
+    {
+      id: 'reviews',
+      label: 'المراجعات',
+      icon: ClipboardCheck,
+      group: 'editorial',
+      badge: totalInReview > 0 ? totalInReview : undefined,
+    },
+    {
+      id: 'drafts',
+      label: 'المسودات',
+      icon: FileEdit,
+      group: 'editorial',
+      badge: totalDrafts > 0 ? totalDrafts : undefined,
+    },
+    { id: 'categories', label: 'الأقسام', icon: FolderKanban, group: 'admin', adminOnly: true },
+    { id: 'authors', label: 'الكتّاب', icon: Users, group: 'admin', adminOnly: true },
+    { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, group: 'admin', adminOnly: true },
+    { id: 'users', label: 'المستخدمون', icon: ShieldCheck, group: 'admin', adminOnly: true },
+    { id: 'submissions', label: 'الطلبات', icon: UserCheck, group: 'admin', adminOnly: true },
+    { id: 'emails', label: 'سجل البريد', icon: Mail, group: 'admin', adminOnly: true },
+    { id: 'comments', label: 'التعليقات', icon: MessageSquare, group: 'admin', adminOnly: true },
+    { id: 'media', label: 'الوسائط', icon: Upload, group: 'admin', adminOnly: true },
+    { id: 'audit-logs', label: 'سجل التدقيق', icon: History, group: 'admin', adminOnly: true },
+    { id: 'settings', label: 'الإعدادات', icon: Settings, group: 'admin', adminOnly: true },
   ];
 
   const visibleTabs = tabs.filter((t) => !t.adminOnly || isAdminOrFounder(role));
+  const editorialTabs = visibleTabs.filter((t) => t.group === 'editorial');
+  const adminTabs = visibleTabs.filter((t) => t.group === 'admin');
   const effectiveTab: AdminTab = visibleTabs.some((t) => t.id === tab) ? tab : 'overview';
-  const filteredArticles =
-    articleFilter === 'all' ? articles : articles.filter((a) => a.status === articleFilter);
+
+  const normalizedArticleSearch = articleSearch.trim().toLowerCase();
+  const filteredArticles = onlyArticles.filter((a) => {
+    if (articleFilter !== 'all' && a.status !== articleFilter) return false;
+    if (normalizedArticleSearch) {
+      const hay = `${a.title} ${a.author?.display_name ?? ''} ${a.category?.name_ar ?? ''}`.toLowerCase();
+      if (!hay.includes(normalizedArticleSearch)) return false;
+    }
+    return true;
+  });
+
+  const normalizedPoemSearch = poemSearch.trim().toLowerCase();
+  const filteredPoems = onlyPoems.filter((p) => {
+    if (poemFilter !== 'all' && p.status !== poemFilter) return false;
+    if (poemSpecialtyFilter !== 'all' && inferPoetrySpecialty(p) !== poemSpecialtyFilter) {
+      return false;
+    }
+    if (normalizedPoemSearch) {
+      const hay = `${p.title} ${p.author?.display_name ?? ''} ${p.poetry_type ?? ''} ${p.subtitle ?? ''}`.toLowerCase();
+      if (!hay.includes(normalizedPoemSearch)) return false;
+    }
+    return true;
+  });
+
   const editorialBoard = authors
     .filter((a) => a.is_editorial_board)
     .sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
-  const activeTabError = sectionErrors[effectiveTab];
+  const activeTabError =
+    effectiveTab === 'poems' || effectiveTab === 'reviews' || effectiveTab === 'drafts'
+      ? sectionErrors.articles
+      : sectionErrors[effectiveTab];
   const dashboardTitle =
     role === 'editor'
       ? 'لوحة المحرر'
       : role === 'contributor'
       ? 'لوحة الكاتب'
-      : 'لوحة إدارة المساحة';
+      : 'لوحة التحرير والإدارة';
+
+  const openEditorFor = (art: Article) => {
+    setEditingAuthor(null);
+    if (art.kind === 'poem') {
+      setEditingArticle(null);
+      setEditingPoem(art);
+    } else {
+      setEditingPoem(null);
+      setEditingArticle(art);
+    }
+  };
+
+  const openNewArticle = () => {
+    setEditingPoem(null);
+    setEditingAuthor(null);
+    setTab('articles');
+    setEditingArticle('new');
+  };
+
+  const openNewPoem = () => {
+    setEditingArticle(null);
+    setEditingAuthor(null);
+    setTab('poems');
+    setEditingPoem('new');
+  };
+
+  const renderContentRow = (art: Article) => {
+    const isPoemItem = art.kind === 'poem';
+    const poemMeta = isPoemItem ? parsePoemMetaSubtitle(art.subtitle) : null;
+    const poemSpecialty = isPoemItem ? inferPoetrySpecialty(art) : null;
+
+    return (
+      <div
+        key={art.id}
+        className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
+        <div className="flex items-start gap-3 min-w-0">
+          {art.cover_image_url && (
+            <img
+              src={art.cover_image_url}
+              alt={art.title}
+              referrerPolicy="no-referrer"
+              className="w-16 h-12 rounded-lg object-cover shrink-0 bg-surface-subtle"
+            />
+          )}
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-muted">
+              <span className="font-semibold text-accent">{statusLabel(art.status)}</span>
+              {art.scheduled_at && new Date(art.scheduled_at) > new Date() && <span>· مجدول</span>}
+              <span>· {isPoemItem ? art.poetry_type || 'قصيدة' : kindLabel(art.kind)}</span>
+              {poemSpecialty && (
+                <span className="px-2 py-0.5 rounded-full bg-surface-subtle text-ink-secondary">
+                  {poemSpecialty}
+                </span>
+              )}
+              {poemMeta?.meter && <span>· بحر {poemMeta.meter}</span>}
+              {!isPoemItem && <span>· {art.category?.name_ar || 'بدون قسم'}</span>}
+              {art.author?.display_name && <span>· {art.author.display_name}</span>}
+            </div>
+            <p className="font-bold text-sm text-ink truncate">{art.title}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {art.status === 'published' && (
+            <Link
+              to={`/article/${art.slug}`}
+              className="p-2 rounded-full bg-surface-subtle text-ink-secondary hover:text-accent"
+              aria-label={isPoemItem ? 'عرض القصيدة' : 'عرض المقال'}
+            >
+              <Eye className="w-4 h-4" />
+            </Link>
+          )}
+          {isEditorOrHigher(role) && art.status === 'in_review' && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await updateArticleStatus(art, 'published', user.id);
+                    toast(isPoemItem ? 'تم اعتماد القصيدة ونشرها.' : 'تم اعتماد المقال ونشره.', 'success');
+                    await loadData();
+                  } catch (err) {
+                    toast(err instanceof Error ? err.message : 'تعذّر اعتماد المادة.', 'error');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                اعتماد ونشر
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => openEditorFor(art)}
+                className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
+              >
+                مراجعة بملاحظة
+              </button>
+            </>
+          )}
+          {(isAdminOrFounder(role)
+            ? art.status !== 'in_review'
+            : isEditorOrHigher(role) &&
+              art.status !== 'in_review' &&
+              art.status !== 'archived') && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const nextStatus: ArticleStatus =
+                    art.status === 'published'
+                      ? 'draft'
+                      : art.status === 'archived'
+                      ? 'draft'
+                      : 'published';
+                  await updateArticleStatus(art, nextStatus, user.id);
+                  toast(
+                    nextStatus === 'published'
+                      ? isPoemItem
+                        ? 'تم نشر القصيدة.'
+                        : 'تم نشر المقال.'
+                      : art.status === 'archived'
+                      ? 'تمت استعادة المادة إلى المسودات.'
+                      : 'تم إرجاع المادة إلى المسودات.',
+                    'success'
+                  );
+                  await loadData();
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : 'تعذّر تحديث الحالة.', 'error');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
+            >
+              {art.status === 'published'
+                ? 'إلغاء النشر'
+                : art.status === 'archived'
+                ? 'استعادة لمسودة'
+                : 'نشر'}
+            </button>
+          )}
+          {!isEditorOrHigher(role) && art.status === 'draft' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await updateArticleStatus(art, 'in_review', user.id);
+                  toast(
+                    isPoemItem ? 'أُرسلت القصيدة إلى مراجعة الشعر.' : 'أُرسل المقال للمراجعة.',
+                    'success'
+                  );
+                  await loadData();
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : 'تعذّر إرسال المادة.', 'error');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-accent text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              إرسال للمراجعة
+            </button>
+          )}
+          {isAdminOrFounder(role) && art.status !== 'archived' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await updateArticleStatus(art, 'archived', user.id);
+                  toast('تمت أرشفة المادة.', 'info');
+                  await loadData();
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : 'تعذّر أرشفة المادة.', 'error');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
+            >
+              أرشفة
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => openEditorFor(art)}
+            className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-accent-soft text-accent text-xs font-semibold cursor-pointer"
+          >
+            {isPoemItem ? 'تحرير' : 'تعديل'}
+          </button>
+          {isAdminOrFounder(role) && (
+            <button
+              type="button"
+              onClick={() =>
+                setConfirmState({
+                  title: `حذف «${art.title}»؟`,
+                  description: isPoemItem
+                    ? 'سيتم حذف هذه القصيدة نهائياً ولا يمكن التراجع.'
+                    : 'سيتم حذف هذه المادة نهائياً مع جميع كتلها النصية ولا يمكن التراجع.',
+                  confirmLabel: 'حذف نهائياً',
+                  destructive: true,
+                  onConfirm: async () => {
+                    await deleteArticle(art.id, user.id);
+                    toast(isPoemItem ? 'تم حذف القصيدة.' : 'تم حذف المقال.', 'success');
+                    await loadData();
+                  },
+                })
+              }
+              className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer"
+              aria-label="حذف"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderTabButton = ({
+    id,
+    label,
+    icon: Icon,
+    badge,
+  }: (typeof tabs)[number]) => {
+    const active = effectiveTab === id;
+    const hasErr = Boolean(
+      id === 'poems' || id === 'reviews' || id === 'drafts'
+        ? sectionErrors.articles
+        : sectionErrors[id]
+    );
+    return (
+      <button
+        key={id}
+        type="button"
+        onClick={() => {
+          setTab(id);
+          setEditingArticle(null);
+          setEditingPoem(null);
+          setEditingAuthor(null);
+        }}
+        className={`ios-tap min-h-[42px] px-3.5 rounded-xl text-sm font-medium inline-flex items-center justify-between gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+          active
+            ? 'bg-accent text-white'
+            : 'text-ink-secondary hover:bg-surface-subtle hover:text-ink'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2.5">
+          <Icon className="w-4 h-4 shrink-0" />
+          <span>{label}</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          {badge !== undefined && (
+            <span
+              className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold inline-flex items-center justify-center tabular-nums ${
+                active ? 'bg-white/25 text-white' : 'bg-accent-soft text-accent'
+              }`}
+            >
+              {formatNumber(badge)}
+            </span>
+          )}
+          {hasErr && (
+            <AlertTriangle
+              className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-amber-500'}`}
+            />
+          )}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-6 animate-soft-enter">
       {/* Header Bar */}
-      <div className="ios-card p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+      <div className="ios-card p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <p className="text-xs font-semibold text-accent">{roleLabel(role)}</p>
           <h1 className="text-2xl sm:text-3xl font-bold text-ink">{dashboardTitle}</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={loadData}
             disabled={loading}
-            className="ios-tap min-h-[40px] px-4 rounded-full bg-surface-subtle hover:bg-line text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="ios-tap min-h-[40px] px-3.5 rounded-full bg-surface-subtle hover:bg-line text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>تحديث</span>
           </button>
           <button
             type="button"
-            onClick={() => {
-              setTab('articles');
-              setEditingArticle('new');
-            }}
-            className="ios-tap min-h-[40px] px-5 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            onClick={openNewArticle}
+            className="ios-tap min-h-[40px] px-4 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>مادة جديدة</span>
+            <span>مقال جديد</span>
+          </button>
+          <button
+            type="button"
+            onClick={openNewPoem}
+            className="ios-tap min-h-[40px] px-4 rounded-full bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Feather className="w-3.5 h-3.5" />
+            <span>قصيدة جديدة</span>
           </button>
         </div>
       </div>
@@ -730,39 +1097,30 @@ export function AdminDashboard() {
         {/* Navigation */}
         <aside className="lg:col-span-3">
           <nav
-            aria-label="أقسام لوحة الإدارة"
-            className="ios-card p-2 flex lg:flex-col gap-1 overflow-x-auto no-scrollbar"
+            aria-label="أقسام لوحة التحرير والإدارة"
+            className="ios-card p-2 space-y-2"
           >
-            {visibleTabs.map(({ id, label, icon: Icon }) => {
-              const active = effectiveTab === id;
-              const hasErr = Boolean(sectionErrors[id]);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setTab(id);
-                    setEditingArticle(null);
-                    setEditingAuthor(null);
-                  }}
-                  className={`ios-tap min-h-[42px] px-3.5 rounded-xl text-sm font-medium inline-flex items-center justify-between gap-2.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-accent text-white'
-                      : 'text-ink-secondary hover:bg-surface-subtle hover:text-ink'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2.5">
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{label}</span>
-                  </span>
-                  {hasErr && (
-                    <AlertTriangle
-                      className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-amber-500'}`}
-                    />
-                  )}
-                </button>
-              );
-            })}
+            {/* Main Editorial Group */}
+            <div className="space-y-1">
+              <p className="hidden lg:block px-3.5 pt-2 pb-1 text-[11px] font-semibold text-ink-muted">
+                التحرير
+              </p>
+              <div className="flex lg:flex-col gap-1 overflow-x-auto no-scrollbar">
+                {editorialTabs.map(renderTabButton)}
+              </div>
+            </div>
+
+            {/* Admin-Only Management Group */}
+            {adminTabs.length > 0 && (
+              <div className="pt-2 border-t border-divider space-y-1">
+                <p className="hidden lg:block px-3.5 pt-1 pb-1 text-[11px] font-semibold text-ink-muted">
+                  إدارة المجلة
+                </p>
+                <div className="flex lg:flex-col gap-1 overflow-x-auto no-scrollbar">
+                  {adminTabs.map(renderTabButton)}
+                </div>
+              </div>
+            )}
           </nav>
         </aside>
 
@@ -780,8 +1138,20 @@ export function AdminDashboard() {
             </div>
           )}
 
-          {/* محرر المقال */}
-          {editingArticle ? (
+          {/* محرر القصائد المستقل */}
+          {editingPoem ? (
+            <PoemEditor
+              initial={editingPoem === 'new' ? null : editingPoem}
+              categories={categories}
+              authors={authors}
+              onClose={() => setEditingPoem(null)}
+              onSaved={() => {
+                setEditingPoem(null);
+                loadData();
+              }}
+            />
+          ) : editingArticle ? (
+            /* محرر المقالات المستقل */
             <ArticleEditor
               initial={editingArticle === 'new' ? null : editingArticle}
               categories={categories}
@@ -972,14 +1342,14 @@ export function AdminDashboard() {
             <div className="space-y-6">
               <section className="ios-card p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-1">
-                  <h2 className="text-base sm:text-lg font-bold text-ink">إجراءات النشر السريع</h2>
+                  <h2 className="text-base sm:text-lg font-bold text-ink">إدارة التحرير السريعة</h2>
                   <p className="text-xs text-ink-muted">
                     {categories.length < EDITORIAL_CATEGORIES.length
                       ? `يتوفر حالياً ${categories.length} قسماً في قاعدة البيانات. يمكنك تجهيز جميع الأقسام الـ ${EDITORIAL_CATEGORIES.length} بنقرة واحدة.`
-                      : 'جميع الأقسام التحريرية جاهزة. يمكنك البدء بكتابة ونشر مادة جديدة مباشرة.'}
+                      : 'اختر نوع العمل لفتحه في محرره المخصّص مباشرة دون خلط بين المقالات والقصائد.'}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   {isAdminOrFounder(role) && categories.length < EDITORIAL_CATEGORIES.length && (
                     <button
                       type="button"
@@ -988,63 +1358,61 @@ export function AdminDashboard() {
                       className="ios-tap px-4 min-h-[40px] rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span>تجهيز الأقسام التحريرية ({EDITORIAL_CATEGORIES.length})</span>
+                      <span>تجهيز الأقسام ({EDITORIAL_CATEGORIES.length})</span>
                     </button>
                   )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setTab('articles');
-                      setEditingArticle('new');
-                    }}
-                    className="ios-tap px-5 min-h-[40px] rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    onClick={openNewArticle}
+                    className="ios-tap px-4 min-h-[40px] rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>مادة جديدة</span>
+                    <span>مقال جديد</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openNewPoem}
+                    className="ios-tap px-4 min-h-[40px] rounded-full bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Feather className="w-3.5 h-3.5" />
+                    <span>قصيدة جديدة</span>
                   </button>
                 </div>
               </section>
 
-              {stats ? (
+              {/* Editorial Split Counters */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+                {[
+                  { label: 'المقالات', value: onlyArticles.length, target: 'articles' as AdminTab },
+                  { label: 'القصائد', value: onlyPoems.length, target: 'poems' as AdminTab },
+                  { label: 'بانتظار المراجعة', value: totalInReview, target: 'reviews' as AdminTab },
+                  { label: 'المسودات', value: totalDrafts, target: 'drafts' as AdminTab },
+                ].map((card) => (
+                  <button
+                    key={card.label}
+                    type="button"
+                    onClick={() => setTab(card.target)}
+                    className="ios-card p-4 sm:p-5 space-y-1 text-right hover:border-accent/40 transition-colors cursor-pointer"
+                  >
+                    <p className="text-xs text-ink-muted">{card.label}</p>
+                    <p className="text-2xl font-bold tabular-nums text-ink">
+                      {formatNumber(card.value)}
+                    </p>
+                  </button>
+                ))}
+              </div>
+
+              {stats && (
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
                   {[
-                    { label: 'إجمالي المواد', value: stats.articlesCount },
                     { label: 'المنشورة', value: stats.publishedCount },
-                    { label: 'المسودات', value: stats.draftCount },
-                    { label: 'قيد المراجعة', value: stats.inReviewCount },
                     { label: 'الأقسام', value: stats.categoriesCount },
                     { label: 'الكتّاب', value: stats.authorsCount },
                     { label: 'هيئة التحرير', value: stats.editorialBoardCount },
                     { label: 'المستخدمون', value: stats.usersCount },
                     { label: 'التعليقات', value: stats.commentsCount },
-                    { label: 'طلبات الكتّاب', value: stats.submissionsPendingCount },
-                    { label: 'بلاغات مفتوحة', value: stats.openReportsCount },
+                    { label: 'طلبات الانضمام', value: stats.submissionsPendingCount },
                     { label: 'إجمالي القراءات', value: stats.totalViews },
-                  ].map((k) => (
-                    <div key={k.label} className="ios-card p-4 sm:p-5 space-y-1">
-                      <p className="text-xs text-ink-muted">{k.label}</p>
-                      <p className="text-2xl font-bold tabular-nums text-ink">
-                        {formatNumber(k.value)}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-                  {[
-                    { label: 'إجمالي المواد', value: articles.length },
-                    {
-                      label: 'المنشورة',
-                      value: articles.filter((a) => a.status === 'published').length,
-                    },
-                    {
-                      label: 'المسودات',
-                      value: articles.filter((a) => a.status === 'draft').length,
-                    },
-                    {
-                      label: 'قيد المراجعة',
-                      value: articles.filter((a) => a.status === 'in_review').length,
-                    },
                   ].map((k) => (
                     <div key={k.label} className="ios-card p-4 sm:p-5 space-y-1">
                       <p className="text-xs text-ink-muted">{k.label}</p>
@@ -1073,12 +1441,28 @@ export function AdminDashboard() {
               )}
             </div>
           ) : effectiveTab === 'articles' ? (
-            /* 2. المقالات والمحتوى */
+            /* 2. قسم المقالات (منفصل تماماً عن القصائد) */
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="ios-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-ink">المقالات</h2>
+                  <p className="text-xs text-ink-muted">
+                    المقالات والحوارات والدراسات والملفات الخاصة فقط — تفتح في محرر المقالات.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={openNewArticle}
+                  className="ios-tap min-h-[40px] px-4 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" /> مقال جديد
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar">
                   {([
-                    { id: 'all', label: `الكل (${articles.length})` },
+                    { id: 'all', label: `الكل (${onlyArticles.length})` },
                     { id: 'published', label: 'المنشورة' },
                     { id: 'draft', label: 'المسودات' },
                     { id: 'in_review', label: 'المراجعة' },
@@ -1096,196 +1480,234 @@ export function AdminDashboard() {
                     </button>
                   ))}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingArticle('new')}
-                  className="ios-tap px-4 py-2 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" /> إنشاء مقال أو قصيدة
-                </button>
+
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={articleSearch}
+                    onChange={(e) => setArticleSearch(e.target.value)}
+                    placeholder="ابحث في المقالات..."
+                    className="w-full min-h-[38px] pr-9 pl-3 rounded-full bg-surface hairline text-xs text-ink outline-none focus:border-accent"
+                  />
+                </div>
               </div>
 
               {filteredArticles.length === 0 ? (
                 <EmptyState
                   icon={<FileText className="w-7 h-7" />}
-                  title="لا توجد مواد مطابقة"
-                  description="ابدأ بإنشاء مقال جديد أو قصيدة جديدة وسيُحفظ مباشرة في قاعدة البيانات."
-                  actionLabel="إنشاء أول مادة"
-                  onAction={() => setEditingArticle('new')}
+                  title="لا توجد مقالات مطابقة"
+                  description="ابدأ بكتابة مقال جديد وسيُحفظ مباشرة في قاعدة البيانات."
+                  actionLabel="مقال جديد"
+                  onAction={openNewArticle}
                 />
               ) : (
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                  {filteredArticles.map((art) => (
-                    <div key={art.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0">
-                        {art.cover_image_url && (
-                          <img
-                            src={art.cover_image_url}
-                            alt={art.title}
-                            referrerPolicy="no-referrer"
-                            className="w-16 h-12 rounded-lg object-cover shrink-0 bg-surface-subtle"
-                          />
-                        )}
-                        <div className="space-y-1 min-w-0">
-                          <p className="text-xs text-ink-muted">
-                            <span className="font-semibold text-accent">{statusLabel(art.status)}</span>
-                            {art.scheduled_at && new Date(art.scheduled_at) > new Date() ? ' · مجدول' : ''}
-                            {' · '}
-                            {kindLabel(art.kind)}
-                            {' · '}
-                            {art.category?.name_ar || 'بدون قسم'}
-                            {art.author?.display_name ? ` · ${art.author.display_name}` : ''}
-                          </p>
-                          <p className="font-bold text-sm text-ink truncate">{art.title}</p>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {art.status === 'published' && (
-                          <Link
-                            to={`/article/${art.slug}`}
-                            className="p-2 rounded-full bg-surface-subtle text-ink-secondary hover:text-accent"
-                            aria-label="عرض المادة"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </Link>
-                        )}
-                        {isEditorOrHigher(role) && art.status === 'in_review' && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={async () => {
-                                setBusy(true);
-                                try {
-                                  await updateArticleStatus(art, 'published', user.id);
-                                  toast('تم اعتماد المادة ونشرها.', 'success');
-                                  await loadData();
-                                } catch (err) {
-                                  toast(err instanceof Error ? err.message : 'تعذّر اعتماد المادة.', 'error');
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
-                              className="ios-tap px-3 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-                            >
-                              اعتماد ونشر
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={async () => {
-                                setBusy(true);
-                                try {
-                                  await updateArticleStatus(art, 'draft', user.id);
-                                  toast('أُعيدت المادة إلى المسودات.', 'info');
-                                  await loadData();
-                                } catch (err) {
-                                  toast(err instanceof Error ? err.message : 'تعذّر تحديث الحالة.', 'error');
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
-                              className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
-                            >
-                              إعادة لمسودة
-                            </button>
-                          </>
-                        )}
-                        {(isAdminOrFounder(role)
-                          ? art.status !== 'in_review'
-                          : isEditorOrHigher(role) &&
-                            art.status !== 'in_review' &&
-                            art.status !== 'archived') && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={async () => {
-                              setBusy(true);
-                              try {
-                                const nextStatus: ArticleStatus =
-                                  art.status === 'published'
-                                    ? 'draft'
-                                    : art.status === 'archived'
-                                    ? 'draft'
-                                    : 'published';
-                                await updateArticleStatus(art, nextStatus, user.id);
-                                toast(
-                                  nextStatus === 'published'
-                                    ? 'تم نشر المقال.'
-                                    : art.status === 'archived'
-                                    ? 'تمت استعادة المادة إلى المسودات.'
-                                    : 'تم إلغاء نشر المقال (تحول لمسودة).',
-                                  'success'
-                                );
-                                await loadData();
-                              } catch (err) {
-                                toast(err instanceof Error ? err.message : 'تعذّر تحديث الحالة.', 'error');
-                              } finally {
-                                setBusy(false);
-                              }
-                            }}
-                            className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
-                          >
-                            {art.status === 'published'
-                              ? 'إلغاء النشر'
-                              : art.status === 'archived'
-                              ? 'استعادة لمسودة'
-                              : 'نشر'}
-                          </button>
-                        )}
-                        {isAdminOrFounder(role) && art.status !== 'archived' && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={async () => {
-                              setBusy(true);
-                              try {
-                                await updateArticleStatus(art, 'archived', user.id);
-                                toast('تمت أرشفة المادة.', 'info');
-                                await loadData();
-                              } catch (err) {
-                                toast(err instanceof Error ? err.message : 'تعذّر أرشفة المادة.', 'error');
-                              } finally {
-                                setBusy(false);
-                              }
-                            }}
-                            className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
-                          >
-                            أرشفة
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setEditingArticle(art)}
-                          className="ios-tap px-3 py-1.5 rounded-full bg-accent-soft text-accent text-xs font-semibold cursor-pointer"
-                        >
-                          تعديل
-                        </button>
-                        {isAdminOrFounder(role) && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmState({
-                                title: `حذف «${art.title}»؟`,
-                                description: 'سيتم حذف هذه المادة نهائياً مع جميع كتلها النصية ولا يمكن التراجع.',
-                                confirmLabel: 'حذف نهائياً',
-                                destructive: true,
-                                onConfirm: async () => {
-                                  await deleteArticle(art.id, user.id);
-                                  toast('تم حذف المادة.', 'success');
-                                  await loadData();
-                                },
-                              })
-                            }
-                            className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer"
-                            aria-label="حذف"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                  {filteredArticles.map(renderContentRow)}
+                </div>
+              )}
+            </div>
+          ) : effectiveTab === 'poems' ? (
+            /* 3. قسم القصائد (منفصل تماماً عن المقالات) */
+            <div className="space-y-4">
+              <div className="ios-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-ink">القصائد</h2>
+                  <p className="text-xs text-ink-muted">
+                    إدارة مستقلة للشعر الفصيح والشعر الشعبي العراقي — تفتح في محرر الشعر المخصّص.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={openNewPoem}
+                  className="ios-tap min-h-[40px] px-4 rounded-full bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Feather className="w-3.5 h-3.5" /> قصيدة جديدة
+                </button>
+              </div>
+
+              {/* Poetry Specialty Filter */}
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                <button
+                  type="button"
+                  onClick={() => setPoemSpecialtyFilter('all')}
+                  className={`ios-tap min-h-[34px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer border transition-colors ${
+                    poemSpecialtyFilter === 'all'
+                      ? 'bg-amber-700 text-white border-amber-700'
+                      : 'bg-surface text-ink-secondary border-divider hover:text-ink'
+                  }`}
+                >
+                  جميع الاختصاصات ({onlyPoems.length})
+                </button>
+                {POETRY_SPECIALTIES.map((sp) => {
+                  const count = onlyPoems.filter((p) => inferPoetrySpecialty(p) === sp).length;
+                  const active = poemSpecialtyFilter === sp;
+                  return (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() => setPoemSpecialtyFilter(sp)}
+                      className={`ios-tap min-h-[34px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer border transition-colors ${
+                        active
+                          ? 'bg-amber-700 text-white border-amber-700'
+                          : 'bg-surface text-ink-secondary border-divider hover:text-ink'
+                      }`}
+                    >
+                      {sp} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar">
+                  {([
+                    { id: 'all', label: 'الكل' },
+                    { id: 'published', label: 'المنشورة' },
+                    { id: 'draft', label: 'المسودات' },
+                    { id: 'in_review', label: 'المراجعة' },
+                    { id: 'archived', label: 'المؤرشفة' },
+                  ] as const).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setPoemFilter(f.id)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                        poemFilter === f.id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
                   ))}
+                </div>
+
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={poemSearch}
+                    onChange={(e) => setPoemSearch(e.target.value)}
+                    placeholder="ابحث بالعنوان أو الشاعر أو البحر..."
+                    className="w-full min-h-[38px] pr-9 pl-3 rounded-full bg-surface hairline text-xs text-ink outline-none focus:border-accent"
+                  />
+                </div>
+              </div>
+
+              {filteredPoems.length === 0 ? (
+                <EmptyState
+                  icon={<Feather className="w-7 h-7" />}
+                  title="لا توجد قصائد مطابقة"
+                  description="أضف قصيدة فصيحة أو شعبية عراقية من خلال محرر الشعر المستقل."
+                  actionLabel="قصيدة جديدة"
+                  onAction={openNewPoem}
+                />
+              ) : (
+                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                  {filteredPoems.map(renderContentRow)}
+                </div>
+              )}
+            </div>
+          ) : effectiveTab === 'reviews' ? (
+            /* 4. المراجعات (مراجعة المقالات مفصولة عن مراجعة القصائد) */
+            <div className="space-y-4">
+              <div className="ios-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-ink">المراجعات التحريرية</h2>
+                  <p className="text-xs text-ink-muted">
+                    دورة مراجعة المقالات منفصلة عن دورة مراجعة القصائد لضمان الدقة والوضوح.
+                  </p>
+                </div>
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setReviewKindTab('articles')}
+                    className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                      reviewKindTab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+                    }`}
+                  >
+                    مراجعة المقالات ({articlesInReview.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReviewKindTab('poems')}
+                    className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                      reviewKindTab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+                    }`}
+                  >
+                    مراجعة القصائد ({poemsInReview.length})
+                  </button>
+                </div>
+              </div>
+
+              {(reviewKindTab === 'articles' ? articlesInReview : poemsInReview).length === 0 ? (
+                <EmptyState
+                  icon={<ClipboardCheck className="w-7 h-7" />}
+                  title={
+                    reviewKindTab === 'articles'
+                      ? 'لا توجد مقالات بانتظار المراجعة'
+                      : 'لا توجد قصائد بانتظار المراجعة'
+                  }
+                  description={
+                    reviewKindTab === 'articles'
+                      ? 'جميع المقالات المرسلة للمراجعة تم البت فيها أو لم يُرسل شيء بعد.'
+                      : 'جميع القصائد المرسلة لمراجعة الشعر تم البت فيها أو لم يُرسل شيء بعد.'
+                  }
+                />
+              ) : (
+                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                  {(reviewKindTab === 'articles' ? articlesInReview : poemsInReview).map(
+                    renderContentRow
+                  )}
+                </div>
+              )}
+            </div>
+          ) : effectiveTab === 'drafts' ? (
+            /* 5. المسودات (مسودات المقالات مفصولة عن مسودات القصائد) */
+            <div className="space-y-4">
+              <div className="ios-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-ink">المسودات</h2>
+                  <p className="text-xs text-ink-muted">
+                    تابع مسوداتك وأعمالك قيد الإعداد قبل إرسالها للمراجعة أو نشرها.
+                  </p>
+                </div>
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setDraftKindTab('articles')}
+                    className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                      draftKindTab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+                    }`}
+                  >
+                    مسودات المقالات ({articleDrafts.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDraftKindTab('poems')}
+                    className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                      draftKindTab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+                    }`}
+                  >
+                    مسودات القصائد ({poemDrafts.length})
+                  </button>
+                </div>
+              </div>
+
+              {(draftKindTab === 'articles' ? articleDrafts : poemDrafts).length === 0 ? (
+                <EmptyState
+                  icon={<FileEdit className="w-7 h-7" />}
+                  title={
+                    draftKindTab === 'articles'
+                      ? 'لا توجد مسودات مقالات حالياً'
+                      : 'لا توجد مسودات قصائد حالياً'
+                  }
+                  description="يمكنك حفظ أي عمل كمسودة والعودة إليه في أي وقت."
+                  actionLabel={draftKindTab === 'articles' ? 'مقال جديد' : 'قصيدة جديدة'}
+                  onAction={draftKindTab === 'articles' ? openNewArticle : openNewPoem}
+                />
+              ) : (
+                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                  {(draftKindTab === 'articles' ? articleDrafts : poemDrafts).map(renderContentRow)}
                 </div>
               )}
             </div>

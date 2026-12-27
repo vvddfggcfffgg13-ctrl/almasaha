@@ -4,6 +4,8 @@ import {
   formatPoemForCopy,
   isIraqiPopularPoem,
   parsePoemLines,
+  parsePoemMetaSubtitle,
+  type PoemMetadata,
 } from '../../lib/poetryConfig';
 import { useToast } from '../../contexts/ToastContext';
 
@@ -13,6 +15,8 @@ interface PoemViewProps {
   poetryType?: string | null;
   poetName?: string | null;
   categorySlug?: string | null;
+  subtitle?: string | null;
+  meta?: PoemMetadata;
   tags?: { name?: string | null; name_ar?: string | null; slug?: string | null }[] | null;
   showRightsNotice?: boolean;
   className?: string;
@@ -20,7 +24,7 @@ interface PoemViewProps {
 
 /**
  * Displays classical and Iraqi popular poems while strictly preserving
- * line breaks, Iraqi vernacular letters (گ چ ژ), and optional صدر / عجز pairing.
+ * line breaks, Iraqi vernacular letters (گ چ ژ پ), and optional صدر / عجز pairing.
  */
 export function PoemView({
   title,
@@ -28,6 +32,8 @@ export function PoemView({
   poetryType,
   poetName,
   categorySlug,
+  subtitle,
+  meta,
   tags,
   showRightsNotice = true,
   className = '',
@@ -44,6 +50,11 @@ export function PoemView({
         tags,
       }),
     [poetryType, categorySlug, tags]
+  );
+
+  const poemMeta = useMemo(
+    () => meta ?? parsePoemMetaSubtitle(subtitle),
+    [meta, subtitle]
   );
 
   const parsedLines = useMemo(() => parsePoemLines(body), [body]);
@@ -77,6 +88,26 @@ export function PoemView({
           {isIraqi && (
             <span className="px-2.5 py-1 rounded-full bg-amber-500/12 text-amber-800 dark:text-amber-300 font-medium">
               شعر شعبي عراقي
+            </span>
+          )}
+          {poemMeta.meter && (
+            <span className="px-2.5 py-1 rounded-full bg-accent-soft text-accent font-medium">
+              بحر {poemMeta.meter}
+            </span>
+          )}
+          {poemMeta.rhyme && (
+            <span className="px-2.5 py-1 rounded-full bg-surface-subtle text-ink-secondary">
+              القافية: {poemMeta.rhyme}
+            </span>
+          )}
+          {poemMeta.rawi && (
+            <span className="px-2.5 py-1 rounded-full bg-surface-subtle text-ink-secondary">
+              الروي: {poemMeta.rawi}
+            </span>
+          )}
+          {poemMeta.theme && (
+            <span className="px-2.5 py-1 rounded-full bg-surface-subtle text-ink-secondary">
+              {poemMeta.theme}
             </span>
           )}
           {poetName && (

@@ -14,7 +14,12 @@ export const CLASSICAL_POETRY_TYPES: PoetryTypeOption[] = [
   {
     value: 'تفعيلة',
     label: 'تفعيلة',
-    description: 'الشعر الحر القائم على وحدة التفعيلة والإيقاع الداخلي.',
+    description: 'قصيدة حديثة قائمة على وحدة التفعيلة والإيقاع الداخلي.',
+  },
+  {
+    value: 'الشعر الحر',
+    label: 'الشعر الحر',
+    description: 'نص شعري متحرر من التناظر التقليدي والقافية الموحّدة مع حفظ الإيقاع والصورة.',
   },
   {
     value: 'قصيدة نثر',
@@ -225,3 +230,196 @@ export function isClassicalPoetryType(poetryType?: string | null): boolean {
   const t = (poetryType ?? '').trim();
   return CLASSICAL_POETRY_TYPES.some((c) => c.value === t);
 }
+
+/** The 16 classical Arabic poetic meters (بحور الشعر الخليلية) */
+export const ARABIC_METERS: string[] = [
+  'الطويل',
+  'المديد',
+  'البسيط',
+  'الوافر',
+  'الكامل',
+  'الهزج',
+  'الرجز',
+  'الرمل',
+  'السريع',
+  'المنسرح',
+  'الخفيف',
+  'المضارع',
+  'المقتضب',
+  'المجتث',
+  'المتقارب',
+  'المتدارك',
+];
+
+/** The 4 editorial poetry specialties used to route & filter poems without new DB tables or roles */
+export const POETRY_SPECIALTIES = [
+  'الشعر الفصيح',
+  'الشعر العمودي والبحور',
+  'الشعر الشعبي العراقي',
+  'الشعر الحر وقصيدة النثر',
+] as const;
+
+export type PoetrySpecialty = (typeof POETRY_SPECIALTIES)[number];
+
+/** Themes suggested for classical & modern poems (complements IRAQI_POETRY_THEMES) */
+export const CLASSICAL_POETRY_THEMES: string[] = [
+  'وجداني',
+  'غزلي',
+  'وطني',
+  'اجتماعي',
+  'فلسفي',
+  'حزين',
+  'إنساني',
+  'تأملي',
+  'رثاء',
+  'حنين',
+  'تجارب جديدة',
+];
+
+const CLASSICAL_METERED_TYPES = new Set<string>(['عمودي', 'العمودي', 'تفعيلة', 'التفعيلة']);
+const RHYMED_TYPES = new Set<string>([
+  'عمودي',
+  'العمودي',
+  'تفعيلة',
+  'التفعيلة',
+  'الشعر الشعبي العمودي',
+  'الأبوذية',
+  'الدارمي',
+  'الزهيري',
+  'النصاوي',
+  'العتابة',
+]);
+const VERTICAL_HEMISTICH_TYPES = new Set<string>([
+  'عمودي',
+  'العمودي',
+  'الشعر الشعبي العمودي',
+  'الأبوذية',
+  'الدارمي',
+  'الزهيري',
+  'النصاوي',
+  'العتابة',
+]);
+
+/** Show Arabic meter selector only for classical metered forms (not prose poems or non-metered forms) */
+export function shouldShowMeter(poetryType?: string | null): boolean {
+  const t = (poetryType ?? '').trim();
+  return CLASSICAL_METERED_TYPES.has(t);
+}
+
+/** Show rhyme / rawi inputs only for forms that conventionally use rhyme or structured endings */
+export function shouldShowRhyme(poetryType?: string | null): boolean {
+  const t = (poetryType ?? '').trim();
+  return RHYMED_TYPES.has(t);
+}
+
+/** Suggest hemistich divider (صدر وعجز) prominently for vertical / paired forms */
+export function isVerticalHemistichType(poetryType?: string | null): boolean {
+  const t = (poetryType ?? '').trim();
+  return VERTICAL_HEMISTICH_TYPES.has(t);
+}
+
+export interface PoemMetadata {
+  meter?: string;
+  rhyme?: string;
+  rawi?: string;
+  theme?: string;
+  specialty?: PoetrySpecialty;
+  extraNote?: string;
+}
+
+const SPECIALTY_SET = new Set<string>(POETRY_SPECIALTIES);
+
+/**
+ * Parses human-readable poetry metadata stored in `articles.subtitle`
+ * with full backward compatibility for existing plain subtitles (e.g. "شعر شعبي عراقي · وجداني").
+ */
+export function parsePoemMetaSubtitle(subtitle?: string | null): PoemMetadata {
+  const raw = (subtitle ?? '').trim();
+  if (!raw) return {};
+
+  const parts = raw
+    .split('·')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const meta: PoemMetadata = {};
+  const extraParts: string[] = [];
+
+  for (const part of parts) {
+    if (part.startsWith('البحر:')) {
+      meta.meter = part.slice('البحر:'.length).trim();
+    } else if (part.startsWith('القافية:')) {
+      meta.rhyme = part.slice('القافية:'.length).trim();
+    } else if (part.startsWith('الروي:')) {
+      meta.rawi = part.slice('الروي:'.length).trim();
+    } else if (part.startsWith('الموضوع:')) {
+      meta.theme = part.slice('الموضوع:'.length).trim();
+    } else if (part.startsWith('الاختصاص:')) {
+      const value = part.slice('الاختصاص:'.length).trim();
+      if (SPECIALTY_SET.has(value)) {
+        meta.specialty = value as PoetrySpecialty;
+      } else {
+        extraParts.push(part);
+      }
+    } else if (part === 'شعر شعبي عراقي') {
+      if (!meta.specialty) meta.specialty = 'الشعر الشعبي العراقي';
+    } else if (
+      !meta.theme &&
+      (IRAQI_POETRY_THEMES.includes(part) || CLASSICAL_POETRY_THEMES.includes(part))
+    ) {
+      meta.theme = part;
+    } else {
+      extraParts.push(part);
+    }
+  }
+
+  if (extraParts.length > 0) {
+    meta.extraNote = extraParts.join(' · ');
+  }
+
+  return meta;
+}
+
+/**
+ * Serializes poetry metadata into a clean, readable Arabic subtitle string
+ * (zero JSON/code leakage, fully compatible with existing `articles.subtitle` column).
+ */
+export function formatPoemMetaSubtitle(meta: PoemMetadata): string {
+  const parts: string[] = [];
+  if (meta.meter?.trim()) parts.push(`البحر: ${meta.meter.trim()}`);
+  if (meta.rhyme?.trim()) parts.push(`القافية: ${meta.rhyme.trim()}`);
+  if (meta.rawi?.trim()) parts.push(`الروي: ${meta.rawi.trim()}`);
+  if (meta.theme?.trim()) parts.push(`الموضوع: ${meta.theme.trim()}`);
+  if (meta.specialty?.trim()) parts.push(`الاختصاص: ${meta.specialty.trim()}`);
+  if (meta.extraNote?.trim()) parts.push(meta.extraNote.trim());
+  return parts.join(' · ');
+}
+
+/**
+ * Infers a poem's editorial specialty using explicit metadata first,
+ * then falling back to existing category slug, poetry_type, and tags.
+ */
+export function inferPoetrySpecialty(article: {
+  kind?: string | null;
+  poetry_type?: string | null;
+  subtitle?: string | null;
+  category?: { slug?: string | null } | null;
+  tags?: { name?: string | null; name_ar?: string | null; slug?: string | null }[] | null;
+}): PoetrySpecialty {
+  const parsed = parsePoemMetaSubtitle(article.subtitle);
+  if (parsed.specialty) return parsed.specialty;
+
+  if (isIraqiPopularPoem({ ...article, kind: article.kind ?? 'poem' })) {
+    return 'الشعر الشعبي العراقي';
+  }
+
+  const t = (article.poetry_type ?? '').trim();
+  if (t === 'عمودي' || t === 'العمودي' || parsed.meter) {
+    return 'الشعر العمودي والبحور';
+  }
+  if (t === 'قصيدة نثر' || t === 'الشعر الحر' || t === 'تفعيلة' || t === 'التفعيلة') {
+    return 'الشعر الحر وقصيدة النثر';
+  }
+  return 'الشعر الفصيح';
+}
+

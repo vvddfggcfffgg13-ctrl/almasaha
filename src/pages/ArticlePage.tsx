@@ -291,6 +291,7 @@ export function ArticlePage() {
               poetryType={article.poetry_type}
               poetName={article.author?.display_name}
               categorySlug={article.category?.slug}
+              subtitle={article.subtitle}
               tags={article.tags}
               showRightsNotice
             />
