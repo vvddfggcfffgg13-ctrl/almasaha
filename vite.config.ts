@@ -1,11 +1,25 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const envPath = path.resolve(__dirname, '.env');
+  const localEnv = fs.existsSync(envPath) ? dotenv.parse(fs.readFileSync(envPath)) : {};
+  const define: Record<string, string> = {};
+  for (const key of ['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY']) {
+    const procVal = process.env[key] ?? '';
+    const isPlaceholder =
+      !procVal || procVal.includes('YOUR_PROJECT_ID') || procVal.includes('YOUR_SUPABASE_ANON_KEY');
+    if (isPlaceholder && localEnv[key]) {
+      define[`import.meta.env.${key}`] = JSON.stringify(localEnv[key]);
+    }
+  }
+
   return {
+    define,
     plugins: [
       react(),
       tailwindcss(),
@@ -40,6 +54,9 @@ export default defineConfig(() => {
       },
     },
     server: {
+      host: '0.0.0.0',
+      port: 3000,
+      allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

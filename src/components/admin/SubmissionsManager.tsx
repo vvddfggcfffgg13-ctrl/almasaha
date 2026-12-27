@@ -204,10 +204,14 @@ export function SubmissionsManager({
     [logs, selected]
   );
 
-  // Automatically verify account match when an editor submission is selected
+  // Automatically verify account match when an editor or non-approved writer submission is selected
   useEffect(() => {
-    if (!selected || selected.application_type !== 'editor') return;
-    const key = `${selected.id}:${selected.email}:${selected.applicant_user_id ?? ''}`;
+    if (!selected) return;
+    const isEditor = selected.application_type === 'editor';
+    const isPendingWriter =
+      (selected.application_type ?? 'writer') === 'writer' && selected.status !== 'approved';
+    if (!isEditor && !isPendingWriter) return;
+    const key = `${selected.id}:${selected.email}:${selected.applicant_user_id ?? ''}:${selected.status}`;
     if (checkedAutoRef.current.has(key)) return;
     checkedAutoRef.current.add(key);
 
@@ -222,7 +226,7 @@ export function SubmissionsManager({
         }
       })
       .catch(() => {
-        // Keep manual lookup button available if auto-check fails transiently
+        // Keep manual lookup / approve button available if auto-check fails transiently
         checkedAutoRef.current.delete(key);
       });
 
@@ -458,22 +462,193 @@ export function SubmissionsManager({
         'سيتم التحقق من وجود حساب مرتبط بهذا البريد، وترقية دوره من قارئ إلى كاتب مساهم فقط، وإنشاء ملف كاتب غير مكرر عند الحاجة. لن تُنشر أي مقالات تلقائياً ولن تُمنح صلاحيات محرر.',
       confirmLabel: 'ربط الحساب ومنح الصلاحية',
       onConfirm: async () => {
-        const res = await grantWriterFromSubmission(sub.id, true);
-        if (!res.account_found) {
+        setBusyId(sub.id);
+        try {
+          const res = await grantWriterFromSubmission(sub.id, true);
+          if (!res || !res.account_found) {
+            toast(
+              res?.message ||
+                'لا يوجد حساب مسجل بهذا البريد بعد. اطلب من المتقدم إنشاء حساب أولاً.',
+              'info'
+            );
+            return;
+          }
           toast(
-            res.message ||
-              'لا يوجد حساب مسجل بهذا البريد بعد. اطلب من المتقدم إنشاء حساب أولاً.',
-            'info'
+            res.role_granted
+              ? 'تم ربط الطلب ومنح دور الكاتب المساهم وإنشاء ملف الكاتب عند الحاجة.'
+              : 'تم ربط الطلب بالحساب وملف الكاتب (الدور الحالي أعلى أو مساهم مسبقاً).',
+            'success'
           );
-          return;
+          await onRefresh();
+        } catch (err) {
+          throw new Error(
+            formatSupabaseError(err, 'تعذّر ربط الحساب ومنح صفة كاتب مساهم.')
+          );
+        } finally {
+          setBusyId(null);
         }
-        toast(
-          res.role_granted
-            ? 'تم ربط الطلب ومنح دور الكاتب المساهم وإنشاء ملف الكاتب عند الحاجة.'
-            : 'تم ربط الطلب بالحساب وملف الكاتب (الدور الحالي أعلى أو مساهم مسبقاً).',
-          'success'
-        );
-        await onRefresh();
+      },
+    });
+  };
+
+  const handleApproveAndGrantWriter = async (sub: Submission) => {
+    if (busyId || sub.status === 'approved' || (sub.application_type ?? 'writer') !== 'writer') {
+      return;
+    }
+
+    setBusyId(sub.id);
+    let verified: VerifiedSubmissionAccount;
+    try {
+      verified = await resolveVerifiedAccountForSubmission(sub);
+      setLookupResult((prev) => ({
+        ...prev,
+        [sub.id]: { ...verified, checked: true },
+      }));
+    } catch (err) {
+      toast(
+        formatSupabaseError(
+          err,
+          'تعذّر التحقق من وجود حساب مطابق قبل القبول والتفعيل. يمكنك إعادة المحاولة أو استخدام «قبول فقط».'
+        ),
+        'error'
+      );
+      setBusyId(null);
+      return;
+    } finally {
+      setBusyId(null);
+    }
+
+    const willActivateWriter = Boolean(verified.found && !verified.mismatch);
+    const hasExistingHigherOrContributor =
+      willActivateWriter &&
+      Boolean(verified.current_role && verified.current_role !== 'reader');
+
+    const accountSummary = verified.mismatch
+      ? 'حالة الحساب: تعارض في هوية الحساب (المعرّف المرتبط بالطلب يختلف عن صاحب البريد) — سيتم قبول الطلب فقط ولن يُمنح أي دور أو ملف كاتب.'
+      : !verified.found
+      ? 'حالة الحساب: لا يوجد حساب مسجّل بهذا البريد الإلكتروني حتى الآن — سيُقبل الطلب فقط دون إنشاء حساب وهمي، ويمكنك لاحقاً استخدام «ربط الحساب ومنح صفة كاتب مساهم» بعد تسجيل المتقدم.'
+      : hasExistingHigherOrContributor
+      ? `حالة الحساب: حساب مطابق ومتحقَّق منه (${verified.full_name || 'عضو المساحة'} · ${roleLabel(verified.current_role)}) — لن يتكرر أو يُخفَّض الدور، وسيُربط الطلب وملف الكاتب غير المكرر عند الحاجة.`
+      : `حالة الحساب: حساب مطابق ومتحقَّق منه (${verified.full_name || 'عضو المساحة'} · ${roleLabel(verified.current_role)}) — سيُرقّى الدور من «قارئ» إلى «كاتب مساهم» (contributor) ويُنشأ ملف كاتب غير مكرر عند الحاجة دون نشر أي مقال تلقائياً.`;
+
+    const approvalSummary =
+      'سيُحدَّث الطلب إلى «مقبول» ويُرسل بريد القبول وفق الإعدادات الحالية.';
+
+    onConfirm({
+      title: willActivateWriter
+        ? `قبول طلب «${sub.full_name}» وتفعيل الكاتب؟`
+        : `قبول طلب «${sub.full_name}» فقط (دون تفعيل دور)؟`,
+      description: `المتقدم: ${sub.full_name} (${sub.email}). ${approvalSummary} ${accountSummary}`,
+      confirmLabel: willActivateWriter ? 'تأكيد القبول والتفعيل' : 'تأكيد قبول الطلب فقط',
+      onConfirm: async () => {
+        setBusyId(sub.id);
+        try {
+          const note = notes[sub.id] ?? sub.internal_note ?? '';
+          const applicantMessage = (applicantMessages[sub.id] ?? '').trim();
+          const shouldEmail = sub.status !== 'approved';
+
+          // Step 1: Accept the request first. Suppress duplicate in-app notice ONLY when
+          // writer activation will run immediately and emit the activation notice itself.
+          let emailResult: Awaited<ReturnType<typeof reviewSubmission>>['emailResult'] = null;
+          try {
+            const reviewRes = await reviewSubmission(sub, 'approved', note, currentUserId, {
+              notifyApplicant: willActivateWriter ? false : notifyApplicant,
+              sendEmail: shouldEmail,
+              applicantMessage,
+            });
+            emailResult = reviewRes.emailResult;
+          } catch (approveErr) {
+            throw new Error(formatSupabaseError(approveErr, 'تعذّر قبول الطلب.'));
+          }
+
+          if (emailResult?.ok && emailResult.status === 'sent') {
+            setApplicantMessages((prev) => ({ ...prev, [sub.id]: '' }));
+          }
+
+          // Step 2: Activate writer ONLY when a matching, non-conflicting verified account exists.
+          let activationFeedback: { kind: 'success' | 'info' | 'error'; text: string } | null =
+            null;
+          if (willActivateWriter) {
+            try {
+              const grantRes = await grantWriterFromSubmission(sub.id, true);
+              if (!grantRes || !grantRes.account_found) {
+                activationFeedback = {
+                  kind: 'info',
+                  text:
+                    grantRes?.message ||
+                    'تم قبول الطلب، لكن لا يوجد حساب مسجّل بهذا البريد حالياً. يمكنك إعادة المحاولة لاحقاً عبر زر «ربط الحساب ومنح صفة كاتب مساهم».',
+                };
+              } else {
+                activationFeedback = {
+                  kind: 'success',
+                  text: grantRes.role_granted
+                    ? 'وتم ربط الحساب ومنح صفة «كاتب مساهم» وإنشاء ملف الكاتب عند الحاجة.'
+                    : 'وتم ربط الطلب بالحساب وملف الكاتب (الدور الحالي أعلى أو مساهم مسبقاً دون تكرار).',
+                };
+              }
+            } catch (grantErr) {
+              // Approval already succeeded; never roll back or hide the activation error.
+              activationFeedback = {
+                kind: 'error',
+                text: `تم قبول الطلب بنجاح، لكن تعذّر تفعيل الكاتب: ${formatSupabaseError(
+                  grantErr,
+                  'خطأ غير متوقع.'
+                )} يمكنك إعادة المحاولة عبر زر «ربط الحساب ومنح صفة كاتب مساهم».`,
+              };
+            }
+          }
+
+          // Step 3: Present clear, non-conflicting feedback.
+          if (activationFeedback?.kind === 'error') {
+            toast(activationFeedback.text, 'error');
+            if (emailResult && !emailResult.ok) {
+              toast(
+                `كما فشل إرسال بريد القبول: ${emailResult.error || 'خطأ غير معروف'}`,
+                'error'
+              );
+            }
+          } else if (activationFeedback?.kind === 'success') {
+            const emailSuffix =
+              emailResult?.ok && emailResult.status === 'sent'
+                ? ' وأُرسل بريد القبول بنجاح.'
+                : emailResult?.skipped
+                ? ' (تم تخطي إرسال البريد لمنع التكرار أو حسب الإعداد).'
+                : '';
+            toast(`تم قبول الطلب ${activationFeedback.text}${emailSuffix}`, 'success');
+            if (emailResult && !emailResult.ok) {
+              toast(
+                `تم القبول وتفعيل الكاتب، لكن فشل إرسال بريد القبول: ${
+                  emailResult.error || 'خطأ غير معروف'
+                }`,
+                'error'
+              );
+            }
+          } else if (activationFeedback?.kind === 'info') {
+            toast(activationFeedback.text, 'info');
+            if (emailResult && !emailResult.ok) {
+              toast(
+                `تم قبول الطلب، لكن فشل إرسال بريد القبول: ${emailResult.error || 'خطأ غير معروف'}`,
+                'error'
+              );
+            }
+          } else {
+            const reasonText = verified.mismatch
+              ? 'تم قبول الطلب فقط (تُخطّي منح الصلاحية لوجود تعارض في هوية الحساب).'
+              : 'تم قبول الطلب فقط (لا يوجد حساب مسجّل بهذا البريد بعد؛ استخدم زر «ربط الحساب ومنح صفة كاتب مساهم» بعد تسجيل المتقدم).';
+            toast(reasonText, 'info');
+            if (emailResult && !emailResult.ok) {
+              toast(
+                `فشل إرسال بريد القبول: ${emailResult.error || 'خطأ غير معروف'}`,
+                'error'
+              );
+            }
+          }
+
+          // Always refresh so status updates to approved and retry button becomes visible if needed.
+          await onRefresh();
+        } finally {
+          setBusyId(null);
+        }
       },
     });
   };
@@ -944,14 +1119,36 @@ export function SubmissionsManager({
                 >
                   <ShieldAlert className="w-3.5 h-3.5" /> طلب معلومات إضافية
                 </button>
-                <button
-                  type="button"
-                  disabled={busyId === selected.id}
-                  onClick={() => handleStatusChange(selected, 'approved')}
-                  className="ios-tap px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" /> قبول
-                </button>
+                {(selected.application_type ?? 'writer') === 'writer' &&
+                selected.status !== 'approved' ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyId === selected.id}
+                      onClick={() => handleApproveAndGrantWriter(selected)}
+                      className="ios-tap px-4 py-2 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" /> قبول الطلب وتفعيل الكاتب
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === selected.id}
+                      onClick={() => handleStatusChange(selected, 'approved')}
+                      className="ios-tap px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" /> قبول فقط
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busyId === selected.id}
+                    onClick={() => handleStatusChange(selected, 'approved')}
+                    className="ios-tap px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /> قبول
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={busyId === selected.id}

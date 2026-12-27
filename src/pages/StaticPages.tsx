@@ -68,27 +68,27 @@ export function StaticPage({
     }
     const pageMeta: Record<typeof page, { title: string; description: string; schemaType: string }> = {
       about: {
-        title: 'من نحن | المساحة',
+        title: 'من نحن | مجلة المساحة',
         description: settings.pages.about_intro,
         schemaType: 'AboutPage',
       },
       'editorial-board': {
-        title: 'هيئة التحرير | المساحة',
+        title: 'هيئة التحرير | مجلة المساحة',
         description: 'تعرّف على أعضاء هيئة التحرير في مجلة المساحة الثقافية والفكرية.',
         schemaType: 'CollectionPage',
       },
       privacy: {
-        title: 'سياسة الخصوصية | المساحة',
+        title: 'سياسة الخصوصية | مجلة المساحة',
         description: 'كيف تتعامل مجلة المساحة مع بيانات الحسابات والمراسلات والتعليقات والنشرة البريدية.',
         schemaType: 'WebPage',
       },
       terms: {
-        title: 'شروط الاستخدام | المساحة',
+        title: 'شروط الاستخدام | مجلة المساحة',
         description: 'القواعد والشروط المنظمة لاستخدام منصة مجلة المساحة وحقوق الملكية الفكرية.',
         schemaType: 'WebPage',
       },
       'editorial-policy': {
-        title: 'سياسة النشر | المساحة',
+        title: 'سياسة النشر | مجلة المساحة',
         description: 'المعايير التحريرية والضوابط المهنية المعتمدة للنشر في مجلة المساحة.',
         schemaType: 'WebPage',
       },
@@ -106,10 +106,12 @@ export function StaticPage({
           description: meta.description,
           url: `${SITE_ORIGIN}/${page}`,
           inLanguage: 'ar',
+          isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
+          about: { '@id': `${SITE_ORIGIN}/#organization` },
         },
         buildBreadcrumbSchema([
           { name: 'الرئيسية', path: '/' },
-          { name: meta.title.replace(/\s*\|\s*المساحة$/, ''), path: `/${page}` },
+          { name: meta.title.replace(/\s*\|\s*(?:مجلة\s+)?المساحة$/, ''), path: `/${page}` },
         ]),
       ],
     });

@@ -1,0 +1,26 @@
+{
+  "name": "مجلة المساحة | ALMASAHA",
+  "short_name": "المساحة",
+  "description": "مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#080808",
+  "background_color": "#F1EEE7",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

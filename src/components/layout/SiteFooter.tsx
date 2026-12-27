@@ -26,8 +26,22 @@ export function SiteFooter() {
       <div className="max-w-6xl mx-auto ios-card-lg p-7 sm:p-10 space-y-8">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-8 hairline-b">
           <div className="md:col-span-4 space-y-3">
-            <Link to="/" className="text-2xl font-bold text-ink inline-block">
-              {settings.general.site_name}
+            <Link to="/" className="inline-flex items-center gap-2.5 text-2xl font-bold text-ink">
+              <img
+                src="/almasaha-symbol-black.svg"
+                alt="شعار مجلة المساحة"
+                width={28}
+                height={28}
+                className="w-7 h-7 shrink-0 dark:hidden"
+              />
+              <img
+                src="/almasaha-symbol-ivory.svg"
+                alt="شعار مجلة المساحة"
+                width={28}
+                height={28}
+                className="w-7 h-7 shrink-0 hidden dark:block"
+              />
+              <span>{settings.general.site_name}</span>
             </Link>
             <p className="text-sm text-ink-muted leading-relaxed max-w-sm">
               {settings.general.tagline} — {settings.general.identity}
@@ -114,7 +128,12 @@ export function SiteFooter() {
 
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-muted">
           <p>{settings.general.copyright}</p>
-          <p>المؤسس والمطور: {settings.general.founder}</p>
+          <p>
+            المؤسس والمحرر والمطوّر والمسؤول عن المجلة:{' '}
+            {settings.general.founder === 'مصطفى ناظم'
+              ? 'مصطفى ناظم محمد'
+              : settings.general.founder || 'مصطفى ناظم محمد'}
+          </p>
         </div>
       </div>
     </footer>

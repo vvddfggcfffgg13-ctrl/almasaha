@@ -1,10 +1,15 @@
 import type { Article, Author, VideoItem } from '../types/database';
+import { isIraqiPopularPoem } from './poetryConfig';
 
 export const DEFAULT_SITE_URL = 'https://almasaha.pages.dev';
-export const SITE_NAME_AR = 'المساحة';
-export const SITE_NAME_FULL = 'المساحة | ALMASAHA';
+export const SITE_NAME_AR = 'مجلة المساحة';
+export const SITE_SHORT_NAME = 'المساحة';
+export const SITE_NAME_FULL = 'مجلة المساحة | ALMASAHA';
+export const FOUNDER_FULL_NAME = 'مصطفى ناظم محمد';
+export const FOUNDER_ROLE = 'المؤسس والمحرر والمطوّر والمسؤول عن المجلة';
+export const OFFICIAL_EMAIL = 'fdm42143@gmail.com';
 export const DEFAULT_META_DESCRIPTION =
-  'المساحة مجلة ثقافية وفكرية وأدبية معاصرة مستقلة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. تُعنى بالأدب والشعر والفلسفة والنقد والحوارات والملفات الخاصة.';
+  'مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
 
 function resolveSiteUrl(): string {
   const envUrl = (import.meta.env.VITE_SITE_URL ?? '').trim().replace(/\/+$/, '');
@@ -22,6 +27,9 @@ function resolveSiteUrl(): string {
 }
 
 export const SITE_ORIGIN = resolveSiteUrl();
+export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-image.png`;
+export const DEFAULT_TWITTER_IMAGE = `${SITE_ORIGIN}/twitter-card.png`;
+export const DEFAULT_LOGO_URL = `${SITE_ORIGIN}/icon-512.png`;
 
 export function buildCanonicalUrl(pathname?: string): string {
   const raw =
@@ -31,6 +39,14 @@ export function buildCanonicalUrl(pathname?: string): string {
   const normalized =
     cleanPath === '/' ? '/' : `/${cleanPath.replace(/^\/+|\/+$/g, '')}`;
   return `${SITE_ORIGIN}${normalized}`;
+}
+
+export function resolveAbsoluteImageUrl(image?: string | null): string {
+  const trimmed = (image ?? '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) return `${SITE_ORIGIN}${trimmed}`;
+  return '';
 }
 
 export function cleanMetaText(text?: string | null, maxLength = 160): string {
@@ -48,8 +64,10 @@ export function cleanMetaText(text?: string | null, maxLength = 160): string {
 
 export function normalizePageTitle(title: string): string {
   const trimmed = title.trim();
-  if (!trimmed) return `${SITE_NAME_AR} | مجلة ثقافية وفكرية وأدبية معاصرة`;
-  if (trimmed.includes(SITE_NAME_AR)) return trimmed;
+  if (!trimmed) return `${SITE_NAME_FULL} — مجلة ثقافية فكرية معاصرة`;
+  if (trimmed.includes(SITE_NAME_AR) || trimmed.includes(SITE_SHORT_NAME)) {
+    return trimmed;
+  }
   return `${trimmed} | ${SITE_NAME_AR}`;
 }
 
@@ -82,8 +100,10 @@ function upsertLink(rel: string, href: string, hreflang?: string): void {
   el.setAttribute('href', href);
 }
 
-function upsertJsonLd(data?: Record<string, unknown> | Array<Record<string, unknown>> | null): void {
-  const id = 'almasaha-page-ldjson';
+function upsertJsonLdById(
+  id: string,
+  data?: Record<string, unknown> | Array<Record<string, unknown>> | null
+): void {
   const existing = document.getElementById(id);
   if (!data || (Array.isArray(data) && data.length === 0)) {
     existing?.remove();
@@ -94,6 +114,11 @@ function upsertJsonLd(data?: Record<string, unknown> | Array<Record<string, unkn
   script.type = 'application/ld+json';
   script.textContent = JSON.stringify(data);
   if (!existing) document.head.appendChild(script);
+}
+
+export function updateSiteJsonLd(description?: string): void {
+  if (typeof document === 'undefined') return;
+  upsertJsonLdById('almasaha-site-ldjson', buildHomeSchema(description));
 }
 
 export interface PageSeoOptions {
@@ -109,6 +134,7 @@ export interface PageSeoOptions {
   section?: string | null;
   authorName?: string | null;
   jsonLd?: Record<string, unknown> | Array<Record<string, unknown>> | null;
+  siteJsonLdDescription?: string;
 }
 
 export function applyPageSeo(options: PageSeoOptions): void {
@@ -138,19 +164,28 @@ export function applyPageSeo(options: PageSeoOptions): void {
   upsertMeta('property', 'og:description', desc);
   upsertMeta('property', 'og:url', canonicalUrl);
 
-  upsertMeta('name', 'twitter:card', options.image ? 'summary_large_image' : 'summary');
+  const customImage = resolveAbsoluteImageUrl(options.image);
+  const ogImage = customImage || DEFAULT_OG_IMAGE;
+  const twitterImage = customImage || DEFAULT_TWITTER_IMAGE;
+
+  upsertMeta('name', 'twitter:card', 'summary_large_image');
   upsertMeta('name', 'twitter:title', fullTitle);
   upsertMeta('name', 'twitter:description', desc);
+  upsertMeta('name', 'twitter:image', twitterImage);
+  upsertMeta('name', 'twitter:image:alt', fullTitle);
 
-  const safeImage = options.image && /^https?:\/\//i.test(options.image.trim()) ? options.image.trim() : '';
-  if (safeImage) {
-    upsertMeta('property', 'og:image', safeImage);
-    upsertMeta('property', 'og:image:alt', fullTitle);
-    upsertMeta('name', 'twitter:image', safeImage);
+  upsertMeta('property', 'og:image', ogImage);
+  upsertMeta('property', 'og:image:secure_url', ogImage);
+  upsertMeta('property', 'og:image:alt', fullTitle);
+
+  if (!customImage) {
+    upsertMeta('property', 'og:image:type', 'image/png');
+    upsertMeta('property', 'og:image:width', '1200');
+    upsertMeta('property', 'og:image:height', '630');
   } else {
-    removeMeta('property', 'og:image');
-    removeMeta('property', 'og:image:alt');
-    removeMeta('name', 'twitter:image');
+    removeMeta('property', 'og:image:type');
+    removeMeta('property', 'og:image:width');
+    removeMeta('property', 'og:image:height');
   }
 
   // Clean article-specific tags on non-article pages
@@ -166,19 +201,46 @@ export function applyPageSeo(options: PageSeoOptions): void {
     if (options.authorName) upsertMeta('property', 'article:author', options.authorName);
   }
 
-  upsertJsonLd(options.jsonLd ?? null);
+  // Keep a single unified site-level JSON-LD block (never duplicate on homepage)
+  if (options.siteJsonLdDescription !== undefined) {
+    updateSiteJsonLd(options.siteJsonLdDescription);
+  }
+
+  upsertJsonLdById('almasaha-page-ldjson', options.jsonLd ?? null);
 }
 
 /* ==================== Schema.org Builders (No Fake Data) ==================== */
 
+const PUBLISHER_REF = {
+  '@id': `${SITE_ORIGIN}/#organization`,
+};
+
 const PUBLISHER_ORG = {
   '@type': 'Organization',
+  '@id': `${SITE_ORIGIN}/#organization`,
   name: SITE_NAME_AR,
-  alternateName: 'ALMASAHA',
+  alternateName: [SITE_SHORT_NAME, 'ALMASAHA', SITE_NAME_FULL],
   url: `${SITE_ORIGIN}/`,
+  email: OFFICIAL_EMAIL,
+  logo: {
+    '@type': 'ImageObject',
+    '@id': `${SITE_ORIGIN}/#logo`,
+    url: DEFAULT_LOGO_URL,
+    contentUrl: DEFAULT_LOGO_URL,
+    width: 512,
+    height: 512,
+    caption: SITE_NAME_FULL,
+  },
+  image: DEFAULT_OG_IMAGE,
   founder: {
     '@type': 'Person',
-    name: 'مصطفى ناظم',
+    '@id': `${SITE_ORIGIN}/#founder`,
+    name: FOUNDER_FULL_NAME,
+    jobTitle: FOUNDER_ROLE,
+    worksFor: PUBLISHER_REF,
+  },
+  editor: {
+    '@id': `${SITE_ORIGIN}/#founder`,
   },
 };
 
@@ -198,21 +260,23 @@ export function buildBreadcrumbSchema(
 }
 
 export function buildHomeSchema(description?: string): Record<string, unknown> {
+  const desc = cleanMetaText(description, 220) || DEFAULT_META_DESCRIPTION;
   return {
     '@context': 'https://schema.org',
     '@graph': [
       {
         ...PUBLISHER_ORG,
-        '@id': `${SITE_ORIGIN}/#organization`,
-        description: cleanMetaText(description, 220) || DEFAULT_META_DESCRIPTION,
+        description: desc,
       },
       {
         '@type': 'WebSite',
         '@id': `${SITE_ORIGIN}/#website`,
         url: `${SITE_ORIGIN}/`,
         name: SITE_NAME_FULL,
+        alternateName: [SITE_NAME_AR, SITE_SHORT_NAME, 'ALMASAHA'],
+        description: desc,
         inLanguage: 'ar',
-        publisher: { '@id': `${SITE_ORIGIN}/#organization` },
+        publisher: PUBLISHER_REF,
         potentialAction: {
           '@type': 'SearchAction',
           target: `${SITE_ORIGIN}/search?q={search_term_string}`,
@@ -222,11 +286,12 @@ export function buildHomeSchema(description?: string): Record<string, unknown> {
       {
         '@type': 'Periodical',
         '@id': `${SITE_ORIGIN}/#periodical`,
-        name: SITE_NAME_AR,
-        alternateName: 'ALMASAHA',
+        name: SITE_NAME_FULL,
+        alternateName: [SITE_NAME_AR, SITE_SHORT_NAME, 'ALMASAHA'],
         url: `${SITE_ORIGIN}/`,
+        description: desc,
         inLanguage: 'ar',
-        publisher: { '@id': `${SITE_ORIGIN}/#organization` },
+        publisher: PUBLISHER_REF,
       },
     ],
   };
@@ -245,19 +310,26 @@ export function buildCollectionSchema(
     url: buildCanonicalUrl(path),
     inLanguage: 'ar',
     isPartOf: {
-      '@type': 'WebSite',
-      name: SITE_NAME_FULL,
-      url: `${SITE_ORIGIN}/`,
+      '@id': `${SITE_ORIGIN}/#website`,
     },
+    about: PUBLISHER_REF,
   };
 }
 
 export function buildArticleSchema(article: Article): Array<Record<string, unknown>> {
   const url = buildCanonicalUrl(`/article/${article.slug}`);
-  const schemaType =
-    article.kind === 'investigation' || article.kind === 'dossier'
-      ? 'Article'
-      : 'BlogPosting';
+  const isPoem = article.kind === 'poem';
+  const isIraqiPoem = isPoem && isIraqiPopularPoem(article);
+  const schemaType = isPoem
+    ? 'CreativeWork'
+    : article.kind === 'investigation' || article.kind === 'dossier'
+    ? 'Article'
+    : 'BlogPosting';
+
+  const desc = cleanMetaText(
+    article.seo_description || article.excerpt || article.subtitle || article.body_text,
+    200
+  );
 
   const schema: Record<string, unknown> = {
     '@context': 'https://schema.org',
@@ -266,33 +338,48 @@ export function buildArticleSchema(article: Article): Array<Record<string, unkno
       '@type': 'WebPage',
       '@id': url,
     },
-    headline: article.seo_title || article.title,
-    description: cleanMetaText(article.seo_description || article.excerpt || article.subtitle || article.body_text, 200),
+    [isPoem ? 'name' : 'headline']: article.seo_title || article.title,
+    description: desc || DEFAULT_META_DESCRIPTION,
     inLanguage: 'ar',
     url,
     publisher: PUBLISHER_ORG,
+    isPartOf: {
+      '@id': `${SITE_ORIGIN}/#website`,
+    },
     author: article.author
       ? {
           '@type': 'Person',
           name: article.author.display_name,
           url: buildCanonicalUrl(`/author/${article.author.slug}`),
         }
-      : PUBLISHER_ORG,
+      : PUBLISHER_REF,
   };
 
-  if (article.cover_image_url && /^https?:\/\//i.test(article.cover_image_url)) {
-    schema.image = [article.cover_image_url];
+  if (isPoem) {
+    schema.genre = isIraqiPoem
+      ? ['الشعر الشعبي العراقي', article.poetry_type || 'قصيدة شعبية'].filter(Boolean)
+      : ['الشعر العربي', article.poetry_type || 'قصيدة'].filter(Boolean);
+    schema.headline = article.seo_title || article.title;
   }
+
+  const coverUrl = resolveAbsoluteImageUrl(article.cover_image_url);
+  schema.image = [coverUrl || DEFAULT_OG_IMAGE];
+
   if (article.published_at) schema.datePublished = article.published_at;
   if (article.updated_at || article.published_at) {
     schema.dateModified = article.updated_at || article.published_at;
   }
-  if (article.category?.name_ar) schema.articleSection = article.category.name_ar;
+  if (article.category?.name_ar) {
+    if (!isPoem) schema.articleSection = article.category.name_ar;
+    else schema.keywords = article.category.name_ar;
+  }
 
   const breadcrumbs: Array<{ name: string; path: string }> = [
     { name: 'الرئيسية', path: '/' },
   ];
-  if (article.category?.slug && article.category?.name_ar) {
+  if (isIraqiPoem) {
+    breadcrumbs.push({ name: 'الشعر الشعبي العراقي', path: '/iraqi-poetry' });
+  } else if (article.category?.slug && article.category?.name_ar) {
     breadcrumbs.push({
       name: article.category.name_ar,
       path: article.category.slug === 'poetry' ? '/poetry' : `/category/${article.category.slug}`,
@@ -305,23 +392,40 @@ export function buildArticleSchema(article: Article): Array<Record<string, unkno
 
 export function buildPersonSchema(author: Author): Array<Record<string, unknown>> {
   const url = buildCanonicalUrl(`/author/${author.slug}`);
+  const desc = cleanMetaText(author.bio || author.literary_biography, 200);
   const person: Record<string, unknown> = {
-    '@context': 'https://schema.org',
     '@type': 'Person',
+    '@id': `${url}#person`,
     name: author.display_name,
     url,
-    jobTitle: author.title || 'كاتب مساهم',
-    description: cleanMetaText(author.bio || author.literary_biography, 200),
-    worksFor: PUBLISHER_ORG,
+    jobTitle: author.title || (author.is_poet ? 'شاعر مساهم' : 'كاتب مساهم'),
+    description: desc || undefined,
+    worksFor: PUBLISHER_REF,
   };
-  if (author.avatar_url && /^https?:\/\//i.test(author.avatar_url)) {
-    person.image = author.avatar_url;
+  const avatarUrl = resolveAbsoluteImageUrl(author.avatar_url);
+  if (avatarUrl) {
+    person.image = avatarUrl;
   }
   if (author.website_url && /^https?:\/\//i.test(author.website_url)) {
     person.sameAs = [author.website_url];
   }
+
+  const profilePage: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'ProfilePage',
+    '@id': url,
+    url,
+    name: `${author.display_name} | ${SITE_NAME_AR}`,
+    description: desc || `صفحة الكاتب ${author.display_name} في ${SITE_NAME_AR}.`,
+    inLanguage: 'ar',
+    isPartOf: {
+      '@id': `${SITE_ORIGIN}/#website`,
+    },
+    mainEntity: person,
+  };
+
   return [
-    person,
+    profilePage,
     buildBreadcrumbSchema([
       { name: 'الرئيسية', path: '/' },
       { name: 'الكتّاب', path: '/authors' },
@@ -340,10 +444,12 @@ export function buildVideoSchema(video: VideoItem): Array<Record<string, unknown
     inLanguage: 'ar',
     url,
     publisher: PUBLISHER_ORG,
+    isPartOf: {
+      '@id': `${SITE_ORIGIN}/#website`,
+    },
   };
-  if (video.cover_image_url && /^https?:\/\//i.test(video.cover_image_url)) {
-    schema.thumbnailUrl = [video.cover_image_url];
-  }
+  const thumbUrl = resolveAbsoluteImageUrl(video.cover_image_url);
+  schema.thumbnailUrl = [thumbUrl || DEFAULT_OG_IMAGE];
   if (video.published_at) schema.uploadDate = video.published_at;
   if (video.duration_seconds && video.duration_seconds > 0) {
     const mins = Math.floor(video.duration_seconds / 60);

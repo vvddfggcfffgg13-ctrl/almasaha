@@ -352,7 +352,7 @@ export function AdminDashboard() {
       await confirmState.onConfirm();
       setConfirmState(null);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر إتمام العملية.', 'error');
+      toast(formatSupabaseError(err, 'تعذّر إتمام العملية.'), 'error');
     } finally {
       setConfirmBusy(false);
     }

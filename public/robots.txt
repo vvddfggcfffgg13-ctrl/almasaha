@@ -11,6 +11,5 @@ Disallow: /notifications
 Disallow: /notifications/
 Disallow: /auth
 Disallow: /auth/
-Disallow: /search
 
 Sitemap: https://almasaha.pages.dev/sitemap.xml

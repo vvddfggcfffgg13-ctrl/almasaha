@@ -7,6 +7,7 @@ const CORE_STATIC_PATHS = [
   { path: '/', changefreq: 'daily', priority: '1.0' },
   { path: '/categories', changefreq: 'weekly', priority: '0.9' },
   { path: '/poetry', changefreq: 'weekly', priority: '0.9' },
+  { path: '/iraqi-poetry', changefreq: 'weekly', priority: '0.9' },
   { path: '/authors', changefreq: 'weekly', priority: '0.8' },
   { path: '/podcasts', changefreq: 'weekly', priority: '0.8' },
   { path: '/videos', changefreq: 'weekly', priority: '0.8' },
@@ -97,8 +98,8 @@ async function fetchPublicRows(baseUrl, anonKey, pathAndQuery) {
 
 async function main() {
   const origin = resolveOrigin(process.env.VITE_SITE_URL);
-  const supabaseUrl = (process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const supabaseAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const supabaseAnonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
   const seen = new Set();
   const entries = [];

@@ -103,7 +103,7 @@ export function ContactPage() {
   useEffect(() => {
     const desc = `تواصل مع مجلة المساحة للاستفسارات والاقتراحات والشكاوى عبر البريد الرسمي ${contactEmail}.`;
     applyPageSeo({
-      title: 'اتصل بنا | المساحة',
+      title: 'اتصل بنا | مجلة المساحة',
       description: desc,
       path: '/contact',
       jsonLd: [
@@ -114,6 +114,8 @@ export function ContactPage() {
           description: desc,
           url: `${SITE_ORIGIN}/contact`,
           inLanguage: 'ar',
+          isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
+          about: { '@id': `${SITE_ORIGIN}/#organization` },
         },
         buildBreadcrumbSchema([
           { name: 'الرئيسية', path: '/' },

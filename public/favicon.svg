@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 136 136" width="512" height="512" role="img" aria-label="رمز مجلة المساحة | ALMASAHA">
+  <title>رمز مجلة المساحة | ALMASAHA</title>
+  <rect x="0" y="0" width="136" height="136" rx="20" ry="20" fill="#080808" />
+  <g transform="translate(18, 18)">
+    <defs>
+    <clipPath id="clip-fav">
+      <path d="M 0 0 L 58 0 A 42 42 0 0 1 100 42 L 100 100 L 0 100 Z" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#clip-fav)">
+    <path d="M 0 0 L 58 0 A 42 42 0 0 1 100 42 L 100 100 L 0 100 Z" fill="#F1EEE7" />
+    <path d="M 56 53 L 43 53 C 23 53, 14 66, 14 88 L 14 105" fill="none" stroke="#080808" stroke-width="14.5" stroke-linecap="butt" stroke-linejoin="round" />
+    <circle cx="56" cy="36.5" r="23.75" fill="#080808" />
+    <circle cx="56" cy="36.5" r="9.25" fill="#F1EEE7" />
+  </g>
+  </g>
+</svg>

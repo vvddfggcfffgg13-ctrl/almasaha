@@ -41,9 +41,25 @@ export function DesktopSidebar() {
       className="hidden lg:flex lg:flex-col fixed top-0 right-0 bottom-0 w-64 z-30 glass-surface hairline-l p-4 overflow-y-auto no-scrollbar"
     >
       {/* Brand Masthead */}
-      <Link to="/" className="px-3 pt-2 pb-6 flex items-baseline justify-between gap-2">
-        <span className="text-2xl font-bold tracking-tight text-ink">المساحة</span>
-        <span className="text-[11px] font-medium text-ink-muted">ALMASAHA</span>
+      <Link to="/" className="px-3 pt-2 pb-6 flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-2.5 min-w-0">
+          <img
+            src="/almasaha-symbol-black.svg"
+            alt="شعار مجلة المساحة"
+            width={28}
+            height={28}
+            className="w-7 h-7 shrink-0 dark:hidden"
+          />
+          <img
+            src="/almasaha-symbol-ivory.svg"
+            alt="شعار مجلة المساحة"
+            width={28}
+            height={28}
+            className="w-7 h-7 shrink-0 hidden dark:block"
+          />
+          <span className="text-2xl font-bold tracking-tight text-ink">المساحة</span>
+        </span>
+        <span className="text-[11px] font-medium text-ink-muted shrink-0">ALMASAHA</span>
       </Link>
 
       {/* Main Groups */}
@@ -192,8 +208,22 @@ export function MobileTopBar() {
   return (
     <header className="lg:hidden sticky top-0 z-30 h-14 glass-surface hairline-b">
       <div className="h-full px-4 flex items-center justify-between gap-3">
-        <Link to="/" className="text-xl font-bold tracking-tight text-ink whitespace-nowrap">
-          المساحة
+        <Link to="/" className="inline-flex items-center gap-2 text-xl font-bold tracking-tight text-ink whitespace-nowrap">
+          <img
+            src="/almasaha-symbol-black.svg"
+            alt="شعار مجلة المساحة"
+            width={24}
+            height={24}
+            className="w-6 h-6 shrink-0 dark:hidden"
+          />
+          <img
+            src="/almasaha-symbol-ivory.svg"
+            alt="شعار مجلة المساحة"
+            width={24}
+            height={24}
+            className="w-6 h-6 shrink-0 hidden dark:block"
+          />
+          <span>المساحة</span>
         </Link>
 
         <div className="flex items-center gap-1">

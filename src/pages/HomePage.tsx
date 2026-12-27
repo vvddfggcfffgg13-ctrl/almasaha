@@ -22,7 +22,7 @@ import {
   formatNumber,
   kindLabel,
 } from '../lib/utils';
-import { applyPageSeo, buildHomeSchema } from '../lib/seo';
+import { applyPageSeo } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
 import { HomePageSkeleton } from '../components/ui/Skeleton';
@@ -147,16 +147,23 @@ export function HomePage() {
   }, []);
 
   useEffect(() => {
-    const homeTitle = settings.seo.default_title || 'المساحة | مجلة ثقافية وفكرية وأدبية معاصرة';
+    const homeTitle =
+      settings.seo.default_title && settings.seo.default_title !== 'المساحة | مجلة ثقافية وفكرية وأدبية معاصرة'
+        ? settings.seo.default_title
+        : 'مجلة المساحة | ALMASAHA — مجلة ثقافية فكرية معاصرة';
     const homeDesc =
-      settings.seo.default_description ||
-      'منصة ثقافية فكرية مستقلة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+      settings.seo.default_description &&
+      settings.seo.default_description !==
+        'منصة مستقلة للإنسان والفكر والأدب والثقافة والمعرفة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.'
+        ? settings.seo.default_description
+        : 'مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
     applyPageSeo({
       title: homeTitle,
       description: homeDesc,
       path: '/',
       type: 'website',
-      jsonLd: buildHomeSchema(homeDesc),
+      siteJsonLdDescription: homeDesc,
+      jsonLd: null,
     });
     loadHome();
   }, [loadHome, settings.seo.default_title, settings.seo.default_description]);

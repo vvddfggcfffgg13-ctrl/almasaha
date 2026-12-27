@@ -10,7 +10,9 @@
 
 interface SitemapEnv {
   VITE_SUPABASE_URL?: string;
+  SUPABASE_URL?: string;
   VITE_SUPABASE_ANON_KEY?: string;
+  SUPABASE_ANON_KEY?: string;
   VITE_SITE_URL?: string;
 }
 
@@ -27,6 +29,7 @@ const CORE_STATIC_PATHS: Array<{ path: string; changefreq: SitemapEntry['changef
   { path: '/', changefreq: 'daily', priority: '1.0' },
   { path: '/categories', changefreq: 'weekly', priority: '0.9' },
   { path: '/poetry', changefreq: 'weekly', priority: '0.9' },
+  { path: '/iraqi-poetry', changefreq: 'weekly', priority: '0.9' },
   { path: '/authors', changefreq: 'weekly', priority: '0.8' },
   { path: '/podcasts', changefreq: 'weekly', priority: '0.8' },
   { path: '/videos', changefreq: 'weekly', priority: '0.8' },
@@ -121,8 +124,8 @@ async function fetchSupabaseRest<T>(
 
 export async function onRequestGet(context: { env: SitemapEnv }): Promise<Response> {
   const origin = resolveOrigin(context.env?.VITE_SITE_URL);
-  const supabaseUrl = (context.env?.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
-  const supabaseAnonKey = (context.env?.VITE_SUPABASE_ANON_KEY ?? '').trim();
+  const supabaseUrl = (context.env?.SUPABASE_URL ?? context.env?.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const supabaseAnonKey = (context.env?.SUPABASE_ANON_KEY ?? context.env?.VITE_SUPABASE_ANON_KEY ?? '').trim();
 
   const seen = new Set<string>();
   const entries: SitemapEntry[] = [];
