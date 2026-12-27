@@ -11,9 +11,14 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { STORAGE_BUCKETS } from '../../lib/supabase';
-import { saveArticle, uploadMediaFile } from '../../services/adminService';
+import {
+  createEditorialReview,
+  fetchEditorialReviews,
+  saveArticle,
+  uploadMediaFile,
+} from '../../services/adminService';
 import { fetchArticleBlocks } from '../../services/contentService';
-import { isEditorOrHigher } from '../../lib/utils';
+import { editorialDecisionLabel, formatArabicDate, isEditorOrHigher } from '../../lib/utils';
 import { ArticleBlockRenderer } from '../articles/ArticleBlockRenderer';
 import type {
   Article,
@@ -23,6 +28,8 @@ import type {
   BlockType,
   Category,
   ContentKind,
+  EditorialDecision,
+  EditorialReview,
 } from '../../types/database';
 
 const BLOCK_TYPE_LABELS: Array<{ type: BlockType; label: string }> = [
@@ -68,8 +75,14 @@ export function ArticleEditor({
   const [excerpt, setExcerpt] = useState(initial?.excerpt ?? '');
   const [coverUrl, setCoverUrl] = useState(initial?.cover_image_url ?? '');
   const [coverCaption, setCoverCaption] = useState(initial?.cover_caption ?? '');
+  const availableAuthors = canPublish
+    ? authors
+    : authors.filter((a) => user?.id && a.user_id === user.id);
+
   const [categoryId, setCategoryId] = useState(initial?.category_id ?? categories[0]?.id ?? '');
-  const [authorId, setAuthorId] = useState(initial?.author_id ?? authors[0]?.id ?? '');
+  const [authorId, setAuthorId] = useState(
+    initial?.author_id ?? (canPublish ? authors[0]?.id ?? '' : availableAuthors[0]?.id ?? '')
+  );
   const [kind, setKind] = useState<ContentKind>(initial?.kind ?? 'article');
   const [poetryType, setPoetryType] = useState(initial?.poetry_type ?? 'قصيدة نثر');
   const [bodyText, setBodyText] = useState(initial?.body_text ?? '');
@@ -87,6 +100,11 @@ export function ArticleEditor({
     { id: 'init-1', block_order: 0, block_type: 'paragraph', content: { text: initial?.body_text ?? '' } },
   ]);
 
+  const [reviews, setReviews] = useState<EditorialReview[]>([]);
+  const [reviewDecision, setReviewDecision] = useState<EditorialDecision>('approved');
+  const [reviewNote, setReviewNote] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+
   useEffect(() => {
     if (!initial?.id) {
       setLoadingBlocks(false);
@@ -103,10 +121,37 @@ export function ArticleEditor({
         }
       })
       .catch(() => {
-        // Keep body_text fallback silently visible
+        toast('تعذّر تحميل بعض كتل المقال، تم عرض النص البديل مؤقتاً.', 'info');
       })
       .finally(() => setLoadingBlocks(false));
+
+    fetchEditorialReviews(initial.id)
+      .then(setReviews)
+      .catch(() => {
+        // Table may not yet have records visible to this role
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.id, initial?.body_text]);
+
+  const handleAddEditorialReview = async () => {
+    if (!initial?.id || !user || !canPublish || submittingReview) return;
+    setSubmittingReview(true);
+    try {
+      const created = await createEditorialReview(initial.id, user.id, reviewDecision, reviewNote);
+      setReviews((prev) => [created, ...prev]);
+      setReviewNote('');
+      if (reviewDecision === 'changes_requested') {
+        setStatus('draft');
+      } else if (reviewDecision === 'rejected') {
+        setStatus('archived');
+      }
+      toast('تم تسجيل ملاحظة المراجعة التحريرية.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر حفظ المراجعة التحريرية.', 'error');
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
 
   const addBlock = (type: BlockType) => {
     setBlocks((prev) => [
@@ -210,9 +255,9 @@ export function ArticleEditor({
         status: effectiveStatus,
         is_featured: canPublish ? isFeatured : false,
         is_editors_pick: canPublish ? isEditorsPick : false,
-        is_visible: isVisible,
+        is_visible: canPublish ? isVisible : false,
         allow_comments: allowComments,
-        scheduled_at: scheduledAt || null,
+        scheduled_at: canPublish ? scheduledAt || null : null,
         seo_title: seoTitle,
         seo_description: seoDescription,
         blocks: kind === 'poem' ? [] : blocks,
@@ -265,11 +310,21 @@ export function ArticleEditor({
           </button>
           <button
             type="button"
-            onClick={() => handleSave(canPublish ? 'published' : 'in_review')}
+            onClick={() => handleSave(canPublish ? (status === 'published' || status === 'archived' || status === 'in_review' ? status : 'published') : 'in_review')}
             disabled={saving || uploadingCover}
             className="ios-tap px-5 py-2 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
-            {saving ? 'جارٍ الحفظ...' : canPublish ? (initial?.status === 'published' ? 'حفظ التعديلات' : 'نشر المقال') : 'إرسال للمراجعة'}
+            {saving
+              ? 'جارٍ الحفظ...'
+              : canPublish
+              ? status === 'archived'
+                ? 'حفظ كمؤرشف'
+                : status === 'in_review'
+                ? 'حفظ قيد المراجعة'
+                : initial?.status === 'published'
+                ? 'حفظ التعديلات'
+                : 'نشر المقال'
+              : 'إرسال للمراجعة'}
           </button>
           <button type="button" onClick={onClose} className="px-3 py-2 text-xs text-ink-muted hover:text-ink cursor-pointer">
             إلغاء
@@ -461,9 +516,14 @@ export function ArticleEditor({
               <div className="space-y-1">
                 <label className="text-xs text-ink-muted">الكاتب</label>
                 <select value={authorId} onChange={(e) => setAuthorId(e.target.value)} className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink">
-                  <option value="">هيئة التحرير</option>
-                  {authors.map((a) => <option key={a.id} value={a.id}>{a.display_name}</option>)}
+                  <option value="">{canPublish ? 'هيئة التحرير' : 'بدون ملف كاتب مرتبط'}</option>
+                  {availableAuthors.map((a) => <option key={a.id} value={a.id}>{a.display_name}</option>)}
                 </select>
+                {!canPublish && availableAuthors.length === 0 && (
+                  <p className="text-[11px] text-ink-muted leading-relaxed">
+                    حسابك غير مرتبط بملف كاتب بعد؛ يمكنك إرسال المسودة للمراجعة وستقوم الإدارة بربط ملفك قبل النشر.
+                  </p>
+                )}
               </div>
               {canPublish && (
                 <>
@@ -499,18 +559,67 @@ export function ArticleEditor({
                       <input type="checkbox" checked={isEditorsPick} onChange={(e) => setIsEditorsPick(e.target.checked)} className="accent-[var(--brand-accent)]" />
                       <span>ضمن المقالات المختارة</span>
                     </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={isVisible} onChange={(e) => setIsVisible(e.target.checked)} className="accent-[var(--brand-accent)]" />
+                      <span>مرئي للقرّاء</span>
+                    </label>
                   </>
                 )}
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={isVisible} onChange={(e) => setIsVisible(e.target.checked)} className="accent-[var(--brand-accent)]" />
-                  <span>مرئي للقرّاء</span>
-                </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={allowComments} onChange={(e) => setAllowComments(e.target.checked)} className="accent-[var(--brand-accent)]" />
                   <span>تفعيل التعليقات</span>
                 </label>
               </div>
             </div>
+
+            {initial?.id && (canPublish || reviews.length > 0) && (
+              <div className="ios-card p-5 space-y-3">
+                <h3 className="text-sm font-bold text-ink">المراجعة التحريرية والملاحظات</h3>
+                {canPublish && (
+                  <div className="space-y-2 pb-3 hairline-b">
+                    <select
+                      value={reviewDecision}
+                      onChange={(e) => setReviewDecision(e.target.value as EditorialDecision)}
+                      className="w-full min-h-[38px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
+                    >
+                      <option value="approved">اعتماد تحريري</option>
+                      <option value="changes_requested">طلب تعديلات (يعود لمسودة عند الحفظ)</option>
+                      <option value="rejected">رفض / أرشفة</option>
+                    </select>
+                    <textarea
+                      rows={3}
+                      value={reviewNote}
+                      onChange={(e) => setReviewNote(e.target.value)}
+                      placeholder="ملاحظة تحريرية للكاتب أو لهيئة التحرير..."
+                      className="w-full p-2.5 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={submittingReview}
+                      onClick={handleAddEditorialReview}
+                      className="ios-tap w-full min-h-[36px] rounded-full bg-accent-soft text-accent text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {submittingReview ? 'جارٍ التسجيل...' : 'حفظ قرار المراجعة'}
+                    </button>
+                  </div>
+                )}
+                {reviews.length === 0 ? (
+                  <p className="text-xs text-ink-muted">لا توجد ملاحظات مراجعة مسجّلة لهذه المادة بعد.</p>
+                ) : (
+                  <div className="space-y-2 max-h-60 overflow-y-auto">
+                    {reviews.map((r) => (
+                      <div key={r.id} className="p-2.5 rounded-xl bg-canvas hairline space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-semibold text-accent">{editorialDecisionLabel(r.decision)}</span>
+                          <span className="text-ink-muted">{formatArabicDate(r.created_at)}</span>
+                        </div>
+                        {r.note && <p className="text-xs text-ink-secondary leading-relaxed whitespace-pre-line">{r.note}</p>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="ios-card p-5 space-y-3">
               <h3 className="text-sm font-bold text-ink">صورة الغلاف</h3>

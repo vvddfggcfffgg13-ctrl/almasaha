@@ -220,7 +220,7 @@ export function HomePage() {
             className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-accent-soft text-xs font-semibold text-accent hover:opacity-90"
           >
             <PenLine className="w-3.5 h-3.5" />
-            <span>انضم إلى كتّابنا</span>
+            <span>انضم إلينا</span>
           </Link>
         </div>
       </header>

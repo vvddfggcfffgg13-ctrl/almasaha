@@ -74,7 +74,7 @@ export function SiteFooter() {
               <li><Link to="/about" className="hover:text-accent transition-colors">من نحن</Link></li>
               <li><Link to="/editorial-board" className="hover:text-accent transition-colors">هيئة التحرير</Link></li>
               <li><Link to="/authors" className="hover:text-accent transition-colors">الكتّاب</Link></li>
-              <li><Link to="/join" className="hover:text-accent transition-colors">انضم للكتّاب</Link></li>
+              <li><Link to="/join" className="hover:text-accent transition-colors">انضم إلى المساحة</Link></li>
               <li><Link to="/contact" className="hover:text-accent transition-colors">اتصل بنا</Link></li>
             </ul>
           </div>

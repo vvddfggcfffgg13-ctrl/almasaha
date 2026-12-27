@@ -1,6 +1,7 @@
 import { isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
-import { hydrateArticles } from './contentService';
+import { hydrateArticles, isArticlePubliclyVisible } from './contentService';
 import type {
+  ApplicationType,
   Article,
   Author,
   CommentItem,
@@ -273,7 +274,8 @@ export async function fetchFollowingFeed(userId: string): Promise<Article[]> {
     .order('published_at', { ascending: false })
     .limit(20);
   if (error) throw error;
-  return hydrateArticles((data ?? []) as Article[]);
+  const visible = ((data ?? []) as Article[]).filter(isArticlePubliclyVisible);
+  return hydrateArticles(visible);
 }
 
 /* ========================= البودكاست المحفوظ والمتابَع ========================= */
@@ -353,7 +355,112 @@ export async function submitReport(payload: {
   if (error) throw error;
 }
 
-/* ========================= طلبات الانضمام للكتّاب ========================= */
+/* ========================= طلبات الانضمام (كاتب / محرر / متطوع) ========================= */
+
+export interface SubmitApplicationPayload {
+  applicationType: ApplicationType;
+  applicantUserId?: string | null;
+  fullName: string;
+  email: string;
+  phone?: string;
+  specialty: string;
+  bio?: string;
+  experience?: string;
+  skills?: string;
+  availability?: string;
+  writingSamples?: string;
+  portfolioLinks?: string;
+  messageToEditors?: string;
+  volunteerAck: boolean;
+  publishingPolicyAck?: boolean;
+  websiteHp?: string;
+  turnstileToken?: string;
+}
+
+export async function submitApplication(payload: SubmitApplicationPayload): Promise<void> {
+  // Honeypot silently drops automated spam without exposing detection
+  if (payload.websiteHp && payload.websiteHp.trim().length > 0) {
+    return;
+  }
+
+  const email = payload.email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    throw new Error('يرجى إدخال بريد إلكتروني صحيح.');
+  }
+  if (!payload.volunteerAck) {
+    throw new Error('يجب الإقرار بطبيعة المشاركة التطوعية قبل إرسال الطلب.');
+  }
+  if (payload.applicationType === 'writer' && !payload.publishingPolicyAck) {
+    throw new Error('يجب الموافقة على سياسة النشر قبل إرسال طلب الكاتب.');
+  }
+
+  const client = requireSupabase();
+  const useEdge = Boolean(import.meta.env.VITE_TURNSTILE_SITE_KEY);
+
+  if (useEdge) {
+    const { data: sessionData } = await client.auth.getSession();
+    const token = sessionData.session?.access_token;
+    const res = await fetch('/api/submissions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        applicationType: payload.applicationType,
+        applicantUserId: payload.applicantUserId ?? null,
+        fullName: payload.fullName.trim().slice(0, 120),
+        email: email.slice(0, 254),
+        phone: (payload.phone ?? '').trim().slice(0, 40),
+        specialty: payload.specialty.trim().slice(0, 160),
+        bio: (payload.bio ?? '').trim().slice(0, 4000),
+        experience: (payload.experience ?? '').trim().slice(0, 4000),
+        skills: (payload.skills ?? '').trim().slice(0, 3000),
+        availability: (payload.availability ?? '').trim().slice(0, 200),
+        writingSamples: (payload.writingSamples ?? '').trim().slice(0, 12000),
+        portfolioLinks: (payload.portfolioLinks ?? '').trim().slice(0, 2000),
+        messageToEditors: (payload.messageToEditors ?? '').trim().slice(0, 4000),
+        volunteerAck: true,
+        publishingPolicyAck: Boolean(payload.publishingPolicyAck),
+        website_hp: payload.websiteHp ?? '',
+        turnstileToken: payload.turnstileToken ?? '',
+      }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      throw new Error(body.error || 'تعذّر إرسال الطلب حالياً. حاول لاحقاً.');
+    }
+    return;
+  }
+
+  const { error } = await client.from('submissions').insert({
+    application_type: payload.applicationType,
+    applicant_user_id: payload.applicantUserId ?? null,
+    full_name: payload.fullName.trim().slice(0, 120),
+    email: email.slice(0, 254),
+    phone: (payload.phone ?? '').trim().slice(0, 40),
+    specialty: payload.specialty.trim().slice(0, 160),
+    bio: (payload.bio ?? '').trim().slice(0, 4000),
+    experience: (payload.experience ?? '').trim().slice(0, 4000),
+    skills: (payload.skills ?? '').trim().slice(0, 3000),
+    availability: (payload.availability ?? '').trim().slice(0, 200),
+    writing_samples: (payload.writingSamples ?? '').trim().slice(0, 12000),
+    portfolio_links: (payload.portfolioLinks ?? '').trim().slice(0, 2000),
+    message_to_editors: (payload.messageToEditors ?? '').trim().slice(0, 4000),
+    volunteer_ack: true,
+    publishing_policy_ack: Boolean(payload.publishingPolicyAck),
+    status: 'pending',
+  });
+
+  if (error) {
+    if (error.message?.includes('column') && error.message?.includes('does not exist')) {
+      throw new Error(
+        'يتطلب إرسال الطلبات الجديدة تطبيق ملف الترقية (supabase/migrations/007_join_workflow_and_security_hardening.sql) على قاعدة بيانات Supabase أولاً.'
+      );
+    }
+    throw error;
+  }
+}
 
 export async function submitWriterApplication(payload: {
   applicantUserId?: string | null;
@@ -364,33 +471,58 @@ export async function submitWriterApplication(payload: {
   writingSamples: string;
   portfolioLinks?: string;
 }): Promise<void> {
-  const client = requireSupabase();
-  const { error } = await client.from('submissions').insert({
-    applicant_user_id: payload.applicantUserId ?? null,
-    full_name: payload.fullName.trim(),
-    email: payload.email.trim().toLowerCase(),
-    specialty: payload.specialty.trim(),
-    bio: payload.bio.trim(),
-    writing_samples: payload.writingSamples.trim(),
-    portfolio_links: (payload.portfolioLinks ?? '').trim(),
-    status: 'pending',
+  return submitApplication({
+    applicationType: 'writer',
+    ...payload,
+    volunteerAck: true,
+    publishingPolicyAck: true,
   });
-  if (error) throw error;
 }
 
 /* ========================= النشرة البريدية ========================= */
 
-export async function subscribeNewsletter(email: string): Promise<'subscribed' | 'duplicate'> {
-  const client = requireSupabase();
+export async function subscribeNewsletter(
+  email: string,
+  options?: { websiteHp?: string; turnstileToken?: string }
+): Promise<'accepted'> {
+  if (options?.websiteHp && options.websiteHp.trim().length > 0) {
+    return 'accepted';
+  }
   const normalized = email.trim().toLowerCase();
+  if (!normalized || normalized.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalized)) {
+    throw new Error('يرجى إدخال بريد إلكتروني صحيح.');
+  }
+
+  const client = requireSupabase();
+  if (import.meta.env.VITE_TURNSTILE_SITE_KEY) {
+    const res = await fetch('/api/newsletter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: normalized,
+        website_hp: options?.websiteHp ?? '',
+        turnstileToken: options?.turnstileToken ?? '',
+      }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new Error(body.error || 'تعذّر إتمام الاشتراك حالياً.');
+    return 'accepted';
+  }
+
+  // Prefer neutral RPC (migration 007) to prevent email enumeration
+  const { error: rpcError } = await client.rpc('subscribe_newsletter_safe', {
+    target_email: normalized,
+  });
+  if (!rpcError) return 'accepted';
+
+  // Fallback before migration 007 is applied — still return neutral result!
   const { error } = await client
     .from('newsletter_subscribers')
     .insert({ email: normalized, status: 'active' });
-  if (error) {
-    if (error.code === '23505') return 'duplicate';
+  if (error && error.code !== '23505') {
     throw error;
   }
-  return 'subscribed';
+  return 'accepted';
 }
 
 /* ========================= الإشعارات ========================= */

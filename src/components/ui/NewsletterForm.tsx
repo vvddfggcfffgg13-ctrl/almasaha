@@ -5,7 +5,8 @@ import { subscribeNewsletter } from '../../services/interactionService';
 
 export function NewsletterForm({ compact = false }: { compact?: boolean }) {
   const [email, setEmail] = useState('');
-  const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'duplicate' | 'error'>('idle');
+  const [honeypot, setHoneypot] = useState('');
+  const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -25,15 +26,10 @@ export function NewsletterForm({ compact = false }: { compact?: boolean }) {
     setStatus('submitting');
     setMessage('');
     try {
-      const result = await subscribeNewsletter(cleaned);
-      if (result === 'duplicate') {
-        setStatus('duplicate');
-        setMessage('هذا البريد الإلكتروني مشترك بالفعل في نشرة المساحة.');
-      } else {
-        setStatus('success');
-        setMessage('تم تسجيل بريدك الإلكتروني بنجاح في نشرة المساحة.');
-        setEmail('');
-      }
+      await subscribeNewsletter(cleaned, { websiteHp: honeypot });
+      setStatus('success');
+      setMessage('إذا لم يكن بريدك مسجلاً مسبقاً، فقد أُضيف إلى قائمة نشرة المساحة بنجاح.');
+      setEmail('');
     } catch (err) {
       setStatus('error');
       setMessage(err instanceof Error ? err.message : 'تعذّر إتمام الاشتراك حالياً.');
@@ -42,6 +38,17 @@ export function NewsletterForm({ compact = false }: { compact?: boolean }) {
 
   return (
     <form onSubmit={handleSubmit} className={compact ? 'w-full' : 'w-full max-w-lg'} noValidate>
+      <div className="sr-only" aria-hidden="true">
+        <label htmlFor="newsletter-website">لا تملأ هذا الحقل</label>
+        <input
+          id="newsletter-website"
+          type="text"
+          tabIndex={-1}
+          autoComplete="off"
+          value={honeypot}
+          onChange={(e) => setHoneypot(e.target.value)}
+        />
+      </div>
       <div className="flex flex-col sm:flex-row gap-3">
         <label htmlFor="newsletter-email" className="sr-only">
           البريد الإلكتروني
@@ -73,8 +80,6 @@ export function NewsletterForm({ compact = false }: { compact?: boolean }) {
           className={`mt-2.5 text-xs leading-relaxed ${
             status === 'success'
               ? 'text-emerald-700 dark:text-emerald-400'
-              : status === 'duplicate'
-              ? 'text-ink-secondary'
               : 'text-red-700 dark:text-red-400'
           }`}
         >

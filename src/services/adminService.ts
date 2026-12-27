@@ -12,6 +12,8 @@ import type {
   Category,
   CommentItem,
   ContentKind,
+  EditorialDecision,
+  EditorialReview,
   MediaAsset,
   NewsletterSubscriber,
   Profile,
@@ -20,6 +22,7 @@ import type {
   SiteSettingsMap,
   Submission,
   SubmissionStatus,
+  VolunteerRoleStatus,
 } from '../types/database';
 
 export interface DashboardStats {
@@ -550,10 +553,11 @@ export async function fetchAdminSubmissions(): Promise<Submission[]> {
 }
 
 export async function reviewSubmission(
-  submissionId: string,
+  submission: Submission,
   status: SubmissionStatus,
   internalNote: string,
-  actorId: string
+  actorId: string,
+  options?: { notifyApplicant?: boolean }
 ): Promise<void> {
   const client = requireSupabase();
   const { error } = await client
@@ -564,9 +568,133 @@ export async function reviewSubmission(
       reviewed_by: actorId,
       reviewed_at: new Date().toISOString(),
     })
+    .eq('id', submission.id);
+  if (error) throw error;
+
+  // Optionally notify applicant via in-app notifications ONLY (never exposing internal_note)
+  if (options?.notifyApplicant && submission.applicant_user_id) {
+    const titleMap: Partial<Record<SubmissionStatus, string>> = {
+      under_review: 'طلبك قيد المراجعة في المساحة',
+      needs_info: 'نحتاج معلومات إضافية حول طلبك',
+      approved: 'تم قبول طلب انضمامك إلى المساحة',
+      rejected: 'تحديث حول طلب انضمامك إلى المساحة',
+    };
+    const bodyMap: Partial<Record<SubmissionStatus, string>> = {
+      under_review: 'بدأت هيئة التحرير بمراجعة طلبك وسنتواصل معك عند اتخاذ القرار.',
+      needs_info: 'يرجى التواصل عبر البريد الرسمي للمجلة (fdm42143@gmail.com) لاستكمال بعض التفاصيل.',
+      approved:
+        'تم قبول طلبك مبدئياً. ستتواصل معك الإدارة لإتمام الخطوات التالية؛ علماً أن صلاحيات التحرير تُمنح بقرار مستقل.',
+      rejected:
+        'نشكر لك اهتمامك بمجلة المساحة، ونعتذر عن عدم إمكانية قبول الطلب في المرحلة الحالية.',
+    };
+    const title = titleMap[status];
+    const body = bodyMap[status];
+    if (title && body) {
+      try {
+        await client.from('notifications').insert({
+          user_id: submission.applicant_user_id,
+          type: 'editorial_notice',
+          title,
+          body,
+          link_url: '/notifications',
+        });
+      } catch {
+        // Non-blocking notification insert
+      }
+    }
+  }
+
+  await logAuditAction(actorId, 'review_submission', 'submissions', submission.id, {
+    application_type: submission.application_type ?? 'writer',
+    from_status: submission.status,
+    to_status: status,
+  });
+}
+
+export async function updateSubmissionVolunteerStatus(
+  submissionId: string,
+  volunteerRoleStatus: VolunteerRoleStatus,
+  actorId: string
+): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('submissions')
+    .update({ volunteer_role_status: volunteerRoleStatus })
     .eq('id', submissionId);
   if (error) throw error;
-  await logAuditAction(actorId, 'review_submission', 'submissions', submissionId, { status });
+  await logAuditAction(actorId, 'update_volunteer_status', 'submissions', submissionId, {
+    volunteer_role_status: volunteerRoleStatus,
+  });
+}
+
+export async function lookupProfileByEmail(
+  email: string
+): Promise<{ user_id: string; full_name: string; current_role: AppRole } | null> {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('lookup_profile_by_email', {
+    target_email: email.trim().toLowerCase(),
+  });
+  if (error) throw error;
+  const rows = (data ?? []) as Array<{ user_id: string; full_name: string; current_role: AppRole }>;
+  return rows[0] ?? null;
+}
+
+export interface GrantWriterResult {
+  account_found: boolean;
+  user_id?: string;
+  role_granted: boolean;
+  author_id?: string;
+  author_created: boolean;
+  message?: string;
+}
+
+export async function grantWriterFromSubmission(
+  submissionId: string,
+  createAuthorProfile = true
+): Promise<GrantWriterResult> {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('grant_writer_from_submission', {
+    target_submission_id: submissionId,
+    create_author_profile: createAuthorProfile,
+  });
+  if (error) throw error;
+  return data as GrantWriterResult;
+}
+
+export async function fetchEditorialReviews(articleId: string): Promise<EditorialReview[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const { data, error } = await supabase
+    .from('editorial_reviews')
+    .select('*')
+    .eq('article_id', articleId)
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as EditorialReview[];
+}
+
+export async function createEditorialReview(
+  articleId: string,
+  reviewerId: string,
+  decision: EditorialDecision,
+  note: string
+): Promise<EditorialReview> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('editorial_reviews')
+    .insert({
+      article_id: articleId,
+      reviewer_id: reviewerId,
+      decision,
+      note: note.trim(),
+    })
+    .select('*')
+    .single();
+  if (error) throw error;
+  await logAuditAction(reviewerId, 'create_editorial_review', 'editorial_reviews', (data as EditorialReview).id, {
+    article_id: articleId,
+    decision,
+  });
+  return data as EditorialReview;
 }
 
 export async function saveAuthor(

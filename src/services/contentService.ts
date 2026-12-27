@@ -100,16 +100,32 @@ export async function fetchCategories(includeInactive = false): Promise<Category
   return (data ?? []) as Category[];
 }
 
+export function isArticlePubliclyVisible(article: Pick<Article, 'status' | 'is_visible' | 'scheduled_at'>): boolean {
+  if (article.status !== 'published' || !article.is_visible) return false;
+  if (!article.scheduled_at) return true;
+  const scheduledMs = new Date(article.scheduled_at).getTime();
+  return Number.isNaN(scheduledMs) || scheduledMs <= Date.now();
+}
+
 export async function fetchCategoryArticleCounts(): Promise<Record<string, number>> {
   if (!isSupabaseConfigured || !supabase) return {};
   const { data, error } = await supabase
     .from('articles')
-    .select('category_id')
+    .select('category_id, status, is_visible, scheduled_at')
     .eq('status', 'published')
     .eq('is_visible', true);
   if (error || !data) return {};
   const counts: Record<string, number> = {};
   for (const row of data) {
+    if (
+      !isArticlePubliclyVisible({
+        status: row.status as Article['status'],
+        is_visible: Boolean(row.is_visible),
+        scheduled_at: (row.scheduled_at as string | null) ?? null,
+      })
+    ) {
+      continue;
+    }
     const cid = row.category_id as string | null;
     if (cid) counts[cid] = (counts[cid] ?? 0) + 1;
   }
@@ -219,7 +235,10 @@ export async function fetchArticles(options?: {
   return hydrateArticles(visible);
 }
 
-export async function fetchArticleBySlug(slug: string): Promise<Article | null> {
+export async function fetchArticleBySlug(
+  slug: string,
+  options?: { allowUnpublishedOrScheduled?: boolean }
+): Promise<Article | null> {
   if (!isSupabaseConfigured || !supabase) return null;
 
   const { data, error } = await supabase
@@ -231,7 +250,12 @@ export async function fetchArticleBySlug(slug: string): Promise<Article | null> 
   if (error) throw error;
   if (!data) return null;
 
-  const hydratedList = await hydrateArticles([data as Article]);
+  const rawArticle = data as Article;
+  if (!options?.allowUnpublishedOrScheduled && !isArticlePubliclyVisible(rawArticle)) {
+    return null;
+  }
+
+  const hydratedList = await hydrateArticles([rawArticle]);
   const hydrated = hydratedList[0];
 
   const [blocksRes, tagsRes] = await Promise.allSettled([
@@ -279,6 +303,12 @@ export async function fetchArticleBlocks(articleId: string): Promise<ArticleBloc
 export async function recordArticleView(articleId: string): Promise<void> {
   if (!isSupabaseConfigured || !supabase) return;
   try {
+    // Lightweight client-side session deduplication (DB RPC enforces real guard)
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const key = `almasaha_viewed_${articleId}`;
+      if (window.sessionStorage.getItem(key)) return;
+      window.sessionStorage.setItem(key, '1');
+    }
     await supabase.rpc('record_article_view', { target_article_id: articleId });
   } catch {
     // Non-blocking
@@ -476,7 +506,7 @@ export async function searchAll(query: string, categorySlug?: string): Promise<S
 
   const rawArts =
     articlesRes.status === 'fulfilled' && !articlesRes.value.error
-      ? ((articlesRes.value.data ?? []) as Article[])
+      ? ((articlesRes.value.data ?? []) as Article[]).filter(isArticlePubliclyVisible)
       : [];
   let arts = await hydrateArticles(rawArts);
   if (categorySlug) {

@@ -229,7 +229,7 @@ export function StaticPage({
               to="/join"
               className="ios-tap px-5 py-2.5 rounded-full bg-surface-subtle text-ink text-xs font-semibold"
             >
-              انضم إلى الكتّاب
+              انضم إلى المساحة
             </Link>
           </div>
         </section>

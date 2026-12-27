@@ -117,7 +117,7 @@ export function DesktopSidebar() {
           )}
           <NavLink to="/join" className={linkClass}>
             <PenLine className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>انضم للكتّاب</span>
+            <span>انضم إلى المساحة</span>
           </NavLink>
           {canAccessAdmin(role) && (
             <NavLink to="/admin" className={linkClass}>

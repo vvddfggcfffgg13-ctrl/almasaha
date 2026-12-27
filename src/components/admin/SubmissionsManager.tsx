@@ -1,0 +1,726 @@
+import { useMemo, useState } from 'react';
+import {
+  Archive,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Mail,
+  Search,
+  ShieldAlert,
+  UserCheck,
+  UserPlus,
+  XCircle,
+} from 'lucide-react';
+import {
+  grantWriterFromSubmission,
+  lookupProfileByEmail,
+  reviewSubmission,
+  updateSubmissionVolunteerStatus,
+} from '../../services/adminService';
+import { useToast } from '../../contexts/ToastContext';
+import {
+  applicationTypeLabel,
+  auditActionLabel,
+  formatArabicDate,
+  roleLabel,
+  sanitizeUrl,
+  submissionStatusLabel,
+  volunteerStatusLabel,
+} from '../../lib/utils';
+import { EmptyState } from '../ui/EmptyState';
+import type {
+  AppRole,
+  ApplicationType,
+  AuditLog,
+  Submission,
+  SubmissionStatus,
+} from '../../types/database';
+
+interface SubmissionsManagerProps {
+  submissions: Submission[];
+  logs: AuditLog[];
+  currentUserId: string;
+  currentRole?: AppRole;
+  onRefresh: () => Promise<void>;
+  onOpenUsersTab: () => void;
+  onConfirm: (config: {
+    title: string;
+    description: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    onConfirm: () => Promise<void>;
+  }) => void;
+}
+
+const STATUS_BADGE_CLASS: Record<SubmissionStatus, string> = {
+  pending: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  under_review: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  needs_info: 'bg-orange-500/10 text-orange-700 dark:text-orange-300',
+  approved: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  rejected: 'bg-red-500/10 text-red-700 dark:text-red-300',
+  archived: 'bg-surface-subtle text-ink-muted',
+};
+
+const STATUS_ORDER: Record<SubmissionStatus, number> = {
+  pending: 0,
+  under_review: 1,
+  needs_info: 2,
+  approved: 3,
+  rejected: 4,
+  archived: 5,
+};
+
+function parseLinks(raw?: string): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[\n,،\s]+/)
+    .map((x) => sanitizeUrl(x))
+    .filter(Boolean);
+}
+
+export function SubmissionsManager({
+  submissions,
+  logs,
+  currentUserId,
+  currentRole,
+  onRefresh,
+  onOpenUsersTab,
+  onConfirm,
+}: SubmissionsManagerProps) {
+  const { toast } = useToast();
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | ApplicationType>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | SubmissionStatus>('all');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'status'>('newest');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [notifyApplicant, setNotifyApplicant] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [lookupResult, setLookupResult] = useState<
+    Record<string, { found: boolean; full_name?: string; current_role?: AppRole; user_id?: string }>
+  >({});
+
+  const counts = useMemo(() => {
+    const byStatus: Record<string, number> = {};
+    const byType: Record<string, number> = {};
+    for (const s of submissions) {
+      byStatus[s.status] = (byStatus[s.status] ?? 0) + 1;
+      const t = s.application_type ?? 'writer';
+      byType[t] = (byType[t] ?? 0) + 1;
+    }
+    return { byStatus, byType };
+  }, [submissions]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = submissions.filter((s) => {
+      const t = s.application_type ?? 'writer';
+      if (typeFilter !== 'all' && t !== typeFilter) return false;
+      if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        s.full_name.toLowerCase().includes(q) ||
+        s.email.toLowerCase().includes(q) ||
+        (s.specialty ?? '').toLowerCase().includes(q) ||
+        (s.skills ?? '').toLowerCase().includes(q) ||
+        (s.experience ?? '').toLowerCase().includes(q)
+      );
+    });
+
+    list.sort((a, b) => {
+      if (sortBy === 'status') {
+        const diff = (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9);
+        if (diff !== 0) return diff;
+      }
+      const ta = new Date(a.created_at).getTime();
+      const tb = new Date(b.created_at).getTime();
+      return sortBy === 'oldest' ? ta - tb : tb - ta;
+    });
+    return list;
+  }, [submissions, search, typeFilter, statusFilter, sortBy]);
+
+  const selected = filtered.find((s) => s.id === selectedId) ?? filtered[0] ?? null;
+  const selectedLogs = useMemo(
+    () =>
+      selected
+        ? logs.filter((l) => l.entity_type === 'submissions' && l.entity_id === selected.id)
+        : [],
+    [logs, selected]
+  );
+
+  const handleStatusChange = async (sub: Submission, nextStatus: SubmissionStatus) => {
+    if (busyId) return;
+    setBusyId(sub.id);
+    try {
+      const note = notes[sub.id] ?? sub.internal_note ?? '';
+      await reviewSubmission(sub, nextStatus, note, currentUserId, {
+        notifyApplicant: notifyApplicant && nextStatus !== 'archived',
+      });
+      toast(`تم تحديث حالة الطلب إلى «${submissionStatusLabel(nextStatus)}».`, 'success');
+      await onRefresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة الطلب.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleLookupAccount = async (sub: Submission) => {
+    setBusyId(sub.id);
+    try {
+      const match = await lookupProfileByEmail(sub.email);
+      if (match) {
+        setLookupResult((prev) => ({
+          ...prev,
+          [sub.id]: { found: true, ...match },
+        }));
+        toast(`وُجد حساب مطابق: ${match.full_name || sub.email}`, 'success');
+      } else {
+        setLookupResult((prev) => ({ ...prev, [sub.id]: { found: false } }));
+        toast('لا يوجد حساب مسجل بهذا البريد الإلكتروني بعد.', 'info');
+      }
+    } catch (err) {
+      toast(
+        err instanceof Error
+          ? err.message
+          : 'تعذّر فحص الحساب. تأكد من تطبيق الترقية 007 على Supabase.',
+        'error'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleGrantWriter = (sub: Submission) => {
+    onConfirm({
+      title: `منح «${sub.full_name}» صفة كاتب مساهم؟`,
+      description:
+        'سيتم التحقق من وجود حساب مرتبط بهذا البريد، وترقية دوره من قارئ إلى كاتب مساهم فقط، وإنشاء ملف كاتب غير مكرر عند الحاجة. لن تُنشر أي مقالات تلقائياً ولن تُمنح صلاحيات محرر.',
+      confirmLabel: 'ربط الحساب ومنح الصلاحية',
+      onConfirm: async () => {
+        const res = await grantWriterFromSubmission(sub.id, true);
+        if (!res.account_found) {
+          toast(
+            res.message ||
+              'لا يوجد حساب مسجل بهذا البريد بعد. اطلب من المتقدم إنشاء حساب أولاً.',
+            'info'
+          );
+          return;
+        }
+        toast(
+          res.role_granted
+            ? 'تم ربط الطلب ومنح دور الكاتب المساهم وإنشاء ملف الكاتب عند الحاجة.'
+            : 'تم ربط الطلب بالحساب وملف الكاتب (الدور الحالي أعلى أو مساهم مسبقاً).',
+          'success'
+        );
+        await onRefresh();
+      },
+    });
+  };
+
+  const handleVolunteerToggle = async (sub: Submission, next: 'active' | 'inactive') => {
+    setBusyId(sub.id);
+    try {
+      await updateSubmissionVolunteerStatus(sub.id, next, currentUserId);
+      toast(
+        next === 'active'
+          ? 'تم تفعيل حالة المتطوع (دون منح أي صلاحيات تحريرية أو إدارية).'
+          : 'تم تحديث حالة المتطوع إلى غير نشط.',
+        'success'
+      );
+      await onRefresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة المتطوع.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (submissions.length === 0) {
+    return (
+      <EmptyState
+        icon={<UserCheck className="w-7 h-7" />}
+        title="لا توجد طلبات انضمام حالياً"
+        description="عندما يتقدم كتّاب أو محررون أو متطوعون عبر صفحة «انضم إلى المساحة» ستظهر طلباتهم هنا."
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Header & Summary */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-ink">
+            إدارة طلبات الانضمام ({submissions.length})
+          </h2>
+          <p className="text-xs text-ink-muted">
+            كتّاب: {counts.byType.writer ?? 0} · محررون: {counts.byType.editor ?? 0} · متطوعون:{' '}
+            {counts.byType.volunteer ?? 0}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2 text-xs">
+          <span className="px-3 py-1 rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-300 font-medium">
+            جديد: {counts.byStatus.pending ?? 0}
+          </span>
+          <span className="px-3 py-1 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 font-medium">
+            قيد المراجعة: {counts.byStatus.under_review ?? 0}
+          </span>
+          <span className="px-3 py-1 rounded-full bg-orange-500/10 text-orange-700 dark:text-orange-300 font-medium">
+            بحاجة معلومات: {counts.byStatus.needs_info ?? 0}
+          </span>
+          <span className="px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-medium">
+            مقبول: {counts.byStatus.approved ?? 0}
+          </span>
+        </div>
+      </div>
+
+      {/* Search, Filters & Sort */}
+      <div className="ios-card p-4 grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ابحث بالاسم أو البريد أو المجال..."
+            className="w-full min-h-[40px] pr-9 pl-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+          />
+        </div>
+
+        <select
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value as 'all' | ApplicationType)}
+          aria-label="تصفية حسب نوع الطلب"
+          className="min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
+        >
+          <option value="all">جميع المسارات</option>
+          <option value="writer">كاتب</option>
+          <option value="editor">محرر</option>
+          <option value="volunteer">متطوع</option>
+        </select>
+
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as 'all' | SubmissionStatus)}
+          aria-label="تصفية حسب الحالة"
+          className="min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
+        >
+          <option value="all">جميع الحالات</option>
+          <option value="pending">جديد</option>
+          <option value="under_review">قيد المراجعة</option>
+          <option value="needs_info">بحاجة إلى معلومات إضافية</option>
+          <option value="approved">مقبول</option>
+          <option value="rejected">مرفوض</option>
+          <option value="archived">مؤرشف</option>
+        </select>
+
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as 'newest' | 'oldest' | 'status')}
+          aria-label="ترتيب الطلبات"
+          className="min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
+        >
+          <option value="newest">الأحدث أولاً</option>
+          <option value="oldest">الأقدم أولاً</option>
+          <option value="status">حسب الحالة</option>
+        </select>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="ios-card p-8 text-center text-sm text-ink-muted">
+          لا توجد طلبات مطابقة لخيارات البحث والتصفية الحالية.
+        </div>
+      ) : (
+        <div className="grid xl:grid-cols-12 gap-5 items-start">
+          {/* List */}
+          <div className="xl:col-span-5 ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+            {filtered.map((s) => {
+              const active = selected?.id === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSelectedId(s.id)}
+                  className={`w-full text-right p-4 space-y-1.5 cursor-pointer transition-colors ${
+                    active ? 'bg-accent-soft/70' : 'hover:bg-surface-subtle/60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sm text-ink truncate">{s.full_name}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                        STATUS_BADGE_CLASS[s.status]
+                      }`}
+                    >
+                      {submissionStatusLabel(s.status)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-accent truncate">
+                    {applicationTypeLabel(s.application_type)} · {s.specialty}
+                  </p>
+                  <p className="text-[11px] text-ink-muted flex items-center justify-between gap-2">
+                    <span dir="ltr" className="truncate">
+                      {s.email}
+                    </span>
+                    <span className="shrink-0">{formatArabicDate(s.created_at)}</span>
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Detail Panel */}
+          {selected && (
+            <div className="xl:col-span-7 ios-card-lg p-5 sm:p-6 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 hairline-b">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-xl font-bold text-ink">{selected.full_name}</h3>
+                    <span className="px-2.5 py-0.5 rounded-full bg-accent-soft text-accent text-xs font-semibold">
+                      {applicationTypeLabel(selected.application_type)}
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                        STATUS_BADGE_CLASS[selected.status]
+                      }`}
+                    >
+                      {submissionStatusLabel(selected.status)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-ink-secondary">
+                    المجال: <span className="font-medium text-ink">{selected.specialty}</span> ·{' '}
+                    تاريخ التقديم: {formatArabicDate(selected.created_at)}
+                  </p>
+                  <p className="text-xs text-ink-muted flex flex-wrap items-center gap-3">
+                    <span dir="ltr">{selected.email}</span>
+                    {selected.phone && <span dir="ltr">{selected.phone}</span>}
+                  </p>
+                </div>
+
+                {/* Safe mailto link — NEVER includes internal_note */}
+                <a
+                  href={`mailto:${selected.email}?subject=${encodeURIComponent(
+                    `متابعة طلب الانضمام إلى مجلة المساحة (${applicationTypeLabel(
+                      selected.application_type
+                    )})`
+                  )}`}
+                  className="ios-tap px-4 min-h-[38px] rounded-full bg-surface-subtle text-xs font-semibold text-ink hover:text-accent inline-flex items-center gap-1.5"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>مراسلة المتقدم</span>
+                </a>
+              </div>
+
+              {/* Consent Badges */}
+              <div className="flex flex-wrap gap-2 text-[11px]">
+                <span
+                  className={`px-3 py-1 rounded-full font-medium ${
+                    selected.volunteer_ack
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-surface-subtle text-ink-muted'
+                  }`}
+                >
+                  {selected.volunteer_ack
+                    ? '✓ أقرّ بطبيعة المشاركة التطوعية'
+                    : 'طلب سابق قبل إضافة إقرار العمل التطوعي'}
+                </span>
+                {(selected.application_type ?? 'writer') === 'writer' && (
+                  <span
+                    className={`px-3 py-1 rounded-full font-medium ${
+                      selected.publishing_policy_ack
+                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-surface-subtle text-ink-muted'
+                    }`}
+                  >
+                    {selected.publishing_policy_ack
+                      ? '✓ وافق على سياسة النشر'
+                      : 'موافقة سياسة النشر غير مسجلة (طلب قديم)'}
+                  </span>
+                )}
+              </div>
+
+              {/* Applicant Details */}
+              <div className="space-y-4 text-sm">
+                {selected.bio && (
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-semibold text-ink-muted">النبذة التعريفية</h4>
+                    <p className="text-ink-secondary leading-relaxed whitespace-pre-line bg-canvas p-3.5 rounded-xl">
+                      {selected.bio}
+                    </p>
+                  </div>
+                )}
+
+                {selected.experience && (
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-semibold text-ink-muted">المؤهلات والخبرات</h4>
+                    <p className="text-ink-secondary leading-relaxed whitespace-pre-line bg-canvas p-3.5 rounded-xl">
+                      {selected.experience}
+                    </p>
+                  </div>
+                )}
+
+                {selected.skills && (
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-semibold text-ink-muted">المهارات</h4>
+                    <p className="text-ink-secondary leading-relaxed whitespace-pre-line bg-canvas p-3.5 rounded-xl">
+                      {selected.skills}
+                    </p>
+                  </div>
+                )}
+
+                {selected.availability && (
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-semibold text-ink-muted">الوقت التقريبي المتاح</h4>
+                    <p className="text-xs text-ink-secondary bg-canvas px-3.5 py-2.5 rounded-xl">
+                      {selected.availability}
+                    </p>
+                  </div>
+                )}
+
+                {selected.writing_samples && (
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-semibold text-ink-muted">
+                      عينة الكتابة / الأعمال المقدمة
+                    </h4>
+                    <p className="text-xs text-ink-secondary leading-relaxed whitespace-pre-line bg-canvas p-3.5 rounded-xl max-h-60 overflow-y-auto">
+                      {selected.writing_samples}
+                    </p>
+                  </div>
+                )}
+
+                {selected.message_to_editors && (
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-semibold text-ink-muted">رسالة المتقدم</h4>
+                    <p className="text-xs text-ink-secondary leading-relaxed whitespace-pre-line bg-canvas p-3.5 rounded-xl">
+                      {selected.message_to_editors}
+                    </p>
+                  </div>
+                )}
+
+                {parseLinks(selected.portfolio_links).length > 0 && (
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-semibold text-ink-muted">الروابط المرفقة</h4>
+                    <div className="flex flex-wrap gap-2">
+                      {parseLinks(selected.portfolio_links).map((url) => (
+                        <a
+                          key={url}
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          dir="ltr"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-subtle text-xs text-accent hover:underline max-w-full truncate"
+                        >
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{url}</span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Internal Note (Never shared with applicant) */}
+              <div className="space-y-2 pt-3 hairline-t">
+                <label className="text-xs font-semibold text-ink-muted block">
+                  ملاحظة داخلية لهيئة التحرير (سرية — لا تُرسل للمتقدم)
+                </label>
+                <textarea
+                  rows={2}
+                  value={notes[selected.id] ?? selected.internal_note ?? ''}
+                  onChange={(e) => setNotes({ ...notes, [selected.id]: e.target.value })}
+                  placeholder="أضف ملاحظة داخلية أو سبب القرار للمراجعة..."
+                  className="w-full p-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+                />
+                <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notifyApplicant}
+                    onChange={(e) => setNotifyApplicant(e.target.checked)}
+                    className="accent-[var(--brand-accent)]"
+                  />
+                  <span>
+                    إرسال إشعار داخل الموقع عند توفر حساب للمتقدم (بدون تضمين الملاحظة الداخلية)
+                  </span>
+                </label>
+              </div>
+
+              {/* Status Action Buttons */}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busyId === selected.id}
+                  onClick={() => handleStatusChange(selected, 'under_review')}
+                  className="ios-tap px-4 py-2 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Clock className="w-3.5 h-3.5" /> بدء المراجعة
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === selected.id}
+                  onClick={() => handleStatusChange(selected, 'needs_info')}
+                  className="ios-tap px-4 py-2 rounded-full bg-orange-500/15 text-orange-800 dark:text-orange-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" /> طلب معلومات إضافية
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === selected.id}
+                  onClick={() => handleStatusChange(selected, 'approved')}
+                  className="ios-tap px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" /> قبول
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === selected.id}
+                  onClick={() => handleStatusChange(selected, 'rejected')}
+                  className="ios-tap px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <XCircle className="w-3.5 h-3.5" /> رفض
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === selected.id}
+                  onClick={() => handleStatusChange(selected, 'archived')}
+                  className="ios-tap px-4 py-2 rounded-full bg-surface-subtle text-ink-secondary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Archive className="w-3.5 h-3.5" /> أرشفة
+                </button>
+              </div>
+
+              {/* Post-Approval Safe Account Linking */}
+              {selected.status === 'approved' && (
+                <div className="p-4 rounded-2xl bg-surface-subtle hairline space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold text-ink">
+                      خطوات ما بعد القبول ({applicationTypeLabel(selected.application_type)})
+                    </h4>
+                    <button
+                      type="button"
+                      disabled={busyId === selected.id}
+                      onClick={() => handleLookupAccount(selected)}
+                      className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+                    >
+                      فحص وجود حساب بالبريد
+                    </button>
+                  </div>
+
+                  {lookupResult[selected.id] && (
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      {lookupResult[selected.id].found ? (
+                        <>
+                          حساب موجود: <strong>{lookupResult[selected.id].full_name}</strong> · الدور
+                          الحالي: <strong>{roleLabel(lookupResult[selected.id].current_role)}</strong>
+                        </>
+                      ) : (
+                        'لا يوجد حساب مسجل بهذا البريد الإلكتروني حتى الآن. لا تنشئ حساباً بكلمة مرور افتراضية؛ اطلب من المتقدم التسجيل عبر /auth بنفس البريد.'
+                      )}
+                    </p>
+                  )}
+
+                  {(selected.application_type ?? 'writer') === 'writer' && (
+                    <div className="space-y-2">
+                      <p className="text-xs text-ink-muted leading-relaxed">
+                        {selected.linked_author_id
+                          ? 'تم ربط هذا الطلب بملف كاتب في النظام مسبقاً.'
+                          : 'عند التفعيل يُمنح المستخدم دور «كاتب مساهم» (contributor) فقط عند وجود حساب، ويُنشأ له ملف كاتب غير مكرر دون نشر أي مقال تلقائياً.'}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={busyId === selected.id}
+                        onClick={() => handleGrantWriter(selected)}
+                        className="ios-tap px-5 py-2 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>
+                          {selected.linked_author_id
+                            ? 'تحديث ربط حساب الكاتب'
+                            : 'ربط الحساب ومنح صفة كاتب مساهم'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  {selected.application_type === 'editor' && (
+                    <div className="space-y-2">
+                      <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+                        تنبيه أمني: قبول طلب المحرر لا يمنح دور <code>editor</code> تلقائياً. تعيين
+                        صلاحيات التحرير إجراء مستقل ومؤكد يملكه المؤسس فقط من تبويب «المستخدمون».
+                      </p>
+                      {currentRole === 'founder' && (
+                        <button
+                          type="button"
+                          onClick={onOpenUsersTab}
+                          className="ios-tap px-4 py-2 rounded-full bg-surface text-xs font-semibold text-ink hairline cursor-pointer"
+                        >
+                          الانتقال إلى إدارة المستخدمين والأدوار
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {selected.application_type === 'volunteer' && (
+                    <div className="space-y-2">
+                      <p className="text-xs text-ink-muted leading-relaxed">
+                        الحالة الحالية:{' '}
+                        <strong className="text-ink">
+                          {volunteerStatusLabel(selected.volunteer_role_status)}
+                        </strong>{' '}
+                        · المجال: {selected.specialty}. لا تُمنح أي صلاحيات إدارية أو تحريرية للمتطوع
+                        تلقائياً.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={busyId === selected.id}
+                          onClick={() => handleVolunteerToggle(selected, 'active')}
+                          className="ios-tap px-4 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          تفعيل كمتطوع نشط
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === selected.id}
+                          onClick={() => handleVolunteerToggle(selected, 'inactive')}
+                          className="ios-tap px-4 py-1.5 rounded-full bg-surface text-ink-secondary hairline text-xs font-medium cursor-pointer"
+                        >
+                          تعيين غير نشط
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Audit History for this Submission */}
+              {selectedLogs.length > 0 && (
+                <div className="space-y-2 pt-3 hairline-t">
+                  <h4 className="text-xs font-semibold text-ink-muted">سجل تغييرات هذا الطلب</h4>
+                  <ul className="space-y-1.5 text-[11px] text-ink-secondary">
+                    {selectedLogs.slice(0, 8).map((log) => (
+                      <li
+                        key={log.id}
+                        className="flex flex-wrap items-center justify-between gap-2 bg-canvas px-3 py-2 rounded-lg"
+                      >
+                        <span>
+                          {auditActionLabel(log.action)}
+                          {log.details?.to_status
+                            ? ` → ${submissionStatusLabel(
+                                log.details.to_status as SubmissionStatus
+                              )}`
+                            : ''}
+                        </span>
+                        <span className="text-ink-muted">{formatArabicDate(log.created_at)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

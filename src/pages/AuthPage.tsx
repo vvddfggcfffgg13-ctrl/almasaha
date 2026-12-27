@@ -1,11 +1,99 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../contexts/AuthContext';
+import { normalizeEmailInput, useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { applyPageSeo } from '../lib/seo';
 
 type AuthMode = 'signin' | 'signup' | 'reset';
+
+function validateEmail(raw: string): { email: string; error: string | null } {
+  const email = normalizeEmailInput(raw);
+  if (!email) {
+    return { email, error: 'يرجى إدخال البريد الإلكتروني.' };
+  }
+  if (/\s/.test(email)) {
+    return { email, error: 'البريد الإلكتروني يجب ألا يحتوي على مسافات.' };
+  }
+  if (email.length > 254) {
+    return { email, error: 'عنوان البريد الإلكتروني أطول من الحد المسموح به.' };
+  }
+  const parts = email.split('@');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { email, error: 'يرجى إدخال بريد إلكتروني صحيح (مثال: name@example.com).' };
+  }
+  const [local, domain] = parts;
+  if (local.length > 64) {
+    return { email, error: 'الجزء الذي يسبق علامة @ أطول من الحد المسموح به.' };
+  }
+  if (/[،؛؟]/.test(domain)) {
+    return {
+      email,
+      error: 'نطاق البريد الإلكتروني يحتوي على علامة ترقيم غير صالحة. استخدم النقطة الإنجليزية (.) بدلاً من الفاصلة.',
+    };
+  }
+  const labels = domain.split('.');
+  const tld = labels[labels.length - 1] ?? '';
+  if (
+    labels.length < 2 ||
+    domain.startsWith('.') ||
+    domain.endsWith('.') ||
+    domain.includes('..') ||
+    labels.some((label) => !label) ||
+    tld.length < 2
+  ) {
+    return {
+      email,
+      error: 'تأكد من صحة نطاق البريد الإلكتروني (مثال: name@example.com).',
+    };
+  }
+  return { email, error: null };
+}
+
+function formatAuthError(err: unknown): string {
+  if (!(err instanceof Error)) {
+    return 'تعذّر إتمام العملية. تحقق من بياناتك وحاول مرة أخرى.';
+  }
+  const raw = err.message.trim();
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('invalid login credentials')) {
+    return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+  }
+  if (
+    lower.includes('user already registered') ||
+    lower.includes('already been registered')
+  ) {
+    return 'هذا البريد الإلكتروني مسجّل بالفعل. يمكنك تسجيل الدخول أو استعادة كلمة المرور.';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'لم يتم تأكيد البريد الإلكتروني بعد. تحقق من صندوق الوارد أو الرسائل غير المرغوب فيها.';
+  }
+  if (
+    lower.includes('unable to validate email address') ||
+    lower.includes('invalid email') ||
+    lower.includes('email address') && lower.includes('invalid')
+  ) {
+    return `صيغة البريد الإلكتروني غير صالحة لدى خادم المصادقة (${raw}).`;
+  }
+  if (lower.includes('password should be at least') || lower.includes('weak password')) {
+    return `كلمة المرور لا تستوفي شروط الأمان المطلوبة (${raw}).`;
+  }
+  if (
+    lower.includes('rate limit') ||
+    lower.includes('too many requests') ||
+    lower.includes('for security purposes')
+  ) {
+    return `تم تجاوز عدد المحاولات المسموح به مؤقتاً. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى (${raw}).`;
+  }
+  if (lower.includes('signup is disabled') || lower.includes('signups not allowed')) {
+    return 'إنشاء الحسابات الجديدة معطّل حالياً في إعدادات المصادقة.';
+  }
+  if (lower.includes('failed to fetch') || lower.includes('network')) {
+    return 'تعذّر الاتصال بخادم المصادقة. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.';
+  }
+  return raw || 'تعذّر إتمام العملية. تحقق من بياناتك وحاول مرة أخرى.';
+}
 
 export function AuthPage() {
   const { user, signIn, signUp, signInWithGoogle, resetPassword } = useAuth();
@@ -40,23 +128,45 @@ export function AuthPage() {
       return;
     }
 
+    const { email: normalizedEmail, error: emailError } = validateEmail(email);
+    if (normalizedEmail !== email) {
+      setEmail(normalizedEmail);
+    }
+    if (emailError) {
+      setError(emailError);
+      return;
+    }
+
+    if (mode === 'signin' && !password) {
+      setError('يرجى إدخال كلمة المرور.');
+      return;
+    }
+    if (mode === 'signup') {
+      if (fullName.trim().length < 2) {
+        setError('يرجى إدخال اسمك الكامل (حرفان على الأقل).');
+        return;
+      }
+      if (password.length < 8) {
+        setError('كلمة المرور يجب أن تتكون من 8 أحرف على الأقل.');
+        return;
+      }
+    }
+
     setBusy(true);
     try {
       if (mode === 'signin') {
-        await signIn(email, password);
+        await signIn(normalizedEmail, password);
         toast('أهلاً بعودتك إلى المساحة.', 'success');
         navigate('/profile');
       } else if (mode === 'signup') {
-        if (fullName.trim().length < 2) throw new Error('يرجى إدخال اسمك الكامل.');
-        if (password.length < 8) throw new Error('كلمة المرور يجب أن تتكون من 8 أحرف على الأقل.');
-        await signUp(email, password, fullName);
+        await signUp(normalizedEmail, password, fullName);
         setMessage('تم إنشاء الحساب! تحقق من بريدك الإلكتروني لتأكيد التسجيل.');
       } else {
-        await resetPassword(email);
+        await resetPassword(normalizedEmail);
         setMessage('أُرسل رابط استعادة كلمة المرور إلى بريدك الإلكتروني.');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذّر إتمام العملية. تحقق من بياناتك.');
+      setError(formatAuthError(err));
     } finally {
       setBusy(false);
     }
@@ -71,7 +181,7 @@ export function AuthPage() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذّر الدخول عبر Google.');
+      setError(formatAuthError(err));
     }
   };
 
@@ -118,13 +228,15 @@ export function AuthPage() {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           {mode === 'signup' && (
             <div className="space-y-1.5">
               <label htmlFor="auth-name" className="text-xs font-medium text-ink-muted">الاسم الكامل</label>
               <input
                 id="auth-name"
+                name="fullName"
                 type="text"
+                autoComplete="name"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 required
@@ -137,13 +249,23 @@ export function AuthPage() {
             <label htmlFor="auth-email" className="text-xs font-medium text-ink-muted">البريد الإلكتروني</label>
             <input
               id="auth-email"
+              name="email"
               type="email"
+              inputMode="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               dir="ltr"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              onBlur={() => {
+                const cleaned = normalizeEmailInput(email);
+                if (cleaned !== email) setEmail(cleaned);
+              }}
               required
               placeholder="name@example.com"
-              className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
+              className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink text-right [unicode-bidi:isolate] outline-none focus:border-accent"
             />
           </div>
 
@@ -152,13 +274,18 @@ export function AuthPage() {
               <label htmlFor="auth-password" className="text-xs font-medium text-ink-muted">كلمة المرور</label>
               <input
                 id="auth-password"
+                name="password"
                 type="password"
+                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 dir="ltr"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 minLength={8}
-                className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
+                className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm text-ink text-right [unicode-bidi:isolate] outline-none focus:border-accent"
               />
             </div>
           )}
@@ -193,11 +320,11 @@ export function AuthPage() {
 
         <div className="text-center text-xs text-ink-muted">
           {mode === 'signin' ? (
-            <button type="button" onClick={() => setMode('reset')} className="hover:text-accent cursor-pointer">
+            <button type="button" onClick={() => { setMode('reset'); setError(''); setMessage(''); }} className="hover:text-accent cursor-pointer">
               نسيت كلمة المرور؟
             </button>
           ) : mode === 'reset' ? (
-            <button type="button" onClick={() => setMode('signin')} className="hover:text-accent cursor-pointer">
+            <button type="button" onClick={() => { setMode('signin'); setError(''); setMessage(''); }} className="hover:text-accent cursor-pointer">
               العودة إلى تسجيل الدخول
             </button>
           ) : null}

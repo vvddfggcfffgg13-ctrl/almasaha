@@ -11,6 +11,7 @@ import {
   Eye,
   FileText,
   FolderKanban,
+  History,
   LayoutDashboard,
   Mail,
   MessageSquare,
@@ -49,7 +50,6 @@ import {
   fetchNewsletterSubscribers,
   moderateComment,
   resolveReport,
-  reviewSubmission,
   saveAuthor,
   saveCategory,
   updateArticleStatus,
@@ -71,6 +71,8 @@ import {
 } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 import { ArticleEditor } from '../components/admin/ArticleEditor';
+import { SubmissionsManager } from '../components/admin/SubmissionsManager';
+import { AuditLogsTab } from '../components/admin/AuditLogsTab';
 import { EmptyState } from '../components/ui/EmptyState';
 import type {
   AppRole,
@@ -98,6 +100,7 @@ type AdminTab =
   | 'submissions'
   | 'comments'
   | 'media'
+  | 'audit-logs'
   | 'settings';
 
 interface ConfirmState {
@@ -148,7 +151,6 @@ export function AdminDashboard() {
   const authorFileInputRef = useRef<HTMLInputElement>(null);
 
   const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [submissionNotes, setSubmissionNotes] = useState<Record<string, string>>({});
   const [users, setUsers] = useState<Profile[]>([]);
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
@@ -235,7 +237,7 @@ export function AdminDashboard() {
       else errors.newsletter = extractMsg(adminResults[6].reason, 'تعذّر تحميل مشتركي النشرة.');
 
       if (adminResults[7].status === 'fulfilled') setLogs(adminResults[7].value);
-      else errors.logs = extractMsg(adminResults[7].reason, 'تعذّر تحميل سجل النشاطات.');
+      else errors['audit-logs'] = extractMsg(adminResults[7].reason, 'تعذّر تحميل سجل التدقيق.');
 
       if (adminResults[8].status === 'fulfilled') setSettings(adminResults[8].value);
       else errors.settings = extractMsg(adminResults[8].reason, 'تعذّر تحميل إعدادات المجلة.');
@@ -360,7 +362,7 @@ export function AdminDashboard() {
           icon={<ShieldCheck className="w-7 h-7" />}
           title="غير مصرّح لك بالدخول"
           description={`دورك الحالي هو «${roleLabel(role)}». تقتصر لوحة التحرير على الكتّاب المساهمين والمحررين ورئيس التحرير والمؤسس.`}
-          actionLabel="تقديم طلب انضمام ككاتب"
+          actionLabel="تقديم طلب انضمام"
           actionTo="/join"
         />
       </div>
@@ -595,6 +597,7 @@ export function AdminDashboard() {
     { id: 'submissions', label: 'الطلبات', icon: UserCheck, adminOnly: true },
     { id: 'comments', label: 'التعليقات', icon: MessageSquare, adminOnly: true },
     { id: 'media', label: 'الوسائط', icon: Upload, adminOnly: true },
+    { id: 'audit-logs', label: 'سجل التدقيق', icon: History, adminOnly: true },
     { id: 'settings', label: 'الإعدادات', icon: Settings, adminOnly: true },
   ];
 
@@ -973,6 +976,7 @@ export function AdminDashboard() {
                     { id: 'published', label: 'المنشورة' },
                     { id: 'draft', label: 'المسودات' },
                     { id: 'in_review', label: 'المراجعة' },
+                    { id: 'archived', label: 'المؤرشفة' },
                   ] as const).map((f) => (
                     <button
                       key={f.id}
@@ -1019,6 +1023,7 @@ export function AdminDashboard() {
                         <div className="space-y-1 min-w-0">
                           <p className="text-xs text-ink-muted">
                             <span className="font-semibold text-accent">{statusLabel(art.status)}</span>
+                            {art.scheduled_at && new Date(art.scheduled_at) > new Date() ? ' · مجدول' : ''}
                             {' · '}
                             {kindLabel(art.kind)}
                             {' · '}
@@ -1038,7 +1043,49 @@ export function AdminDashboard() {
                             <Eye className="w-4 h-4" />
                           </Link>
                         )}
-                        {isAdminOrFounder(role) && (
+                        {isAdminOrFounder(role) && art.status === 'in_review' && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await updateArticleStatus(art, 'published', user.id);
+                                  toast('تم اعتماد المادة ونشرها.', 'success');
+                                  await loadData();
+                                } catch (err) {
+                                  toast(err instanceof Error ? err.message : 'تعذّر اعتماد المادة.', 'error');
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              className="ios-tap px-3 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              اعتماد ونشر
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await updateArticleStatus(art, 'draft', user.id);
+                                  toast('أُعيدت المادة إلى المسودات.', 'info');
+                                  await loadData();
+                                } catch (err) {
+                                  toast(err instanceof Error ? err.message : 'تعذّر تحديث الحالة.', 'error');
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
+                            >
+                              إعادة لمسودة
+                            </button>
+                          </>
+                        )}
+                        {isAdminOrFounder(role) && art.status !== 'in_review' && (
                           <button
                             type="button"
                             disabled={busy}
@@ -1046,10 +1093,18 @@ export function AdminDashboard() {
                               setBusy(true);
                               try {
                                 const nextStatus: ArticleStatus =
-                                  art.status === 'published' ? 'draft' : 'published';
+                                  art.status === 'published'
+                                    ? 'draft'
+                                    : art.status === 'archived'
+                                    ? 'draft'
+                                    : 'published';
                                 await updateArticleStatus(art, nextStatus, user.id);
                                 toast(
-                                  nextStatus === 'published' ? 'تم نشر المقال.' : 'تم إلغاء نشر المقال (تحول لمسودة).',
+                                  nextStatus === 'published'
+                                    ? 'تم نشر المقال.'
+                                    : art.status === 'archived'
+                                    ? 'تمت استعادة المادة إلى المسودات.'
+                                    : 'تم إلغاء نشر المقال (تحول لمسودة).',
                                   'success'
                                 );
                                 await loadData();
@@ -1059,9 +1114,34 @@ export function AdminDashboard() {
                                 setBusy(false);
                               }
                             }}
-                            className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer"
+                            className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
                           >
-                            {art.status === 'published' ? 'إلغاء النشر' : 'نشر'}
+                            {art.status === 'published'
+                              ? 'إلغاء النشر'
+                              : art.status === 'archived'
+                              ? 'استعادة لمسودة'
+                              : 'نشر'}
+                          </button>
+                        )}
+                        {isAdminOrFounder(role) && art.status !== 'archived' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              try {
+                                await updateArticleStatus(art, 'archived', user.id);
+                                toast('تمت أرشفة المادة.', 'info');
+                                await loadData();
+                              } catch (err) {
+                                toast(err instanceof Error ? err.message : 'تعذّر أرشفة المادة.', 'error');
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                          >
+                            أرشفة
                           </button>
                         )}
                         <button
@@ -1489,84 +1569,15 @@ export function AdminDashboard() {
             </div>
           ) : tab === 'submissions' ? (
             /* 7. طلبات الانضمام */
-            <div className="space-y-4">
-              <h2 className="text-xl font-bold text-ink">طلبات الانضمام للكتّاب ({submissions.length})</h2>
-              {submissions.length === 0 ? (
-                <EmptyState
-                  icon={<UserCheck className="w-7 h-7" />}
-                  title="لا توجد طلبات انضمام حالياً"
-                  description="عندما يتقدم كتّاب جدد عبر صفحة الانضمام ستظهر طلباتهم هنا للمراجعة."
-                />
-              ) : (
-                <div className="space-y-4">
-                  {submissions.map((s) => (
-                    <div key={s.id} className="ios-card p-5 sm:p-6 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h3 className="font-bold text-base text-ink">{s.full_name}</h3>
-                          <p className="text-xs text-accent">
-                            {s.specialty} · <span dir="ltr">{s.email}</span>
-                          </p>
-                        </div>
-                        <span className="text-xs font-medium text-ink-muted">{s.status}</span>
-                      </div>
-                      <p className="text-sm text-ink-secondary leading-relaxed">{s.bio}</p>
-                      <p className="text-xs text-ink-muted whitespace-pre-line bg-canvas p-3.5 rounded-xl">
-                        {s.writing_samples}
-                      </p>
-                      <input
-                        value={submissionNotes[s.id] ?? s.internal_note ?? ''}
-                        onChange={(e) => setSubmissionNotes({ ...submissionNotes, [s.id]: e.target.value })}
-                        placeholder="ملاحظة داخلية لهيئة التحرير..."
-                        className="w-full px-3.5 py-2 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
-                      />
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await reviewSubmission(
-                                s.id,
-                                'approved',
-                                submissionNotes[s.id] ?? 'تم القبول من الإدارة',
-                                user.id
-                              );
-                              toast('تم قبول الطلب.', 'success');
-                              await loadData();
-                            } catch (err) {
-                              toast(err instanceof Error ? err.message : 'تعذّر تحديث الطلب.', 'error');
-                            }
-                          }}
-                          className="ios-tap px-5 py-2 rounded-full bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          قبول
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await reviewSubmission(
-                                s.id,
-                                'rejected',
-                                submissionNotes[s.id] ?? 'تم الاعتذار عن الطلب',
-                                user.id
-                              );
-                              toast('تم رفض الطلب.', 'info');
-                              await loadData();
-                            } catch (err) {
-                              toast(err instanceof Error ? err.message : 'تعذّر تحديث الطلب.', 'error');
-                            }
-                          }}
-                          className="ios-tap px-5 py-2 rounded-full bg-red-600 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          رفض
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <SubmissionsManager
+              submissions={submissions}
+              logs={logs}
+              currentUserId={user.id}
+              currentRole={role}
+              onRefresh={loadData}
+              onOpenUsersTab={() => setTab('users')}
+              onConfirm={(cfg) => setConfirmState(cfg)}
+            />
           ) : tab === 'comments' ? (
             /* 8. التعليقات والبلاغات */
             <div className="space-y-6">
@@ -1751,8 +1762,11 @@ export function AdminDashboard() {
                 </div>
               )}
             </div>
+          ) : tab === 'audit-logs' ? (
+            /* 10. سجل التدقيق */
+            <AuditLogsTab logs={logs} users={users} />
           ) : (
-            /* 10. إعدادات المجلة والتواصل والصفحات الرسمية + النشرة البريدية */
+            /* 11. إعدادات المجلة والتواصل والصفحات الرسمية + النشرة البريدية */
             <div className="space-y-5">
               <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
                 {([

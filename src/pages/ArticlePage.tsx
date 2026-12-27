@@ -4,6 +4,7 @@ import { Bookmark, BookmarkCheck, Share2, Flag } from 'lucide-react';
 import {
   fetchArticleBySlug,
   fetchArticles,
+  isArticlePubliclyVisible,
   recordArticleView,
 } from '../services/contentService';
 import {
@@ -20,6 +21,7 @@ import {
   REACTION_META,
   formatArabicDate,
   formatNumber,
+  isEditorOrHigher,
   kindLabel,
   shareContent,
 } from '../lib/utils';
@@ -32,7 +34,7 @@ import type { Article, ReactionSummary, ReactionType } from '../types/database';
 
 export function ArticlePage() {
   const { slug } = useParams<{ slug: string }>();
-  const { user } = useAuth();
+  const { user, role } = useAuth();
   const { toast } = useToast();
 
   const [article, setArticle] = useState<Article | null>(null);
@@ -60,11 +62,12 @@ export function ArticlePage() {
   useEffect(() => {
     if (!slug) return;
     setLoading(true);
-    fetchArticleBySlug(slug)
+    const canPreview = isEditorOrHigher(role);
+    fetchArticleBySlug(slug, { allowUnpublishedOrScheduled: canPreview })
       .then(async (art) => {
         setArticle(art);
         if (art) {
-          const isPublic = art.status === 'published' && art.is_visible;
+          const isPublic = isArticlePubliclyVisible(art);
           const desc =
             art.seo_description?.trim() ||
             art.excerpt?.trim() ||
@@ -84,8 +87,10 @@ export function ArticlePage() {
             authorName: art.author?.display_name,
             jsonLd: isPublic ? buildArticleSchema(art) : null,
           });
-          recordArticleView(art.id);
-          const [rel, rx, bm] = await Promise.all([
+          if (isPublic) {
+            recordArticleView(art.id);
+          }
+          const [relRes, rxRes, bmRes] = await Promise.allSettled([
             fetchArticles({
               categorySlug: art.category?.slug,
               excludeId: art.id,
@@ -94,9 +99,9 @@ export function ArticlePage() {
             fetchReactions(art.id, user?.id),
             isArticleBookmarked(art.id, user?.id),
           ]);
-          setRelated(rel);
-          setReactions(rx);
-          setBookmarked(bm);
+          if (relRes.status === 'fulfilled') setRelated(relRes.value);
+          if (rxRes.status === 'fulfilled') setReactions(rxRes.value);
+          if (bmRes.status === 'fulfilled') setBookmarked(bmRes.value);
         } else {
           applyPageSeo({
             title: 'المادة غير موجودة',
@@ -107,7 +112,7 @@ export function ArticlePage() {
         }
       })
       .finally(() => setLoading(false));
-  }, [slug, user?.id]);
+  }, [slug, user?.id, role]);
 
   const handleReaction = async (type: ReactionType) => {
     if (!article) return;

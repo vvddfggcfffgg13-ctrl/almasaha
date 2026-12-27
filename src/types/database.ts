@@ -16,11 +16,17 @@ export type ContentKind =
 
 export type ReactionType = 'like' | 'inspiring' | 'surprising' | 'disagree';
 
+export type ApplicationType = 'writer' | 'editor' | 'volunteer';
+
 export type SubmissionStatus =
   | 'pending'
   | 'under_review'
+  | 'needs_info'
   | 'approved'
-  | 'rejected';
+  | 'rejected'
+  | 'archived';
+
+export type VolunteerRoleStatus = 'none' | 'active' | 'inactive';
 
 export type ReportStatus = 'open' | 'reviewed' | 'resolved' | 'dismissed';
 
@@ -208,17 +214,39 @@ export interface VideoItem {
 
 export interface Submission {
   id: string;
+  application_type?: ApplicationType;
   applicant_user_id: string | null;
   full_name: string;
   email: string;
+  phone?: string;
   specialty: string;
   bio: string;
+  experience?: string;
+  skills?: string;
+  availability?: string;
   writing_samples: string;
   portfolio_links: string;
+  message_to_editors?: string;
+  volunteer_ack?: boolean;
+  publishing_policy_ack?: boolean;
+  volunteer_role_status?: VolunteerRoleStatus;
+  linked_author_id?: string | null;
   status: SubmissionStatus;
   internal_note: string;
   reviewed_by: string | null;
   reviewed_at: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export type EditorialDecision = 'approved' | 'changes_requested' | 'rejected';
+
+export interface EditorialReview {
+  id: string;
+  article_id: string;
+  reviewer_id: string | null;
+  decision: EditorialDecision;
+  note: string;
   created_at: string;
 }
 

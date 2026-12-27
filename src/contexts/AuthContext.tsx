@@ -21,6 +21,18 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+/**
+ * تنظيف البريد الإلكتروني من المحارف الخفية وعلامات اتجاه النص (BiDi)
+ * والمسافات غير المرئية (بما فيها NBSP \u00A0) ثم تحويله إلى أحرف صغيرة.
+ */
+export function normalizeEmailInput(raw: string): string {
+  return raw
+    .replace(/[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '')
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -114,7 +126,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signIn = async (email: string, password: string) => {
     const client = requireSupabase();
     const { error } = await client.auth.signInWithPassword({
-      email: email.trim(),
+      email: normalizeEmailInput(email),
       password,
     });
     if (error) throw error;
@@ -123,7 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signUp = async (email: string, password: string, fullName: string) => {
     const client = requireSupabase();
     const { error } = await client.auth.signUp({
-      email: email.trim(),
+      email: normalizeEmailInput(email),
       password,
       options: {
         data: { full_name: fullName.trim() },
@@ -152,7 +164,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const resetPassword = async (email: string) => {
     const client = requireSupabase();
-    const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
+    const { error } = await client.auth.resetPasswordForEmail(normalizeEmailInput(email), {
       redirectTo: `${window.location.origin}/auth`,
     });
     if (error) throw error;

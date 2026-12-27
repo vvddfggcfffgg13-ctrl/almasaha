@@ -1,4 +1,13 @@
-import type { AppRole, ArticleStatus, ContentKind, ReactionType } from '../types/database';
+import type {
+  AppRole,
+  ApplicationType,
+  ArticleStatus,
+  ContentKind,
+  EditorialDecision,
+  ReactionType,
+  SubmissionStatus,
+  VolunteerRoleStatus,
+} from '../types/database';
 import { applyPageSeo } from './seo';
 
 export function formatArabicDate(dateStr?: string | null): string {
@@ -118,6 +127,85 @@ export function statusLabel(status: ArticleStatus): string {
     default:
       return 'مسودة';
   }
+}
+
+export function applicationTypeLabel(type?: ApplicationType): string {
+  switch (type) {
+    case 'editor':
+      return 'محرر';
+    case 'volunteer':
+      return 'متطوع';
+    default:
+      return 'كاتب';
+  }
+}
+
+export function submissionStatusLabel(status: SubmissionStatus): string {
+  switch (status) {
+    case 'under_review':
+      return 'قيد المراجعة';
+    case 'needs_info':
+      return 'بحاجة إلى معلومات إضافية';
+    case 'approved':
+      return 'مقبول';
+    case 'rejected':
+      return 'مرفوض';
+    case 'archived':
+      return 'مؤرشف';
+    default:
+      return 'جديد';
+  }
+}
+
+export function volunteerStatusLabel(status?: VolunteerRoleStatus): string {
+  switch (status) {
+    case 'active':
+      return 'متطوع نشط';
+    case 'inactive':
+      return 'متطوع غير نشط';
+    default:
+      return 'غير مفعّل';
+  }
+}
+
+export function editorialDecisionLabel(decision: EditorialDecision): string {
+  switch (decision) {
+    case 'approved':
+      return 'موافقة للنشر';
+    case 'changes_requested':
+      return 'طلب تعديلات';
+    default:
+      return 'مرفوض تحريرياً';
+  }
+}
+
+export function auditActionLabel(action: string): string {
+  const map: Record<string, string> = {
+    bootstrap_first_founder: 'تفعيل حساب المؤسس الأول',
+    create_article: 'إنشاء مادة جديدة',
+    update_article: 'تحديث مادة',
+    change_article_status: 'تغيير حالة مادة',
+    delete_article: 'حذف مادة',
+    create_editorial_review: 'إضافة مراجعة تحريرية',
+    save_category: 'حفظ قسم تحريري',
+    delete_category: 'حذف قسم تحريري',
+    ensure_core_categories: 'تجهيز الأقسام التحريرية (15)',
+    update_user_role: 'تحديث دور مستخدم',
+    update_user_restriction: 'تحديث حالة تقييد/حظر',
+    moderate_comment: 'إجراء إشرافي على تعليق',
+    delete_comment: 'حذف تعليق',
+    resolve_report: 'معالجة بلاغ',
+    review_submission: 'مراجعة طلب انضمام',
+    submission_status_changed: 'تغيير حالة طلب انضمام',
+    grant_writer_from_submission: 'ربط طلب كاتب ومنح صلاحية مساهم',
+    update_volunteer_status: 'تحديث حالة المتطوع',
+    create_author: 'إضافة ملف كاتب',
+    update_author: 'تحديث ملف كاتب',
+    delete_author: 'حذف ملف كاتب',
+    delete_media: 'حذف وسائط',
+    update_site_settings: 'تحديث إعدادات الموقع',
+  };
+  return map[action] || action;
 }
 
 export function kindLabel(kind: ContentKind): string {
