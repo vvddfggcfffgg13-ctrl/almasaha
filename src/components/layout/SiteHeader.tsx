@@ -13,6 +13,7 @@ import {
   Monitor,
   Moon,
   PenLine,
+  ScrollText,
   Search,
   Sun,
   User,
@@ -60,6 +61,10 @@ export function DesktopSidebar() {
           <NavLink to="/poetry" className={linkClass}>
             <Feather className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
             <span>الشعر والقصائد</span>
+          </NavLink>
+          <NavLink to="/iraqi-poetry" className={linkClass}>
+            <ScrollText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+            <span>الشعر الشعبي العراقي</span>
           </NavLink>
           <NavLink to="/authors" className={linkClass}>
             <Users className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />

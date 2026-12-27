@@ -71,8 +71,10 @@ import {
   statusLabel,
 } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
+import { EDITORIAL_CATEGORIES } from '../lib/editorialCategories';
 import { ArticleEditor } from '../components/admin/ArticleEditor';
 import { SubmissionsManager } from '../components/admin/SubmissionsManager';
+import { EmailLogsTab } from '../components/admin/EmailLogsTab';
 import { UsersManager } from '../components/admin/UsersManager';
 import { AuditLogsTab } from '../components/admin/AuditLogsTab';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -101,6 +103,7 @@ type AdminTab =
   | 'editorial-board'
   | 'users'
   | 'submissions'
+  | 'emails'
   | 'comments'
   | 'media'
   | 'audit-logs'
@@ -114,6 +117,7 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'editorial-board',
   'users',
   'submissions',
+  'emails',
   'comments',
   'media',
   'audit-logs',
@@ -146,12 +150,18 @@ export function AdminDashboard() {
       : 'overview';
 
   const [tab, setTab] = useState<AdminTab>(initialTab);
+  const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(
+    requestedSubmissionId
+  );
 
   useEffect(() => {
     if (requestedTab && (VALID_ADMIN_TABS as readonly string[]).includes(requestedTab)) {
       setTab(requestedTab as AdminTab);
     }
-  }, [requestedTab]);
+    if (requestedSubmissionId) {
+      setSelectedSubmissionId(requestedSubmissionId);
+    }
+  }, [requestedTab, requestedSubmissionId]);
   const [hasFounder, setHasFounder] = useState<boolean>(true);
   const [claimingFounder, setClaimingFounder] = useState(false);
 
@@ -469,7 +479,7 @@ export function AdminDashboard() {
       if (added > 0) {
         toast(`تمت إضافة ${added} من الأقسام التحريرية (وتم تخطي ${skipped} موجود مسبقاً).`, 'success');
       } else {
-        toast('جميع الأقسام التحريرية الـ 15 موجودة مسبقاً دون تكرار.', 'info');
+        toast(`جميع الأقسام التحريرية الـ ${EDITORIAL_CATEGORIES.length} موجودة مسبقاً دون تكرار.`, 'info');
       }
       await loadData();
     } catch (err) {
@@ -638,6 +648,7 @@ export function AdminDashboard() {
     { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, adminOnly: true },
     { id: 'users', label: 'المستخدمون', icon: ShieldCheck, adminOnly: true },
     { id: 'submissions', label: 'الطلبات', icon: UserCheck, adminOnly: true },
+    { id: 'emails', label: 'سجل البريد', icon: Mail, adminOnly: true },
     { id: 'comments', label: 'التعليقات', icon: MessageSquare, adminOnly: true },
     { id: 'media', label: 'الوسائط', icon: Upload, adminOnly: true },
     { id: 'audit-logs', label: 'سجل التدقيق', icon: History, adminOnly: true },
@@ -932,13 +943,13 @@ export function AdminDashboard() {
                 <div className="space-y-1">
                   <h2 className="text-base sm:text-lg font-bold text-ink">إجراءات النشر السريع</h2>
                   <p className="text-xs text-ink-muted">
-                    {categories.length < 15
-                      ? `يتوفر حالياً ${categories.length} قسماً في قاعدة البيانات. يمكنك تجهيز جميع الأقسام الـ 15 بنقرة واحدة.`
+                    {categories.length < EDITORIAL_CATEGORIES.length
+                      ? `يتوفر حالياً ${categories.length} قسماً في قاعدة البيانات. يمكنك تجهيز جميع الأقسام الـ ${EDITORIAL_CATEGORIES.length} بنقرة واحدة.`
                       : 'جميع الأقسام التحريرية جاهزة. يمكنك البدء بكتابة ونشر مادة جديدة مباشرة.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  {isAdminOrFounder(role) && categories.length < 15 && (
+                  {isAdminOrFounder(role) && categories.length < EDITORIAL_CATEGORIES.length && (
                     <button
                       type="button"
                       disabled={busy}
@@ -946,7 +957,7 @@ export function AdminDashboard() {
                       className="ios-tap px-4 min-h-[40px] rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span>تجهيز الأقسام التحريرية (15)</span>
+                      <span>تجهيز الأقسام التحريرية ({EDITORIAL_CATEGORIES.length})</span>
                     </button>
                   )}
                   <button
@@ -1229,7 +1240,7 @@ export function AdminDashboard() {
                 <div>
                   <h2 className="text-lg font-bold text-ink">إدارة الأقسام التحريرية</h2>
                   <p className="text-xs text-ink-muted">
-                    يمكنك تجهيز وتفعيل الأقسام التحريرية الـ 15 المعتمدة بنقرة واحدة بدون أي تكرار أو حذف.
+                    يمكنك تجهيز وتفعيل الأقسام التحريرية الـ {EDITORIAL_CATEGORIES.length} المعتمدة بنقرة واحدة بدون أي تكرار أو حذف.
                   </p>
                 </div>
                 <button
@@ -1239,7 +1250,7 @@ export function AdminDashboard() {
                   className="ios-tap px-4 py-2 rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>تجهيز الأقسام التحريرية (15)</span>
+                  <span>تجهيز الأقسام التحريرية ({EDITORIAL_CATEGORIES.length})</span>
                 </button>
               </div>
 
@@ -1542,13 +1553,32 @@ export function AdminDashboard() {
               logs={logs}
               currentUserId={user.id}
               currentRole={role}
-              initialSubmissionId={requestedSubmissionId}
+              initialSubmissionId={selectedSubmissionId}
               onRefresh={loadData}
               onToggleArchiveEmail={async (enabled) => {
                 await updateArchiveEmailSetting(enabled, user.id);
                 setSendEmailOnArchive(enabled);
               }}
               onOpenUsersTab={() => setTab('users')}
+              onConfirm={(cfg) => setConfirmState(cfg)}
+            />
+          ) : tab === 'emails' ? (
+            /* 7.5 سجل المراسلات البريدية */
+            <EmailLogsTab
+              logs={emailLogs}
+              submissions={submissions}
+              migrationMissing={emailMigrationMissing}
+              sendEmailOnArchive={sendEmailOnArchive}
+              currentRole={role}
+              onRefresh={loadData}
+              onToggleArchiveEmail={async (enabled) => {
+                await updateArchiveEmailSetting(enabled, user.id);
+                setSendEmailOnArchive(enabled);
+              }}
+              onOpenSubmission={(subId) => {
+                setSelectedSubmissionId(subId);
+                setTab('submissions');
+              }}
               onConfirm={(cfg) => setConfirmState(cfg)}
             />
           ) : tab === 'comments' ? (

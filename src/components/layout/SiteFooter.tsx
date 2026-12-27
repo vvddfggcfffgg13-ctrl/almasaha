@@ -62,7 +62,9 @@ export function SiteFooter() {
             <h3 className="text-xs font-semibold text-ink-muted">استكشف</h3>
             <ul className="space-y-2 text-sm text-ink-secondary">
               <li><Link to="/categories" className="hover:text-accent transition-colors">الأقسام</Link></li>
-              <li><Link to="/poetry" className="hover:text-accent transition-colors">الشعر</Link></li>
+              <li><Link to="/poetry" className="hover:text-accent transition-colors">الشعر الفصيح</Link></li>
+              <li><Link to="/iraqi-poetry" className="hover:text-accent transition-colors">الشعر الشعبي العراقي</Link></li>
+              <li><Link to="/submit-poem" className="hover:text-accent transition-colors">قدّم قصيدتك</Link></li>
               <li><Link to="/podcasts" className="hover:text-accent transition-colors">البودكاست</Link></li>
               <li><Link to="/videos" className="hover:text-accent transition-colors">المرئيات</Link></li>
             </ul>

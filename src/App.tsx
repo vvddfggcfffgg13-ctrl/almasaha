@@ -10,6 +10,8 @@ import { CategoriesPage } from './pages/CategoriesPage';
 import { ArticlePage } from './pages/ArticlePage';
 import { CategoryPage } from './pages/CategoryPage';
 import { PoetryPage } from './pages/PoetryPage';
+import { IraqiPoetryPage } from './pages/IraqiPoetryPage';
+import { SubmitPoemPage } from './pages/SubmitPoemPage';
 import { AuthorsPage } from './pages/AuthorsPage';
 import { AuthorProfilePage } from './pages/AuthorProfilePage';
 import { PodcastsPage } from './pages/PodcastsPage';
@@ -40,6 +42,8 @@ export default function App() {
                     <Route path="/article/:slug" element={<ArticlePage />} />
                     <Route path="/category/:slug" element={<CategoryPage />} />
                     <Route path="/poetry" element={<PoetryPage />} />
+                    <Route path="/iraqi-poetry" element={<IraqiPoetryPage />} />
+                    <Route path="/submit-poem" element={<SubmitPoemPage />} />
                     <Route path="/authors" element={<AuthorsPage />} />
                     <Route path="/author/:slug" element={<AuthorProfilePage />} />
                     <Route path="/podcasts" element={<PodcastsPage />} />

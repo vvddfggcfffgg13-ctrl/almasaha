@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Palette,
   PenLine,
+  ScrollText,
   SearchCode,
   Users,
 } from 'lucide-react';
@@ -33,6 +34,8 @@ export function CategoryIcon({
       return <BookOpen className={className} strokeWidth={strokeWidth} />;
     case 'feather':
       return <Feather className={className} strokeWidth={strokeWidth} />;
+    case 'scroll-text':
+      return <ScrollText className={className} strokeWidth={strokeWidth} />;
     case 'search-code':
       return <SearchCode className={className} strokeWidth={strokeWidth} />;
     case 'pen-line':

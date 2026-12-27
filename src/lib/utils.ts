@@ -202,7 +202,7 @@ export function auditActionLabel(action: string): string {
     create_editorial_review: 'إضافة مراجعة تحريرية',
     save_category: 'حفظ قسم تحريري',
     delete_category: 'حذف قسم تحريري',
-    ensure_core_categories: 'تجهيز الأقسام التحريرية (15)',
+    ensure_core_categories: 'تجهيز الأقسام التحريرية الأساسية',
     update_user_role: 'تحديث دور مستخدم',
     update_user_restriction: 'تحديث حالة تقييد/حظر',
     moderate_comment: 'إجراء إشرافي على تعليق',

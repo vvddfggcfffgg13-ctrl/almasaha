@@ -42,7 +42,7 @@ export function CategoriesPage() {
   useEffect(() => {
     applyPageSeo({
       title: 'الأقسام التحريرية',
-      description: 'تصفّح الأقسام الثقافية والفكرية والأدبية الـ 15 في مجلة المساحة.',
+      description: `تصفّح الأقسام الثقافية والفكرية والأدبية الـ ${EDITORIAL_CATEGORIES.length} في مجلة المساحة.`,
       path: '/categories',
       jsonLd: buildCollectionSchema(
         'الأقسام التحريرية',
@@ -65,7 +65,7 @@ export function CategoriesPage() {
         <p className="text-xs font-semibold text-accent">خريطة المحتوى</p>
         <h1 className="text-3xl sm:text-4xl font-bold text-ink">الأقسام التحريرية</h1>
         <p className="text-sm sm:text-base text-ink-muted leading-relaxed">
-          خمسة عشر قسماً تغطي الفكر والفلسفة والأدب والشعر والنقد والحوارات والملفات الخاصة والدراسات.
+          {EDITORIAL_CATEGORIES.length} قسماً تغطي الفكر والفلسفة والأدب والشعر الفصيح والشعر الشعبي العراقي والنقد والحوارات والملفات الخاصة والدراسات.
         </p>
       </header>
 
@@ -89,7 +89,7 @@ export function CategoriesPage() {
       {!loading && !isUsingLiveCategories && isStaff && (
         <div className="ios-card p-4 text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-3">
           <span>
-            تُعرض حالياً خريطة الأقسام الـ 15 المرجعية. لتثبيتها فعلياً داخل قاعدة بيانات Supabase افتح لوحة الإدارة.
+            تُعرض حالياً خريطة الأقسام الـ {EDITORIAL_CATEGORIES.length} المرجعية. لتثبيتها فعلياً داخل قاعدة بيانات Supabase افتح لوحة الإدارة.
           </span>
           <Link to="/admin" className="ios-tap px-4 py-1.5 rounded-full bg-accent text-white font-semibold">
             تفعيل الأقسام في الإدارة

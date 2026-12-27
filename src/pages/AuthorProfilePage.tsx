@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Share2, UserCheck, UserPlus } from 'lucide-react';
 import { fetchArticles, fetchAuthorBySlug } from '../services/contentService';
@@ -13,6 +13,7 @@ import {
   shareContent,
 } from '../lib/utils';
 import { applyPageSeo, buildPersonSchema } from '../lib/seo';
+import { isIraqiPopularPoem } from '../lib/poetryConfig';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import type { Article, Author } from '../types/database';
 
@@ -86,6 +87,21 @@ export function AuthorProfilePage() {
     }
   };
 
+  const publishedPoetryTypes = useMemo(() => {
+    const types = new Set<string>();
+    for (const art of articles) {
+      if (art.kind === 'poem' && art.poetry_type?.trim()) {
+        types.add(art.poetry_type.trim());
+      }
+    }
+    return Array.from(types);
+  }, [articles]);
+
+  const hasIraqiPoetry = useMemo(
+    () => articles.some((art) => isIraqiPopularPoem(art)),
+    [articles]
+  );
+
   if (loading) {
     return <div className="max-w-4xl mx-auto px-4 py-20 text-center text-sm text-ink-muted">جارٍ التحميل...</div>;
   }
@@ -119,6 +135,23 @@ export function AuthorProfilePage() {
           <p className="text-sm sm:text-base text-ink-secondary leading-relaxed max-w-2xl">
             {author.literary_biography || author.bio}
           </p>
+          {(hasIraqiPoetry || publishedPoetryTypes.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              {hasIraqiPoetry && (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/12 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
+                  شاعر شعبي عراقي
+                </span>
+              )}
+              {publishedPoetryTypes.map((pt) => (
+                <span
+                  key={pt}
+                  className="px-2.5 py-0.5 rounded-full bg-surface-subtle text-ink-secondary text-[11px] font-medium"
+                >
+                  {pt}
+                </span>
+              ))}
+            </div>
+          )}
           <div className="pt-2 flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -167,7 +200,7 @@ export function AuthorProfilePage() {
                 />
                 <div className="px-1 pb-1 space-y-1.5">
                   <p className="text-xs text-ink-muted">
-                    {kindLabel(art.kind)} · {formatArabicDate(art.published_at)}
+                    {art.kind === 'poem' && art.poetry_type ? art.poetry_type : kindLabel(art.kind)} · {formatArabicDate(art.published_at)}
                   </p>
                   <h3 className="text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
                     {art.title}

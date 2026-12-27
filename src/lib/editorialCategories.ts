@@ -2,6 +2,7 @@ export type CategoryIconKey =
   | 'compass'
   | 'book-open'
   | 'feather'
+  | 'scroll-text'
   | 'search-code'
   | 'pen-line'
   | 'users'
@@ -31,7 +32,7 @@ export interface EditorialCategorySpec {
 }
 
 /**
- * القائمة المرجعية الموحّدة للأقسام التحريرية الأساسية الـ 15 في مجلة المساحة.
+ * القائمة المرجعية الموحّدة للأقسام التحريرية الأساسية المعتمدة في مجلة المساحة.
  * لا تُنشئ هذه القائمة أي مقالات وهمية؛ هي فقط الهوية البصرية والتعريفية للأقسام.
  */
 export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
@@ -75,11 +76,24 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     barColorClass: 'bg-rose-600 dark:bg-rose-400',
   },
   {
+    slug: 'iraqi-popular-poetry',
+    name_ar: 'الشعر الشعبي العراقي',
+    name_en: 'Iraqi Popular Poetry',
+    description: 'مساحة مستقلة للقصيدة العراقية الشعبية: العمودي والحر والأبوذية والدارمي والزهيري والنصاوي والعتابة.',
+    display_order: 4,
+    icon: 'scroll-text',
+    accentTextClass: 'text-amber-900 dark:text-amber-200',
+    tintBgClass: 'bg-amber-600/12 dark:bg-amber-400/15',
+    gradientClass: 'from-amber-600/14 via-rose-500/5 to-transparent dark:from-amber-500/18 dark:via-transparent dark:to-transparent',
+    coverGradientStyle: 'linear-gradient(135deg, rgba(146,64,14,0.16) 0%, rgba(190,18,60,0.06) 100%)',
+    barColorClass: 'bg-amber-700 dark:bg-amber-400',
+  },
+  {
     slug: 'literary-criticism',
     name_ar: 'النقد الأدبي',
     name_en: 'Literary Criticism',
     description: 'قراءات تحليلية وتأويلية معمّقة للنصوص الشعرية والسردية والخطاب الأدبي المعاصر.',
-    display_order: 4,
+    display_order: 5,
     icon: 'search-code',
     accentTextClass: 'text-emerald-800 dark:text-emerald-300',
     tintBgClass: 'bg-emerald-500/10 dark:bg-emerald-400/15',
@@ -92,7 +106,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'المقال والرأي',
     name_en: 'Essay & Opinion',
     description: 'مقالات شخصية ووجهات نظر هادئة ومسؤولة تقرأ التحولات الثقافية والعامة بعمق.',
-    display_order: 5,
+    display_order: 6,
     icon: 'pen-line',
     accentTextClass: 'text-sky-800 dark:text-sky-300',
     tintBgClass: 'bg-sky-500/10 dark:bg-sky-400/15',
@@ -105,7 +119,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'المجتمع',
     name_en: 'Society',
     description: 'تحولات الحياة الاجتماعية، وقصص الإنسان اليومي في العراق والعالم العربي.',
-    display_order: 6,
+    display_order: 7,
     icon: 'users',
     accentTextClass: 'text-teal-800 dark:text-teal-300',
     tintBgClass: 'bg-teal-500/10 dark:bg-teal-400/15',
@@ -118,7 +132,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'السياسة والثقافة',
     name_en: 'Politics & Culture',
     description: 'تقاطعات الفضاء العام والسلطة والهوية، وتحليلات ثقافية هادئة للشؤون الإقليمية والدولية.',
-    display_order: 7,
+    display_order: 8,
     icon: 'landmark',
     accentTextClass: 'text-slate-700 dark:text-slate-300',
     tintBgClass: 'bg-slate-500/12 dark:bg-slate-400/15',
@@ -131,7 +145,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'التاريخ',
     name_en: 'History',
     description: 'إضاءات تاريخية وحضارية وتأملات في الذاكرة العراقية والعربية والإنسانية والأرشيف.',
-    display_order: 8,
+    display_order: 9,
     icon: 'hourglass',
     accentTextClass: 'text-stone-700 dark:text-stone-300',
     tintBgClass: 'bg-stone-500/12 dark:bg-stone-400/15',
@@ -144,7 +158,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'الثقافة والفنون',
     name_en: 'Culture & Arts',
     description: 'التشكيل، السينما، المسرح، العمارة، التصميم، والموسيقى والمشاهد الثقافية المعاصرة.',
-    display_order: 9,
+    display_order: 10,
     icon: 'palette',
     accentTextClass: 'text-fuchsia-800 dark:text-fuchsia-300',
     tintBgClass: 'bg-fuchsia-500/10 dark:bg-fuchsia-400/15',
@@ -157,7 +171,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'الحوارات',
     name_en: 'Dialogues',
     description: 'لقاءات فكرية وأدبية معمّقة مع كتّاب وشعراء ومفكرين وباحثين وفنانين.',
-    display_order: 10,
+    display_order: 11,
     icon: 'message-square',
     accentTextClass: 'text-blue-700 dark:text-blue-300',
     tintBgClass: 'bg-blue-500/10 dark:bg-blue-400/15',
@@ -170,7 +184,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'القراءات والمراجعات',
     name_en: 'Readings & Reviews',
     description: 'مراجعات رصينة للكتب والإصدارات الجديدة، والأعمال الفكرية والروائية والسينمائية.',
-    display_order: 11,
+    display_order: 12,
     icon: 'bookmark-check',
     accentTextClass: 'text-cyan-800 dark:text-cyan-300',
     tintBgClass: 'bg-cyan-500/10 dark:bg-cyan-400/15',
@@ -183,7 +197,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'الترجمات',
     name_en: 'Translations',
     description: 'نصوص ومقالات وقصائد وحوارات عالمية مختارة منقولة إلى العربية بعناية أدبية.',
-    display_order: 12,
+    display_order: 13,
     icon: 'languages',
     accentTextClass: 'text-violet-800 dark:text-violet-300',
     tintBgClass: 'bg-violet-500/10 dark:bg-violet-400/15',
@@ -196,7 +210,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'ملفات خاصة',
     name_en: 'Special Dossiers',
     description: 'ملفات تحريرية جامعة تتناول قضية فكرية أو أدبية أو تاريخية من زوايا متعددة.',
-    display_order: 13,
+    display_order: 14,
     icon: 'layers',
     accentTextClass: 'text-orange-800 dark:text-orange-300',
     tintBgClass: 'bg-orange-500/10 dark:bg-orange-400/15',
@@ -209,7 +223,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'قضايا معاصرة',
     name_en: 'Contemporary Issues',
     description: 'مقاربات في التقنية والإنسان، والتحولات الرقمية والبيئية والفكرية في عالم اليوم.',
-    display_order: 14,
+    display_order: 15,
     icon: 'globe',
     accentTextClass: 'text-lime-800 dark:text-lime-300',
     tintBgClass: 'bg-lime-500/12 dark:bg-lime-400/15',
@@ -222,7 +236,7 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     name_ar: 'دراسات وأبحاث',
     name_en: 'Studies & Research',
     description: 'أوراق بحثية ودراسات مطوّلة وموثّقة في العلوم الإنسانية والاجتماعية والفكرية.',
-    display_order: 15,
+    display_order: 16,
     icon: 'graduation-cap',
     accentTextClass: 'text-zinc-800 dark:text-zinc-200',
     tintBgClass: 'bg-zinc-500/12 dark:bg-zinc-400/15',
@@ -272,6 +286,7 @@ export function getCategoryVisual(slug?: string | null): EditorialCategorySpec {
 export function getCategoryRoute(slug: string): string {
   const s = slug.toLowerCase().trim();
   if (s === 'poetry') return '/poetry';
+  if (s === 'iraqi-popular-poetry') return '/iraqi-poetry';
   if (s === 'podcasts') return '/podcasts';
   if (s === 'videos') return '/videos';
   return `/category/${s}`;

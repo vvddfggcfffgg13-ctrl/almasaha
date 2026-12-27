@@ -29,6 +29,7 @@ import { applyPageSeo, buildArticleSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
+import { PoemView } from '../components/articles/PoemView';
 import { CommentsSection } from '../components/articles/CommentsSection';
 import type { Article, ReactionSummary, ReactionType } from '../types/database';
 
@@ -283,8 +284,16 @@ export function ArticlePage() {
       {/* Body Content */}
       <div className="max-w-[68ch] mx-auto px-4 sm:px-6 space-y-10">
         {isPoem ? (
-          <div className="poem-verse text-2xl sm:text-[26px] text-ink text-center py-10 px-6 ios-card-lg">
-            {article.body_text || article.excerpt}
+          <div className="ios-card-lg p-6 sm:p-10">
+            <PoemView
+              title={article.title}
+              body={article.body_text || article.excerpt || ''}
+              poetryType={article.poetry_type}
+              poetName={article.author?.display_name}
+              categorySlug={article.category?.slug}
+              tags={article.tags}
+              showRightsNotice
+            />
           </div>
         ) : article.blocks && article.blocks.length > 0 ? (
           <ArticleBlockRenderer blocks={article.blocks} />

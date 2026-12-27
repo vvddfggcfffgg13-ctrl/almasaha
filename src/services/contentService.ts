@@ -476,7 +476,7 @@ export async function searchAll(query: string, categorySlug?: string): Promise<S
         .select('*')
         .eq('status', 'published')
         .eq('is_visible', true)
-        .or(`title.ilike.${pattern},subtitle.ilike.${pattern},excerpt.ilike.${pattern},body_text.ilike.${pattern}`)
+        .or(`title.ilike.${pattern},subtitle.ilike.${pattern},excerpt.ilike.${pattern},body_text.ilike.${pattern},poetry_type.ilike.${pattern}`)
         .order('published_at', { ascending: false, nullsFirst: false })
         .limit(40),
       supabase

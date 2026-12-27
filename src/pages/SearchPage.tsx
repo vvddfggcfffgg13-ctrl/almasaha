@@ -6,7 +6,9 @@ import { formatArabicDate, formatDuration } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 import type { Category } from '../types/database';
 
-const SUGGESTIONS = ['بغداد', 'الشعر', 'القراءة', 'السينما', 'العمارة', 'الفلسفة'];
+import { isIraqiPopularPoem } from '../lib/poetryConfig';
+
+const SUGGESTIONS = ['بغداد', 'الشعر', 'الشعر الشعبي العراقي', 'الأبوذية', 'الدارمي', 'الزهيري', 'الفلسفة'];
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams();
@@ -166,12 +168,20 @@ export function SearchPage() {
             <section className="space-y-4">
               <h2 className="font-display text-2xl font-bold text-ink">القصائد</h2>
               <div className="divide-y divide-[var(--border-hairline)]">
-                {results.poems.map((p) => (
-                  <Link key={p.id} to={`/article/${p.slug}`} className="block py-4 group space-y-1">
-                    <p className="text-xs text-ink-muted">{p.poetry_type || 'قصيدة'} · {p.author?.display_name}</p>
-                    <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{p.title}</h3>
-                  </Link>
-                ))}
+                {results.poems.map((p) => {
+                  const iraqi = isIraqiPopularPoem(p);
+                  return (
+                    <Link key={p.id} to={`/article/${p.slug}`} className="block py-4 group space-y-1">
+                      <p className="text-xs text-ink-muted">
+                        <span className={iraqi ? 'text-amber-800 dark:text-amber-300 font-semibold' : ''}>
+                          {p.poetry_type || (iraqi ? 'شعر شعبي عراقي' : 'قصيدة')}
+                        </span>
+                        {iraqi ? ' · شعر شعبي عراقي' : ''} · {p.author?.display_name}
+                      </p>
+                      <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{p.title}</h3>
+                    </Link>
+                  );
+                })}
               </div>
             </section>
           )}

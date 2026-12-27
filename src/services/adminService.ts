@@ -469,7 +469,7 @@ export async function updateUserRole(
 
   const client = requireSupabase();
 
-  // Prefer server-side founder-verified RPC from migration 010
+  // Strictly use the founder-verified server-side RPC (no direct user_roles writes from frontend)
   const { error: rpcError } = await client.rpc('set_user_role_safe', {
     target_user_id: targetUserId,
     new_role: nextRole,
@@ -479,25 +479,20 @@ export async function updateUserRole(
 
   const code = (rpcError.code ?? '').trim();
   const msg = (rpcError.message ?? '').toLowerCase();
-  const rpcMissing =
+  if (
     code === 'PGRST202' ||
     code === '42883' ||
     msg.includes('could not find the function') ||
-    (msg.includes('function') && msg.includes('does not exist'));
-
-  if (!rpcMissing) {
-    throw rpcError;
+    (msg.includes('function') && msg.includes('does not exist'))
+  ) {
+    throw new Error(
+      'الدالة الآمنة set_user_role_safe غير متاحة حالياً في قاعدة البيانات. يُمنع تعديل الأدوار مباشرة من الواجهة.'
+    );
   }
-
-  // Fallback before migration 010 is applied — still protected by RLS (public.is_founder())
-  const { error } = await client
-    .from('user_roles')
-    .upsert({ user_id: targetUserId, role: nextRole, assigned_by: actorId }, { onConflict: 'user_id' });
-  if (error) throw error;
-  await logAuditAction(actorId, 'update_user_role', 'user_roles', targetUserId, {
-    from_role: currentTargetRole ?? 'reader',
-    to_role: nextRole,
-  });
+  if (code === '42501' || msg.includes('permission denied') || msg.includes('not authorized')) {
+    throw new Error('ليست لديك صلاحية تغيير أدوار المستخدمين. هذا الإجراء محصور بالمؤسس فقط.');
+  }
+  throw rpcError;
 }
 
 export async function updateUserRestriction(

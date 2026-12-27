@@ -1,0 +1,152 @@
+import { useMemo, useState } from 'react';
+import { Check, Copy, ShieldAlert } from 'lucide-react';
+import {
+  formatPoemForCopy,
+  isIraqiPopularPoem,
+  parsePoemLines,
+} from '../../lib/poetryConfig';
+import { useToast } from '../../contexts/ToastContext';
+
+interface PoemViewProps {
+  title?: string | null;
+  body: string;
+  poetryType?: string | null;
+  poetName?: string | null;
+  categorySlug?: string | null;
+  tags?: { name?: string | null; name_ar?: string | null; slug?: string | null }[] | null;
+  showRightsNotice?: boolean;
+  className?: string;
+}
+
+/**
+ * Displays classical and Iraqi popular poems while strictly preserving
+ * line breaks, Iraqi vernacular letters (گ چ ژ), and optional صدر / عجز pairing.
+ */
+export function PoemView({
+  title,
+  body,
+  poetryType,
+  poetName,
+  categorySlug,
+  tags,
+  showRightsNotice = true,
+  className = '',
+}: PoemViewProps) {
+  const { toast } = useToast();
+  const [copied, setCopied] = useState(false);
+
+  const isIraqi = useMemo(
+    () =>
+      isIraqiPopularPoem({
+        kind: 'poem',
+        poetry_type: poetryType,
+        category: { slug: categorySlug },
+        tags,
+      }),
+    [poetryType, categorySlug, tags]
+  );
+
+  const parsedLines = useMemo(() => parsePoemLines(body), [body]);
+  const hasHemistichs = useMemo(
+    () => parsedLines.some((l) => l.type === 'hemistich'),
+    [parsedLines]
+  );
+
+  const handleCopy = async () => {
+    const formatted = formatPoemForCopy({ title, body, poetName, poetryType });
+    try {
+      await navigator.clipboard.writeText(formatted);
+      setCopied(true);
+      toast('تم نسخ القصيدة مع الحفاظ على تنسيقها.', 'success');
+      setTimeout(() => setCopied(false), 2200);
+    } catch {
+      toast('تعذّر نسخ القصيدة تلقائياً، يمكنك تحديد النص ونسخه يدوياً.', 'error');
+    }
+  };
+
+  return (
+    <div className={className}>
+      {/* Action bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-6 border-b border-divider">
+        <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
+          {poetryType && (
+            <span className="px-2.5 py-1 rounded-full bg-surface-subtle text-ink-secondary font-medium">
+              {poetryType}
+            </span>
+          )}
+          {isIraqi && (
+            <span className="px-2.5 py-1 rounded-full bg-amber-500/12 text-amber-800 dark:text-amber-300 font-medium">
+              شعر شعبي عراقي
+            </span>
+          )}
+          {poetName && (
+            <span className="text-ink-secondary">
+              بقلم: <strong className="font-semibold text-ink">{poetName}</strong>
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-surface-subtle border border-divider text-[12px] font-medium text-ink hover:border-accent/40 hover:text-accent transition-colors cursor-pointer"
+        >
+          {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+          <span>{copied ? 'تم النسخ' : 'نسخ القصيدة'}</span>
+        </button>
+      </div>
+
+      {/* Poem lines */}
+      <div
+        dir="rtl"
+        lang={isIraqi ? 'ar-IQ' : 'ar'}
+        className={`poem-verse select-text text-ink ${
+          hasHemistichs ? 'max-w-[44rem]' : 'max-w-[38rem]'
+        } mx-auto py-4 sm:py-6 px-1 sm:px-4 space-y-2.5 sm:space-y-3`}
+        style={{ wordBreak: 'normal', overflowWrap: 'break-word' }}
+      >
+        {parsedLines.map((line, idx) => {
+          if (line.type === 'blank') {
+            return <div key={idx} className="h-5 sm:h-6" aria-hidden="true" />;
+          }
+
+          if (line.type === 'hemistich') {
+            return (
+              <div
+                key={idx}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-x-10 sm:gap-y-0 items-baseline text-center sm:text-right py-0.5"
+              >
+                <span className="block sm:text-left whitespace-pre-wrap leading-[2.15]">
+                  {line.sadr}
+                </span>
+                <span className="block sm:text-right whitespace-pre-wrap leading-[2.15]">
+                  {line.ajuz}
+                </span>
+              </div>
+            );
+          }
+
+          return (
+            <p
+              key={idx}
+              className="m-0 whitespace-pre-wrap text-center leading-[2.15] text-[1.22rem] sm:text-[1.4rem]"
+            >
+              {line.text}
+            </p>
+          );
+        })}
+      </div>
+
+      {/* Attribution & intellectual property notice */}
+      {showRightsNotice && (
+        <div className="mt-8 pt-4 border-t border-divider flex items-start gap-2.5 text-[12px] leading-relaxed text-ink-muted max-w-[38rem] mx-auto">
+          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-ink-muted" />
+          <p className="m-0">
+            جميع حقوق هذا النص محفوظة لصاحب القصيدة
+            {poetName ? ` «${poetName}»` : ''}؛ لا يجوز إعادة نشره أو نسبته إلى غير كاتبه دون إذن صريح.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

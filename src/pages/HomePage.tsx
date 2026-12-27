@@ -15,6 +15,7 @@ import {
   getCategoryRoute,
   getCategoryVisual,
 } from '../lib/editorialCategories';
+import { isIraqiPopularPoem } from '../lib/poetryConfig';
 import {
   canAccessAdmin,
   formatArabicDate,
@@ -175,11 +176,12 @@ export function HomePage() {
       philosophy: match((a) => a.category?.slug === 'philosophy'),
       poetryAndLit: match(
         (a) =>
-          a.kind === 'poem' ||
+          (a.kind === 'poem' && !isIraqiPopularPoem(a)) ||
           a.category?.slug === 'poetry' ||
           a.category?.slug === 'literature' ||
           a.category?.slug === 'literary-criticism'
       ),
+      iraqiPoetry: match((a) => isIraqiPopularPoem(a)),
       opinion: match((a) => a.category?.slug === 'opinion'),
       dialogues: match((a) => a.kind === 'dialogue' || a.category?.slug === 'dialogues'),
       dossiers: match((a) => a.kind === 'dossier' || a.category?.slug === 'special-dossiers'),
@@ -453,9 +455,15 @@ export function HomePage() {
           />
           <TopicShelf
             title="الشعر والأدب"
-            subtitle="قصائد ونصوص سردية وقراءات في الجماليات العربية والعالمية"
+            subtitle="قصائد فصيحة ونصوص سردية وقراءات في الجماليات العربية والعالمية"
             items={shelves.poetryAndLit}
             to="/poetry"
+          />
+          <TopicShelf
+            title="الشعر الشعبي العراقي"
+            subtitle="القصيدة الشعبية العمودية والحرة والأبوذية والدارمي والزهيري والنصاوي والعتابة"
+            items={shelves.iraqiPoetry}
+            to="/iraqi-poetry"
           />
           <TopicShelf
             title="المقال والرأي"
@@ -478,7 +486,37 @@ export function HomePage() {
         </>
       )}
 
-      {/* All 15 Editorial Categories Showcase */}
+      {/* Iraqi Popular Poetry Standalone Callout */}
+      <section className="ios-card-lg p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5 border border-amber-700/15 bg-gradient-to-l from-amber-500/8 via-transparent to-transparent">
+        <div className="space-y-1.5 max-w-2xl">
+          <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+            مسار أدبي مستقل
+          </p>
+          <h2 className="text-xl sm:text-2xl font-bold text-ink">
+            ديوان الشعر الشعبي العراقي
+          </h2>
+          <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
+            مساحة مخصّصة للقصيدة العراقية الشعبية بلهجتها وحروفها الأصيلة (گ، چ، ژ)، مستقلة تماماً عن قسم الشعر الفصيح مع إمكانية إرسال القصائد للمراجعة التحريرية.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Link
+            to="/iraqi-poetry"
+            className="ios-tap inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-amber-700 text-white dark:bg-amber-500 dark:text-black text-xs sm:text-sm font-semibold"
+          >
+            <span>تصفّح الديوان</span>
+            <ArrowLeft className="w-3.5 h-3.5" />
+          </Link>
+          <Link
+            to="/submit-poem?track=iraqi"
+            className="ios-tap inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-surface border border-divider text-xs sm:text-sm font-medium text-ink hover:border-accent/40 hover:text-accent"
+          >
+            <span>قدّم قصيدة</span>
+          </Link>
+        </div>
+      </section>
+
+      {/* All Editorial Categories Showcase */}
       <section className="space-y-5">
         <div className="flex items-end justify-between gap-4">
           <div className="space-y-0.5">
@@ -486,7 +524,7 @@ export function HomePage() {
             <p className="text-xs text-ink-muted">
               {displayCategories
                 ? `${displayCategories.length} قسماً تحريرياً تغطي الفكر والأدب والثقافة والمجتمع`
-                : 'الهيكل التحريري المعتمد لمجلة المساحة (15 قسماً)'}
+                : `الهيكل التحريري المعتمد لمجلة المساحة (${EDITORIAL_CATEGORIES.length} قسماً)`}
             </p>
           </div>
           <Link to="/categories" className="text-xs font-medium text-accent inline-flex items-center gap-1 shrink-0">
@@ -536,7 +574,7 @@ export function HomePage() {
 
         {!displayCategories && isStaff && (
           <p className="text-xs text-ink-muted">
-            ملاحظة لإدارة التحرير: يمكنك تفعيل وحفظ الأقسام الـ 15 فعلياً في قاعدة البيانات بنقرة واحدة من{' '}
+            ملاحظة لإدارة التحرير: يمكنك تفعيل وحفظ الأقسام الـ {EDITORIAL_CATEGORIES.length} فعلياً في قاعدة البيانات بنقرة واحدة من{' '}
             <Link to="/admin" className="text-accent font-medium underline underline-offset-2">
               لوحة الإدارة ← الأقسام
             </Link>
