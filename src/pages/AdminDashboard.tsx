@@ -66,6 +66,7 @@ import {
   formatArabicDate,
   formatNumber,
   isAdminOrFounder,
+  isEditorOrHigher,
   kindLabel,
   roleLabel,
   statusLabel,
@@ -138,7 +139,7 @@ const getEditorialOrder = (author: Author): number => {
 };
 
 export function AdminDashboard() {
-  const { user, role, loading: authLoading, refreshProfile } = useAuth();
+  const { user, role, loading: authLoading, roleLoading, roleError, refreshProfile } = useAuth();
   const { refreshSettings } = useSiteSettings();
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
@@ -153,6 +154,7 @@ export function AdminDashboard() {
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(
     requestedSubmissionId
   );
+  const [selectedUserIdForTab, setSelectedUserIdForTab] = useState<string | null>(null);
 
   useEffect(() => {
     if (requestedTab && (VALID_ADMIN_TABS as readonly string[]).includes(requestedTab)) {
@@ -362,10 +364,10 @@ export function AdminDashboard() {
     );
   }
 
-  if (authLoading) {
+  if (authLoading || (Boolean(user) && roleLoading)) {
     return (
       <div className="max-w-3xl mx-auto px-4 py-20 text-center text-sm text-ink-muted">
-        جارٍ التحقق من الجلسة والصلاحيات...
+        جارٍ التحقق من الجلسة والصلاحيات من قاعدة البيانات...
       </div>
     );
   }
@@ -408,13 +410,35 @@ export function AdminDashboard() {
     );
   }
 
+  if (roleError) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <div className="ios-card-lg p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-700 dark:text-amber-300 inline-flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-bold text-ink">تعذّر التحقق من صلاحيات الحساب</h1>
+          <p className="text-sm text-ink-secondary leading-relaxed">{roleError}</p>
+          <button
+            type="button"
+            onClick={() => refreshProfile()}
+            className="ios-tap px-6 min-h-[42px] rounded-full bg-accent text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>إعادة التحقق من الدور</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!canAccessAdmin(role)) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16">
         <EmptyState
           icon={<ShieldCheck className="w-7 h-7" />}
           title="غير مصرّح لك بالدخول"
-          description={`دورك الحالي هو «${roleLabel(role)}». تقتصر لوحة التحرير على الكتّاب المساهمين والمحررين ورئيس التحرير والمؤسس.`}
+          description={`دورك الحالي المسجّل في قاعدة البيانات هو «${roleLabel(role)}». تقتصر لوحة التحرير على الكتّاب المساهمين والمحررين ورئيس التحرير والمؤسس.`}
           actionLabel="تقديم طلب انضمام"
           actionTo="/join"
         />
@@ -656,12 +680,19 @@ export function AdminDashboard() {
   ];
 
   const visibleTabs = tabs.filter((t) => !t.adminOnly || isAdminOrFounder(role));
+  const effectiveTab: AdminTab = visibleTabs.some((t) => t.id === tab) ? tab : 'overview';
   const filteredArticles =
     articleFilter === 'all' ? articles : articles.filter((a) => a.status === articleFilter);
   const editorialBoard = authors
     .filter((a) => a.is_editorial_board)
     .sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
-  const activeTabError = sectionErrors[tab];
+  const activeTabError = sectionErrors[effectiveTab];
+  const dashboardTitle =
+    role === 'editor'
+      ? 'لوحة المحرر'
+      : role === 'contributor'
+      ? 'لوحة الكاتب'
+      : 'لوحة إدارة المساحة';
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-6 animate-soft-enter">
@@ -669,7 +700,7 @@ export function AdminDashboard() {
       <div className="ios-card p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <p className="text-xs font-semibold text-accent">{roleLabel(role)}</p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-ink">لوحة إدارة المساحة</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-ink">{dashboardTitle}</h1>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -703,7 +734,7 @@ export function AdminDashboard() {
             className="ios-card p-2 flex lg:flex-col gap-1 overflow-x-auto no-scrollbar"
           >
             {visibleTabs.map(({ id, label, icon: Icon }) => {
-              const active = tab === id;
+              const active = effectiveTab === id;
               const hasErr = Boolean(sectionErrors[id]);
               return (
                 <button
@@ -936,7 +967,7 @@ export function AdminDashboard() {
                 </button>
               </div>
             </form>
-          ) : tab === 'overview' ? (
+          ) : effectiveTab === 'overview' ? (
             /* 1. الرئيسية والإحصائيات */
             <div className="space-y-6">
               <section className="ios-card p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
@@ -999,8 +1030,29 @@ export function AdminDashboard() {
                   ))}
                 </div>
               ) : (
-                <div className="ios-card p-6 text-sm text-ink-muted">
-                  {loading ? 'جارٍ تحميل الإحصائيات...' : 'ستظهر الإحصائيات الإدارية لحسابات الإدارة والمؤسس.'}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+                  {[
+                    { label: 'إجمالي المواد', value: articles.length },
+                    {
+                      label: 'المنشورة',
+                      value: articles.filter((a) => a.status === 'published').length,
+                    },
+                    {
+                      label: 'المسودات',
+                      value: articles.filter((a) => a.status === 'draft').length,
+                    },
+                    {
+                      label: 'قيد المراجعة',
+                      value: articles.filter((a) => a.status === 'in_review').length,
+                    },
+                  ].map((k) => (
+                    <div key={k.label} className="ios-card p-4 sm:p-5 space-y-1">
+                      <p className="text-xs text-ink-muted">{k.label}</p>
+                      <p className="text-2xl font-bold tabular-nums text-ink">
+                        {formatNumber(k.value)}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -1020,7 +1072,7 @@ export function AdminDashboard() {
                 </section>
               )}
             </div>
-          ) : tab === 'articles' ? (
+          ) : effectiveTab === 'articles' ? (
             /* 2. المقالات والمحتوى */
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1097,7 +1149,7 @@ export function AdminDashboard() {
                             <Eye className="w-4 h-4" />
                           </Link>
                         )}
-                        {isAdminOrFounder(role) && art.status === 'in_review' && (
+                        {isEditorOrHigher(role) && art.status === 'in_review' && (
                           <>
                             <button
                               type="button"
@@ -1139,7 +1191,11 @@ export function AdminDashboard() {
                             </button>
                           </>
                         )}
-                        {isAdminOrFounder(role) && art.status !== 'in_review' && (
+                        {(isAdminOrFounder(role)
+                          ? art.status !== 'in_review'
+                          : isEditorOrHigher(role) &&
+                            art.status !== 'in_review' &&
+                            art.status !== 'archived') && (
                           <button
                             type="button"
                             disabled={busy}
@@ -1534,16 +1590,17 @@ export function AdminDashboard() {
                 </div>
               )}
             </div>
-          ) : tab === 'users' ? (
+          ) : effectiveTab === 'users' ? (
             /* 6. المستخدمون والأدوار */
             <UsersManager
               users={users}
               currentUserId={user.id}
               currentRole={role}
+              initialUserId={selectedUserIdForTab}
               onRefresh={loadData}
               onConfirm={(cfg) => setConfirmState(cfg)}
             />
-          ) : tab === 'submissions' ? (
+          ) : effectiveTab === 'submissions' ? (
             /* 7. طلبات الانضمام */
             <SubmissionsManager
               submissions={submissions}
@@ -1559,7 +1616,10 @@ export function AdminDashboard() {
                 await updateArchiveEmailSetting(enabled, user.id);
                 setSendEmailOnArchive(enabled);
               }}
-              onOpenUsersTab={() => setTab('users')}
+              onOpenUsersTab={(targetUserId) => {
+                if (targetUserId) setSelectedUserIdForTab(targetUserId);
+                setTab('users');
+              }}
               onConfirm={(cfg) => setConfirmState(cfg)}
             />
           ) : tab === 'emails' ? (

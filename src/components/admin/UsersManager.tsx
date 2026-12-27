@@ -9,7 +9,11 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import { updateUserRestriction, updateUserRole } from '../../services/adminService';
+import {
+  lookupProfileByEmail,
+  updateUserRestriction,
+  updateUserRole,
+} from '../../services/adminService';
 import { useToast } from '../../contexts/ToastContext';
 import { formatSupabaseError } from '../../lib/supabase';
 import { formatArabicDate, roleLabel } from '../../lib/utils';
@@ -20,6 +24,7 @@ interface UsersManagerProps {
   users: Profile[];
   currentUserId: string;
   currentRole: AppRole;
+  initialUserId?: string | null;
   onRefresh: () => Promise<void>;
   onConfirm: (config: {
     title: string;
@@ -44,15 +49,27 @@ export function UsersManager({
   users,
   currentUserId,
   currentRole,
+  initialUserId,
   onRefresh,
   onConfirm,
 }: UsersManagerProps) {
   const { toast } = useToast();
   const detailRef = useRef<HTMLDivElement>(null);
+  const appliedInitialUserRef = useRef<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | AppRole>('all');
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(users[0]?.id ?? null);
+  const [emailQuery, setEmailQuery] = useState('');
+  const [emailLookupBusy, setEmailLookupBusy] = useState(false);
+  const [emailLookupFeedback, setEmailLookupFeedback] = useState<{
+    kind: 'success' | 'warning' | 'error';
+    text: string;
+    email?: string;
+    userId?: string;
+  } | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(
+    initialUserId ?? users[0]?.id ?? null
+  );
   const [draftRole, setDraftRole] = useState<AppRole>('reader');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -88,6 +105,21 @@ export function UsersManager({
       );
     });
   }, [users, search, roleFilter]);
+
+  // Select an explicitly requested user (e.g., redirected from join submissions)
+  useEffect(() => {
+    if (
+      initialUserId &&
+      appliedInitialUserRef.current !== initialUserId &&
+      users.some((u) => u.id === initialUserId)
+    ) {
+      appliedInitialUserRef.current = initialUserId;
+      setSelectedUserId(initialUserId);
+      setRoleFilter('all');
+      setSearch('');
+      setMobileShowDetail(true);
+    }
+  }, [initialUserId, users]);
 
   // Keep a valid selectedUser even after refresh or filtering
   useEffect(() => {
@@ -144,27 +176,82 @@ export function UsersManager({
   const canChangeRole = Boolean(selectedUser && isFounderActor && !isSelf && !isTargetFounder);
   const roleDirty = canChangeRole && draftRole !== targetRole;
 
+  const handleEmailLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = emailQuery.trim().toLowerCase();
+    if (!trimmed || emailLookupBusy) return;
+    setEmailLookupBusy(true);
+    setEmailLookupFeedback(null);
+    try {
+      const match = await lookupProfileByEmail(trimmed);
+      if (!match) {
+        setEmailLookupFeedback({
+          kind: 'warning',
+          text: `لا يوجد حساب مسجّل بالبريد الإلكتروني (${trimmed}) في قاعدة البيانات.`,
+        });
+        toast('لا يوجد حساب مطابق لهذا البريد الإلكتروني.', 'info');
+        return;
+      }
+      setSearch('');
+      setRoleFilter('all');
+      setSelectedUserId(match.user_id);
+      setDraftRole(match.current_role);
+      setMobileShowDetail(true);
+      setEmailLookupFeedback({
+        kind: 'success',
+        text: `تم العثور على الحساب المطابق وتحديده: ${match.full_name || trimmed} — الدور المسجّل حالياً: ${roleLabel(match.current_role)} (${match.current_role}).`,
+        email: trimmed,
+        userId: match.user_id,
+      });
+      toast(`تم تحديد الحساب المطابق لـ ${trimmed}`, 'success');
+    } catch (err) {
+      const msg = formatSupabaseError(err, 'تعذّر البحث عن الحساب بالبريد الإلكتروني.');
+      setEmailLookupFeedback({ kind: 'error', text: msg });
+      toast(msg, 'error');
+    } finally {
+      setEmailLookupBusy(false);
+    }
+  };
+
   const handleSaveRole = () => {
     if (!selectedUser || !canChangeRole || !roleDirty || busy) return;
     setErrorMsg('');
+    const requestedRole = draftRole;
+    const verifiedEmailNote =
+      emailLookupFeedback?.userId === selectedUser.id && emailLookupFeedback.email
+        ? `\nالبريد المتحقَّق منه: ${emailLookupFeedback.email}`
+        : '';
 
     onConfirm({
       title: `تغيير دور «${selectedUser.full_name || 'عضو المساحة'}»؟`,
-      description: `سيتم تحديث الدور من «${roleLabel(targetRole)}» إلى «${roleLabel(
-        draftRole
-      )}». هذا الإجراء مستقل تماماً عن طلبات الانضمام ولن يغيّر حالة أي طلب أو يرسل بريد قبول.`,
+      description: `سيتم تحديث الدور في قاعدة البيانات من «${roleLabel(targetRole)}» إلى «${roleLabel(
+        requestedRole
+      )}» للحساب (${selectedUser.id.slice(0, 13)}…).${verifiedEmailNote}\nهذا الإجراء مستقل تماماً عن طلبات الانضمام ولن يغيّر حالة أي طلب أو يرسل بريد قبول.`,
       confirmLabel: 'تأكيد حفظ الدور',
-      destructive: draftRole === 'editor_in_chief' || targetRole === 'editor_in_chief',
+      destructive: requestedRole === 'editor_in_chief' || targetRole === 'editor_in_chief',
       onConfirm: async () => {
         setBusy(true);
         setErrorMsg('');
         try {
-          await updateUserRole(selectedUser.id, draftRole, currentUserId, targetRole);
+          const verified = await updateUserRole(
+            selectedUser.id,
+            requestedRole,
+            currentUserId,
+            targetRole
+          );
           toast(
-            `تم تحديث دور «${selectedUser.full_name || 'العضو'}» إلى «${roleLabel(draftRole)}».`,
+            `تم تأكيد حفظ دور «${roleLabel(verified.toRole)}» (${verified.toRole}) في قاعدة البيانات للحساب «${selectedUser.full_name || 'العضو'}».`,
             'success'
           );
           await onRefresh();
+          if (emailLookupFeedback?.userId === verified.userId) {
+            setEmailLookupFeedback({
+              kind: 'success',
+              email: emailLookupFeedback.email,
+              userId: verified.userId,
+              text: `تم التحقق من تحديث دور (${emailLookupFeedback.email}) في قاعدة البيانات إلى: ${roleLabel(verified.toRole)} (${verified.toRole}).`,
+            });
+          }
         } catch (err) {
           const msg = formatSupabaseError(err, 'تعذّر تحديث دور المستخدم.');
           setErrorMsg(msg);
@@ -275,31 +362,68 @@ export function UsersManager({
       </div>
 
       {/* Search & Filter */}
-      <div className="ios-card p-4 grid sm:grid-cols-2 gap-3">
-        <div className="relative">
-          <Search className="w-4 h-4 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="ابحث بالاسم أو اسم المستخدم أو الدور..."
-            className="w-full min-h-[42px] pr-9 pl-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
-          />
+      <div className="ios-card p-4 space-y-3">
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="relative">
+            <Search className="w-4 h-4 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="ابحث بالاسم أو اسم المستخدم أو الدور..."
+              className="w-full min-h-[42px] pr-9 pl-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+            />
+          </div>
+
+          <select
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value as 'all' | AppRole)}
+            aria-label="تصفية حسب الدور"
+            className="min-h-[42px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+          >
+            <option value="all">جميع الأدوار</option>
+            <option value="founder">المؤسس</option>
+            <option value="editor_in_chief">رئيس التحرير</option>
+            <option value="editor">محرر</option>
+            <option value="contributor">كاتب مساهم</option>
+            <option value="reader">قارئ / عضو</option>
+          </select>
         </div>
 
-        <select
-          value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value as 'all' | AppRole)}
-          aria-label="تصفية حسب الدور"
-          className="min-h-[42px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
-        >
-          <option value="all">جميع الأدوار</option>
-          <option value="founder">المؤسس</option>
-          <option value="editor_in_chief">رئيس التحرير</option>
-          <option value="editor">محرر</option>
-          <option value="contributor">كاتب مساهم</option>
-          <option value="reader">قارئ / عضو</option>
-        </select>
+        {/* Exact Email Verification Lookup */}
+        {isFounderActor && (
+          <form onSubmit={handleEmailLookup} className="pt-3 hairline-t flex flex-wrap gap-2 items-center">
+            <input
+              type="email"
+              dir="ltr"
+              value={emailQuery}
+              onChange={(e) => setEmailQuery(e.target.value)}
+              placeholder="البحث والتحقق بالبريد الإلكتروني الدقيق (name@example.com)"
+              className="flex-1 min-w-[220px] min-h-[40px] px-3.5 rounded-xl bg-canvas hairline text-xs text-ink text-right outline-none focus:border-accent"
+            />
+            <button
+              type="submit"
+              disabled={!emailQuery.trim() || emailLookupBusy}
+              className="ios-tap px-4 min-h-[40px] rounded-full bg-surface-subtle hover:bg-line text-xs font-semibold text-ink cursor-pointer disabled:opacity-50"
+            >
+              {emailLookupBusy ? 'جارٍ التحقق...' : 'البحث والتحقق بالبريد الإلكتروني'}
+            </button>
+            {emailLookupFeedback && (
+              <p
+                role="status"
+                className={`w-full text-[11px] leading-relaxed ${
+                  emailLookupFeedback.kind === 'success'
+                    ? 'text-emerald-700 dark:text-emerald-300'
+                    : emailLookupFeedback.kind === 'warning'
+                    ? 'text-amber-800 dark:text-amber-300'
+                    : 'text-red-700 dark:text-red-400'
+                }`}
+              >
+                {emailLookupFeedback.text}
+              </p>
+            )}
+          </form>
+        )}
       </div>
 
       {filtered.length === 0 ? (
@@ -533,8 +657,10 @@ export function UsersManager({
                     </div>
 
                     <p className="text-[11px] text-ink-muted leading-relaxed">
-                      ملاحظة: تغيير الدور إجراء مستقل تماماً عن طلبات الانضمام؛ لا يغيّر حالة أي طلب
-                      ولا يرسل رسالة قبول انضمام تلقائية.
+                      ملاحظة: تغيير الدور إجراء مستقل تماماً عن طلبات الانضمام؛ يُحفظ حصراً عبر الدالة
+                      الآمنة في <code>user_roles</code> ويُتحقق منه مباشرة من قاعدة البيانات. إذا كان
+                      المستخدم مسجّلاً الدخول حالياً ستنعكس صلاحياته الجديدة تلقائياً عند العودة إلى
+                      تبويب الموقع أو تحديث الصفحة أو إعادة الجلسة.
                     </p>
                   </div>
                 )}

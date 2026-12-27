@@ -13,11 +13,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  grantEditorRoleForSubmission,
   grantWriterFromSubmission,
-  lookupProfileByEmail,
+  resolveVerifiedAccountForSubmission,
   reviewSubmission,
   triggerSubmissionEmail,
   updateSubmissionVolunteerStatus,
+  type VerifiedSubmissionAccount,
 } from '../../services/adminService';
 import { useToast } from '../../contexts/ToastContext';
 import { formatSupabaseError } from '../../lib/supabase';
@@ -53,7 +55,7 @@ interface SubmissionsManagerProps {
   initialSubmissionId?: string | null;
   onRefresh: () => Promise<void>;
   onToggleArchiveEmail: (enabled: boolean) => Promise<void>;
-  onOpenUsersTab: () => void;
+  onOpenUsersTab: (targetUserId?: string) => void;
   onConfirm: (config: {
     title: string;
     description: string;
@@ -134,9 +136,11 @@ export function SubmissionsManager({
   const [notifyApplicant, setNotifyApplicant] = useState(true);
   const [archiveToggleBusy, setArchiveToggleBusy] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [grantEditorOnApprove, setGrantEditorOnApprove] = useState<Record<string, boolean>>({});
   const [lookupResult, setLookupResult] = useState<
-    Record<string, { found: boolean; full_name?: string; current_role?: AppRole; user_id?: string }>
+    Record<string, VerifiedSubmissionAccount & { checked: true }>
   >({});
+  const checkedAutoRef = useRef<Set<string>>(new Set());
 
   const emailLogsBySubmission = useMemo(() => {
     const map = new Map<string, SubmissionEmailLog[]>();
@@ -200,6 +204,33 @@ export function SubmissionsManager({
     [logs, selected]
   );
 
+  // Automatically verify account match when an editor submission is selected
+  useEffect(() => {
+    if (!selected || selected.application_type !== 'editor') return;
+    const key = `${selected.id}:${selected.email}:${selected.applicant_user_id ?? ''}`;
+    if (checkedAutoRef.current.has(key)) return;
+    checkedAutoRef.current.add(key);
+
+    let cancelled = false;
+    resolveVerifiedAccountForSubmission(selected)
+      .then((verified) => {
+        if (!cancelled) {
+          setLookupResult((prev) => ({
+            ...prev,
+            [selected.id]: { ...verified, checked: true },
+          }));
+        }
+      })
+      .catch(() => {
+        // Keep manual lookup button available if auto-check fails transiently
+        checkedAutoRef.current.delete(key);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selected]);
+
   const handleStatusChange = async (sub: Submission, nextStatus: SubmissionStatus) => {
     if (busyId) return;
     setBusyId(sub.id);
@@ -223,7 +254,37 @@ export function SubmissionsManager({
         }
       );
 
-      if (!statusChanged) {
+      let editorGrantFeedback: { kind: 'success' | 'warning' | 'error'; text: string } | null = null;
+      const shouldAlsoGrantEditor =
+        nextStatus === 'approved' &&
+        sub.application_type === 'editor' &&
+        currentRole === 'founder' &&
+        Boolean(grantEditorOnApprove[sub.id]);
+
+      if (shouldAlsoGrantEditor) {
+        try {
+          const grantRes = await grantEditorRoleForSubmission(sub, currentUserId, currentRole);
+          setLookupResult((prev) => ({
+            ...prev,
+            [sub.id]: { ...grantRes.account, checked: true },
+          }));
+          editorGrantFeedback = {
+            kind: grantRes.granted || grantRes.alreadyHadHigherOrEqual ? 'success' : 'warning',
+            text: grantRes.message,
+          };
+          setGrantEditorOnApprove((prev) => ({ ...prev, [sub.id]: false }));
+        } catch (grantErr) {
+          editorGrantFeedback = {
+            kind: 'error',
+            text: formatSupabaseError(
+              grantErr,
+              'تم قبول الطلب لكن تعذّر منح دور محرر في قاعدة البيانات.'
+            ),
+          };
+        }
+      }
+
+      if (!statusChanged && !editorGrantFeedback) {
         toast('تم حفظ الملاحظة الداخلية (لم تتغير الحالة لذا لم يُرسل بريد جديد).', 'info');
       } else if (!shouldEmail && nextStatus === 'archived') {
         toast('تمت أرشفة الطلب (البريد التلقائي عند الأرشفة معطّل).', 'success');
@@ -245,8 +306,19 @@ export function SubmissionsManager({
           }`,
           'error'
         );
-      } else {
+      } else if (statusChanged) {
         toast(`تم تحديث حالة الطلب إلى «${submissionStatusLabel(nextStatus)}».`, 'success');
+      }
+
+      if (editorGrantFeedback) {
+        toast(
+          editorGrantFeedback.text,
+          editorGrantFeedback.kind === 'error'
+            ? 'error'
+            : editorGrantFeedback.kind === 'warning'
+            ? 'info'
+            : 'success'
+        );
       }
 
       await onRefresh();
@@ -312,16 +384,23 @@ export function SubmissionsManager({
   const handleLookupAccount = async (sub: Submission) => {
     setBusyId(sub.id);
     try {
-      const match = await lookupProfileByEmail(sub.email);
-      if (match) {
-        setLookupResult((prev) => ({
-          ...prev,
-          [sub.id]: { found: true, ...match },
-        }));
-        toast(`وُجد حساب مطابق: ${match.full_name || sub.email}`, 'success');
+      const verified = await resolveVerifiedAccountForSubmission(sub);
+      setLookupResult((prev) => ({
+        ...prev,
+        [sub.id]: { ...verified, checked: true },
+      }));
+      if (verified.mismatch) {
+        toast(verified.message || 'تعارض في هوية الحساب المرتبط بهذا الطلب.', 'error');
+      } else if (verified.found) {
+        toast(
+          `وُجد حساب مطابق: ${verified.full_name || sub.email} (${roleLabel(verified.current_role)})`,
+          'success'
+        );
       } else {
-        setLookupResult((prev) => ({ ...prev, [sub.id]: { found: false } }));
-        toast('لا يوجد حساب مسجل بهذا البريد الإلكتروني بعد.', 'info');
+        toast(
+          verified.message || 'لا يوجد حساب مسجل بهذا البريد الإلكتروني بعد.',
+          'info'
+        );
       }
     } catch (err) {
       toast(
@@ -331,6 +410,45 @@ export function SubmissionsManager({
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleGrantEditor = (sub: Submission) => {
+    if (currentRole !== 'founder') {
+      toast('منح دور المحرر يقتصر حصراً على حساب المؤسس.', 'error');
+      return;
+    }
+    const verified = lookupResult[sub.id];
+    const targetDesc =
+      verified?.found && verified.user_id
+        ? `سيتم ربط الطلب وتحديث دور الحساب التالي في قاعدة البيانات عبر الدالة الآمنة set_user_role_safe:\n• الاسم: ${verified.full_name || 'عضو المساحة'}\n• البريد الإلكتروني: ${sub.email}\n• معرّف الحساب: ${verified.user_id}\n• الدور الحالي: ${roleLabel(verified.current_role)} → الجديد: محرر (editor)`
+        : `سيتم أولاً التحقق من وجود حساب مطابق للبريد الإلكتروني (${sub.email}) وتطابقه مع معرّف الطلب قبل منح دور محرر (editor). لن يُمنح أي دور في حال عدم التطابق.`;
+
+    onConfirm({
+      title: `منح «${sub.full_name}» دور محرر (editor)؟`,
+      description: targetDesc,
+      confirmLabel: 'تأكيد منح دور محرر',
+      onConfirm: async () => {
+        setBusyId(sub.id);
+        try {
+          const res = await grantEditorRoleForSubmission(sub, currentUserId, currentRole);
+          setLookupResult((prev) => ({
+            ...prev,
+            [sub.id]: { ...res.account, checked: true },
+          }));
+          if (!res.granted && !res.alreadyHadHigherOrEqual) {
+            toast(res.message, 'info');
+            return;
+          }
+          toast(res.message, 'success');
+          await onRefresh();
+        } catch (err) {
+          toast(formatSupabaseError(err, 'تعذّر منح دور المحرر.'), 'error');
+          throw err;
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
   };
 
   const handleGrantWriter = (sub: Submission) => {
@@ -736,6 +854,76 @@ export function SubmissionsManager({
                     إرسال إشعار داخل الموقع عند توفر حساب للمتقدم (بدون تضمين الملاحظة الداخلية)
                   </span>
                 </label>
+
+                {selected.application_type === 'editor' &&
+                  selected.status !== 'approved' &&
+                  currentRole === 'founder' && (() => {
+                    const verified = lookupResult[selected.id];
+                    const canPreselect =
+                      Boolean(verified?.found && verified.user_id && !verified.mismatch) &&
+                      verified.user_id !== currentUserId &&
+                      verified.current_role !== 'founder' &&
+                      verified.current_role !== 'editor' &&
+                      verified.current_role !== 'editor_in_chief';
+                    return (
+                      <div className="p-3.5 rounded-xl bg-surface-subtle hairline space-y-2 text-xs">
+                        <label
+                          className={`flex items-start gap-2 ${
+                            canPreselect ? 'cursor-pointer text-ink' : 'opacity-65 cursor-not-allowed text-ink-muted'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!canPreselect}
+                            checked={canPreselect && Boolean(grantEditorOnApprove[selected.id])}
+                            onChange={(e) =>
+                              setGrantEditorOnApprove((prev) => ({
+                                ...prev,
+                                [selected.id]: e.target.checked,
+                              }))
+                            }
+                            className="mt-0.5 accent-[var(--brand-accent)]"
+                          />
+                          <span>
+                            عند الضغط على «قبول»، منح دور <strong>محرر (editor)</strong> للحساب
+                            المطابق في قاعدة البيانات (خاص بالمؤسس فقط).
+                          </span>
+                        </label>
+                        {!verified && (
+                          <button
+                            type="button"
+                            disabled={busyId === selected.id}
+                            onClick={() => handleLookupAccount(selected)}
+                            className="text-[11px] font-semibold text-accent hover:underline cursor-pointer"
+                          >
+                            تحقق من الحساب المطابق بالبريد الإلكتروني أولاً
+                          </button>
+                        )}
+                        {verified && verified.mismatch && (
+                          <p className="text-[11px] text-red-700 dark:text-red-400 leading-relaxed">
+                            {verified.message}
+                          </p>
+                        )}
+                        {verified && !verified.found && !verified.mismatch && (
+                          <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                            {verified.message}
+                          </p>
+                        )}
+                        {verified && verified.found && !verified.mismatch && (
+                          <p className="text-[11px] text-emerald-700 dark:text-emerald-300 leading-relaxed">
+                            الحساب المطابق: <strong>{verified.full_name}</strong> ·{' '}
+                            <span dir="ltr">{selected.email}</span> · الدور الحالي:{' '}
+                            <strong>{roleLabel(verified.current_role)}</strong>
+                            {verified.user_id ? (
+                              <span dir="ltr" className="text-ink-muted mr-1.5">
+                                ({verified.user_id.slice(0, 10)}…)
+                              </span>
+                            ) : null}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
               </div>
 
               {/* Status Action Buttons */}
@@ -800,16 +988,37 @@ export function SubmissionsManager({
                   </div>
 
                   {lookupResult[selected.id] && (
-                    <p className="text-xs text-ink-secondary leading-relaxed">
-                      {lookupResult[selected.id].found ? (
-                        <>
-                          حساب موجود: <strong>{lookupResult[selected.id].full_name}</strong> · الدور
-                          الحالي: <strong>{roleLabel(lookupResult[selected.id].current_role)}</strong>
-                        </>
+                    <div
+                      className={`text-xs leading-relaxed p-3 rounded-xl bg-canvas ${
+                        lookupResult[selected.id].mismatch
+                          ? 'text-red-700 dark:text-red-400'
+                          : lookupResult[selected.id].found
+                          ? 'text-ink-secondary'
+                          : 'text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      {lookupResult[selected.id].mismatch ? (
+                        <p>{lookupResult[selected.id].message}</p>
+                      ) : lookupResult[selected.id].found ? (
+                        <p>
+                          حساب مطابق ومتحقَّق منه:{' '}
+                          <strong className="text-ink">{lookupResult[selected.id].full_name}</strong>{' '}
+                          · الدور الفعلي في <code>user_roles</code>:{' '}
+                          <strong className="text-ink">
+                            {roleLabel(lookupResult[selected.id].current_role)}
+                          </strong>{' '}
+                          <span dir="ltr" className="text-ink-muted">
+                            ({lookupResult[selected.id].current_role} ·{' '}
+                            {lookupResult[selected.id].user_id?.slice(0, 10)}…)
+                          </span>
+                        </p>
                       ) : (
-                        'لا يوجد حساب مسجل بهذا البريد الإلكتروني حتى الآن. لا تنشئ حساباً بكلمة مرور افتراضية؛ اطلب من المتقدم التسجيل عبر /auth بنفس البريد.'
+                        <p>
+                          {lookupResult[selected.id].message ||
+                            'لا يوجد حساب مسجل بهذا البريد الإلكتروني حتى الآن. لا تنشئ حساباً بكلمة مرور افتراضية؛ اطلب من المتقدم التسجيل عبر /auth بنفس البريد.'}
+                        </p>
                       )}
-                    </p>
+                    </div>
                   )}
 
                   {(selected.application_type ?? 'writer') === 'writer' && (
@@ -835,23 +1044,62 @@ export function SubmissionsManager({
                     </div>
                   )}
 
-                  {selected.application_type === 'editor' && (
-                    <div className="space-y-2">
-                      <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
-                        تنبيه أمني: قبول طلب المحرر لا يمنح دور <code>editor</code> تلقائياً. تعيين
-                        صلاحيات التحرير إجراء مستقل ومؤكد يملكه المؤسس فقط من تبويب «المستخدمون».
-                      </p>
-                      {currentRole === 'founder' && (
-                        <button
-                          type="button"
-                          onClick={onOpenUsersTab}
-                          className="ios-tap px-4 py-2 rounded-full bg-surface text-xs font-semibold text-ink hairline cursor-pointer"
-                        >
-                          الانتقال إلى إدارة المستخدمين والأدوار
-                        </button>
-                      )}
-                    </div>
-                  )}
+                  {selected.application_type === 'editor' && (() => {
+                    const verified = lookupResult[selected.id];
+                    const alreadyEditor = verified?.found && verified.current_role === 'editor';
+                    const alreadyHigher =
+                      verified?.found &&
+                      (verified.current_role === 'editor_in_chief' ||
+                        verified.current_role === 'founder');
+                    const canGrantNow =
+                      currentRole === 'founder' &&
+                      !alreadyEditor &&
+                      !alreadyHigher &&
+                      !verified?.mismatch &&
+                      Boolean(verified?.found && verified.user_id && verified.user_id !== currentUserId);
+
+                    return (
+                      <div className="space-y-2.5">
+                        {alreadyEditor ? (
+                          <p className="text-xs text-emerald-700 dark:text-emerald-300 font-semibold leading-relaxed">
+                            ✓ تم التحقق من قاعدة البيانات: هذا الحساب يملك دور «محرر» (editor) حالياً.
+                          </p>
+                        ) : alreadyHigher ? (
+                          <p className="text-xs text-emerald-700 dark:text-emerald-300 leading-relaxed">
+                            هذا الحساب يملك صلاحية أعلى من المحرر بالفعل ({roleLabel(verified?.current_role)}).
+                          </p>
+                        ) : (
+                          <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+                            تنبيه أمني: قبول طلب المحرر وحده لا يمنح دور <code>editor</code> تلقائياً.
+                            منح دور المحرر إجراء صريح ومؤكَّد يملكه المؤسس فقط بعد التحقق من تطابق
+                            البريد الإلكتروني مع الحساب الفعلي.
+                          </p>
+                        )}
+                        {currentRole === 'founder' && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {canGrantNow && (
+                              <button
+                                type="button"
+                                disabled={busyId === selected.id}
+                                onClick={() => handleGrantEditor(selected)}
+                                className="ios-tap px-5 py-2 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              >
+                                <UserCheck className="w-3.5 h-3.5" />
+                                <span>منح دور محرر (editor) لهذا الحساب</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onOpenUsersTab(verified?.user_id)}
+                              className="ios-tap px-4 py-2 rounded-full bg-surface text-xs font-semibold text-ink hairline cursor-pointer"
+                            >
+                              الانتقال إلى إدارة المستخدمين والأدوار
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {selected.application_type === 'volunteer' && (
                     <div className="space-y-2">

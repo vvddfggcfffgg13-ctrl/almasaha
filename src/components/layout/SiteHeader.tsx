@@ -127,7 +127,13 @@ export function DesktopSidebar() {
           {canAccessAdmin(role) && (
             <NavLink to="/admin" className={linkClass}>
               <LayoutDashboard className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>لوحة الإدارة</span>
+              <span>
+                {role === 'editor'
+                  ? 'لوحة المحرر'
+                  : role === 'contributor'
+                  ? 'لوحة الكاتب'
+                  : 'لوحة الإدارة'}
+              </span>
             </NavLink>
           )}
         </div>

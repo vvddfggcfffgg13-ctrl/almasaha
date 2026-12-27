@@ -1,3 +1,4 @@
+import { normalizeEmailInput } from '../contexts/AuthContext';
 import { isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
 import { EDITORIAL_CATEGORIES } from '../lib/editorialCategories';
 import { estimateReadingTime, slugify } from '../lib/utils';
@@ -451,12 +452,21 @@ export async function fetchAdminUsers(): Promise<Profile[]> {
   }));
 }
 
+export interface VerifiedRoleUpdateResult {
+  userId: string;
+  fromRole: AppRole;
+  toRole: AppRole;
+}
+
 export async function updateUserRole(
   targetUserId: string,
   nextRole: AppRole,
   actorId: string,
   currentTargetRole?: AppRole
-): Promise<void> {
+): Promise<VerifiedRoleUpdateResult> {
+  if (!targetUserId?.trim()) {
+    throw new Error('معرّف المستخدم غير صالح.');
+  }
   if (targetUserId === actorId) {
     throw new Error('لا يمكنك تغيير دور حسابك الشخصي من هذه الشاشة.');
   }
@@ -470,29 +480,60 @@ export async function updateUserRole(
   const client = requireSupabase();
 
   // Strictly use the founder-verified server-side RPC (no direct user_roles writes from frontend)
-  const { error: rpcError } = await client.rpc('set_user_role_safe', {
+  const { data: rpcData, error: rpcError } = await client.rpc('set_user_role_safe', {
     target_user_id: targetUserId,
     new_role: nextRole,
   });
 
-  if (!rpcError) return;
+  if (rpcError) {
+    const code = (rpcError.code ?? '').trim();
+    const msg = (rpcError.message ?? '').toLowerCase();
+    if (
+      code === 'PGRST202' ||
+      code === '42883' ||
+      msg.includes('could not find the function') ||
+      (msg.includes('function') && msg.includes('does not exist'))
+    ) {
+      throw new Error(
+        'الدالة الآمنة set_user_role_safe غير متاحة حالياً في قاعدة البيانات. يُمنع تعديل الأدوار مباشرة من الواجهة.'
+      );
+    }
+    if (code === '42501' || msg.includes('permission denied') || msg.includes('not authorized')) {
+      throw new Error('ليست لديك صلاحية تغيير أدوار المستخدمين. هذا الإجراء محصور بالمؤسس فقط.');
+    }
+    throw rpcError;
+  }
 
-  const code = (rpcError.code ?? '').trim();
-  const msg = (rpcError.message ?? '').toLowerCase();
-  if (
-    code === 'PGRST202' ||
-    code === '42883' ||
-    msg.includes('could not find the function') ||
-    (msg.includes('function') && msg.includes('does not exist'))
-  ) {
-    throw new Error(
-      'الدالة الآمنة set_user_role_safe غير متاحة حالياً في قاعدة البيانات. يُمنع تعديل الأدوار مباشرة من الواجهة.'
-    );
+  const payload = (rpcData ?? null) as {
+    ok?: boolean;
+    user_id?: string;
+    from_role?: AppRole;
+    to_role?: AppRole;
+  } | null;
+
+  if (!payload || payload.ok !== true || payload.user_id !== targetUserId || payload.to_role !== nextRole) {
+    throw new Error('لم تؤكد قاعدة البيانات حفظ الدور الجديد بشكل مطابق. يرجى تحديث القائمة والتحقق يدوياً.');
   }
-  if (code === '42501' || msg.includes('permission denied') || msg.includes('not authorized')) {
-    throw new Error('ليست لديك صلاحية تغيير أدوار المستخدمين. هذا الإجراء محصور بالمؤسس فقط.');
+
+  // Re-read the target user's actual persisted row from public.user_roles before reporting success
+  const { data: verifiedRow, error: verifyErr } = await client
+    .from('user_roles')
+    .select('user_id, role')
+    .eq('user_id', targetUserId)
+    .maybeSingle();
+
+  if (verifyErr) {
+    throw new Error(`تم استدعاء حفظ الدور لكن تعذّر التحقق من قراءته في قاعدة البيانات: ${verifyErr.message}`);
   }
-  throw rpcError;
+  if (!verifiedRow || verifiedRow.role !== nextRole) {
+    throw new Error('لم ينعكس الدور الجديد في جدول user_roles بعد الحفظ. تحقّق من حالة قاعدة البيانات وسياسات الحماية.');
+  }
+
+  return {
+    userId: targetUserId,
+    fromRole: (payload.from_role ?? currentTargetRole ?? 'reader') as AppRole,
+    toRole: verifiedRow.role as AppRole,
+  };
 }
 
 export async function updateUserRestriction(
@@ -822,13 +863,171 @@ export async function updateSubmissionVolunteerStatus(
 export async function lookupProfileByEmail(
   email: string
 ): Promise<{ user_id: string; full_name: string; current_role: AppRole } | null> {
+  const cleaned = normalizeEmailInput(email);
+  if (!cleaned) return null;
   const client = requireSupabase();
   const { data, error } = await client.rpc('lookup_profile_by_email', {
-    target_email: email.trim().toLowerCase(),
+    target_email: cleaned,
   });
   if (error) throw error;
   const rows = (data ?? []) as Array<{ user_id: string; full_name: string; current_role: AppRole }>;
   return rows[0] ?? null;
+}
+
+export interface VerifiedSubmissionAccount {
+  found: boolean;
+  mismatch: boolean;
+  user_id?: string;
+  full_name?: string;
+  current_role?: AppRole;
+  linked_on_submission?: boolean;
+  message?: string;
+}
+
+/**
+ * Verifies the exact user account linked to a join submission by normalized email
+ * and checks consistency with submission.applicant_user_id (refuses conflicting identities).
+ */
+export async function resolveVerifiedAccountForSubmission(
+  submission: Submission
+): Promise<VerifiedSubmissionAccount> {
+  const cleanedEmail = normalizeEmailInput(submission.email || '');
+  if (!cleanedEmail) {
+    return {
+      found: false,
+      mismatch: false,
+      message: 'لا يحتوي هذا الطلب على بريد إلكتروني صالح للتحقق من الحساب.',
+    };
+  }
+
+  const byEmail = await lookupProfileByEmail(cleanedEmail);
+  const subUid = submission.applicant_user_id?.trim() || null;
+
+  if (!byEmail) {
+    return {
+      found: false,
+      mismatch: Boolean(subUid),
+      message: subUid
+        ? 'تنبيه أمني: هذا الطلب مرتبط بمعرّف مستخدم لكن البريد الإلكتروني المسجل في الطلب لا يطابق أي حساب حالي. لن يُمنح أي دور تلقائياً.'
+        : 'لا يوجد حساب مسجّل بهذا البريد الإلكتروني حتى الآن. يجب أن يسجّل المتقدم حساباً بنفس البريد قبل منحه دور المحرر.',
+    };
+  }
+
+  if (subUid && byEmail.user_id !== subUid) {
+    return {
+      found: false,
+      mismatch: true,
+      message:
+        'تعارض في هوية الحساب: معرّف المستخدم المرتبط بالطلب يختلف عن صاحب البريد الإلكتروني. أُلغيت عملية منح الدور منعاً للخطأ.',
+    };
+  }
+
+  return {
+    found: true,
+    mismatch: false,
+    user_id: byEmail.user_id,
+    full_name: byEmail.full_name,
+    current_role: byEmail.current_role,
+    linked_on_submission: subUid === byEmail.user_id,
+  };
+}
+
+export interface GrantEditorResult {
+  granted: boolean;
+  alreadyHadHigherOrEqual: boolean;
+  account: VerifiedSubmissionAccount;
+  message: string;
+}
+
+/**
+ * Founder-only verified assignment of the 'editor' role to the account matching a join submission.
+ * Uses public.set_user_role_safe exclusively and verifies DB persistence before reporting success.
+ */
+export async function grantEditorRoleForSubmission(
+  submission: Submission,
+  actorId: string,
+  actorRole: AppRole
+): Promise<GrantEditorResult> {
+  if (actorRole !== 'founder') {
+    throw new Error('منح دور المحرر يقتصر حصراً على حساب المؤسس.');
+  }
+
+  const account = await resolveVerifiedAccountForSubmission(submission);
+  if (!account.found || !account.user_id) {
+    return {
+      granted: false,
+      alreadyHadHigherOrEqual: false,
+      account,
+      message:
+        account.message ||
+        'لا يوجد حساب مطابق مرتبط بهذا الطلب؛ لم يُمنح دور المحرر.',
+    };
+  }
+
+  if (account.user_id === actorId) {
+    throw new Error('لا يمكنك تغيير دور حسابك الشخصي من طلب انضمام.');
+  }
+  if (account.current_role === 'founder') {
+    throw new Error('لا يمكن تعديل دور حساب المؤسس.');
+  }
+  if (account.current_role === 'editor_in_chief' || account.current_role === 'editor') {
+    // Still ensure submission.applicant_user_id is cleanly linked if previously null
+    if (!submission.applicant_user_id) {
+      const client = requireSupabase();
+      await client
+        .from('submissions')
+        .update({ applicant_user_id: account.user_id })
+        .eq('id', submission.id)
+        .is('applicant_user_id', null);
+    }
+    return {
+      granted: false,
+      alreadyHadHigherOrEqual: true,
+      account,
+      message:
+        account.current_role === 'editor'
+          ? 'هذا الحساب يملك دور «محرر» بالفعل في قاعدة البيانات وتم التحقق من ربطه بالطلب.'
+          : 'هذا الحساب يملك صلاحية أعلى من المحرر بالفعل (رئيس تحرير)؛ لم يُخفَّض دوره.',
+    };
+  }
+
+  const verified = await updateUserRole(
+    account.user_id,
+    'editor',
+    actorId,
+    account.current_role
+  );
+
+  // Safely link submission.applicant_user_id if it wasn't linked yet
+  const client = requireSupabase();
+  if (!submission.applicant_user_id) {
+    await client
+      .from('submissions')
+      .update({ applicant_user_id: verified.userId })
+      .eq('id', submission.id)
+      .is('applicant_user_id', null);
+  }
+
+  try {
+    await logAuditAction(actorId, 'grant_editor_from_submission', 'submissions', submission.id, {
+      target_user_id: verified.userId,
+      from_role: verified.fromRole,
+      to_role: verified.toRole,
+    });
+  } catch {
+    // Role is already verified in user_roles; non-blocking audit log
+  }
+
+  return {
+    granted: true,
+    alreadyHadHigherOrEqual: false,
+    account: {
+      ...account,
+      current_role: verified.toRole,
+      linked_on_submission: true,
+    },
+    message: `تم التحقق من حفظ دور «محرر» (editor) في قاعدة البيانات للحساب المرتبط (${account.full_name || submission.email}).`,
+  };
 }
 
 export interface GrantWriterResult {

@@ -10,7 +10,17 @@ import { canAccessAdmin, roleLabel } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 
 export function ProfilePage() {
-  const { user, profile, role, loading, signOut, refreshProfile, unreadNotifications } = useAuth();
+  const {
+    user,
+    profile,
+    role,
+    loading,
+    roleLoading,
+    roleError,
+    signOut,
+    refreshProfile,
+    unreadNotifications,
+  } = useAuth();
   const { preference, setPreference } = useTheme();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -154,7 +164,18 @@ export function ProfilePage() {
 
         <div className="flex-1 space-y-2 min-w-0">
           <h1 className="text-2xl sm:text-3xl font-bold text-ink">{fullName || 'عضو المساحة'}</h1>
-          <p className="text-xs font-semibold text-accent">{roleLabel(role)}</p>
+          <p className="text-xs font-semibold text-accent">
+            {roleLoading ? 'جارٍ التحقق من الدور...' : roleLabel(role)}
+          </p>
+          {roleError && (
+            <button
+              type="button"
+              onClick={() => refreshProfile()}
+              className="text-[11px] text-amber-700 dark:text-amber-300 underline cursor-pointer"
+            >
+              تعذّر تحديث الدور من قاعدة البيانات — اضغط لإعادة المحاولة
+            </button>
+          )}
           <p className="text-xs text-ink-muted" dir="ltr">{user.email}</p>
           <div className="pt-2 flex flex-wrap justify-center sm:justify-start gap-2">
             <label className="ios-tap inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-accent-soft text-accent text-xs font-semibold cursor-pointer">
@@ -188,7 +209,14 @@ export function ProfilePage() {
         </Link>
         {canAccessAdmin(role) && (
           <Link to="/admin" className="ios-tap px-5 py-4 flex items-center justify-between text-sm font-semibold text-accent hover:bg-surface-subtle/50">
-            <span className="inline-flex items-center gap-3"><LayoutDashboard className="w-4 h-4" /> لوحة التحرير والإدارة</span>
+            <span className="inline-flex items-center gap-3">
+              <LayoutDashboard className="w-4 h-4" />
+              {role === 'editor'
+                ? 'لوحة المحرر'
+                : role === 'contributor'
+                ? 'لوحة الكاتب'
+                : 'لوحة التحرير والإدارة'}
+            </span>
           </Link>
         )}
       </section>

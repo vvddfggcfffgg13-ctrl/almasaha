@@ -211,6 +211,7 @@ export function auditActionLabel(action: string): string {
     review_submission: 'مراجعة طلب انضمام',
     submission_status_changed: 'تغيير حالة طلب انضمام',
     grant_writer_from_submission: 'ربط طلب كاتب ومنح صلاحية مساهم',
+    grant_editor_from_submission: 'منح دور محرر من طلب انضمام',
     update_volunteer_status: 'تحديث حالة المتطوع',
     create_author: 'إضافة ملف كاتب',
     update_author: 'تحديث ملف كاتب',
