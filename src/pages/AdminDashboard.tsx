@@ -439,7 +439,7 @@ export function AdminDashboard() {
             <ol className="list-decimal list-inside space-y-2 text-sm text-ink-secondary leading-relaxed">
               <li>نفّذ ملفات SQL في <code>supabase/migrations/</code> (001 إلى 006) عبر SQL Editor.</li>
               <li>أضف <code>VITE_SUPABASE_URL</code> و <code>VITE_SUPABASE_ANON_KEY</code> في متغيرات البيئة.</li>
-              <li>سجّل حساب المؤسس الأول (مصطفى ناظم) وفعّله بأمان من هنا.</li>
+              <li>سجّل حساب المؤسس الأول (مصطفى ناظم محمد) وفعّله بأمان من هنا.</li>
             </ol>
             <div className="flex flex-wrap gap-3">
               <Link to="/" className="ios-tap inline-flex items-center min-h-[44px] px-6 rounded-full bg-accent text-white text-sm font-medium">

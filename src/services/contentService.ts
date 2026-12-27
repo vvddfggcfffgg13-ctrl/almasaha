@@ -34,7 +34,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsMap = {
   seo: {
     default_title: 'مجلة المساحة | ALMASAHA — مجلة ثقافية فكرية معاصرة',
     default_description:
-      'مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.',
+      'مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.',
   },
   pages: {
     about_intro:

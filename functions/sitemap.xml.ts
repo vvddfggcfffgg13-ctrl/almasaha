@@ -35,6 +35,7 @@ const CORE_STATIC_PATHS: Array<{ path: string; changefreq: SitemapEntry['changef
   { path: '/videos', changefreq: 'weekly', priority: '0.8' },
   { path: '/join', changefreq: 'monthly', priority: '0.7' },
   { path: '/about', changefreq: 'monthly', priority: '0.7' },
+  { path: '/founder', changefreq: 'monthly', priority: '0.8' },
   { path: '/editorial-board', changefreq: 'monthly', priority: '0.6' },
   { path: '/contact', changefreq: 'monthly', priority: '0.6' },
   { path: '/privacy', changefreq: 'yearly', priority: '0.4' },
@@ -59,15 +60,31 @@ const FALLBACK_CATEGORY_SLUGS = [
   'studies-research',
 ];
 
-function resolveOrigin(raw?: string): string {
+function extractHostname(raw?: string): string {
+  const cleaned = (raw ?? '').trim();
+  if (!cleaned) return '';
+  try {
+    return new URL(cleaned).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function resolveOrigin(raw?: string, supabaseUrl?: string): string {
   const cleaned = (raw ?? '').trim().replace(/\/+$/, '');
+  const host = extractHostname(cleaned);
+  const supabaseHost = extractHostname(supabaseUrl);
   if (
     cleaned &&
     /^https:\/\//i.test(cleaned) &&
-    !cleaned.includes('example.com') &&
-    !cleaned.includes('localhost') &&
-    !cleaned.includes('127.0.0.1') &&
-    !cleaned.includes('0.0.0.0')
+    host &&
+    !host.includes('example.com') &&
+    !host.includes('localhost') &&
+    !host.includes('127.0.0.1') &&
+    !host.includes('0.0.0.0') &&
+    !host.endsWith('.supabase.co') &&
+    !host.endsWith('.supabase.in') &&
+    (!supabaseHost || host !== supabaseHost)
   ) {
     return cleaned;
   }
@@ -91,11 +108,20 @@ function toIsoDate(raw?: string | null): string | undefined {
 }
 
 function categoryRoute(slug: string): string {
-  if (slug === 'poetry') return '/poetry';
-  if (slug === 'podcasts') return '/podcasts';
-  if (slug === 'videos') return '/videos';
-  return `/category/${encodeURIComponent(slug)}`;
+  const cleaned = slug.trim();
+  if (cleaned === 'poetry') return '/poetry';
+  if (cleaned === 'podcasts') return '/podcasts';
+  if (cleaned === 'videos') return '/videos';
+  return `/category/${encodeURIComponent(cleaned)}`;
 }
+
+const SITEMAP_HEADERS: Record<string, string> = {
+  'Content-Type': 'application/xml; charset=utf-8',
+  'Cache-Control': 'public, max-age=600, s-maxage=600',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Robots-Tag': 'all',
+};
 
 async function fetchSupabaseRest<T>(
   baseUrl: string,
@@ -123,9 +149,9 @@ async function fetchSupabaseRest<T>(
 }
 
 export async function onRequestGet(context: { env: SitemapEnv }): Promise<Response> {
-  const origin = resolveOrigin(context.env?.VITE_SITE_URL);
   const supabaseUrl = (context.env?.SUPABASE_URL ?? context.env?.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
   const supabaseAnonKey = (context.env?.SUPABASE_ANON_KEY ?? context.env?.VITE_SUPABASE_ANON_KEY ?? '').trim();
+  const origin = resolveOrigin(context.env?.VITE_SITE_URL, supabaseUrl);
 
   const seen = new Set<string>();
   const entries: SitemapEntry[] = [];
@@ -184,9 +210,10 @@ export async function onRequestGet(context: { env: SitemapEnv }): Promise<Respon
     if (categories.length > 0) {
       loadedLiveCategories = true;
       for (const c of categories) {
-        if (!c.slug) continue;
+        const slug = (c.slug ?? '').trim();
+        if (!slug) continue;
         add({
-          loc: `${origin}${categoryRoute(c.slug)}`,
+          loc: `${origin}${categoryRoute(slug)}`,
           lastmod: toIsoDate(c.updated_at),
           changefreq: 'weekly',
           priority: '0.8',
@@ -195,13 +222,14 @@ export async function onRequestGet(context: { env: SitemapEnv }): Promise<Respon
     }
 
     for (const a of articles) {
-      if (!a.slug) continue;
+      const slug = (a.slug ?? '').trim();
+      if (!slug) continue;
       if (a.scheduled_at) {
         const scheduledMs = new Date(a.scheduled_at).getTime();
         if (!Number.isNaN(scheduledMs) && scheduledMs > now) continue;
       }
       add({
-        loc: `${origin}/article/${encodeURIComponent(a.slug)}`,
+        loc: `${origin}/article/${encodeURIComponent(slug)}`,
         lastmod: toIsoDate(a.updated_at || a.published_at),
         changefreq: 'weekly',
         priority: '0.9',
@@ -209,9 +237,10 @@ export async function onRequestGet(context: { env: SitemapEnv }): Promise<Respon
     }
 
     for (const au of authors) {
-      if (!au.slug) continue;
+      const slug = (au.slug ?? '').trim();
+      if (!slug) continue;
       add({
-        loc: `${origin}/author/${encodeURIComponent(au.slug)}`,
+        loc: `${origin}/author/${encodeURIComponent(slug)}`,
         lastmod: toIsoDate(au.updated_at),
         changefreq: 'monthly',
         priority: '0.6',
@@ -219,9 +248,10 @@ export async function onRequestGet(context: { env: SitemapEnv }): Promise<Respon
     }
 
     for (const v of videos) {
-      if (!v.slug) continue;
+      const slug = (v.slug ?? '').trim();
+      if (!slug) continue;
       add({
-        loc: `${origin}/video/${encodeURIComponent(v.slug)}`,
+        loc: `${origin}/video/${encodeURIComponent(slug)}`,
         lastmod: toIsoDate(v.updated_at || v.published_at),
         changefreq: 'monthly',
         priority: '0.7',
@@ -253,10 +283,14 @@ export async function onRequestGet(context: { env: SitemapEnv }): Promise<Respon
 
   return new Response(xml, {
     status: 200,
-    headers: {
-      'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=600, s-maxage=600',
-      'X-Robots-Tag': 'all',
-    },
+    headers: SITEMAP_HEADERS,
+  });
+}
+
+export async function onRequestHead(context: { env: SitemapEnv }): Promise<Response> {
+  const getResponse = await onRequestGet(context);
+  return new Response(null, {
+    status: getResponse.status,
+    headers: getResponse.headers,
   });
 }

@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Mail, Users } from 'lucide-react';
+import { ArrowLeft, Mail, Users } from 'lucide-react';
 import { fetchAuthors } from '../services/contentService';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { formatSupabaseError } from '../lib/supabase';
-import { applyPageSeo, buildBreadcrumbSchema, SITE_ORIGIN } from '../lib/seo';
+import {
+  applyPageSeo,
+  buildBreadcrumbSchema,
+  FOUNDER_FULL_NAME,
+  FOUNDER_PROFILE_PATH,
+  FOUNDER_ROLE,
+  SITE_ORIGIN,
+} from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
 import type { Author } from '../types/database';
 
@@ -109,6 +116,13 @@ export function StaticPage({
           inLanguage: 'ar',
           isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
           about: { '@id': `${SITE_ORIGIN}/#organization` },
+          ...(page === 'about'
+            ? {
+                mainEntity: {
+                  '@id': `${SITE_ORIGIN}/#organization`,
+                },
+              }
+            : {}),
         },
         buildBreadcrumbSchema([
           { name: 'الرئيسية', path: '/' },
@@ -172,6 +186,29 @@ export function StaticPage({
             ))}
           </div>
         )}
+
+        <section className="ios-card p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-xs font-semibold text-accent">المؤسس والإدارة</p>
+            <h2 className="text-lg font-bold text-ink">{FOUNDER_FULL_NAME}</h2>
+            <p className="text-sm text-ink-secondary">{FOUNDER_ROLE}</p>
+          </div>
+          <div className="flex flex-wrap gap-2.5 shrink-0">
+            <Link
+              to={FOUNDER_PROFILE_PATH}
+              className="ios-tap px-5 py-2.5 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <span>صفحة المؤسس</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </Link>
+            <Link
+              to="/about"
+              className="ios-tap px-5 py-2.5 rounded-full bg-surface-subtle text-ink text-xs font-semibold inline-flex items-center"
+            >
+              من نحن
+            </Link>
+          </div>
+        </section>
       </div>
     );
   }
@@ -208,6 +245,31 @@ export function StaticPage({
             </p>
           </section>
         </div>
+
+        <section className="ios-card p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-accent">المؤسس والإدارة</p>
+            <h2 className="text-xl font-bold text-ink">{FOUNDER_FULL_NAME}</h2>
+            <p className="text-sm sm:text-[15px] text-ink-secondary leading-relaxed">
+              {FOUNDER_ROLE}.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2.5 shrink-0">
+            <Link
+              to={FOUNDER_PROFILE_PATH}
+              className="ios-tap px-5 py-2.5 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <span>صفحة المؤسس</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </Link>
+            <Link
+              to="/editorial-board"
+              className="ios-tap px-5 py-2.5 rounded-full bg-surface-subtle text-ink text-xs font-semibold inline-flex items-center"
+            >
+              هيئة التحرير
+            </Link>
+          </div>
+        </section>
 
         <section className="ios-card p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">

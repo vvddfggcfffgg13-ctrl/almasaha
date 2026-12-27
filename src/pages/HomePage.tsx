@@ -22,7 +22,12 @@ import {
   formatNumber,
   kindLabel,
 } from '../lib/utils';
-import { applyPageSeo } from '../lib/seo';
+import {
+  applyPageSeo,
+  FOUNDER_FULL_NAME,
+  FOUNDER_PROFILE_PATH,
+  FOUNDER_ROLE,
+} from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
 import { HomePageSkeleton } from '../components/ui/Skeleton';
@@ -156,7 +161,7 @@ export function HomePage() {
       settings.seo.default_description !==
         'منصة مستقلة للإنسان والفكر والأدب والثقافة والمعرفة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.'
         ? settings.seo.default_description
-        : 'مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+        : 'مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
     applyPageSeo({
       title: homeTitle,
       description: homeDesc,
@@ -289,6 +294,15 @@ export function HomePage() {
               <p className="text-sm text-ink-secondary leading-relaxed">
                 {settings.pages.about_intro}
               </p>
+              <p className="text-xs text-ink-muted pt-1">
+                {FOUNDER_ROLE}:{' '}
+                <Link
+                  to={FOUNDER_PROFILE_PATH}
+                  className="text-ink font-semibold hover:text-accent underline underline-offset-4"
+                >
+                  {FOUNDER_FULL_NAME}
+                </Link>
+              </p>
             </div>
             <div className="flex flex-wrap gap-3 shrink-0">
               <Link
@@ -296,6 +310,12 @@ export function HomePage() {
                 className="ios-tap px-5 min-h-[42px] rounded-full bg-surface-subtle text-xs font-semibold text-ink inline-flex items-center"
               >
                 من نحن
+              </Link>
+              <Link
+                to={FOUNDER_PROFILE_PATH}
+                className="ios-tap px-5 min-h-[42px] rounded-full bg-surface hairline text-xs font-medium text-ink-secondary inline-flex items-center"
+              >
+                المؤسس
               </Link>
               <Link
                 to="/editorial-policy"

@@ -6,20 +6,37 @@ export const SITE_NAME_AR = 'مجلة المساحة';
 export const SITE_SHORT_NAME = 'المساحة';
 export const SITE_NAME_FULL = 'مجلة المساحة | ALMASAHA';
 export const FOUNDER_FULL_NAME = 'مصطفى ناظم محمد';
-export const FOUNDER_ROLE = 'المؤسس والمحرر والمطوّر والمسؤول عن المجلة';
+export const FOUNDER_ROLE = 'مؤسس ومدير مجلة المساحة الثقافية';
+export const FOUNDER_PROFILE_PATH = '/founder';
 export const OFFICIAL_EMAIL = 'fdm42143@gmail.com';
 export const DEFAULT_META_DESCRIPTION =
-  'مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+  'مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+
+function extractHostname(raw?: string): string {
+  const cleaned = (raw ?? '').trim();
+  if (!cleaned) return '';
+  try {
+    return new URL(cleaned).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
 
 function resolveSiteUrl(): string {
   const envUrl = (import.meta.env.VITE_SITE_URL ?? '').trim().replace(/\/+$/, '');
+  const host = extractHostname(envUrl);
+  const supabaseHost = extractHostname(import.meta.env.VITE_SUPABASE_URL);
   if (
     envUrl &&
     /^https:\/\//i.test(envUrl) &&
-    !envUrl.includes('example.com') &&
-    !envUrl.includes('localhost') &&
-    !envUrl.includes('127.0.0.1') &&
-    !envUrl.includes('0.0.0.0')
+    host &&
+    !host.includes('example.com') &&
+    !host.includes('localhost') &&
+    !host.includes('127.0.0.1') &&
+    !host.includes('0.0.0.0') &&
+    !host.endsWith('.supabase.co') &&
+    !host.endsWith('.supabase.in') &&
+    (!supabaseHost || host !== supabaseHost)
   ) {
     return envUrl;
   }
@@ -27,6 +44,7 @@ function resolveSiteUrl(): string {
 }
 
 export const SITE_ORIGIN = resolveSiteUrl();
+export const FOUNDER_PROFILE_URL = `${SITE_ORIGIN}${FOUNDER_PROFILE_PATH}`;
 export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-image.png`;
 export const DEFAULT_TWITTER_IMAGE = `${SITE_ORIGIN}/twitter-card.png`;
 export const DEFAULT_LOGO_URL = `${SITE_ORIGIN}/icon-512.png`;
@@ -237,12 +255,54 @@ const PUBLISHER_ORG = {
     '@id': `${SITE_ORIGIN}/#founder`,
     name: FOUNDER_FULL_NAME,
     jobTitle: FOUNDER_ROLE,
+    url: FOUNDER_PROFILE_URL,
+    description: `${FOUNDER_FULL_NAME}، ${FOUNDER_ROLE}، ${DEFAULT_META_DESCRIPTION}`,
     worksFor: PUBLISHER_REF,
+    affiliation: PUBLISHER_REF,
   },
   editor: {
     '@id': `${SITE_ORIGIN}/#founder`,
   },
 };
+
+export function buildFounderSchema(): Array<Record<string, unknown>> {
+  const founderDescription =
+    'مصطفى ناظم محمد، مؤسس ومدير مجلة المساحة الثقافية، مجلة ثقافية فكرية معاصرة عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+  const person: Record<string, unknown> = {
+    '@type': 'Person',
+    '@id': `${SITE_ORIGIN}/#founder`,
+    name: FOUNDER_FULL_NAME,
+    jobTitle: FOUNDER_ROLE,
+    url: FOUNDER_PROFILE_URL,
+    description: founderDescription,
+    worksFor: PUBLISHER_REF,
+    affiliation: PUBLISHER_REF,
+  };
+
+  const profilePage: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'ProfilePage',
+    '@id': `${FOUNDER_PROFILE_URL}#profilepage`,
+    url: FOUNDER_PROFILE_URL,
+    name: `${FOUNDER_FULL_NAME} | مؤسس ومدير مجلة المساحة`,
+    description: founderDescription,
+    inLanguage: 'ar',
+    isPartOf: {
+      '@id': `${SITE_ORIGIN}/#website`,
+    },
+    about: PUBLISHER_REF,
+    mainEntity: person,
+  };
+
+  return [
+    profilePage,
+    buildBreadcrumbSchema([
+      { name: 'الرئيسية', path: '/' },
+      { name: 'من نحن', path: '/about' },
+      { name: FOUNDER_FULL_NAME, path: FOUNDER_PROFILE_PATH },
+    ]),
+  ];
+}
 
 export function buildBreadcrumbSchema(
   items: Array<{ name: string; path: string }>

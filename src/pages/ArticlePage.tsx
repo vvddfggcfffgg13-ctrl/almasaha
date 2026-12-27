@@ -27,6 +27,7 @@ import {
 } from '../lib/utils';
 import { applyPageSeo, buildArticleSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { ShareButtons } from '../components/ui/ShareButtons';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
 import { getPoemDisplaySubtitle, resolvePoemPoetName } from '../lib/poetryConfig';
@@ -455,6 +456,14 @@ export function ArticlePage() {
                 <Flag className="w-4 h-4" />
               </button>
             </div>
+          </div>
+
+          <div className="pt-3 hairline-t">
+            <ShareButtons
+              title={article.title}
+              description={article.excerpt || article.subtitle}
+              path={`/article/${article.slug}`}
+            />
           </div>
 
           {reactions.total > 0 && (

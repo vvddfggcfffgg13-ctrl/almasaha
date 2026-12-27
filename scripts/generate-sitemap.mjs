@@ -13,6 +13,7 @@ const CORE_STATIC_PATHS = [
   { path: '/videos', changefreq: 'weekly', priority: '0.8' },
   { path: '/join', changefreq: 'monthly', priority: '0.7' },
   { path: '/about', changefreq: 'monthly', priority: '0.7' },
+  { path: '/founder', changefreq: 'monthly', priority: '0.8' },
   { path: '/editorial-board', changefreq: 'monthly', priority: '0.6' },
   { path: '/contact', changefreq: 'monthly', priority: '0.6' },
   { path: '/privacy', changefreq: 'yearly', priority: '0.4' },
@@ -37,15 +38,31 @@ const FALLBACK_CATEGORY_SLUGS = [
   'studies-research',
 ];
 
-function resolveOrigin(raw) {
+function extractHostname(raw) {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return '';
+  try {
+    return new URL(cleaned).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function resolveOrigin(raw, supabaseUrl) {
   const cleaned = (raw || '').trim().replace(/\/+$/, '');
+  const host = extractHostname(cleaned);
+  const supabaseHost = extractHostname(supabaseUrl);
   if (
     cleaned &&
     /^https:\/\//i.test(cleaned) &&
-    !cleaned.includes('example.com') &&
-    !cleaned.includes('localhost') &&
-    !cleaned.includes('127.0.0.1') &&
-    !cleaned.includes('0.0.0.0')
+    host &&
+    !host.includes('example.com') &&
+    !host.includes('localhost') &&
+    !host.includes('127.0.0.1') &&
+    !host.includes('0.0.0.0') &&
+    !host.endsWith('.supabase.co') &&
+    !host.endsWith('.supabase.in') &&
+    (!supabaseHost || host !== supabaseHost)
   ) {
     return cleaned;
   }
@@ -69,10 +86,11 @@ function toIsoDate(raw) {
 }
 
 function categoryRoute(slug) {
-  if (slug === 'poetry') return '/poetry';
-  if (slug === 'podcasts') return '/podcasts';
-  if (slug === 'videos') return '/videos';
-  return `/category/${encodeURIComponent(slug)}`;
+  const cleaned = String(slug).trim();
+  if (cleaned === 'poetry') return '/poetry';
+  if (cleaned === 'podcasts') return '/podcasts';
+  if (cleaned === 'videos') return '/videos';
+  return `/category/${encodeURIComponent(cleaned)}`;
 }
 
 async function fetchPublicRows(baseUrl, anonKey, pathAndQuery) {
@@ -97,9 +115,9 @@ async function fetchPublicRows(baseUrl, anonKey, pathAndQuery) {
 }
 
 async function main() {
-  const origin = resolveOrigin(process.env.VITE_SITE_URL);
   const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const supabaseAnonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const origin = resolveOrigin(process.env.VITE_SITE_URL, supabaseUrl);
 
   const seen = new Set();
   const entries = [];
@@ -152,9 +170,10 @@ async function main() {
     if (categories.length > 0) {
       loadedLiveCategories = true;
       for (const c of categories) {
-        if (!c.slug) continue;
+        const slug = String(c.slug ?? '').trim();
+        if (!slug) continue;
         add({
-          loc: `${origin}${categoryRoute(c.slug)}`,
+          loc: `${origin}${categoryRoute(slug)}`,
           lastmod: toIsoDate(c.updated_at),
           changefreq: 'weekly',
           priority: '0.8',
@@ -162,31 +181,34 @@ async function main() {
       }
     }
     for (const a of articles) {
-      if (!a.slug) continue;
+      const slug = String(a.slug ?? '').trim();
+      if (!slug) continue;
       if (a.scheduled_at) {
         const ms = new Date(a.scheduled_at).getTime();
         if (!Number.isNaN(ms) && ms > now) continue;
       }
       add({
-        loc: `${origin}/article/${encodeURIComponent(a.slug)}`,
+        loc: `${origin}/article/${encodeURIComponent(slug)}`,
         lastmod: toIsoDate(a.updated_at || a.published_at),
         changefreq: 'weekly',
         priority: '0.9',
       });
     }
     for (const au of authors) {
-      if (!au.slug) continue;
+      const slug = String(au.slug ?? '').trim();
+      if (!slug) continue;
       add({
-        loc: `${origin}/author/${encodeURIComponent(au.slug)}`,
+        loc: `${origin}/author/${encodeURIComponent(slug)}`,
         lastmod: toIsoDate(au.updated_at),
         changefreq: 'monthly',
         priority: '0.6',
       });
     }
     for (const v of videos) {
-      if (!v.slug) continue;
+      const slug = String(v.slug ?? '').trim();
+      if (!slug) continue;
       add({
-        loc: `${origin}/video/${encodeURIComponent(v.slug)}`,
+        loc: `${origin}/video/${encodeURIComponent(slug)}`,
         lastmod: toIsoDate(v.updated_at || v.published_at),
         changefreq: 'monthly',
         priority: '0.7',

@@ -15,6 +15,7 @@ import {
 import { applyPageSeo, buildPersonSchema } from '../lib/seo';
 import { isIraqiPopularPoem } from '../lib/poetryConfig';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { ShareButtons } from '../components/ui/ShareButtons';
 import type { Article, Author } from '../types/database';
 
 export function AuthorProfilePage() {
@@ -176,6 +177,13 @@ export function AuthorProfilePage() {
             <span className="text-xs text-ink-muted tabular-nums">
               {formatNumber(followersCount)} متابع · {articles.length} مادة
             </span>
+          </div>
+          <div className="pt-3 hairline-t">
+            <ShareButtons
+              title={`${author.display_name} | مجلة المساحة`}
+              description={author.bio || author.literary_biography}
+              path={`/author/${author.slug}`}
+            />
           </div>
         </div>
       </header>

@@ -25,6 +25,7 @@ import { NotificationsPage } from './pages/NotificationsPage';
 import { JoinWritersPage } from './pages/JoinWritersPage';
 import { ContactPage } from './pages/ContactPage';
 import { AdminDashboard } from './pages/AdminDashboard';
+import { FounderPage } from './pages/FounderPage';
 import { NotFoundPage, StaticPage } from './pages/StaticPages';
 
 export default function App() {
@@ -58,6 +59,7 @@ export default function App() {
                     <Route path="/contact" element={<ContactPage />} />
                     <Route path="/admin" element={<AdminDashboard />} />
                     <Route path="/about" element={<StaticPage page="about" />} />
+                    <Route path="/founder" element={<FounderPage />} />
                     <Route path="/editorial-board" element={<StaticPage page="editorial-board" />} />
                     <Route path="/privacy" element={<StaticPage page="privacy" />} />
                     <Route path="/terms" element={<StaticPage page="terms" />} />

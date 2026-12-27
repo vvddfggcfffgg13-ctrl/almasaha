@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { ExternalLink, Mail } from 'lucide-react';
 import { useSiteSettings } from '../../contexts/SiteSettingsContext';
 import { sanitizeUrl } from '../../lib/utils';
+import { FOUNDER_FULL_NAME, FOUNDER_PROFILE_PATH, FOUNDER_ROLE } from '../../lib/seo';
 import { ThemeSelector } from '../ui/ThemeSelector';
 
 const SOCIAL_ITEMS: Array<{ key: 'x' | 'instagram' | 'youtube' | 'telegram' | 'facebook'; label: string }> = [
@@ -87,6 +88,7 @@ export function SiteFooter() {
             <h3 className="text-xs font-semibold text-ink-muted">المجلة والتواصل</h3>
             <ul className="space-y-2 text-sm text-ink-secondary">
               <li><Link to="/about" className="hover:text-accent transition-colors">من نحن</Link></li>
+              <li><Link to={FOUNDER_PROFILE_PATH} className="hover:text-accent transition-colors">المؤسس والمدير</Link></li>
               <li><Link to="/editorial-board" className="hover:text-accent transition-colors">هيئة التحرير</Link></li>
               <li><Link to="/authors" className="hover:text-accent transition-colors">الكتّاب</Link></li>
               <li><Link to="/join" className="hover:text-accent transition-colors">انضم إلى المساحة</Link></li>
@@ -108,10 +110,12 @@ export function SiteFooter() {
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-muted">
           <p>{settings.general.copyright}</p>
           <p>
-            المؤسس والمحرر والمطوّر والمسؤول عن المجلة:{' '}
-            {settings.general.founder === 'مصطفى ناظم'
-              ? 'مصطفى ناظم محمد'
-              : settings.general.founder || 'مصطفى ناظم محمد'}
+            {FOUNDER_ROLE}:{' '}
+            <Link to={FOUNDER_PROFILE_PATH} className="font-semibold text-ink hover:text-accent transition-colors">
+              {settings.general.founder === 'مصطفى ناظم'
+                ? FOUNDER_FULL_NAME
+                : settings.general.founder || FOUNDER_FULL_NAME}
+            </Link>
           </p>
         </div>
       </div>
