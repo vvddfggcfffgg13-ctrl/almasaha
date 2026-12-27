@@ -11,6 +11,7 @@ import {
   resolvePoemPoetName,
 } from '../lib/poetryConfig';
 import { EmptyState } from '../components/ui/EmptyState';
+import { PoemCover } from '../components/articles/PoemCover';
 import type { Article, Author } from '../types/database';
 
 function getExcerptLines(body: string, maxLines = 4): string[] {
@@ -255,27 +256,25 @@ export function IraqiPoetryPage() {
         <div className="grid md:grid-cols-2 gap-5">
           {filteredPoems.map((poem) => {
             const previewLines = getExcerptLines(poem.body_text || poem.excerpt || '', 4);
+            const poetName = resolvePoemPoetName(poem);
             return (
               <Link
                 key={poem.id}
                 to={`/article/${poem.slug}`}
-                className="ios-tap ios-card-lg group p-7 sm:p-8 space-y-4 flex flex-col justify-between"
+                className="ios-tap ios-card-lg group overflow-hidden flex flex-col"
               >
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                    <span className="text-amber-800 dark:text-amber-300 font-semibold">
-                      {poem.poetry_type || 'شعر شعبي عراقي'}
-                    </span>
-                    {resolvePoemPoetName(poem) && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{resolvePoemPoetName(poem)}</span>
-                      </>
-                    )}
-                  </div>
-                  <h2 className="text-2xl font-bold text-ink group-hover:text-accent transition-colors">
-                    {poem.title}
-                  </h2>
+                <PoemCover
+                  title={poem.title}
+                  poetName={poetName}
+                  excerpt={poem.excerpt}
+                  coverUrl={poem.cover_image_url}
+                  poetryType={poem.poetry_type}
+                  categorySlug={poem.category?.slug}
+                  isIraqi
+                  variant="card"
+                  showExcerpt={false}
+                />
+                <div className="p-6 sm:p-7 space-y-4 flex-1 flex flex-col justify-between">
                   <div
                     dir="rtl"
                     lang="ar-IQ"
@@ -287,10 +286,15 @@ export function IraqiPoetryPage() {
                       </p>
                     ))}
                   </div>
-                </div>
-                <div className="pt-3 border-t border-divider text-xs font-medium text-accent inline-flex items-center gap-1">
-                  <span>قراءة القصيدة كاملة</span>
-                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <div className="pt-3 border-t border-divider flex items-center justify-between text-xs">
+                    <span className="text-amber-800 dark:text-amber-300 font-semibold">
+                      {poem.poetry_type || 'شعر شعبي عراقي'}
+                    </span>
+                    <span className="font-medium text-accent inline-flex items-center gap-1">
+                      <span>قراءة القصيدة كاملة</span>
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
                 </div>
               </Link>
             );

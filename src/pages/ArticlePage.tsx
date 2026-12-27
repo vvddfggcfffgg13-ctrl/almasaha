@@ -32,6 +32,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
 import { getPoemDisplaySubtitle, resolvePoemPoetName } from '../lib/poetryConfig';
 import { PoemView } from '../components/articles/PoemView';
+import { PoemCover } from '../components/articles/PoemCover';
 import { CommentsSection } from '../components/articles/CommentsSection';
 import type { Article, ReactionSummary, ReactionType } from '../types/database';
 
@@ -335,24 +336,45 @@ export function ArticlePage() {
         </div>
       </header>
 
-      {/* Cover Image */}
-      {article.cover_image_url && (
+      {/* Cover Image (Literary cover for poems; untouched EditorialImage for articles) */}
+      {isPoem ? (
         <figure className="max-w-5xl mx-auto px-4 sm:px-6 mb-12 space-y-2.5">
-          <EditorialImage
-            src={article.cover_image_url}
-            alt={article.title}
-            aspectClass={isPoem ? 'aspect-[16/9]' : 'aspect-[16/10]'}
-            className="rounded-2xl shadow-sm"
+          <PoemCover
+            title={article.title}
+            poetName={resolvedPoetName}
+            excerpt={article.excerpt}
+            coverUrl={article.cover_image_url}
+            poetryType={article.poetry_type}
             categorySlug={article.category?.slug}
-            categoryName={article.category?.name_ar}
+            variant="hero"
             priority
+            className="rounded-2xl shadow-sm"
           />
-          {article.cover_caption && (
+          {article.cover_image_url && article.cover_caption && (
             <figcaption className="text-xs text-ink-muted text-center">
               {article.cover_caption}
             </figcaption>
           )}
         </figure>
+      ) : (
+        article.cover_image_url && (
+          <figure className="max-w-5xl mx-auto px-4 sm:px-6 mb-12 space-y-2.5">
+            <EditorialImage
+              src={article.cover_image_url}
+              alt={article.title}
+              aspectClass="aspect-[16/10]"
+              className="rounded-2xl shadow-sm"
+              categorySlug={article.category?.slug}
+              categoryName={article.category?.name_ar}
+              priority
+            />
+            {article.cover_caption && (
+              <figcaption className="text-xs text-ink-muted text-center">
+                {article.cover_caption}
+              </figcaption>
+            )}
+          </figure>
+        )
       )}
 
       {/* Body Content */}

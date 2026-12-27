@@ -12,6 +12,7 @@ import {
   resolvePoemPoetName,
 } from '../lib/poetryConfig';
 import { EmptyState } from '../components/ui/EmptyState';
+import { PoemCover } from '../components/articles/PoemCover';
 import type { Article, Author } from '../types/database';
 
 export function PoetryPage() {
@@ -149,32 +150,41 @@ export function PoetryPage() {
               .filter((l) => l.type !== 'blank')
               .slice(0, 4)
               .map((l) => (l.type === 'hemistich' ? `${l.sadr}  …  ${l.ajuz}` : l.text));
+            const poetName = resolvePoemPoetName(poem);
             return (
               <Link
                 key={poem.id}
                 to={`/article/${poem.slug}`}
-                className="ios-tap ios-card-lg group p-7 sm:p-8 space-y-4"
+                className="ios-tap ios-card-lg group overflow-hidden flex flex-col"
               >
-                <div className="flex items-center gap-2 text-xs text-ink-muted">
-                  <span className="text-accent font-medium">
-                    {poem.poetry_type ? normalizeClassicalPoetryForm(poem.poetry_type) : 'قصيدة'}
-                  </span>
-                  {resolvePoemPoetName(poem) && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{resolvePoemPoetName(poem)}</span>
-                    </>
-                  )}
-                </div>
-                <h2 className="text-2xl font-bold text-ink group-hover:text-accent transition-colors">
-                  {poem.title}
-                </h2>
-                <div className="poem-verse text-xl text-ink-secondary space-y-1.5">
-                  {previewLines.map((line, i) => (
-                    <p key={i} className="m-0 whitespace-pre-wrap leading-[2]">
-                      {line}
-                    </p>
-                  ))}
+                <PoemCover
+                  title={poem.title}
+                  poetName={poetName}
+                  excerpt={poem.excerpt}
+                  coverUrl={poem.cover_image_url}
+                  poetryType={poem.poetry_type}
+                  categorySlug={poem.category?.slug}
+                  isIraqi={false}
+                  variant="card"
+                  showExcerpt={false}
+                />
+                <div className="p-6 sm:p-7 space-y-3 flex-1 flex flex-col">
+                  <div className="poem-verse text-lg sm:text-xl text-ink-secondary space-y-1.5 flex-1">
+                    {previewLines.map((line, i) => (
+                      <p key={i} className="m-0 whitespace-pre-wrap leading-[2]">
+                        {line}
+                      </p>
+                    ))}
+                  </div>
+                  <div className="pt-2.5 hairline-t flex items-center justify-between text-xs text-ink-muted">
+                    <span className="font-medium text-accent">
+                      {poem.poetry_type ? normalizeClassicalPoetryForm(poem.poetry_type) : 'قصيدة'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-accent font-medium">
+                      <span>قراءة القصيدة</span>
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
                 </div>
               </Link>
             );

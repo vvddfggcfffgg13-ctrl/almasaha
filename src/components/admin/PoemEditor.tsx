@@ -4,9 +4,11 @@ import {
   ChevronUp,
   Eye,
   Feather,
+  Image as ImageIcon,
   PenLine,
   Send,
   SplitSquareHorizontal,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -43,6 +45,7 @@ import {
   type PoetrySpecialty,
 } from '../../lib/poetryConfig';
 import { PoemView } from '../articles/PoemView';
+import { PoemCover } from '../articles/PoemCover';
 import type {
   Article,
   ArticleStatus,
@@ -121,6 +124,8 @@ export function PoemEditor({
   const [saving, setSaving] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [coverPreviewMode, setCoverPreviewMode] = useState<'hero' | 'card'>('hero');
+  const [showExcerptOnCover, setShowExcerptOnCover] = useState(true);
 
   const [title, setTitle] = useState(initial?.title ?? '');
   const [track, setTrack] = useState<PoetryTrack>(initialTrack);
@@ -232,6 +237,15 @@ export function PoemEditor({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !user) return;
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
+    if (!allowedTypes.includes(file.type)) {
+      toast('صيغة الصورة غير مدعومة. اختر JPG أو PNG أو WebP أو AVIF.', 'error');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      toast('حجم الصورة كبير جداً. الحد الأقصى المسموح هو 8 ميجابايت.', 'error');
+      return;
+    }
     setUploadingCover(true);
     try {
       const asset = await uploadMediaFile(
@@ -243,12 +257,18 @@ export function PoemEditor({
       );
       if (!asset.public_url) throw new Error('لم يُرجع التخزين رابطاً صالحاً للصورة.');
       setCoverUrl(asset.public_url);
-      toast('تم رفع صورة القصيدة بنجاح.', 'success');
+      toast(coverUrl ? 'تم استبدال صورة غلاف القصيدة بنجاح.' : 'تم رفع صورة غلاف القصيدة بنجاح.', 'success');
     } catch (err) {
       toast(formatSupabaseError(err, 'تعذّر رفع الصورة.'), 'error');
     } finally {
       setUploadingCover(false);
     }
+  };
+
+  const handleRemoveCover = () => {
+    setCoverUrl('');
+    setCoverCaption('');
+    toast('تم حذف صورة الغلاف والعودة إلى التصميم الأدبي الافتراضي.', 'info');
   };
 
   const selectedAuthorName = authors.find((a) => a.id === authorId)?.display_name;
@@ -442,21 +462,31 @@ export function PoemEditor({
       </div>
 
       {preview ? (
-        <div className="max-w-3xl mx-auto ios-card-lg p-6 sm:p-10 space-y-5">
+        <div className="max-w-3xl mx-auto ios-card-lg p-6 sm:p-10 space-y-6">
           <div className="text-center space-y-2">
             <p className="text-xs font-semibold text-accent">{specialty}</p>
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink">
               {title || 'عنوان القصيدة'}
             </h1>
           </div>
-          {coverUrl && (
-            <img
-              src={coverUrl}
-              alt={title}
-              referrerPolicy="no-referrer"
-              className="w-full rounded-2xl aspect-[16/9] object-cover"
+          <figure className="space-y-2">
+            <PoemCover
+              title={title || 'عنوان القصيدة'}
+              poetName={effectivePoetName}
+              excerpt={showExcerptOnCover ? excerpt : ''}
+              coverUrl={coverUrl}
+              poetryType={effectivePoetryType}
+              categorySlug={selectedCategorySlug}
+              isIraqi={isIraqi}
+              variant="hero"
+              className="rounded-2xl shadow-sm"
             />
-          )}
+            {coverUrl && coverCaption && (
+              <figcaption className="text-xs text-ink-muted text-center">
+                {coverCaption}
+              </figcaption>
+            )}
+          </figure>
           <PoemView
             title={title || 'عنوان القصيدة'}
             body={bodyText}
@@ -587,6 +617,154 @@ export function PoemEditor({
               </p>
             </div>
 
+            {/* Dedicated Literary Poem Cover Studio */}
+            <div className="ios-card p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-accent-soft text-accent inline-flex items-center justify-center shrink-0">
+                    <ImageIcon className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-ink">غلاف القصيدة الأدبي</h3>
+                    <p className="text-[11px] text-ink-muted">
+                      تظهر نصوص العنوان والشاعر والمقتطف فوق التصميم وتبقى قابلة للتعديل في أي وقت
+                    </p>
+                  </div>
+                </div>
+
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setCoverPreviewMode('hero')}
+                    className={`px-3 py-1 rounded-full font-medium cursor-pointer transition-colors ${
+                      coverPreviewMode === 'hero'
+                        ? 'bg-surface text-ink shadow-sm'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    صفحة القصيدة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoverPreviewMode('card')}
+                    className={`px-3 py-1 rounded-full font-medium cursor-pointer transition-colors ${
+                      coverPreviewMode === 'card'
+                        ? 'bg-surface text-ink shadow-sm'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    البطاقة
+                  </button>
+                </div>
+              </div>
+
+              {/* Live Cover Preview */}
+              <div className={coverPreviewMode === 'card' ? 'max-w-md mx-auto' : ''}>
+                <PoemCover
+                  title={title || 'عنوان القصيدة'}
+                  poetName={effectivePoetName}
+                  excerpt={showExcerptOnCover ? excerpt : ''}
+                  coverUrl={coverUrl}
+                  poetryType={effectivePoetryType}
+                  categorySlug={selectedCategorySlug}
+                  isIraqi={isIraqi}
+                  variant={coverPreviewMode}
+                  showExcerpt={showExcerptOnCover}
+                  className="rounded-2xl shadow-sm"
+                />
+              </div>
+
+              {/* Cover Excerpt Input (optional live overlay) */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-ink-muted">
+                    مقتطف اختياري من القصيدة (يظهر على الغلاف والبطاقة)
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-ink-secondary cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showExcerptOnCover}
+                      onChange={(e) => setShowExcerptOnCover(e.target.checked)}
+                      className="accent-[var(--brand-accent)]"
+                    />
+                    <span>إظهار المقتطف في المعاينة</span>
+                  </label>
+                </div>
+                <textarea
+                  rows={2}
+                  dir="rtl"
+                  lang={isIraqi ? 'ar-IQ' : 'ar'}
+                  spellCheck={false}
+                  value={excerpt}
+                  onChange={(e) => setExcerpt(e.target.value)}
+                  placeholder="بيت أو سطر شعري مختار ليظهر فوق الغلاف (يُترك فارغاً إن أردت غلافاً أكثر هدوءاً)..."
+                  className="w-full p-3 rounded-xl bg-canvas hairline poem-verse text-sm sm:text-base text-ink outline-none focus:border-accent"
+                />
+              </div>
+
+              {/* Upload / Replace / Remove Controls */}
+              <div className="space-y-2.5 pt-2 border-t border-divider">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="ios-tap min-h-[40px] px-4 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-accent-hover transition-colors">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {uploadingCover
+                        ? 'جارٍ رفع الصورة...'
+                        : coverUrl
+                        ? 'استبدال صورة الغلاف'
+                        : 'رفع صورة غلاف'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/avif"
+                      onChange={handleCoverUpload}
+                      disabled={uploadingCover}
+                      className="sr-only"
+                    />
+                  </label>
+
+                  {coverUrl && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveCover}
+                      disabled={uploadingCover}
+                      className="ios-tap min-h-[40px] px-4 rounded-full bg-red-500/10 text-red-700 dark:text-red-400 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-red-500/15 transition-colors disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>حذف الصورة</span>
+                    </button>
+                  )}
+
+                  <span className="text-[11px] text-ink-muted mr-auto">
+                    {coverUrl
+                      ? 'صورة مخصّصة مرفوعة'
+                      : 'يُستخدم حالياً التصميم الافتراضي لهوية مجلة المساحة'}
+                  </span>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={coverUrl}
+                    onChange={(e) => setCoverUrl(e.target.value)}
+                    placeholder="أو ألصق رابط صورة مباشرة https://..."
+                    className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink text-right outline-none focus:border-accent"
+                  />
+                  <input
+                    type="text"
+                    value={coverCaption}
+                    onChange={(e) => setCoverCaption(e.target.value)}
+                    placeholder="وصف أو مصدر الصورة (اختياري)..."
+                    className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+                  />
+                </div>
+                <p className="text-[11px] text-ink-muted">
+                  الأبعاد الموصى بها: أفقية (16:9 أو 16:10) بدقة مناسبة، JPG / PNG / WebP / AVIF حتى 8 ميجابايت.
+                </p>
+              </div>
+            </div>
+
             {/* Collapsible Optional Publishing Details */}
             <div className="ios-card overflow-hidden">
               <button
@@ -605,18 +783,6 @@ export function PoemEditor({
               {showAdvanced && (
                 <div className="px-4 sm:px-5 pb-5 pt-2 space-y-4 border-t border-divider">
                   <div className="space-y-1.5">
-                    <label className="text-xs text-ink-muted">مقتطف قصير للبطاقة (تلقائي إذا تُرك فارغاً)</label>
-                    <textarea
-                      rows={2}
-                      spellCheck={false}
-                      value={excerpt}
-                      onChange={(e) => setExcerpt(e.target.value)}
-                      placeholder="بيت أو سطران للتعريف بالقصيدة..."
-                      className="w-full p-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
                     <label className="text-xs text-ink-muted">ملاحظة تعريفية قصيرة أسفل العنوان (اختياري)</label>
                     <input
                       type="text"
@@ -625,46 +791,6 @@ export function PoemEditor({
                       onChange={(e) => setExtraNote(e.target.value)}
                       placeholder="مثال: من ديوان قيد الإعداد · بغداد 2026"
                       className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="text-xs text-ink-muted">صورة مرافقة للقصيدة (اختياري)</label>
-                    {coverUrl && (
-                      <img
-                        src={coverUrl}
-                        alt="غلاف القصيدة"
-                        referrerPolicy="no-referrer"
-                        className="w-full max-w-sm rounded-xl aspect-[16/9] object-cover"
-                      />
-                    )}
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        type="url"
-                        dir="ltr"
-                        value={coverUrl}
-                        onChange={(e) => setCoverUrl(e.target.value)}
-                        placeholder="https://..."
-                        className="flex-1 min-w-[200px] min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink text-right outline-none"
-                      />
-                      <label className="ios-tap min-h-[40px] px-4 rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{uploadingCover ? 'جارٍ الرفع...' : 'رفع صورة'}</span>
-                        <input
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp,image/avif"
-                          onChange={handleCoverUpload}
-                          disabled={uploadingCover}
-                          className="sr-only"
-                        />
-                      </label>
-                    </div>
-                    <input
-                      type="text"
-                      value={coverCaption}
-                      onChange={(e) => setCoverCaption(e.target.value)}
-                      placeholder="وصف أو مصدر الصورة..."
-                      className="w-full min-h-[38px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
                     />
                   </div>
 
