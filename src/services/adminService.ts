@@ -1971,6 +1971,10 @@ export interface SaveAudioWorkInput {
   work_type: AudioWorkType;
   poet_name?: string;
   performer_name?: string;
+  composer_name?: string;
+  guest_name?: string;
+  production_year?: string;
+  lyrics?: string;
   source_kind: AudioSourceKind;
   source_file_name?: string;
   source_file_size?: number;
@@ -2049,6 +2053,10 @@ export async function saveAudioWork(
     work_type: input.work_type,
     poet_name: (input.poet_name ?? '').trim(),
     performer_name: (input.performer_name ?? '').trim(),
+    composer_name: input.composer_name?.trim() || undefined,
+    guest_name: input.guest_name?.trim() || undefined,
+    production_year: input.production_year?.trim() || undefined,
+    lyrics: input.lyrics?.trim() || undefined,
     source_kind: input.source_kind,
     source_file_name: input.source_file_name,
     source_file_size: input.source_file_size,

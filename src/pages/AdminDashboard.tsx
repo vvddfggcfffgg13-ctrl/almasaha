@@ -110,6 +110,8 @@ import { AuditLogsTab } from '../components/admin/AuditLogsTab';
 import { PodcastsManager } from '../components/admin/PodcastsManager';
 import { AudioWorksManager } from '../components/admin/AudioWorksManager';
 import { VideosManager } from '../components/admin/VideosManager';
+import { HomepageMediaSettingsPanel } from '../components/admin/HomepageMediaSettingsPanel';
+import { DEFAULT_HOMEPAGE_MEDIA_SETTINGS } from '../lib/homepageMediaSettings';
 import { EmptyState } from '../components/ui/EmptyState';
 import type { AudioWork } from '../lib/audioWorksConfig';
 import type {
@@ -335,7 +337,7 @@ export function AdminDashboard() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [settings, setSettings] = useState<SiteSettingsMap | null>(null);
   const [settingsTab, setSettingsTab] = useState<
-    'general' | 'contact' | 'about' | 'policies' | 'social' | 'seo' | 'newsletter'
+    'general' | 'homepage' | 'contact' | 'about' | 'policies' | 'social' | 'seo' | 'newsletter'
   >('general');
 
   const [uploadBucket, setUploadBucket] = useState<string>(STORAGE_BUCKETS.articleImages);
@@ -2793,6 +2795,7 @@ export function AdminDashboard() {
               <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
                 {([
                   { id: 'general', label: 'عام' },
+                  { id: 'homepage', label: 'الصفحة الرئيسية' },
                   { id: 'contact', label: 'اتصل بنا' },
                   { id: 'about', label: 'من نحن' },
                   { id: 'policies', label: 'السياسات' },
@@ -2835,6 +2838,15 @@ export function AdminDashboard() {
                 </div>
               ) : settings ? (
                 <div className="ios-card p-6 space-y-4">
+                  {settingsTab === 'homepage' && (
+                    <HomepageMediaSettingsPanel
+                      value={settings.homepage_media}
+                      onChange={(next) => setSettings({ ...settings, homepage_media: next })}
+                      audioWorks={audioWorks}
+                      podcastEpisodes={podcastEpisodes}
+                      videos={adminVideos}
+                    />
+                  )}
                   {settingsTab === 'general' && (
                     <>
                       <div className="space-y-1.5">
@@ -3048,6 +3060,12 @@ export function AdminDashboard() {
                           ]);
                         } else if (settingsTab === 'about' || settingsTab === 'policies') {
                           await updateSiteSettings('pages', settings.pages, user.id);
+                        } else if (settingsTab === 'homepage') {
+                          await updateSiteSettings(
+                            'homepage_media',
+                            (settings.homepage_media ?? DEFAULT_HOMEPAGE_MEDIA_SETTINGS) as unknown as Record<string, unknown>,
+                            user.id
+                          );
                         } else {
                           await updateSiteSettings(settingsTab, settings[settingsTab], user.id);
                         }

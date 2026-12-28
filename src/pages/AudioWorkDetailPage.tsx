@@ -3,6 +3,9 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowRight,
+  Bookmark,
+  BookmarkCheck,
+  Calendar,
   Loader2,
   Mic2,
   Music,
@@ -12,15 +15,17 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
-  Share2,
+  UserRound,
   Volume2,
   VolumeX,
   Youtube,
 } from 'lucide-react';
 import { fetchAudioWorkBySlug, fetchAudioWorks } from '../services/contentService';
+import { fetchUserPodcastState, toggleSaveEpisode } from '../services/interactionService';
 import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import {
   audioWorkAttribution,
   audioWorkToPlayerEpisode,
@@ -32,18 +37,18 @@ import {
   formatArabicDate,
   formatDuration,
   isEditorOrHigher,
-  shareContent,
 } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
+import { ShareButtons } from '../components/ui/ShareButtons';
 
 export function AudioWorkDetailPage() {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isPreviewRequested = searchParams.get('preview') === '1';
-  const { role } = useAuth();
+  const { user, role } = useAuth();
   const { toast } = useToast();
   const {
     currentEpisode,
@@ -64,6 +69,7 @@ export function AudioWorkDetailPage() {
 
   const [work, setWork] = useState<AudioWork | null>(null);
   const [related, setRelated] = useState<AudioWork[]>([]);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
   const canPreviewDraft = isPreviewRequested && isEditorOrHigher(role);
@@ -115,13 +121,29 @@ export function AudioWorkDetailPage() {
       .finally(() => setLoading(false));
   }, [slug, canPreviewDraft, closePlayer]);
 
-  const handleShare = async () => {
+  useEffect(() => {
+    if (user && isSupabaseConfigured) {
+      fetchUserPodcastState(user.id)
+        .then((st) => setSavedIds(st.savedEpisodeIds))
+        .catch(() => undefined);
+    } else {
+      setSavedIds([]);
+    }
+  }, [user]);
+
+  const handleSave = async () => {
     if (!work) return;
+    if (!isSupabaseConfigured || !user) {
+      toast('سجّل دخولك لحفظ الأعمال الصوتية في مكتبتك.', 'info');
+      return;
+    }
+    const isSaved = savedIds.includes(work.id);
     try {
-      const res = await shareContent(work.title, work.description || '', `/audio/${work.slug}`);
-      toast(res === 'copied' ? 'تم نسخ رابط العمل الصوتي.' : 'تمت مشاركة العمل الصوتي.', 'success');
-    } catch {
-      toast('تعذّر نسخ الرابط.', 'error');
+      const next = await toggleSaveEpisode(work.id, user.id, isSaved);
+      setSavedIds((prev) => (next ? [...prev, work.id] : prev.filter((id) => id !== work.id)));
+      toast(next ? 'حُفظ العمل الصوتي في مكتبتك.' : 'أُزيل العمل الصوتي من مكتبتك.', 'success');
+    } catch (err) {
+      toast(formatSupabaseError(err, 'تعذّر تحديث المحفوظات.'), 'error');
     }
   };
 
@@ -167,10 +189,12 @@ export function AudioWorkDetailPage() {
     }
   };
 
+  const isSaved = savedIds.includes(work.id);
+
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
       {/* Back breadcrumb */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/audio"
           className="ios-tap inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-ink-secondary hover:text-accent transition-colors"
@@ -181,11 +205,11 @@ export function AudioWorkDetailPage() {
 
         <button
           type="button"
-          onClick={handleShare}
+          onClick={handleSave}
           className="ios-tap min-h-[36px] px-3.5 rounded-full bg-surface-subtle hover:bg-surface hairline text-xs font-semibold text-ink inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <Share2 className="w-3.5 h-3.5" />
-          <span>مشاركة العمل</span>
+          {isSaved ? <BookmarkCheck className="w-4 h-4 text-accent" /> : <Bookmark className="w-4 h-4" />}
+          <span>{isSaved ? 'محفوظ في مكتبتي' : 'حفظ في المكتبة'}</span>
         </button>
       </div>
 
@@ -233,9 +257,9 @@ export function AudioWorkDetailPage() {
               {work.title}
             </h1>
 
-            <div className="space-y-1.5 text-sm text-ink-secondary">
+            <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-ink-secondary">
               {work.poet_name && (
-                <p className="inline-flex items-center gap-2 ml-4">
+                <p className="inline-flex items-center gap-2">
                   <PenTool className="w-4 h-4 text-accent shrink-0" />
                   <span>
                     الشاعر: <strong className="text-ink font-semibold">{work.poet_name}</strong>
@@ -247,6 +271,30 @@ export function AudioWorkDetailPage() {
                   <Mic2 className="w-4 h-4 text-accent shrink-0" />
                   <span>
                     المؤدي: <strong className="text-ink font-semibold">{work.performer_name}</strong>
+                  </span>
+                </p>
+              )}
+              {work.composer_name && (
+                <p className="inline-flex items-center gap-2">
+                  <Music className="w-4 h-4 text-accent shrink-0" />
+                  <span>
+                    الملحن: <strong className="text-ink font-semibold">{work.composer_name}</strong>
+                  </span>
+                </p>
+              )}
+              {work.guest_name && (
+                <p className="inline-flex items-center gap-2">
+                  <UserRound className="w-4 h-4 text-accent shrink-0" />
+                  <span>
+                    بمشاركة: <strong className="text-ink font-semibold">{work.guest_name}</strong>
+                  </span>
+                </p>
+              )}
+              {work.production_year && (
+                <p className="inline-flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-accent shrink-0" />
+                  <span className="font-mono tabular-nums">
+                    إنتاج: <strong className="text-ink font-semibold">{work.production_year}</strong>
                   </span>
                 </p>
               )}
@@ -394,36 +442,53 @@ export function AudioWorkDetailPage() {
           )}
         </div>
 
-        {/* Description & Source Attribution */}
-        {(work.description || work.source_name || work.source_url) && (
-          <div className="px-6 sm:px-8 pb-8 pt-4 hairline-t space-y-4">
-            {work.description && (
-              <div className="space-y-2">
-                <h2 className="text-sm font-bold text-ink">عن العمل</h2>
-                <p className="text-sm sm:text-base text-ink-secondary leading-relaxed whitespace-pre-line">
-                  {work.description}
-                </p>
-              </div>
-            )}
-            {(work.source_name || work.source_url) && (
-              <div className="pt-3 hairline-t flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                <span>المصدر:</span>
-                {work.source_url ? (
-                  <a
-                    href={work.source_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-semibold text-accent hover:underline"
-                  >
-                    {work.source_name || work.source_url}
-                  </a>
-                ) : (
-                  <span className="font-semibold text-ink">{work.source_name}</span>
-                )}
-              </div>
-            )}
+        {/* Description, Lyrics, Share & Source Attribution */}
+        <div className="px-6 sm:px-8 pb-8 pt-5 hairline-t space-y-5">
+          {work.description && (
+            <div className="space-y-2">
+              <h2 className="text-sm font-bold text-ink">عن العمل</h2>
+              <p className="text-sm sm:text-base text-ink-secondary leading-relaxed whitespace-pre-line">
+                {work.description}
+              </p>
+            </div>
+          )}
+
+          {work.lyrics && (
+            <div className="space-y-2 p-5 rounded-2xl bg-surface-subtle/60 hairline">
+              <h2 className="text-sm font-bold text-ink">الكلمات / النص الشعري</h2>
+              <p className="font-poem text-base sm:text-lg text-ink leading-[2.1] whitespace-pre-line">
+                {work.lyrics}
+              </p>
+            </div>
+          )}
+
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
+            <ShareButtons
+              title={work.title}
+              description={work.description || audioWorkAttribution(work)}
+              path={`/audio/${work.slug}`}
+              label="مشاركة العمل:"
+            />
           </div>
-        )}
+
+          {(work.source_name || work.source_url) && (
+            <div className="pt-3 hairline-t flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+              <span>المصدر:</span>
+              {work.source_url ? (
+                <a
+                  href={work.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-accent hover:underline"
+                >
+                  {work.source_name || work.source_url}
+                </a>
+              ) : (
+                <span className="font-semibold text-ink">{work.source_name}</span>
+              )}
+            </div>
+          )}
+        </div>
       </article>
 
       {/* Related Works */}

@@ -1,20 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Film, Play, Share2 } from 'lucide-react';
+import { AlertCircle, ArrowRight, Eye, Film, Play } from 'lucide-react';
 import { fetchVideoBySlug, fetchVideos } from '../services/contentService';
 import { useAuth } from '../contexts/AuthContext';
-import { useToast } from '../contexts/ToastContext';
 import { getMediaExtraMeta, parseKeywords } from '../lib/mediaMeta';
 import {
   formatArabicDate,
   formatDuration,
+  formatNumber,
   getEmbedUrl,
   isEditorOrHigher,
   sanitizeUrl,
-  shareContent,
 } from '../lib/utils';
 import { applyPageSeo, buildVideoSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { ShareButtons } from '../components/ui/ShareButtons';
 import type { VideoItem } from '../types/database';
 
 export function VideoDetailPage() {
@@ -22,7 +22,6 @@ export function VideoDetailPage() {
   const [searchParams] = useSearchParams();
   const isPreviewRequested = searchParams.get('preview') === '1';
   const { role } = useAuth();
-  const { toast } = useToast();
 
   const [video, setVideo] = useState<VideoItem | null>(null);
   const [related, setRelated] = useState<VideoItem[]>([]);
@@ -64,16 +63,6 @@ export function VideoDetailPage() {
       .catch(() => setVideo(null))
       .finally(() => setLoading(false));
   }, [slug, canPreviewDraft]);
-
-  const handleShare = async () => {
-    if (!video) return;
-    try {
-      const res = await shareContent(video.title, video.description || '', `/video/${video.slug}`);
-      toast(res === 'copied' ? 'تم نسخ رابط الفيديو.' : 'تمت مشاركة الفيديو.', 'success');
-    } catch {
-      toast('تعذّر نسخ الرابط.', 'error');
-    }
-  };
 
   if (loading) {
     return (
@@ -150,28 +139,28 @@ export function VideoDetailPage() {
         )}
       </div>
 
-      <header className="space-y-3 max-w-3xl">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-ink-muted">
-            <span className="text-accent font-medium">{video.category?.name_ar || 'مرئيات'}</span> ·{' '}
-            {formatArabicDate(video.published_at)}
-            {video.duration_seconds > 0 && (
-              <>
-                {' · '}
-                <span className="font-mono tabular-nums">
-                  {formatDuration(video.duration_seconds)}
-                </span>
-              </>
-            )}
-          </p>
-          <button
-            type="button"
-            onClick={handleShare}
-            className="ios-tap h-8 px-3.5 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Share2 className="w-3.5 h-3.5" />
-            <span>مشاركة</span>
-          </button>
+      <header className="space-y-4 max-w-3xl">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
+          <span className="text-accent font-medium">{video.category?.name_ar || 'مرئيات'}</span>
+          <span>·</span>
+          <span>{formatArabicDate(video.published_at)}</span>
+          {video.duration_seconds > 0 && (
+            <>
+              <span>·</span>
+              <span className="font-mono tabular-nums">
+                {formatDuration(video.duration_seconds)}
+              </span>
+            </>
+          )}
+          {video.views_count > 0 && (
+            <>
+              <span>·</span>
+              <span className="inline-flex items-center gap-1 tabular-nums">
+                <Eye className="w-3.5 h-3.5" />
+                <span>{formatNumber(video.views_count)} مشاهدة</span>
+              </span>
+            </>
+          )}
         </div>
         <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink">{video.title}</h1>
         {meta.cover_caption && (
@@ -180,6 +169,12 @@ export function VideoDetailPage() {
         <p className="text-base text-ink-secondary leading-relaxed whitespace-pre-line">
           {video.description}
         </p>
+        <ShareButtons
+          title={video.title}
+          description={video.description}
+          path={`/video/${video.slug}`}
+          label="مشاركة الفيديو:"
+        />
         {(meta.source_name || meta.source_url) && (
           <div className="pt-2 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
             <span>المصدر:</span>

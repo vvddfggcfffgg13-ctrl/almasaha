@@ -59,6 +59,10 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
   const [workType, setWorkType] = useState<AudioWorkType>(work?.work_type ?? 'audio_poems');
   const [poetName, setPoetName] = useState(work?.poet_name ?? '');
   const [performerName, setPerformerName] = useState(work?.performer_name ?? '');
+  const [composerName, setComposerName] = useState(work?.composer_name ?? '');
+  const [guestName, setGuestName] = useState(work?.guest_name ?? '');
+  const [productionYear, setProductionYear] = useState(work?.production_year ?? '');
+  const [lyrics, setLyrics] = useState(work?.lyrics ?? '');
   const [description, setDescription] = useState(work?.description ?? '');
   const [coverUrl, setCoverUrl] = useState(work?.cover_image_url ?? '');
   const [audioUrl, setAudioUrl] = useState(work?.audio_url ?? '');
@@ -88,6 +92,10 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
     setWorkType(work?.work_type ?? 'audio_poems');
     setPoetName(work?.poet_name ?? '');
     setPerformerName(work?.performer_name ?? '');
+    setComposerName(work?.composer_name ?? '');
+    setGuestName(work?.guest_name ?? '');
+    setProductionYear(work?.production_year ?? '');
+    setLyrics(work?.lyrics ?? '');
     setDescription(work?.description ?? '');
     setCoverUrl(work?.cover_image_url ?? '');
     setAudioUrl(work?.audio_url ?? '');
@@ -199,6 +207,10 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
           work_type: workType,
           poet_name: poetName.trim(),
           performer_name: performerName.trim(),
+          composer_name: composerName.trim() || undefined,
+          guest_name: guestName.trim() || undefined,
+          production_year: productionYear.trim() || undefined,
+          lyrics: lyrics.trim() || undefined,
           source_kind: effectiveKind,
           source_file_name: effectiveKind === 'storage' ? audioFileName : undefined,
           source_file_size: effectiveKind === 'storage' ? audioFileSize : undefined,
@@ -406,6 +418,53 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div className="space-y-1.5">
+                <label htmlFor="aw-composer" className="block text-xs font-semibold text-ink">
+                  الملحن / المؤلف الموسيقي (اختياري)
+                </label>
+                <input
+                  id="aw-composer"
+                  type="text"
+                  value={composerName}
+                  onChange={(e) => setComposerName(e.target.value)}
+                  placeholder="اختياري"
+                  className="w-full min-h-[40px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="aw-guest" className="block text-xs font-semibold text-ink">
+                  الضيف أو المشارك (اختياري)
+                </label>
+                <input
+                  id="aw-guest"
+                  type="text"
+                  value={guestName}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  placeholder="اختياري"
+                  className="w-full min-h-[40px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="aw-year" className="block text-xs font-semibold text-ink">
+                  سنة الإنتاج (اختياري)
+                </label>
+                <input
+                  id="aw-year"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={productionYear}
+                  onChange={(e) => setProductionYear(e.target.value.replace(/[^\d]/g, '').slice(0, 4))}
+                  placeholder="مثال: 2025"
+                  dir="ltr"
+                  className="w-full min-h-[40px] px-3.5 rounded-xl bg-canvas hairline text-sm font-mono text-ink text-right outline-none focus:border-accent"
+                />
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <label htmlFor="aw-desc" className="block text-xs font-semibold text-ink">
                 وصف العمل
@@ -416,6 +475,20 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="نبذة عن القصيدة أو الأغنية، مناسبة التسجيل، أو ملاحظات الإلقاء..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent leading-relaxed resize-y"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="aw-lyrics" className="block text-xs font-semibold text-ink">
+                كلمات القصيدة / الأغنية (اختياري — بما تسمح به الحقوق)
+              </label>
+              <textarea
+                id="aw-lyrics"
+                rows={5}
+                value={lyrics}
+                onChange={(e) => setLyrics(e.target.value)}
+                placeholder="أضف نص القصيدة أو كلمات الأغنية فقط عند امتلاك الحق أو الترخيص بنشرها..."
                 className="w-full px-3.5 py-2.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent leading-relaxed resize-y"
               />
             </div>

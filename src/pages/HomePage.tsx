@@ -3,9 +3,12 @@ import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, BookOpen, PenLine, RefreshCw } from 'lucide-react';
 import {
   fetchArticles,
+  fetchAudioWorks,
   fetchAuthors,
   fetchCategories,
   fetchCategoryArticleCounts,
+  fetchPodcastEpisodes,
+  fetchVideos,
 } from '../services/contentService';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -34,7 +37,14 @@ import { CategoryIcon } from '../components/ui/CategoryIcon';
 import { HomePageSkeleton } from '../components/ui/Skeleton';
 import { EmptyState } from '../components/ui/EmptyState';
 import { NewsletterForm } from '../components/ui/NewsletterForm';
-import type { Article, Author, Category } from '../types/database';
+import {
+  HomeAudioWorksSection,
+  HomePodcastsSection,
+  HomeVideosSection,
+} from '../components/home/HomeMediaSections';
+import { normalizeHomepageMediaSettings, type HomeSectionKey } from '../lib/homepageMediaSettings';
+import type { AudioWork } from '../lib/audioWorksConfig';
+import type { Article, Author, Category, PodcastEpisode, VideoItem } from '../types/database';
 
 interface LoadIssue {
   section: string;
@@ -156,6 +166,9 @@ export function HomePage() {
   const [loading, setLoading] = useState(true);
   const [issues, setIssues] = useState<LoadIssue[]>([]);
   const [articles, setArticles] = useState<Article[]>([]);
+  const [audioWorks, setAudioWorks] = useState<AudioWork[]>([]);
+  const [podcastEpisodes, setPodcastEpisodes] = useState<PodcastEpisode[]>([]);
+  const [videos, setVideos] = useState<VideoItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [catCounts, setCatCounts] = useState<Record<string, number>>({});
   const [authors, setAuthors] = useState<Author[]>([]);
@@ -173,8 +186,11 @@ export function HomePage() {
       fetchCategories(),
       fetchAuthors(),
       fetchCategoryArticleCounts(),
+      fetchAudioWorks(),
+      fetchPodcastEpisodes(),
+      fetchVideos(),
     ])
-      .then(([artsRes, catsRes, authsRes, countsRes]) => {
+      .then(([artsRes, catsRes, authsRes, countsRes, audioRes, podRes, vidRes]) => {
         const nextIssues: LoadIssue[] = [];
         if (artsRes.status === 'fulfilled') setArticles(artsRes.value);
         else nextIssues.push({ section: 'المقالات', detail: formatSupabaseError(artsRes.reason) });
@@ -186,6 +202,9 @@ export function HomePage() {
         else nextIssues.push({ section: 'الكتّاب', detail: formatSupabaseError(authsRes.reason) });
 
         if (countsRes.status === 'fulfilled') setCatCounts(countsRes.value);
+        if (audioRes.status === 'fulfilled') setAudioWorks(audioRes.value);
+        if (podRes.status === 'fulfilled') setPodcastEpisodes(podRes.value);
+        if (vidRes.status === 'fulfilled') setVideos(vidRes.value);
         setIssues(nextIssues);
       })
       .finally(() => setLoading(false));
@@ -242,10 +261,267 @@ export function HomePage() {
 
   if (loading) return <HomePageSkeleton />;
 
+  const homeConfig = normalizeHomepageMediaSettings(settings.homepage_media);
   const lead = articles.find((a) => a.is_featured) ?? articles[0];
   const featured = articles.filter((a) => a.is_editors_pick && a.id !== lead?.id).slice(0, 3);
   const latest = articles.filter((a) => a.id !== lead?.id).slice(0, 6);
   const displayCategories = categories.length > 0 ? categories : null;
+  const hasAnyMedia =
+    (homeConfig.showAudioWorks && audioWorks.length > 0) ||
+    (homeConfig.showPodcasts && podcastEpisodes.length > 0) ||
+    (homeConfig.showVideos && videos.length > 0);
+  const hasAnyContent = articles.length > 0 || hasAnyMedia;
+
+  const renderSection = (key: HomeSectionKey) => {
+    if (key === 'audio') {
+      if (!homeConfig.showAudioWorks || audioWorks.length === 0) return null;
+      return (
+        <HomeAudioWorksSection
+          key="audio"
+          works={audioWorks}
+          featuredId={homeConfig.featuredAudioWorkId}
+        />
+      );
+    }
+
+    if (key === 'podcasts') {
+      if (!homeConfig.showPodcasts || podcastEpisodes.length === 0) return null;
+      return (
+        <HomePodcastsSection
+          key="podcasts"
+          episodes={podcastEpisodes}
+          featuredId={homeConfig.featuredPodcastEpisodeId}
+        />
+      );
+    }
+
+    if (key === 'videos') {
+      if (!homeConfig.showVideos || videos.length === 0) return null;
+      return (
+        <HomeVideosSection
+          key="videos"
+          videos={videos}
+          featuredId={homeConfig.featuredVideoId}
+        />
+      );
+    }
+
+    if (key === 'poetry') {
+      return (
+        <section
+          key="poetry"
+          className="ios-card-lg p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5 border border-amber-700/15 bg-gradient-to-l from-amber-500/8 via-transparent to-transparent"
+        >
+          <div className="space-y-1.5 max-w-2xl">
+            <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+              مسار أدبي مستقل
+            </p>
+            <h2 className="text-xl sm:text-2xl font-bold text-ink">
+              ديوان الشعر الشعبي العراقي
+            </h2>
+            <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
+              مساحة مخصّصة للقصيدة العراقية الشعبية بلهجتها وحروفها الأصيلة (گ، چ، ژ)، مستقلة تماماً عن قسم الشعر الفصيح مع إمكانية إرسال القصائد للمراجعة التحريرية.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Link
+              to="/iraqi-poetry"
+              className="ios-tap inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-amber-700 text-white dark:bg-amber-500 dark:text-black text-xs sm:text-sm font-semibold"
+            >
+              <span>تصفّح الديوان</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </Link>
+            <Link
+              to="/submit-poem?track=iraqi"
+              className="ios-tap inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-surface border border-divider text-xs sm:text-sm font-medium text-ink hover:border-accent/40 hover:text-accent"
+            >
+              <span>قدّم قصيدة</span>
+            </Link>
+          </div>
+        </section>
+      );
+    }
+
+    // key === 'articles'
+    if (articles.length === 0) return null;
+    return (
+      <div key="articles" className="space-y-12">
+        {/* Lead Editorial Card */}
+        {lead && (
+          <section>
+            <Link
+              to={`/article/${lead.slug}`}
+              className="ios-tap group block ios-card-lg overflow-hidden"
+            >
+              <div className="grid lg:grid-cols-12 items-stretch">
+                <div className="lg:col-span-7">
+                  <ContentCardCover
+                    article={lead}
+                    aspectClass="aspect-[16/10]"
+                    className="h-full"
+                    priority
+                  />
+                </div>
+                <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-center space-y-4">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                    <span className="font-semibold text-accent">
+                      {lead.category?.name_ar || 'المقال الافتتاحي'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{kindLabel(lead.kind)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{lead.reading_time_minutes} د قراءة</span>
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-bold text-ink leading-[1.35] group-hover:text-accent transition-colors">
+                    {lead.title}
+                  </h2>
+                  {(lead.subtitle || lead.excerpt) && (
+                    <p className="text-sm sm:text-base text-ink-muted leading-relaxed line-clamp-3">
+                      {lead.subtitle || lead.excerpt}
+                    </p>
+                  )}
+                  <div className="pt-2 text-xs text-ink-muted">
+                    <span className="font-medium text-ink">{lead.author?.display_name || 'هيئة التحرير'}</span>
+                    {' · '}
+                    <span>{formatArabicDate(lead.published_at)}</span>
+                  </div>
+                </div>
+              </div>
+            </Link>
+          </section>
+        )}
+
+        {/* Editors' Picks */}
+        {featured.length > 0 && (
+          <section className="space-y-5">
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="text-xl sm:text-2xl font-bold text-ink">اختيارات هيئة التحرير</h2>
+              <Link to="/search" className="text-xs font-medium text-accent inline-flex items-center gap-1">
+                <span>عرض الكل</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+            <div className="grid md:grid-cols-3 gap-6">
+              {featured.map((art) => (
+                <Link
+                  key={art.id}
+                  to={`/article/${art.slug}`}
+                  className="ios-tap group ios-card overflow-hidden flex flex-col"
+                >
+                  <ContentCardCover
+                    article={art}
+                    aspectClass="aspect-[4/3]"
+                  />
+                  <div className="p-5 flex-1 flex flex-col space-y-2.5">
+                    <p className="text-xs text-ink-muted">
+                      <span className="text-accent font-medium">{art.category?.name_ar || 'مقال'}</span>
+                      {' · '}
+                      {art.reading_time_minutes} د
+                    </p>
+                    <h3 className="text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                      {art.title}
+                    </h3>
+                    <p className="text-sm text-ink-muted leading-relaxed line-clamp-2 flex-1">
+                      {art.excerpt}
+                    </p>
+                    <p className="text-xs text-ink-muted pt-2 hairline-t">
+                      {art.author?.display_name || 'هيئة التحرير'} · {formatArabicDate(art.published_at)}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Latest Articles */}
+        {latest.length > 0 && (
+          <section className="space-y-5">
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="text-xl sm:text-2xl font-bold text-ink">أحدث المقالات والمواد</h2>
+              <Link to="/search" className="text-xs font-medium text-accent inline-flex items-center gap-1">
+                <span>الأرشيف والبحث</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+            <div className="ios-card-lg divide-y divide-[var(--border-hairline)] overflow-hidden">
+              {latest.map((art) => (
+                <Link
+                  key={art.id}
+                  to={`/article/${art.slug}`}
+                  className="ios-tap group p-5 sm:p-6 grid sm:grid-cols-12 gap-5 items-center hover:bg-surface-subtle/40 transition-colors"
+                >
+                  <div className="sm:col-span-8 space-y-2 order-2 sm:order-1">
+                    <p className="text-xs text-ink-muted">
+                      <span className="text-accent font-medium">{art.category?.name_ar || 'عام'}</span>
+                      {' · '}
+                      {kindLabel(art.kind)}
+                      {' · '}
+                      {formatArabicDate(art.published_at)}
+                    </p>
+                    <h3 className="text-lg sm:text-xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                      {art.title}
+                    </h3>
+                    <p className="text-sm text-ink-muted line-clamp-2 leading-relaxed">
+                      {art.excerpt}
+                    </p>
+                    <p className="text-xs text-ink-muted">
+                      {art.author?.display_name || 'هيئة التحرير'} · {art.reading_time_minutes} د قراءة
+                    </p>
+                  </div>
+                  <div className="sm:col-span-4 order-1 sm:order-2">
+                    <ContentCardCover
+                      article={art}
+                      aspectClass="aspect-[4/3]"
+                      className="rounded-xl"
+                    />
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Dynamic Editorial Topic Shelves */}
+        <TopicShelf
+          title="الفكر والفلسفة"
+          subtitle="قراءات تأملية وأسئلة المعنى في الفكر المعاصر"
+          items={shelves.philosophy}
+          to="/category/philosophy"
+        />
+        <TopicShelf
+          title="الشعر والأدب"
+          subtitle="قصائد فصيحة ونصوص سردية وقراءات في الجماليات العربية والعالمية"
+          items={shelves.poetryAndLit}
+          to="/poetry"
+        />
+        <TopicShelf
+          title="الشعر الشعبي العراقي"
+          subtitle="القصيدة الشعبية العمودية والحرة والأبوذية والدارمي والزهيري والنصاوي والعتابة"
+          items={shelves.iraqiPoetry}
+          to="/iraqi-poetry"
+        />
+        <TopicShelf
+          title="المقال والرأي"
+          subtitle="مقالات هادئة ومسؤولة تقرأ التحولات الثقافية والعامة"
+          items={shelves.opinion}
+          to="/category/opinion"
+        />
+        <TopicShelf
+          title="الحوارات"
+          subtitle="لقاءات فكرية وأدبية معمّقة مع الكتّاب والمفكرين"
+          items={shelves.dialogues}
+          to="/category/dialogues"
+        />
+        <TopicShelf
+          title="ملفات خاصة"
+          subtitle="ملفات تحريرية جامعة لقضايا فكرية وأدبية وتاريخية"
+          items={shelves.dossiers}
+          to="/category/special-dossiers"
+        />
+      </div>
+    );
+  };
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-12 animate-soft-enter">
@@ -309,16 +585,16 @@ export function HomePage() {
         </div>
       )}
 
-      {/* Editorial Content or Clean Empty State */}
-      {articles.length === 0 ? (
+      {/* Editorial & Media Content (ordered by Admin settings) or Clean Empty State */}
+      {!hasAnyContent ? (
         <div className="space-y-6">
           <EmptyState
             icon={<BookOpen className="w-7 h-7" />}
             title="مرحباً بك في مجلة المساحة"
             description={
               isSupabaseConfigured
-                ? 'المنصة مهيأة بجميع الأقسام التحريرية والصفحات الرسمية. لا توجد مواد منشورة بعد؛ يمكنك كتابة أول مقال أو قصيدة ونشرها مباشرة من لوحة الإدارة.'
-                : 'المجلة مهيأة بالكامل. اربط متغيرات Supabase لعرض المقالات والأقسام والكتّاب الحقيقيين.'
+                ? 'المنصة مهيأة بجميع الأقسام التحريرية والصفحات الرسمية. لا توجد مواد منشورة بعد؛ يمكنك كتابة أول مقال أو قصيدة أو إضافة صوتيات ومرئيات مباشرة من لوحة الإدارة.'
+                : 'المجلة مهيأة بالكامل. اربط متغيرات Supabase لعرض المقالات والصوتيات والمرئيات والكتّاب الحقيقيين.'
             }
             actionLabel={isStaff ? 'نشر أول مادة' : 'تعرّف على المجلة'}
             actionTo={isStaff ? '/admin' : '/about'}
@@ -367,212 +643,8 @@ export function HomePage() {
           </section>
         </div>
       ) : (
-        <>
-          {/* Lead Editorial Card */}
-          {lead && (
-            <section>
-              <Link
-                to={`/article/${lead.slug}`}
-                className="ios-tap group block ios-card-lg overflow-hidden"
-              >
-                <div className="grid lg:grid-cols-12 items-stretch">
-                  <div className="lg:col-span-7">
-                    <ContentCardCover
-                      article={lead}
-                      aspectClass="aspect-[16/10]"
-                      className="h-full"
-                      priority
-                    />
-                  </div>
-                  <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-center space-y-4">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                      <span className="font-semibold text-accent">
-                        {lead.category?.name_ar || 'المقال الافتتاحي'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{kindLabel(lead.kind)}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{lead.reading_time_minutes} د قراءة</span>
-                    </div>
-                    <h2 className="text-2xl sm:text-3xl font-bold text-ink leading-[1.35] group-hover:text-accent transition-colors">
-                      {lead.title}
-                    </h2>
-                    {(lead.subtitle || lead.excerpt) && (
-                      <p className="text-sm sm:text-base text-ink-muted leading-relaxed line-clamp-3">
-                        {lead.subtitle || lead.excerpt}
-                      </p>
-                    )}
-                    <div className="pt-2 text-xs text-ink-muted">
-                      <span className="font-medium text-ink">{lead.author?.display_name || 'هيئة التحرير'}</span>
-                      {' · '}
-                      <span>{formatArabicDate(lead.published_at)}</span>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-            </section>
-          )}
-
-          {/* Editors' Picks */}
-          {featured.length > 0 && (
-            <section className="space-y-5">
-              <div className="flex items-center justify-between gap-4">
-                <h2 className="text-xl sm:text-2xl font-bold text-ink">اختيارات هيئة التحرير</h2>
-                <Link to="/search" className="text-xs font-medium text-accent inline-flex items-center gap-1">
-                  <span>عرض الكل</span>
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                </Link>
-              </div>
-              <div className="grid md:grid-cols-3 gap-6">
-                {featured.map((art) => (
-                  <Link
-                    key={art.id}
-                    to={`/article/${art.slug}`}
-                    className="ios-tap group ios-card overflow-hidden flex flex-col"
-                  >
-                    <ContentCardCover
-                      article={art}
-                      aspectClass="aspect-[4/3]"
-                    />
-                    <div className="p-5 flex-1 flex flex-col space-y-2.5">
-                      <p className="text-xs text-ink-muted">
-                        <span className="text-accent font-medium">{art.category?.name_ar || 'مقال'}</span>
-                        {' · '}
-                        {art.reading_time_minutes} د
-                      </p>
-                      <h3 className="text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                        {art.title}
-                      </h3>
-                      <p className="text-sm text-ink-muted leading-relaxed line-clamp-2 flex-1">
-                        {art.excerpt}
-                      </p>
-                      <p className="text-xs text-ink-muted pt-2 hairline-t">
-                        {art.author?.display_name || 'هيئة التحرير'} · {formatArabicDate(art.published_at)}
-                      </p>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Latest Articles */}
-          {latest.length > 0 && (
-            <section className="space-y-5">
-              <div className="flex items-center justify-between gap-4">
-                <h2 className="text-xl sm:text-2xl font-bold text-ink">أحدث المقالات والمواد</h2>
-                <Link to="/search" className="text-xs font-medium text-accent inline-flex items-center gap-1">
-                  <span>الأرشيف والبحث</span>
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                </Link>
-              </div>
-              <div className="ios-card-lg divide-y divide-[var(--border-hairline)] overflow-hidden">
-                {latest.map((art) => (
-                  <Link
-                    key={art.id}
-                    to={`/article/${art.slug}`}
-                    className="ios-tap group p-5 sm:p-6 grid sm:grid-cols-12 gap-5 items-center hover:bg-surface-subtle/40 transition-colors"
-                  >
-                    <div className="sm:col-span-8 space-y-2 order-2 sm:order-1">
-                      <p className="text-xs text-ink-muted">
-                        <span className="text-accent font-medium">{art.category?.name_ar || 'عام'}</span>
-                        {' · '}
-                        {kindLabel(art.kind)}
-                        {' · '}
-                        {formatArabicDate(art.published_at)}
-                      </p>
-                      <h3 className="text-lg sm:text-xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                        {art.title}
-                      </h3>
-                      <p className="text-sm text-ink-muted line-clamp-2 leading-relaxed">
-                        {art.excerpt}
-                      </p>
-                      <p className="text-xs text-ink-muted">
-                        {art.author?.display_name || 'هيئة التحرير'} · {art.reading_time_minutes} د قراءة
-                      </p>
-                    </div>
-                    <div className="sm:col-span-4 order-1 sm:order-2">
-                      <ContentCardCover
-                        article={art}
-                        aspectClass="aspect-[4/3]"
-                        className="rounded-xl"
-                      />
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Dynamic Editorial Topic Shelves */}
-          <TopicShelf
-            title="الفكر والفلسفة"
-            subtitle="قراءات تأملية وأسئلة المعنى في الفكر المعاصر"
-            items={shelves.philosophy}
-            to="/category/philosophy"
-          />
-          <TopicShelf
-            title="الشعر والأدب"
-            subtitle="قصائد فصيحة ونصوص سردية وقراءات في الجماليات العربية والعالمية"
-            items={shelves.poetryAndLit}
-            to="/poetry"
-          />
-          <TopicShelf
-            title="الشعر الشعبي العراقي"
-            subtitle="القصيدة الشعبية العمودية والحرة والأبوذية والدارمي والزهيري والنصاوي والعتابة"
-            items={shelves.iraqiPoetry}
-            to="/iraqi-poetry"
-          />
-          <TopicShelf
-            title="المقال والرأي"
-            subtitle="مقالات هادئة ومسؤولة تقرأ التحولات الثقافية والعامة"
-            items={shelves.opinion}
-            to="/category/opinion"
-          />
-          <TopicShelf
-            title="الحوارات"
-            subtitle="لقاءات فكرية وأدبية معمّقة مع الكتّاب والمفكرين"
-            items={shelves.dialogues}
-            to="/category/dialogues"
-          />
-          <TopicShelf
-            title="ملفات خاصة"
-            subtitle="ملفات تحريرية جامعة لقضايا فكرية وأدبية وتاريخية"
-            items={shelves.dossiers}
-            to="/category/special-dossiers"
-          />
-        </>
+        homeConfig.sectionOrder.map((sectionKey) => renderSection(sectionKey))
       )}
-
-      {/* Iraqi Popular Poetry Standalone Callout */}
-      <section className="ios-card-lg p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5 border border-amber-700/15 bg-gradient-to-l from-amber-500/8 via-transparent to-transparent">
-        <div className="space-y-1.5 max-w-2xl">
-          <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-            مسار أدبي مستقل
-          </p>
-          <h2 className="text-xl sm:text-2xl font-bold text-ink">
-            ديوان الشعر الشعبي العراقي
-          </h2>
-          <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
-            مساحة مخصّصة للقصيدة العراقية الشعبية بلهجتها وحروفها الأصيلة (گ، چ، ژ)، مستقلة تماماً عن قسم الشعر الفصيح مع إمكانية إرسال القصائد للمراجعة التحريرية.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <Link
-            to="/iraqi-poetry"
-            className="ios-tap inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-amber-700 text-white dark:bg-amber-500 dark:text-black text-xs sm:text-sm font-semibold"
-          >
-            <span>تصفّح الديوان</span>
-            <ArrowLeft className="w-3.5 h-3.5" />
-          </Link>
-          <Link
-            to="/submit-poem?track=iraqi"
-            className="ios-tap inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-surface border border-divider text-xs sm:text-sm font-medium text-ink hover:border-accent/40 hover:text-accent"
-          >
-            <span>قدّم قصيدة</span>
-          </Link>
-        </div>
-      </section>
 
       {/* All Editorial Categories Showcase */}
       <section className="space-y-5">

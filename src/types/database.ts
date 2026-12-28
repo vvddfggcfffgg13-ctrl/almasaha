@@ -1,3 +1,5 @@
+import type { HomepageMediaSettings } from '../lib/homepageMediaSettings';
+
 export type AppRole =
   | 'founder'
   | 'editor_in_chief'
@@ -371,5 +373,6 @@ export interface SiteSettingsMap {
     terms_content: string;
     editorial_policy_content: string;
   };
+  homepage_media?: HomepageMediaSettings;
 }
 

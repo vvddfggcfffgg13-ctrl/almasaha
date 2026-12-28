@@ -10,6 +10,7 @@ import {
 } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
 import { MiniAudioPlayer } from './MiniAudioPlayer';
+import { ExpandedAudioPlayer } from './ExpandedAudioPlayer';
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
   const { currentEpisode } = useAudioPlayer();
@@ -64,6 +65,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
       </div>
 
       <MiniAudioPlayer />
+      <ExpandedAudioPlayer />
       <MobileBottomNav />
     </div>
   );

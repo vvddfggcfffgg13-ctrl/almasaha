@@ -90,6 +90,10 @@ export interface AudioWorkMeta {
   work_type: AudioWorkType;
   poet_name: string;
   performer_name: string;
+  composer_name?: string;
+  guest_name?: string;
+  production_year?: string;
+  lyrics?: string;
   source_kind: AudioSourceKind;
   source_file_name?: string;
   source_file_size?: number;
@@ -111,6 +115,10 @@ export interface AudioWork {
   work_type: AudioWorkType;
   poet_name: string;
   performer_name: string;
+  composer_name?: string;
+  guest_name?: string;
+  production_year?: string;
+  lyrics?: string;
   source_kind: AudioSourceKind;
   source_file_name?: string;
   source_file_size?: number;
@@ -157,6 +165,22 @@ export function parseAudioWorkDescription(
         work_type: validType,
         poet_name: typeof parsed.poet_name === 'string' ? parsed.poet_name.trim() : '',
         performer_name: typeof parsed.performer_name === 'string' ? parsed.performer_name.trim() : '',
+        composer_name:
+          typeof parsed.composer_name === 'string' && parsed.composer_name.trim()
+            ? parsed.composer_name.trim()
+            : undefined,
+        guest_name:
+          typeof parsed.guest_name === 'string' && parsed.guest_name.trim()
+            ? parsed.guest_name.trim()
+            : undefined,
+        production_year:
+          typeof parsed.production_year === 'string' && parsed.production_year.trim()
+            ? parsed.production_year.trim()
+            : undefined,
+        lyrics:
+          typeof parsed.lyrics === 'string' && parsed.lyrics.trim()
+            ? parsed.lyrics.trim()
+            : undefined,
         source_kind: validKind,
         source_file_name:
           typeof parsed.source_file_name === 'string' && parsed.source_file_name.trim()
@@ -191,6 +215,10 @@ export function serializeAudioWorkDescription(
   };
   if (meta.poet_name.trim()) safeMeta.poet_name = meta.poet_name.trim();
   if (meta.performer_name.trim()) safeMeta.performer_name = meta.performer_name.trim();
+  if (meta.composer_name?.trim()) safeMeta.composer_name = meta.composer_name.trim();
+  if (meta.guest_name?.trim()) safeMeta.guest_name = meta.guest_name.trim();
+  if (meta.production_year?.trim()) safeMeta.production_year = meta.production_year.trim();
+  if (meta.lyrics?.trim()) safeMeta.lyrics = meta.lyrics.trim();
   if (meta.source_file_name?.trim()) safeMeta.source_file_name = meta.source_file_name.trim();
   if (meta.source_file_size && meta.source_file_size > 0) {
     safeMeta.source_file_size = Math.round(meta.source_file_size);
@@ -219,6 +247,10 @@ export function episodeToAudioWork(ep: PodcastEpisode): AudioWork {
     work_type: meta.work_type,
     poet_name: meta.poet_name,
     performer_name: meta.performer_name,
+    composer_name: meta.composer_name,
+    guest_name: meta.guest_name,
+    production_year: meta.production_year,
+    lyrics: meta.lyrics,
     source_kind: meta.source_kind,
     source_file_name: meta.source_file_name,
     source_file_size: meta.source_file_size,

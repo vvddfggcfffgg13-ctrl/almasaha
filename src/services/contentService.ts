@@ -5,6 +5,10 @@ import {
   type AudioWork,
   type AudioWorkType,
 } from '../lib/audioWorksConfig';
+import {
+  DEFAULT_HOMEPAGE_MEDIA_SETTINGS,
+  normalizeHomepageMediaSettings,
+} from '../lib/homepageMediaSettings';
 import type {
   Article,
   ArticleBlock,
@@ -64,6 +68,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsMap = {
     editorial_policy_content:
       '## الأصالة والدقة\nنرحّب بالمواد الأصيلة المكتوبة بلغة عربية سليمة، مع الالتزام بالتوثيق الواضح عند الاستشهاد بدراسات أو مراجع أو اقتباسات.\n\n## المراجعة التحريرية\nتخضع المواد المقدّمة من الكتّاب المساهمين للمراجعة التحريرية قبل النشر لضمان الجودة والوضوح واتساق الهوية التحريرية.\n\n## الاحترام والتعددية\nتحترم المساحة تنوّع الرؤى الفكرية والجمالية وتنحاز للحوار الهادئ البعيد عن الشخصنة والإساءة.',
   },
+  homepage_media: DEFAULT_HOMEPAGE_MEDIA_SETTINGS,
 };
 
 function getEditorialOrder(author: Author): number {
@@ -90,6 +95,7 @@ export async function fetchSiteSettings(): Promise<SiteSettingsMap> {
     social: { ...DEFAULT_SITE_SETTINGS.social, ...(map.social as object) },
     seo: { ...DEFAULT_SITE_SETTINGS.seo, ...(map.seo as object) },
     pages: { ...DEFAULT_SITE_SETTINGS.pages, ...(map.pages as object) },
+    homepage_media: normalizeHomepageMediaSettings(map.homepage_media),
   };
 }
 

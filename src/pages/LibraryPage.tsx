@@ -1,24 +1,38 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Trash2 } from 'lucide-react';
+import { Headphones, Music, Play, Trash2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useToast } from '../contexts/ToastContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   fetchFollowedAuthors,
   fetchFollowingFeed,
   fetchUserBookmarks,
+  fetchUserSavedEpisodes,
   toggleBookmark,
+  toggleSaveEpisode,
 } from '../services/interactionService';
-import { formatArabicDate, kindLabel } from '../lib/utils';
+import {
+  audioWorkAttribution,
+  audioWorkToPlayerEpisode,
+  audioWorkTypeLabel,
+  episodeToAudioWork,
+  isAudioWorkEpisode,
+} from '../lib/audioWorksConfig';
+import { formatArabicDate, formatDuration, kindLabel } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
-import type { Article, Author } from '../types/database';
+import type { Article, Author, PodcastEpisode } from '../types/database';
+
+type LibraryTab = 'articles' | 'poems' | 'audio' | 'podcasts' | 'following';
 
 export function LibraryPage() {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [tab, setTab] = useState<'articles' | 'poems' | 'following'>('articles');
+  const { playEpisode } = useAudioPlayer();
+  const [tab, setTab] = useState<LibraryTab>('articles');
   const [bookmarks, setBookmarks] = useState<Array<{ id: string; note: string; article: Article }>>([]);
+  const [savedEpisodes, setSavedEpisodes] = useState<Array<{ id: string; episode: PodcastEpisode }>>([]);
   const [followedAuthors, setFollowedAuthors] = useState<Author[]>([]);
   const [followingFeed, setFollowingFeed] = useState<Article[]>([]);
   const [loading, setLoading] = useState(true);
@@ -30,12 +44,14 @@ export function LibraryPage() {
     }
     setLoading(true);
     try {
-      const [bms, authors, feed] = await Promise.all([
+      const [bms, eps, authors, feed] = await Promise.all([
         fetchUserBookmarks(user.id),
+        fetchUserSavedEpisodes(user.id).catch(() => []),
         fetchFollowedAuthors(user.id),
         fetchFollowingFeed(user.id),
       ]);
       setBookmarks(bms.filter((b) => Boolean(b.article)));
+      setSavedEpisodes(eps);
       setFollowedAuthors(authors);
       setFollowingFeed(feed);
     } catch {
@@ -55,7 +71,7 @@ export function LibraryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
-  const handleRemove = async (articleId: string) => {
+  const handleRemoveArticle = async (articleId: string) => {
     if (!user) return;
     try {
       await toggleBookmark(articleId, user.id, true);
@@ -66,13 +82,24 @@ export function LibraryPage() {
     }
   };
 
+  const handleRemoveEpisode = async (episodeId: string) => {
+    if (!user) return;
+    try {
+      await toggleSaveEpisode(episodeId, user.id, true);
+      setSavedEpisodes((prev) => prev.filter((s) => s.episode.id !== episodeId));
+      toast('أُزيل العمل الصوتي من مكتبتك.', 'success');
+    } catch {
+      toast('تعذّر الإزالة.', 'error');
+    }
+  };
+
   if (!user) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16">
         <div className="ios-card-lg p-10 text-center space-y-4">
           <h1 className="text-2xl font-bold text-ink">مكتبتي الشخصية</h1>
           <p className="text-sm text-ink-secondary leading-relaxed">
-            سجّل دخولك للاطلاع على المقالات والقصائد المحفوظة والكتّاب الذين تتابعهم. المكتبة خاصة بك تماماً.
+            سجّل دخولك للاطلاع على المقالات والقصائد والصوتيات وحلقات البودكاست المحفوظة والكتّاب الذين تتابعهم. المكتبة خاصة بك تماماً.
           </p>
           <Link to="/auth" className="ios-tap inline-flex items-center min-h-[44px] px-7 rounded-full bg-accent text-white text-sm font-semibold">
             تسجيل الدخول
@@ -84,24 +111,32 @@ export function LibraryPage() {
 
   const savedArticles = bookmarks.filter((b) => b.article.kind !== 'poem');
   const savedPoems = bookmarks.filter((b) => b.article.kind === 'poem');
+  const savedAudioWorks = savedEpisodes.filter((s) => isAudioWorkEpisode(s.episode));
+  const savedPodcasts = savedEpisodes.filter((s) => !isAudioWorkEpisode(s.episode));
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter">
       <header className="space-y-1.5">
         <h1 className="text-3xl sm:text-4xl font-bold text-ink">مكتبتي</h1>
         <p className="text-sm text-ink-muted">
-          موادك المحفوظة وقائمة القراءة وأحدث ما ينشره الكتّاب الذين تتابعهم — خاصة بحسابك فقط.
+          موادك وصوتياتك المحفوظة وقائمة القراءة والاستماع وأحدث ما ينشره الكتّاب الذين تتابعهم — خاصة بحسابك فقط.
         </p>
       </header>
 
-      <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle">
-        <button type="button" onClick={() => setTab('articles')} className={`px-4 py-1.5 text-xs font-medium rounded-full cursor-pointer ${tab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
+      <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
+        <button type="button" onClick={() => setTab('articles')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
           المقالات ({savedArticles.length})
         </button>
-        <button type="button" onClick={() => setTab('poems')} className={`px-4 py-1.5 text-xs font-medium rounded-full cursor-pointer ${tab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
+        <button type="button" onClick={() => setTab('poems')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
           القصائد ({savedPoems.length})
         </button>
-        <button type="button" onClick={() => setTab('following')} className={`px-4 py-1.5 text-xs font-medium rounded-full cursor-pointer ${tab === 'following' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
+        <button type="button" onClick={() => setTab('audio')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'audio' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
+          الأغاني والصوتيات ({savedAudioWorks.length})
+        </button>
+        <button type="button" onClick={() => setTab('podcasts')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'podcasts' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
+          البودكاست ({savedPodcasts.length})
+        </button>
+        <button type="button" onClick={() => setTab('following')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'following' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
           من أتابع ({followedAuthors.length})
         </button>
       </div>
@@ -126,7 +161,7 @@ export function LibraryPage() {
                   </Link>
                   <button
                     type="button"
-                    onClick={() => handleRemove(b.article.id)}
+                    onClick={() => handleRemoveArticle(b.article.id)}
                     aria-label="إزالة من المكتبة"
                     className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer shrink-0"
                   >
@@ -137,6 +172,86 @@ export function LibraryPage() {
             </div>
           );
         })()
+      ) : tab === 'audio' ? (
+        savedAudioWorks.length === 0 ? (
+          <p className="text-sm text-ink-muted py-8">لم تحفظ أي أعمال صوتية أو قصائد مسموعة بعد.</p>
+        ) : (
+          <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+            {savedAudioWorks.map(({ id, episode }) => {
+              const work = episodeToAudioWork(episode);
+              const attr = audioWorkAttribution(work);
+              return (
+                <div key={id} className="p-4 sm:p-5 flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => playEpisode(audioWorkToPlayerEpisode(work))}
+                    aria-label={`تشغيل ${work.title}`}
+                    className="ios-tap w-11 h-11 rounded-xl bg-accent-soft text-accent inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-accent hover:text-white transition-colors"
+                  >
+                    <Play className="w-4 h-4 mr-0.5" />
+                  </button>
+                  <Link to={`/audio/${work.slug}`} className="group space-y-0.5 flex-1 min-w-0">
+                    <p className="text-xs text-ink-muted flex flex-wrap items-center gap-1.5">
+                      <Music className="w-3.5 h-3.5 text-accent" />
+                      <span>{audioWorkTypeLabel(work.work_type)}</span>
+                      {attr && <span>· {attr}</span>}
+                      {work.duration_seconds > 0 && (
+                        <span className="font-mono tabular-nums">· {formatDuration(work.duration_seconds)}</span>
+                      )}
+                    </p>
+                    <h2 className="text-base font-bold text-ink group-hover:text-accent truncate">{work.title}</h2>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveEpisode(episode.id)}
+                    aria-label="إزالة من المكتبة"
+                    className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : tab === 'podcasts' ? (
+        savedPodcasts.length === 0 ? (
+          <p className="text-sm text-ink-muted py-8">لم تحفظ أي حلقات بودكاست بعد.</p>
+        ) : (
+          <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+            {savedPodcasts.map(({ id, episode }) => (
+              <div key={id} className="p-4 sm:p-5 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => playEpisode(episode)}
+                  aria-label={`تشغيل ${episode.title}`}
+                  className="ios-tap w-11 h-11 rounded-xl bg-accent-soft text-accent inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-accent hover:text-white transition-colors"
+                >
+                  <Play className="w-4 h-4 mr-0.5" />
+                </button>
+                <Link to={`/podcast/${episode.slug}`} className="group space-y-0.5 flex-1 min-w-0">
+                  <p className="text-xs text-ink-muted flex flex-wrap items-center gap-1.5">
+                    <Headphones className="w-3.5 h-3.5 text-accent" />
+                    <span>{episode.show?.title || 'بودكاست المساحة'}</span>
+                    {episode.show?.host_name && <span>· {episode.show.host_name}</span>}
+                    {episode.duration_seconds > 0 && (
+                      <span className="font-mono tabular-nums">· {formatDuration(episode.duration_seconds)}</span>
+                    )}
+                  </p>
+                  <h2 className="text-base font-bold text-ink group-hover:text-accent truncate">{episode.title}</h2>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveEpisode(episode.id)}
+                  aria-label="إزالة من المكتبة"
+                  className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )
       ) : (
         <div className="space-y-10">
           {followedAuthors.length === 0 ? (

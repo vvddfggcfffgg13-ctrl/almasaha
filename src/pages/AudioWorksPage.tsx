@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  ListMusic,
   Loader2,
   Music,
   Pause,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { fetchAudioWorks } from '../services/contentService';
 import { useAudioPlayer } from '../contexts/AudioPlayerContext';
+import { buildRealPlaylists, isPlayableInGlobalPlayer } from '../lib/mediaPlaylists';
 import {
   AUDIO_WORK_CATEGORIES,
   audioWorkAttribution,
@@ -26,7 +28,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { EditorialImage } from '../components/ui/EditorialImage';
 
 export function AudioWorksPage() {
-  const { currentEpisode, isPlaying, isLoading: audioLoading, playEpisode, togglePlay } =
+  const { currentEpisode, isPlaying, isLoading: audioLoading, playEpisode, playQueue, togglePlay } =
     useAudioPlayer();
 
   const [works, setWorks] = useState<AudioWork[]>([]);
@@ -71,9 +73,22 @@ export function AudioWorksPage() {
     });
   }, [works, activeCategory, search]);
 
+  const playlists = useMemo(() => buildRealPlaylists(works, []), [works]);
+  const playableFiltered = useMemo(
+    () => filteredWorks.map(audioWorkToPlayerEpisode).filter(isPlayableInGlobalPlayer),
+    [filteredWorks]
+  );
+
   const handleCardPlay = (work: AudioWork) => {
     if (currentEpisode?.id === work.id) {
       togglePlay();
+      return;
+    }
+    const idx = playableFiltered.findIndex((item) => item.id === work.id);
+    if (playableFiltered.length > 1 && idx >= 0) {
+      const title =
+        activeCategory === 'all' ? 'الأغاني والشعر الصوتي' : audioWorkTypeLabel(activeCategory);
+      playQueue(playableFiltered, idx, title);
     } else {
       playEpisode(audioWorkToPlayerEpisode(work));
     }
@@ -149,6 +164,48 @@ export function AudioWorksPage() {
           );
         })}
       </nav>
+
+      {/* Dynamic Ready Playlists (strictly built from real published works) */}
+      {!loading && playlists.length > 0 && activeCategory === 'all' && !search.trim() && (
+        <section className="space-y-3" aria-label="قوائم تشغيل جاهزة">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-bold text-ink inline-flex items-center gap-2">
+              <ListMusic className="w-4 h-4 text-accent" />
+              <span>قوائم تشغيل متواصلة</span>
+            </h2>
+            {playableFiltered.length > 1 && (
+              <button
+                type="button"
+                onClick={() => playQueue(playableFiltered, 0, 'جميع الأعمال الصوتية')}
+                className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Play className="w-3 h-3" />
+                <span>تشغيل الكل ({playableFiltered.length})</span>
+              </button>
+            )}
+          </div>
+          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+            {playlists.map((pl) => (
+              <button
+                key={pl.id}
+                type="button"
+                onClick={() => playQueue(pl.tracks, 0, pl.title)}
+                className="ios-tap ios-card p-3.5 min-w-[210px] shrink-0 flex items-center gap-3 text-right hover:shadow-md transition-shadow cursor-pointer"
+              >
+                <span className="w-10 h-10 rounded-full bg-accent-soft text-accent inline-flex items-center justify-center shrink-0">
+                  <Play className="w-4 h-4 mr-0.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-ink truncate">{pl.title}</p>
+                  <p className="text-[11px] text-ink-muted truncate">
+                    {pl.tracks.length} {pl.tracks.length === 1 ? 'مقطع' : 'مقاطع'}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Error State */}
       {error && (

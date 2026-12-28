@@ -12,7 +12,6 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
-  Share2,
   Volume2,
   VolumeX,
   Youtube,
@@ -33,10 +32,10 @@ import {
   formatArabicDate,
   formatDuration,
   isEditorOrHigher,
-  shareContent,
 } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { ShareButtons } from '../components/ui/ShareButtons';
 import type { PodcastEpisode } from '../types/database';
 
 export function PodcastEpisodeDetailPage() {
@@ -123,16 +122,6 @@ export function PodcastEpisodeDetailPage() {
       toast(next ? 'حُفظت الحلقة للاستماع لاحقاً.' : 'أُزيلت الحلقة من المحفوظات.', 'success');
     } catch (err) {
       toast(formatSupabaseError(err, 'تعذّر التحديث.'), 'error');
-    }
-  };
-
-  const handleShare = async () => {
-    if (!episode) return;
-    try {
-      const res = await shareContent(episode.title, episode.description || '', `/podcast/${episode.slug}`);
-      toast(res === 'copied' ? 'تم نسخ رابط الحلقة.' : 'تمت مشاركة الحلقة.', 'success');
-    } catch {
-      toast('تعذّر نسخ الرابط.', 'error');
     }
   };
 
@@ -242,7 +231,7 @@ export function PodcastEpisodeDetailPage() {
               </p>
             )}
 
-            <div className="pt-2 flex flex-wrap items-center gap-2">
+            <div className="pt-2 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={handleSave}
@@ -251,14 +240,14 @@ export function PodcastEpisodeDetailPage() {
                 {saved ? <BookmarkCheck className="w-4 h-4 text-accent" /> : <Bookmark className="w-4 h-4" />}
                 <span>{saved ? 'محفوظة في مكتبتي' : 'حفظ للاستماع لاحقاً'}</span>
               </button>
-              <button
-                type="button"
-                onClick={handleShare}
-                className="ios-tap h-9 px-4 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>مشاركة</span>
-              </button>
+            </div>
+            <div className="pt-2">
+              <ShareButtons
+                title={episode.title}
+                description={episode.description}
+                path={`/podcast/${episode.slug}`}
+                label="مشاركة:"
+              />
             </div>
           </div>
         </div>

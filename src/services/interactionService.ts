@@ -12,6 +12,7 @@ import type {
   Author,
   CommentItem,
   NotificationItem,
+  PodcastEpisode,
   ReactionSummary,
   ReactionType,
   ReportTargetType,
@@ -337,6 +338,24 @@ export async function fetchUserPodcastState(userId: string): Promise<{
     followedShowIds: (fRes.data ?? []).map((r) => r.show_id as string),
     savedEpisodeIds: (sRes.data ?? []).map((r) => r.episode_id as string),
   };
+}
+
+export async function fetchUserSavedEpisodes(
+  userId: string
+): Promise<Array<{ id: string; episode: PodcastEpisode }>> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const { data, error } = await supabase
+    .from('saved_episodes')
+    .select('id, episode_id, episode:podcast_episodes(*, show:podcast_shows(*))')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? [])
+    .map((row) => ({
+      id: row.id as string,
+      episode: (Array.isArray(row.episode) ? row.episode[0] : row.episode) as PodcastEpisode,
+    }))
+    .filter((item) => Boolean(item.episode && item.episode.id));
 }
 
 /* ========================= البلاغات ========================= */
