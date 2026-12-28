@@ -29,6 +29,7 @@ interface AudioContextValue {
   setExpanded: (value: boolean) => void;
   toggleExpanded: () => void;
   togglePlay: () => void;
+  pauseAudio: () => void;
   retryAudio: () => void;
   seek: (seconds: number) => void;
   skip: (deltaSeconds: number) => void;
@@ -577,6 +578,15 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     }
   }, [isPlaying]);
 
+  const pauseAudio = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio && !audio.paused) {
+      audio.pause();
+    }
+    setIsPlaying(false);
+    setIsLoading(false);
+  }, []);
+
   const retryAudio = useCallback(() => {
     const ep = currentEpisodeRef.current;
     if (!ep) return;
@@ -719,6 +729,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         setExpanded,
         toggleExpanded,
         togglePlay,
+        pauseAudio,
         retryAudio,
         seek,
         skip,

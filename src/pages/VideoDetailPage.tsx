@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Eye, Film, Play } from 'lucide-react';
+import { ArrowRight, Eye, Film, Play } from 'lucide-react';
 import { fetchVideoBySlug, fetchVideos } from '../services/contentService';
 import { useAuth } from '../contexts/AuthContext';
 import { getMediaExtraMeta, parseKeywords } from '../lib/mediaMeta';
@@ -8,13 +8,11 @@ import {
   formatArabicDate,
   formatDuration,
   formatNumber,
-  getEmbedUrl,
   isEditorOrHigher,
-  sanitizeUrl,
 } from '../lib/utils';
 import { applyPageSeo, buildVideoSchema } from '../lib/seo';
-import { EditorialImage } from '../components/ui/EditorialImage';
 import { ShareButtons } from '../components/ui/ShareButtons';
+import { AlmasahaVideoPlayer } from '../components/media/AlmasahaVideoPlayer';
 import type { VideoItem } from '../types/database';
 
 export function VideoDetailPage() {
@@ -25,7 +23,6 @@ export function VideoDetailPage() {
 
   const [video, setVideo] = useState<VideoItem | null>(null);
   const [related, setRelated] = useState<VideoItem[]>([]);
-  const [videoLoadError, setVideoLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const canPreviewDraft = isPreviewRequested && isEditorOrHigher(role);
@@ -33,7 +30,6 @@ export function VideoDetailPage() {
   useEffect(() => {
     if (!slug) return;
     setLoading(true);
-    setVideoLoadError(false);
     fetchVideoBySlug(slug, { allowUnpublished: canPreviewDraft })
       .then((v) => {
         setVideo(v);
@@ -85,8 +81,6 @@ export function VideoDetailPage() {
   }
 
   const meta = getMediaExtraMeta('video', video.slug || video.id);
-  const safeUrl = sanitizeUrl(video.video_url);
-  const embedUrl = safeUrl ? getEmbedUrl(safeUrl, video.embed_provider) : null;
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 space-y-8 animate-soft-enter">
@@ -101,43 +95,13 @@ export function VideoDetailPage() {
         )}
       </div>
 
-      <div className="rounded-2xl overflow-hidden bg-black aspect-video relative shadow-sm">
-        {embedUrl ? (
-          <iframe
-            src={embedUrl}
-            title={video.title}
-            className="w-full h-full"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-          />
-        ) : safeUrl && !videoLoadError ? (
-          <video
-            controls
-            playsInline
-            poster={video.cover_image_url || undefined}
-            src={safeUrl}
-            onError={() => setVideoLoadError(true)}
-            className="w-full h-full"
-            preload="metadata"
-          />
-        ) : (
-          <div className="w-full h-full relative">
-            <EditorialImage
-              src={video.cover_image_url}
-              alt={meta.cover_alt || video.title}
-              aspectClass="aspect-video"
-            />
-            <div className="absolute inset-0 bg-black/65 flex flex-col items-center justify-center p-6 text-center gap-2">
-              <AlertCircle className="w-7 h-7 text-amber-300" />
-              <p className="text-sm text-white max-w-md leading-relaxed">
-                {videoLoadError
-                  ? 'تعذّر تحميل ملف الفيديو. تحقق من صلاحية الرابط أو اتصال الشبكة.'
-                  : 'لا يوجد ملف فيديو مرفق حالياً.'}
-              </p>
-            </div>
-          </div>
-        )}
-      </div>
+      <AlmasahaVideoPlayer
+        videoUrl={video.video_url}
+        title={video.title}
+        posterUrl={video.cover_image_url}
+        provider={video.embed_provider}
+        subtitle={video.category?.name_ar || 'المرئيات'}
+      />
 
       <header className="space-y-4 max-w-3xl">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">

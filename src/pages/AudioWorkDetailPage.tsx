@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -6,6 +6,7 @@ import {
   Bookmark,
   BookmarkCheck,
   Calendar,
+  Film,
   Loader2,
   Mic2,
   Music,
@@ -18,7 +19,6 @@ import {
   UserRound,
   Volume2,
   VolumeX,
-  Youtube,
 } from 'lucide-react';
 import { fetchAudioWorkBySlug, fetchAudioWorks } from '../services/contentService';
 import { fetchUserPodcastState, toggleSaveEpisode } from '../services/interactionService';
@@ -30,9 +30,10 @@ import {
   audioWorkAttribution,
   audioWorkToPlayerEpisode,
   audioWorkTypeLabel,
+  getVisibleAudioWorkVideoUrl,
+  hasDirectPlayableAudio,
   type AudioWork,
 } from '../lib/audioWorksConfig';
-import { classifyAudioUrl, getYouTubeEmbedUrl } from '../lib/mediaMeta';
 import {
   formatArabicDate,
   formatDuration,
@@ -42,6 +43,7 @@ import { applyPageSeo } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ShareButtons } from '../components/ui/ShareButtons';
+import { AlmasahaVideoPlayer } from '../components/media/AlmasahaVideoPlayer';
 
 export function AudioWorkDetailPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -64,13 +66,14 @@ export function AudioWorkDetailPage() {
     seek,
     skip,
     setVolume,
-    closePlayer,
   } = useAudioPlayer();
 
+  const videoSectionRef = useRef<HTMLDivElement | null>(null);
   const [work, setWork] = useState<AudioWork | null>(null);
   const [related, setRelated] = useState<AudioWork[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [videoExpanded, setVideoExpanded] = useState(false);
 
   const canPreviewDraft = isPreviewRequested && isEditorOrHigher(role);
 
@@ -91,11 +94,6 @@ export function AudioWorkDetailPage() {
             image: item.cover_image_url,
             noindex: !item.is_published,
           });
-
-          // If this work is a YouTube embed, pause any active HTML5 track so two sounds never overlap
-          if (item.source_kind === 'youtube' || classifyAudioUrl(item.audio_url) === 'youtube') {
-            closePlayer();
-          }
 
           fetchAudioWorks(item.work_type)
             .then((sameType) => {
@@ -119,7 +117,7 @@ export function AudioWorkDetailPage() {
       })
       .catch(() => setWork(null))
       .finally(() => setLoading(false));
-  }, [slug, canPreviewDraft, closePlayer]);
+  }, [slug, canPreviewDraft]);
 
   useEffect(() => {
     if (user && isSupabaseConfigured) {
@@ -172,21 +170,31 @@ export function AudioWorkDetailPage() {
     );
   }
 
-  const isYouTube = work.source_kind === 'youtube' || classifyAudioUrl(work.audio_url) === 'youtube';
-  const youtubeEmbed = isYouTube ? getYouTubeEmbedUrl(work.audio_url) : null;
+  const hasAudio = hasDirectPlayableAudio(work);
+  const visibleVideoUrl = getVisibleAudioWorkVideoUrl(work);
   const isCurrent = currentEpisode?.id === work.id;
   const isThisPlaying = isCurrent && isPlaying;
   const isThisLoading = isCurrent && audioLoading;
   const displayTime = isCurrent ? currentTime : 0;
   const displayDuration = (isCurrent ? duration : 0) || work.duration_seconds || 0;
   const progressMax = Math.max(1, displayDuration);
+  const progressPct = Math.min(100, Math.max(0, (displayTime / progressMax) * 100));
+  const volumePct = Math.min(100, Math.max(0, volume * 100));
 
   const handlePrimaryPlay = () => {
+    if (!hasAudio) return;
     if (isCurrent) {
       togglePlay();
     } else {
       playEpisode(audioWorkToPlayerEpisode(work));
     }
+  };
+
+  const handleOpenVideo = () => {
+    setVideoExpanded(true);
+    setTimeout(() => {
+      videoSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
   };
 
   const isSaved = savedIds.includes(work.id);
@@ -245,11 +253,15 @@ export function AudioWorkDetailPage() {
               <span className="px-3 py-1 rounded-full bg-accent-soft text-accent text-xs font-semibold">
                 {audioWorkTypeLabel(work.work_type)}
               </span>
-              {isYouTube && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold">
-                  <Youtube className="w-3.5 h-3.5" />
-                  <span>YouTube</span>
-                </span>
+              {visibleVideoUrl && (
+                <button
+                  type="button"
+                  onClick={handleOpenVideo}
+                  className="ios-tap inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-subtle hover:bg-surface hairline text-ink text-xs font-semibold cursor-pointer"
+                >
+                  <Film className="w-3.5 h-3.5 text-accent" />
+                  <span>مشاهدة الفيديو</span>
+                </button>
               )}
             </div>
 
@@ -311,26 +323,31 @@ export function AudioWorkDetailPage() {
           </div>
         </div>
 
-        {/* Player Section */}
-        <div className="px-6 sm:px-8 pb-6 sm:pb-8">
-          {isYouTube ? (
-            youtubeEmbed ? (
-              <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black hairline">
-                <iframe
-                  src={youtubeEmbed}
-                  title={work.title}
-                  className="w-full h-full"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                />
-              </div>
-            ) : (
-              <div className="p-4 rounded-2xl bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm">
-                رابط YouTube غير صالح للتشغيل.
-              </div>
-            )
-          ) : (
+        {/* Branded Audio-Only Player Section */}
+        <div className="px-6 sm:px-8 pb-6 sm:pb-8 space-y-5">
+          {hasAudio ? (
             <div className="rounded-2xl bg-surface-subtle/80 hairline p-4 sm:p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-2 hairline-b">
+                <div className="inline-flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={`inline-flex items-end gap-[2px] h-3 shrink-0 ${
+                      isThisPlaying ? 'almasaha-eq-playing' : ''
+                    }`}
+                  >
+                    <span className="almasaha-eq-bar h-[5px]" />
+                    <span className="almasaha-eq-bar h-[10px]" />
+                    <span className="almasaha-eq-bar h-[6px]" />
+                  </span>
+                  <span className="text-xs font-semibold text-accent">
+                    مشغّل المساحة الصوتي
+                  </span>
+                </div>
+                <span className="text-[11px] text-ink-muted">
+                  {isThisPlaying ? 'يستمر أثناء التصفح' : 'تشغيل صوتي فقط'}
+                </span>
+              </div>
+
               <div className="flex items-center gap-4">
                 <button
                   type="button"
@@ -347,7 +364,7 @@ export function AudioWorkDetailPage() {
                   )}
                 </button>
 
-                <div className="flex-1 min-w-0 space-y-2">
+                <div className="flex-1 min-w-0 space-y-2.5">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -374,7 +391,8 @@ export function AudioWorkDetailPage() {
                         }
                       }}
                       aria-label="شريط تقدم الصوت"
-                      className="flex-1 accent-[var(--brand-accent)] cursor-pointer"
+                      style={{ '--range-pct': `${progressPct}%` } as CSSProperties}
+                      className="almasaha-range flex-1"
                     />
                     <span className="text-xs font-mono tabular-nums text-ink-muted">
                       {formatDuration(displayDuration)}
@@ -392,7 +410,7 @@ export function AudioWorkDetailPage() {
 
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[11px] text-ink-muted">
-                      {isThisPlaying ? 'يتم التشغيل الآن...' : 'اضغط تشغيل للاستماع'}
+                      {isThisPlaying ? 'جارٍ التشغيل الآن...' : 'اضغط تشغيل للاستماع'}
                     </span>
                     <div className="flex items-center gap-2">
                       <button
@@ -415,7 +433,8 @@ export function AudioWorkDetailPage() {
                         value={volume}
                         onChange={(e) => setVolume(Number(e.target.value))}
                         aria-label="مستوى الصوت"
-                        className="w-20 sm:w-24 accent-[var(--brand-accent)] cursor-pointer"
+                        style={{ '--range-pct': `${volumePct}%` } as CSSProperties}
+                        className="almasaha-range w-20 sm:w-24"
                       />
                     </div>
                   </div>
@@ -437,6 +456,43 @@ export function AudioWorkDetailPage() {
                     <span>إعادة المحاولة</span>
                   </button>
                 </div>
+              )}
+            </div>
+          ) : !visibleVideoUrl ? (
+            <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center gap-2.5 text-xs sm:text-sm text-amber-900 dark:text-amber-100">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                لا يوجد ملف صوتي مباشر مرفق لهذا العمل حالياً، كما أن عرض الفيديو معطّل من قِبل الإدارة.
+              </span>
+            </div>
+          ) : null}
+
+          {/* Separate Optional Video Section (rendered ONLY when show_video === true) */}
+          {visibleVideoUrl && (
+            <div ref={videoSectionRef} className="space-y-3 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-ink inline-flex items-center gap-2">
+                  <Film className="w-4 h-4 text-accent" />
+                  <span>عرض الفيديو المرفق</span>
+                </h2>
+                {hasAudio && (
+                  <button
+                    type="button"
+                    onClick={() => setVideoExpanded((v) => !v)}
+                    className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+                  >
+                    {videoExpanded ? 'إخفاء قسم الفيديو' : 'مشاهدة الفيديو'}
+                  </button>
+                )}
+              </div>
+
+              {(!hasAudio || videoExpanded) && (
+                <AlmasahaVideoPlayer
+                  videoUrl={visibleVideoUrl}
+                  title={work.title}
+                  posterUrl={work.cover_image_url}
+                  subtitle={audioWorkAttribution(work) || audioWorkTypeLabel(work.work_type)}
+                />
               )}
             </div>
           )}
@@ -508,7 +564,7 @@ export function AudioWorkDetailPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (item.source_kind === 'youtube') {
+                      if (!hasDirectPlayableAudio(item)) {
                         navigate(`/audio/${item.slug}`);
                       } else if (isRelCurrent) {
                         togglePlay();

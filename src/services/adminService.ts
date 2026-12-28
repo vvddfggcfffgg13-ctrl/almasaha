@@ -10,6 +10,7 @@ import {
   type AudioWork,
   type AudioWorkType,
 } from '../lib/audioWorksConfig';
+import { hydratePodcastEpisode, serializePodcastDescription } from '../lib/podcastMeta';
 import {
   normalizeAudioMime,
   normalizeCoverMime,
@@ -1849,6 +1850,8 @@ export interface SavePodcastEpisodeInput {
   description?: string;
   audio_url: string;
   cover_image_url?: string | null;
+  video_url?: string | null;
+  show_video?: boolean;
   duration_seconds?: number;
   episode_number?: number | null;
   published_at?: string;
@@ -1862,9 +1865,9 @@ export async function fetchAdminPodcastEpisodes(): Promise<PodcastEpisode[]> {
     .select('*, show:podcast_shows(*)')
     .order('published_at', { ascending: false });
   if (error) throw error;
-  return ((data ?? []) as PodcastEpisode[]).filter(
-    (ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG
-  );
+  return ((data ?? []) as PodcastEpisode[])
+    .filter((ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG)
+    .map(hydratePodcastEpisode);
 }
 
 export async function savePodcastEpisode(
@@ -1879,11 +1882,15 @@ export async function savePodcastEpisode(
   if (!cleanAudioUrl) throw new Error('يرجى رفع ملف صوتي أو إدخال رابط صوتي / YouTube صالح.');
 
   const baseSlug = slugify(input.slug?.trim() || cleanTitle);
+  const serializedDescription = serializePodcastDescription(input.description ?? '', {
+    video_url: input.video_url?.trim() || undefined,
+    show_video: input.show_video === true,
+  });
   const payload = {
     show_id: input.show_id,
     title: cleanTitle,
     slug: baseSlug,
-    description: (input.description ?? '').trim(),
+    description: serializedDescription,
     audio_url: cleanAudioUrl,
     cover_image_url: input.cover_image_url || null,
     duration_seconds: Math.max(0, Math.round(Number(input.duration_seconds) || 0)),
@@ -1932,8 +1939,9 @@ export async function savePodcastEpisode(
   await logAuditAction(actorId, 'save_podcast_episode', 'podcast_episodes', row.id, {
     title: row.title,
     is_published: row.is_published,
+    show_video: input.show_video === true,
   });
-  return row;
+  return hydratePodcastEpisode(row);
 }
 
 export async function setPodcastEpisodePublished(
@@ -1983,6 +1991,8 @@ export interface SaveAudioWorkInput {
   source_file_size?: number;
   source_name?: string;
   source_url?: string;
+  video_url?: string;
+  show_video?: boolean;
 }
 
 export async function ensureAudioWorksShow(): Promise<PodcastShow> {
@@ -2065,6 +2075,8 @@ export async function saveAudioWork(
     source_file_size: input.source_file_size,
     source_name: input.source_name?.trim() || undefined,
     source_url: input.source_url?.trim() || undefined,
+    video_url: input.video_url?.trim() || undefined,
+    show_video: input.show_video === true,
   });
 
   const payload = {

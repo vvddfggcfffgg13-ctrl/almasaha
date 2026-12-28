@@ -11,7 +11,6 @@ import {
   Pause,
   Play,
   Sparkles,
-  Youtube,
 } from 'lucide-react';
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
 import {
@@ -19,9 +18,12 @@ import {
   audioWorkAttribution,
   audioWorkToPlayerEpisode,
   audioWorkTypeLabel,
+  getVisibleAudioWorkVideoUrl,
+  hasDirectPlayableAudio,
   type AudioWork,
   type AudioWorkType,
 } from '../../lib/audioWorksConfig';
+import { getVisiblePodcastVideoUrl } from '../../lib/podcastMeta';
 import { isPlayableInGlobalPlayer } from '../../lib/mediaPlaylists';
 import { formatArabicDate, formatDuration, formatNumber } from '../../lib/utils';
 import { EditorialImage } from '../ui/EditorialImage';
@@ -73,7 +75,7 @@ export function HomeAudioWorksSection({ works, featuredId }: HomeAudioWorksSecti
     .filter(isPlayableInGlobalPlayer);
 
   const handlePlayWork = (work: AudioWork) => {
-    if (work.source_kind === 'youtube') {
+    if (!hasDirectPlayableAudio(work)) {
       navigate(`/audio/${work.slug}`);
       return;
     }
@@ -224,7 +226,8 @@ export function HomeAudioWorksSection({ works, featuredId }: HomeAudioWorksSecti
           const isThisPlaying = isCurrent && isPlaying;
           const isThisLoading = isCurrent && isLoading;
           const attr = audioWorkAttribution(work);
-          const isYouTube = work.source_kind === 'youtube';
+          const hasAudio = hasDirectPlayableAudio(work);
+          const visibleVideoUrl = getVisibleAudioWorkVideoUrl(work);
 
           return (
             <article
@@ -250,27 +253,34 @@ export function HomeAudioWorksSection({ works, featuredId }: HomeAudioWorksSecti
                   {audioWorkTypeLabel(work.work_type)}
                 </span>
 
-                {isYouTube && (
-                  <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-rose-600/90 text-white text-[10px] font-semibold">
-                    <Youtube className="w-3 h-3" />
-                    <span>YouTube</span>
-                  </span>
+                {visibleVideoUrl && (
+                  <Link
+                    to={`/audio/${work.slug}`}
+                    className="absolute top-3 left-3 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-slate-950/75 backdrop-blur-xs text-white text-[10px] font-semibold hover:bg-accent transition-colors"
+                  >
+                    <Film className="w-3 h-3" />
+                    <span>فيديو</span>
+                  </Link>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => handlePlayWork(work)}
-                  aria-label={isThisPlaying ? `إيقاف ${work.title}` : `تشغيل ${work.title}`}
-                  className="ios-tap absolute bottom-3 left-3 w-11 h-11 rounded-full bg-accent hover:bg-accent-hover text-white shadow-lg inline-flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
-                >
-                  {isThisLoading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : isThisPlaying ? (
-                    <Pause className="w-4 h-4" />
-                  ) : (
-                    <Play className="w-4 h-4 mr-0.5" />
-                  )}
-                </button>
+                {(hasAudio || visibleVideoUrl) && (
+                  <button
+                    type="button"
+                    onClick={() => handlePlayWork(work)}
+                    aria-label={isThisPlaying ? `إيقاف ${work.title}` : `تشغيل ${work.title}`}
+                    className="ios-tap absolute bottom-3 left-3 w-11 h-11 rounded-full bg-accent hover:bg-accent-hover text-white shadow-lg inline-flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
+                  >
+                    {isThisLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : isThisPlaying ? (
+                      <Pause className="w-4 h-4" />
+                    ) : hasAudio ? (
+                      <Play className="w-4 h-4 mr-0.5" />
+                    ) : (
+                      <Film className="w-4 h-4" />
+                    )}
+                  </button>
+                )}
               </div>
 
               <div className="p-4 flex-1 flex flex-col gap-1.5">
@@ -480,6 +490,7 @@ export function HomePodcastsSection({ episodes, featuredId }: HomePodcastsSectio
           const isCurrent = currentEpisode?.id === ep.id;
           const isThisPlaying = isCurrent && isPlaying;
           const isThisLoading = isCurrent && isLoading;
+          const visibleVideoUrl = getVisiblePodcastVideoUrl(ep);
           const cover = ep.cover_image_url || ep.show?.cover_image_url || null;
 
           return (
@@ -534,12 +545,23 @@ export function HomePodcastsSection({ episodes, featuredId }: HomePodcastsSectio
                       <span className="font-mono tabular-nums"> · {formatDuration(ep.duration_seconds)}</span>
                     )}
                   </span>
-                  <Link
-                    to={`/podcast/${ep.slug}`}
-                    className="font-semibold text-accent hover:underline shrink-0"
-                  >
-                    صفحة الحلقة
-                  </Link>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {visibleVideoUrl && (
+                      <Link
+                        to={`/podcast/${ep.slug}`}
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-ink-secondary hover:text-accent"
+                      >
+                        <Film className="w-3 h-3 text-accent" />
+                        <span>فيديو</span>
+                      </Link>
+                    )}
+                    <Link
+                      to={`/podcast/${ep.slug}`}
+                      className="font-semibold text-accent hover:underline shrink-0"
+                    >
+                      صفحة الحلقة
+                    </Link>
+                  </div>
                 </div>
               </div>
             </article>

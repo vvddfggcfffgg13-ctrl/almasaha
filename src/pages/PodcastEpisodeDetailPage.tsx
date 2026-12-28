@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
   Bookmark,
   BookmarkCheck,
+  Film,
   Headphones,
   Loader2,
   Pause,
@@ -14,7 +15,6 @@ import {
   RotateCw,
   Volume2,
   VolumeX,
-  Youtube,
 } from 'lucide-react';
 import { fetchPodcastEpisodeBySlug, fetchPodcastEpisodes } from '../services/contentService';
 import { fetchUserPodcastState, toggleSaveEpisode } from '../services/interactionService';
@@ -22,12 +22,8 @@ import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
-import {
-  classifyAudioUrl,
-  getMediaExtraMeta,
-  getYouTubeEmbedUrl,
-  parseKeywords,
-} from '../lib/mediaMeta';
+import { getMediaExtraMeta, parseKeywords } from '../lib/mediaMeta';
+import { getVisiblePodcastVideoUrl, isPodcastDirectlyPlayable } from '../lib/podcastMeta';
 import {
   formatArabicDate,
   formatDuration,
@@ -36,6 +32,7 @@ import {
 import { applyPageSeo } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { ShareButtons } from '../components/ui/ShareButtons';
+import { AlmasahaVideoPlayer } from '../components/media/AlmasahaVideoPlayer';
 import type { PodcastEpisode } from '../types/database';
 
 export function PodcastEpisodeDetailPage() {
@@ -60,10 +57,12 @@ export function PodcastEpisodeDetailPage() {
     setVolume,
   } = useAudioPlayer();
 
+  const videoSectionRef = useRef<HTMLDivElement | null>(null);
   const [episode, setEpisode] = useState<PodcastEpisode | null>(null);
   const [related, setRelated] = useState<PodcastEpisode[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [videoExpanded, setVideoExpanded] = useState(false);
 
   const canPreviewDraft = isPreviewRequested && isEditorOrHigher(role);
 
@@ -147,15 +146,24 @@ export function PodcastEpisodeDetailPage() {
   }
 
   const meta = getMediaExtraMeta('episode', episode.slug || episode.id);
-  const sourceKind = classifyAudioUrl(episode.audio_url);
-  const youtubeEmbed = sourceKind === 'youtube' ? getYouTubeEmbedUrl(episode.audio_url) : null;
+  const hasDirectAudio = isPodcastDirectlyPlayable(episode);
+  const visibleVideoUrl = getVisiblePodcastVideoUrl(episode);
   const isActive = currentEpisode?.id === episode.id;
   const activeTime = isActive ? currentTime : 0;
   const activeDuration =
     (isActive && duration > 0 ? duration : episode.duration_seconds) || 0;
   const progressMax = Math.max(1, activeDuration);
+  const progressPct = Math.min(100, Math.max(0, (activeTime / progressMax) * 100));
+  const volumePct = Math.min(100, Math.max(0, volume * 100));
   const coverSrc = episode.cover_image_url || episode.show?.cover_image_url || null;
   const saved = savedIds.includes(episode.id);
+
+  const handleOpenVideo = () => {
+    setVideoExpanded(true);
+    setTimeout(() => {
+      videoSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  };
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 space-y-10 animate-soft-enter">
@@ -240,6 +248,16 @@ export function PodcastEpisodeDetailPage() {
                 {saved ? <BookmarkCheck className="w-4 h-4 text-accent" /> : <Bookmark className="w-4 h-4" />}
                 <span>{saved ? 'محفوظة في مكتبتي' : 'حفظ للاستماع لاحقاً'}</span>
               </button>
+              {visibleVideoUrl && (
+                <button
+                  type="button"
+                  onClick={handleOpenVideo}
+                  className="ios-tap h-9 px-4 rounded-full bg-surface-subtle hover:bg-surface hairline text-xs font-semibold text-ink inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Film className="w-4 h-4 text-accent" />
+                  <span>مشاهدة الفيديو</span>
+                </button>
+              )}
             </div>
             <div className="pt-2">
               <ShareButtons
@@ -252,32 +270,31 @@ export function PodcastEpisodeDetailPage() {
           </div>
         </div>
 
-        {/* Player Section */}
-        {sourceKind === 'youtube' ? (
-          <div className="pt-5 hairline-t space-y-3">
-            <div className="flex items-center gap-2 text-xs text-ink-muted">
-              <Youtube className="w-4 h-4 text-rose-500" />
-              <span>تُعرض هذه الحلقة عبر المشغل الرسمي المضمّن من YouTube.</span>
-            </div>
-            {youtubeEmbed ? (
-              <div className="rounded-2xl overflow-hidden bg-black aspect-video shadow-sm">
-                <iframe
-                  src={youtubeEmbed}
-                  title={episode.title}
-                  className="w-full h-full"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                />
-              </div>
-            ) : (
-              <div className="p-4 rounded-2xl bg-amber-500/12 text-xs text-amber-800 dark:text-amber-200">
-                رابط التضمين غير صالح حالياً.
-              </div>
-            )}
-          </div>
-        ) : sourceKind === 'storage' || sourceKind === 'direct' ? (
+        {/* Branded Audio-Only Player Section */}
+        {hasDirectAudio ? (
           <div className="pt-5 hairline-t space-y-4">
-            <div className="p-4 sm:p-5 rounded-2xl bg-surface-subtle/75 space-y-4">
+            <div className="p-4 sm:p-5 rounded-2xl bg-surface-subtle/75 hairline space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-2 hairline-b">
+                <div className="inline-flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={`inline-flex items-end gap-[2px] h-3 shrink-0 ${
+                      isActive && isPlaying ? 'almasaha-eq-playing' : ''
+                    }`}
+                  >
+                    <span className="almasaha-eq-bar h-[5px]" />
+                    <span className="almasaha-eq-bar h-[10px]" />
+                    <span className="almasaha-eq-bar h-[6px]" />
+                  </span>
+                  <span className="text-xs font-semibold text-accent">
+                    مشغّل المساحة الصوتي
+                  </span>
+                </div>
+                <span className="text-[11px] text-ink-muted">
+                  {isActive && isPlaying ? 'يستمر أثناء التصفح' : 'تشغيل صوتي فقط'}
+                </span>
+              </div>
+
               <div className="flex items-center gap-3">
                 <button
                   type="button"
@@ -294,7 +311,7 @@ export function PodcastEpisodeDetailPage() {
                   )}
                 </button>
 
-                <div className="flex-1 min-w-0 space-y-1.5">
+                <div className="flex-1 min-w-0 space-y-2">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -318,7 +335,8 @@ export function PodcastEpisodeDetailPage() {
                         seek(next);
                       }}
                       aria-label="شريط تقدم الصوت"
-                      className="flex-1 accent-[var(--brand-accent)] cursor-pointer"
+                      style={{ '--range-pct': `${progressPct}%` } as CSSProperties}
+                      className="almasaha-range flex-1"
                     />
                     <span className="text-xs font-mono tabular-nums text-ink-muted">
                       {formatDuration(activeDuration)}
@@ -358,7 +376,8 @@ export function PodcastEpisodeDetailPage() {
                         value={volume}
                         onChange={(e) => setVolume(Number(e.target.value))}
                         aria-label="مستوى الصوت"
-                        className="w-20 sm:w-28 accent-[var(--brand-accent)] cursor-pointer"
+                        style={{ '--range-pct': `${volumePct}%` } as CSSProperties}
+                        className="almasaha-range w-20 sm:w-28"
                       />
                     </div>
                   </div>
@@ -383,12 +402,44 @@ export function PodcastEpisodeDetailPage() {
               )}
             </div>
           </div>
-        ) : (
+        ) : !visibleVideoUrl ? (
           <div className="pt-5 hairline-t">
-            <div className="p-4 rounded-2xl bg-amber-500/12 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>لا يوجد ملف صوتي مرفق أو رابط صالح لهذه الحلقة حالياً.</span>
+            <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs sm:text-sm text-amber-900 dark:text-amber-100 flex items-center gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                لا يوجد ملف صوتي مباشر مرفق لهذه الحلقة حالياً، كما أن عرض الفيديو معطّل من قِبل الإدارة.
+              </span>
             </div>
+          </div>
+        ) : null}
+
+        {/* Separate Optional Video Section (rendered ONLY when show_video === true) */}
+        {visibleVideoUrl && (
+          <div ref={videoSectionRef} className="pt-5 hairline-t space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-ink inline-flex items-center gap-2">
+                <Film className="w-4 h-4 text-accent" />
+                <span>عرض الفيديو المرفق</span>
+              </h2>
+              {hasDirectAudio && (
+                <button
+                  type="button"
+                  onClick={() => setVideoExpanded((v) => !v)}
+                  className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+                >
+                  {videoExpanded ? 'إخفاء قسم الفيديو' : 'مشاهدة الفيديو'}
+                </button>
+              )}
+            </div>
+
+            {(!hasDirectAudio || videoExpanded) && (
+              <AlmasahaVideoPlayer
+                videoUrl={visibleVideoUrl}
+                title={episode.title}
+                posterUrl={coverSrc}
+                subtitle={episode.show?.host_name || episode.show?.title || undefined}
+              />
+            )}
           </div>
         )}
 

@@ -206,6 +206,10 @@ export interface PodcastEpisode {
   published_at: string;
   is_published: boolean;
   show?: PodcastShow | null;
+  /** Hydrated from ALMASAHA metadata marker in description (no DB schema change) */
+  video_url?: string | null;
+  /** Admin toggle: video only displays when explicitly true (default false) */
+  show_video?: boolean;
 }
 
 export interface VideoItem {

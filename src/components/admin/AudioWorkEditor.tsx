@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowRight,
   ExternalLink,
+  Film,
   Loader2,
   Music,
   Save,
@@ -35,6 +36,7 @@ import {
 } from '../../services/adminService';
 import { MediaUploadField } from './MediaUploadField';
 import { UnifiedMediaSourcePanel, type UnifiedMethod } from './UnifiedMediaSourcePanel';
+import { AlmasahaVideoPlayer } from '../media/AlmasahaVideoPlayer';
 
 interface AudioWorkEditorProps {
   work?: AudioWork | null;
@@ -65,6 +67,8 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
   const [lyrics, setLyrics] = useState(work?.lyrics ?? '');
   const [description, setDescription] = useState(work?.description ?? '');
   const [coverUrl, setCoverUrl] = useState(work?.cover_image_url ?? '');
+  const [videoUrl, setVideoUrl] = useState(work?.video_url ?? '');
+  const [showVideo, setShowVideo] = useState<boolean>(work?.show_video === true);
   const [audioUrl, setAudioUrl] = useState(work?.audio_url ?? '');
   const [sourceKind, setSourceKind] = useState<AudioSourceKind>(initialKind);
   const [method, setMethod] = useState<UnifiedMethod>(
@@ -99,6 +103,8 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
     setLyrics(work?.lyrics ?? '');
     setDescription(work?.description ?? '');
     setCoverUrl(work?.cover_image_url ?? '');
+    setVideoUrl(work?.video_url ?? '');
+    setShowVideo(work?.show_video === true);
     setAudioUrl(work?.audio_url ?? '');
     setSourceKind(nextKind);
     setMethod(nextKind === 'storage' && work?.audio_url ? 'upload' : 'link');
@@ -200,6 +206,14 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
       return;
     }
 
+    const cleanVideoUrl = videoUrl.trim();
+    if (cleanVideoUrl && !isValidHttpUrl(cleanVideoUrl)) {
+      const msg = 'رابط الفيديو الاختياري غير صالح. يجب أن يبدأ بـ https:// أو http://';
+      setLastError(msg);
+      toast(msg, 'error');
+      return;
+    }
+
     setSaving(true);
     try {
       const saved = await saveAudioWork(
@@ -225,6 +239,8 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
           source_file_size: effectiveKind === 'storage' ? audioFileSize : undefined,
           source_name: sourceName.trim() || undefined,
           source_url: sourceUrl.trim() || undefined,
+          video_url: cleanVideoUrl || undefined,
+          show_video: showVideo,
         },
         actorId
       );
@@ -374,6 +390,108 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
               onRemoveUploaded={handleRemoveUploadedAudio}
               onError={(msg) => setLastError(msg)}
             />
+          </section>
+
+          {/* Optional Separate Video Display & Toggle */}
+          <section className="ios-card p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-ink inline-flex items-center gap-2">
+                  <Film className="w-4 h-4 text-accent" />
+                  <span>عرض الفيديو الاختياري (منفصل عن مشغّل الصوت)</span>
+                </h3>
+                <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                  يبقى مشغّل المساحة الصوتي مخصصاً للصوت فقط. عند التفعيل يظهر قسم الفيديو بشكل مستقل داخل صفحة العمل.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-surface-subtle/75 hairline">
+              <span className="text-xs font-bold text-ink">تشغيل عرض الفيديو</span>
+              <div className="grid grid-cols-2 gap-1.5 w-36">
+                <button
+                  type="button"
+                  onClick={() => setShowVideo(false)}
+                  className={`ios-tap min-h-[34px] rounded-lg text-xs font-bold cursor-pointer ${
+                    !showVideo
+                      ? 'bg-accent text-white shadow-sm'
+                      : 'bg-surface text-ink-muted hairline'
+                  }`}
+                >
+                  لا
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowVideo(true)}
+                  className={`ios-tap min-h-[34px] rounded-lg text-xs font-bold cursor-pointer ${
+                    showVideo
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'bg-surface text-ink-muted hairline'
+                  }`}
+                >
+                  نعم
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="aw-video-url" className="block text-xs font-semibold text-ink">
+                رابط الفيديو الاختياري (YouTube أو Vimeo أو رابط MP4 مباشر)
+              </label>
+              <input
+                id="aw-video-url"
+                type="url"
+                dir="ltr"
+                value={videoUrl}
+                onChange={(e) => setVideoUrl(e.target.value)}
+                placeholder="https://www.youtube.com/watch?v=... أو https://example.com/video.mp4"
+                className="w-full min-h-[40px] px-3.5 rounded-xl bg-canvas hairline text-xs text-ink text-right outline-none focus:border-accent"
+              />
+              <p className="text-[11px] text-ink-muted leading-relaxed">
+                عند ترك «تشغيل عرض الفيديو» على «لا» لن يظهر أي فيديو أو نافذة تضمين للزوار حتى لو أُضيف الرابط.
+              </p>
+            </div>
+
+            {!showVideo && isYouTubeUrl(audioUrl) && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 flex items-start gap-2 text-[11px] leading-relaxed text-amber-900 dark:text-amber-100">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>
+                  مصدر الصوت الحالي هو رابط YouTube بينما عرض الفيديو مضبوط على «لا». لن يُعامل رابط YouTube كملف صوتي مباشر ولن يظهر للزوار؛ أضف ملف MP3 مباشر للاستماع أو فعّل «نعم» لإظهار تضمين الفيديو الرسمي.
+                </span>
+              </div>
+            )}
+
+            {showVideo && (() => {
+              const previewUrl =
+                videoUrl.trim() || (isYouTubeUrl(audioUrl.trim()) ? audioUrl.trim() : '');
+              if (!previewUrl) {
+                return (
+                  <p className="text-[11px] text-ink-muted">
+                    أضف رابط فيديو أعلاه (أو رابط YouTube في مصدر الصوت) ليظهر الفيديو داخل صفحة العمل.
+                  </p>
+                );
+              }
+              if (!isValidHttpUrl(previewUrl)) {
+                return (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-300">
+                    رابط الفيديو غير صالح. يرجى التأكد من بدايته بـ https:// أو http://
+                  </p>
+                );
+              }
+              return (
+                <div className="space-y-2 pt-1">
+                  <p className="text-[11px] font-semibold text-ink-secondary">
+                    معاينة الفيديو قبل النشر:
+                  </p>
+                  <AlmasahaVideoPlayer
+                    videoUrl={previewUrl}
+                    title={title.trim() || 'معاينة الفيديو'}
+                    posterUrl={coverUrl.trim() || null}
+                    subtitle={performerName.trim() || poetName.trim() || undefined}
+                  />
+                </div>
+              );
+            })()}
           </section>
 
           {/* Core Work Info */}

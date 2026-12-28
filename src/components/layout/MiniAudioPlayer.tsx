@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -19,7 +20,7 @@ import { isAudioWorkEpisode } from '../../lib/audioWorksConfig';
 import { formatDuration } from '../../lib/utils';
 
 /**
- * Persistent audio-only bottom player bar.
+ * Persistent ALMASAHA-branded audio-only bottom player bar.
  * Strictly renders NO cover images and NO video/visual media inside the player.
  */
 export function MiniAudioPlayer() {
@@ -48,19 +49,24 @@ export function MiniAudioPlayer() {
 
   if (!currentEpisode) return null;
 
-  const progressMax = Math.max(1, duration || currentEpisode.duration_seconds || 1);
+  const totalDuration = duration || currentEpisode.duration_seconds || 0;
+  const progressMax = Math.max(1, totalDuration);
+  const progressPct = Math.min(100, Math.max(0, (currentTime / progressMax) * 100));
+  const volumePct = Math.min(100, Math.max(0, volume * 100));
+
   const isWork = isAudioWorkEpisode(currentEpisode);
   const detailPath = isWork ? `/audio/${currentEpisode.slug}` : `/podcast/${currentEpisode.slug}`;
 
   const rawHost = currentEpisode.show?.host_name?.trim() || '';
   const rawShow = currentEpisode.show?.title?.trim() || '';
+  const kindLabel = isWork ? (rawShow || 'صوتيات') : 'بودكاست';
   const performerLine =
     rawHost && rawHost !== rawShow && rawHost !== 'الأغاني والشعر الصوتي' ? rawHost : '';
 
   return (
     <aside
-      aria-label={isWork ? 'مشغل الصوتيات' : 'مشغل البودكاست'}
-      className="fixed bottom-[72px] lg:bottom-4 left-3 right-3 lg:left-6 lg:right-6 max-w-5xl mx-auto z-40 glass-strong rounded-2xl px-3.5 sm:px-5 py-2.5 space-y-2 shadow-lg"
+      aria-label={isWork ? 'مشغل المساحة الصوتي' : 'مشغل بودكاست المساحة'}
+      className="fixed bottom-[72px] lg:bottom-4 left-3 right-3 lg:left-6 lg:right-6 max-w-5xl mx-auto z-40 glass-strong rounded-2xl border border-[var(--border-hairline)] px-3.5 sm:px-5 py-2.5 space-y-2 shadow-xl"
     >
       <div className="flex items-center gap-2.5 sm:gap-3.5">
         {/* Previous track (when queue exists) */}
@@ -82,7 +88,7 @@ export function MiniAudioPlayer() {
           onClick={togglePlay}
           disabled={!hasRealAudio}
           aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
-          className="ios-tap w-10 h-10 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
+          className="ios-tap w-10 h-10 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45 shadow-sm"
         >
           {isLoading ? (
             <Loader2 className="w-4 h-4 animate-spin" />
@@ -106,13 +112,30 @@ export function MiniAudioPlayer() {
           </button>
         )}
 
-        {/* Title & Performer/Host only (no cover image) */}
+        {/* Branded audio-only title & performer/host (strictly NO cover image) */}
         <Link to={detailPath} className="min-w-0 flex-1 group">
-          <p className="text-sm font-semibold text-ink truncate group-hover:text-accent transition-colors">
+          <div className="flex items-center gap-1.5 mb-0.5">
+            <span
+              aria-hidden="true"
+              className={`inline-flex items-end gap-[2px] h-3 shrink-0 ${
+                isPlaying ? 'almasaha-eq-playing' : ''
+              }`}
+            >
+              <span className="almasaha-eq-bar h-[5px]" />
+              <span className="almasaha-eq-bar h-[9px]" />
+              <span className="almasaha-eq-bar h-[6px]" />
+            </span>
+            <span className="text-[10px] font-semibold text-accent truncate">
+              المساحة · {kindLabel}
+            </span>
+          </div>
+          <p className="text-sm font-semibold text-ink truncate group-hover:text-accent transition-colors leading-tight">
             {currentEpisode.title}
           </p>
           {performerLine && (
-            <p className="text-xs text-ink-muted truncate">{performerLine}</p>
+            <p className="text-[11px] text-ink-muted truncate leading-tight mt-0.5">
+              {performerLine}
+            </p>
           )}
         </Link>
 
@@ -138,10 +161,11 @@ export function MiniAudioPlayer() {
             disabled={!hasRealAudio}
             onChange={(e) => seek(Number(e.target.value))}
             aria-label="شريط تقدم الصوت"
-            className="flex-1 accent-[var(--brand-accent)] cursor-pointer disabled:opacity-40"
+            style={{ '--range-pct': `${progressPct}%` } as CSSProperties}
+            className="almasaha-range flex-1"
           />
           <span className="text-[11px] font-mono tabular-nums text-ink-muted">
-            {formatDuration(duration || currentEpisode.duration_seconds || 0)}
+            {formatDuration(totalDuration)}
           </span>
           <button
             type="button"
@@ -155,7 +179,7 @@ export function MiniAudioPlayer() {
         </div>
 
         {/* Volume */}
-        <div className="hidden xl:flex items-center gap-1.5 shrink-0">
+        <div className="hidden lg:flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => setVolume(volume > 0 ? 0 : 0.85)}
@@ -172,7 +196,8 @@ export function MiniAudioPlayer() {
             value={volume}
             onChange={(e) => setVolume(Number(e.target.value))}
             aria-label="مستوى الصوت"
-            className="w-16 accent-[var(--brand-accent)] cursor-pointer"
+            style={{ '--range-pct': `${volumePct}%` } as CSSProperties}
+            className="almasaha-range w-16"
           />
         </div>
 
@@ -225,10 +250,11 @@ export function MiniAudioPlayer() {
             value={Math.min(currentTime, progressMax)}
             onChange={(e) => seek(Number(e.target.value))}
             aria-label="شريط تقدم الصوت"
-            className="flex-1 accent-[var(--brand-accent)]"
+            style={{ '--range-pct': `${progressPct}%` } as CSSProperties}
+            className="almasaha-range flex-1"
           />
           <span className="text-[10px] font-mono tabular-nums text-ink-muted">
-            {formatDuration(duration || currentEpisode.duration_seconds || 0)}
+            {formatDuration(totalDuration)}
           </span>
           {queue.length > 1 && (
             <button

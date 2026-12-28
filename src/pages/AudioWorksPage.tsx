@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  Film,
   ListMusic,
   Loader2,
   Music,
   Pause,
   Play,
   Search,
-  Youtube,
 } from 'lucide-react';
 import { fetchAudioWorks } from '../services/contentService';
 import { useAudioPlayer } from '../contexts/AudioPlayerContext';
@@ -18,6 +18,8 @@ import {
   audioWorkAttribution,
   audioWorkToPlayerEpisode,
   audioWorkTypeLabel,
+  getVisibleAudioWorkVideoUrl,
+  hasDirectPlayableAudio,
   type AudioWork,
   type AudioWorkType,
 } from '../lib/audioWorksConfig';
@@ -251,7 +253,8 @@ export function AudioWorksPage() {
             const isCurrent = currentEpisode?.id === work.id;
             const isThisPlaying = isCurrent && isPlaying;
             const isThisLoading = isCurrent && audioLoading;
-            const isYouTube = work.source_kind === 'youtube';
+            const hasAudio = hasDirectPlayableAudio(work);
+            const visibleVideoUrl = getVisibleAudioWorkVideoUrl(work);
             const attr = audioWorkAttribution(work);
 
             return (
@@ -280,24 +283,19 @@ export function AudioWorksPage() {
                     {audioWorkTypeLabel(work.work_type)}
                   </span>
 
-                  {/* Source badge for YouTube */}
-                  {isYouTube && (
-                    <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-rose-600/90 text-white text-[10px] font-semibold">
-                      <Youtube className="w-3 h-3" />
-                      <span>YouTube</span>
-                    </span>
+                  {/* Separate video option ONLY when admin enabled show_video === true */}
+                  {visibleVideoUrl && (
+                    <Link
+                      to={`/audio/${work.slug}`}
+                      className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-950/75 backdrop-blur-xs text-white text-[10px] font-semibold hover:bg-accent transition-colors"
+                    >
+                      <Film className="w-3 h-3" />
+                      <span>فيديو</span>
+                    </Link>
                   )}
 
                   {/* Direct Play Button on card */}
-                  {isYouTube ? (
-                    <Link
-                      to={`/audio/${work.slug}`}
-                      aria-label={`تشغيل ${work.title} عبر YouTube`}
-                      className="ios-tap absolute bottom-3 left-3 w-12 h-12 rounded-full bg-accent hover:bg-accent-hover text-white shadow-lg inline-flex items-center justify-center transition-transform hover:scale-105"
-                    >
-                      <Play className="w-5 h-5 mr-0.5" />
-                    </Link>
-                  ) : (
+                  {hasAudio ? (
                     <button
                       type="button"
                       onClick={() => handleCardPlay(work)}
@@ -312,7 +310,15 @@ export function AudioWorksPage() {
                         <Play className="w-5 h-5 mr-0.5" />
                       )}
                     </button>
-                  )}
+                  ) : visibleVideoUrl ? (
+                    <Link
+                      to={`/audio/${work.slug}`}
+                      aria-label={`مشاهدة فيديو ${work.title}`}
+                      className="ios-tap absolute bottom-3 left-3 w-12 h-12 rounded-full bg-accent hover:bg-accent-hover text-white shadow-lg inline-flex items-center justify-center transition-transform hover:scale-105"
+                    >
+                      <Film className="w-5 h-5" />
+                    </Link>
+                  ) : null}
                 </div>
 
                 {/* Card Body */}

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -23,7 +23,7 @@ import { isAudioWorkEpisode } from '../../lib/audioWorksConfig';
 import { formatDuration } from '../../lib/utils';
 
 /**
- * Expanded audio-only player panel.
+ * Expanded ALMASAHA-branded audio-only player panel.
  * Strictly displays NO cover image and NO video/visual media inside the player.
  */
 export function ExpandedAudioPlayer() {
@@ -72,23 +72,26 @@ export function ExpandedAudioPlayer() {
   const detailPath = isWork ? `/audio/${currentEpisode.slug}` : `/podcast/${currentEpisode.slug}`;
   const totalDuration = duration || currentEpisode.duration_seconds || 0;
   const progressMax = Math.max(1, totalDuration);
+  const progressPct = Math.min(100, Math.max(0, (currentTime / progressMax) * 100));
+  const volumePct = Math.min(100, Math.max(0, volume * 100));
 
   const rawHost = currentEpisode.show?.host_name?.trim() || '';
   const rawShow = currentEpisode.show?.title?.trim() || '';
+  const kindLabel = isWork ? (rawShow || 'صوتيات') : 'بودكاست';
   const performerLine =
     rawHost && rawHost !== rawShow && rawHost !== 'الأغاني والشعر الصوتي' ? rawHost : '';
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/60 backdrop-blur-sm animate-soft-enter"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/55 backdrop-blur-sm animate-soft-enter"
       role="dialog"
       aria-modal="true"
-      aria-label="المشغل الصوتي الموسّع"
+      aria-label="مشغل المساحة الصوتي الموسّع"
       onClick={(e) => {
         if (e.target === e.currentTarget) setExpanded(false);
       }}
     >
-      <div className="w-full max-w-xl max-h-[90vh] flex flex-col bg-surface border border-[var(--border-hairline)] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+      <div className="w-full max-w-xl max-h-[90vh] flex flex-col glass-strong bg-surface border border-[var(--border-hairline)] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
         {/* Top bar */}
         <header className="px-5 py-3.5 hairline-b flex items-center justify-between gap-3 shrink-0">
           <button
@@ -101,11 +104,23 @@ export function ExpandedAudioPlayer() {
           </button>
 
           <div className="min-w-0 text-center">
-            <p className="text-[11px] font-semibold text-accent">
-              {queueTitle || (isWork ? 'مشغل الصوتيات' : 'مشغل البودكاست')}
-            </p>
+            <div className="inline-flex items-center gap-1.5 justify-center">
+              <span
+                aria-hidden="true"
+                className={`inline-flex items-end gap-[2px] h-3 shrink-0 ${
+                  isPlaying ? 'almasaha-eq-playing' : ''
+                }`}
+              >
+                <span className="almasaha-eq-bar h-[5px]" />
+                <span className="almasaha-eq-bar h-[10px]" />
+                <span className="almasaha-eq-bar h-[6px]" />
+              </span>
+              <p className="text-[11px] font-semibold text-accent truncate">
+                {queueTitle || `مشغّل المساحة · ${kindLabel}`}
+              </p>
+            </div>
             {queue.length > 1 && (
-              <p className="text-[10px] text-ink-muted font-mono tabular-nums">
+              <p className="text-[10px] text-ink-muted font-mono tabular-nums mt-0.5">
                 {currentIndex + 1} / {queue.length}
               </p>
             )}
@@ -124,7 +139,11 @@ export function ExpandedAudioPlayer() {
         {/* Scrollable body — strictly audio-only */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
           {/* Audio Title & Attribution */}
-          <div className="text-center space-y-2">
+          <div className="text-center space-y-2.5">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-accent-soft text-accent text-[11px] font-semibold">
+              <span>ALMASAHA · المساحة</span>
+            </div>
+
             <Link
               to={detailPath}
               onClick={() => setExpanded(false)}
@@ -152,8 +171,8 @@ export function ExpandedAudioPlayer() {
           </div>
 
           {/* Seek & Main Audio Controls */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-surface-subtle/75 hairline space-y-5">
-            <div className="space-y-1.5">
+          <div className="p-4 sm:p-5 rounded-2xl bg-surface-subtle/80 hairline space-y-5">
+            <div className="space-y-2">
               <input
                 type="range"
                 min={0}
@@ -162,7 +181,8 @@ export function ExpandedAudioPlayer() {
                 disabled={!hasRealAudio}
                 onChange={(e) => seek(Number(e.target.value))}
                 aria-label="شريط تقدم الصوت"
-                className="w-full accent-[var(--brand-accent)] cursor-pointer disabled:opacity-40"
+                style={{ '--range-pct': `${progressPct}%` } as CSSProperties}
+                className="almasaha-range w-full"
               />
               <div className="flex items-center justify-between text-xs font-mono tabular-nums text-ink-muted">
                 <span>{formatDuration(currentTime)}</span>
@@ -249,7 +269,8 @@ export function ExpandedAudioPlayer() {
                   value={volume}
                   onChange={(e) => setVolume(Number(e.target.value))}
                   aria-label="مستوى الصوت"
-                  className="w-28 accent-[var(--brand-accent)] cursor-pointer"
+                  style={{ '--range-pct': `${volumePct}%` } as CSSProperties}
+                  className="almasaha-range w-28"
                 />
               </div>
 

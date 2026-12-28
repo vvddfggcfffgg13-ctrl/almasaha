@@ -99,6 +99,8 @@ export interface AudioWorkMeta {
   source_file_size?: number;
   source_name?: string;
   source_url?: string;
+  video_url?: string;
+  show_video?: boolean;
 }
 
 export interface AudioWork {
@@ -124,6 +126,8 @@ export interface AudioWork {
   source_file_size?: number;
   source_name?: string;
   source_url?: string;
+  video_url?: string;
+  show_video: boolean;
 }
 
 const META_REGEX = /\s*<!--ALMASAHA_AUDIO_META:(\{[\s\S]*?\})-->\s*$/;
@@ -198,6 +202,11 @@ export function parseAudioWorkDescription(
           typeof parsed.source_url === 'string' && parsed.source_url.trim()
             ? parsed.source_url.trim()
             : undefined,
+        video_url:
+          typeof parsed.video_url === 'string' && parsed.video_url.trim()
+            ? parsed.video_url.trim()
+            : undefined,
+        show_video: parsed.show_video === true,
       },
     };
   } catch {
@@ -209,7 +218,7 @@ export function serializeAudioWorkDescription(
   cleanDescription: string,
   meta: AudioWorkMeta
 ): string {
-  const safeMeta: Record<string, string | number> = {
+  const safeMeta: Record<string, string | number | boolean> = {
     work_type: meta.work_type,
     source_kind: meta.source_kind,
   };
@@ -225,6 +234,8 @@ export function serializeAudioWorkDescription(
   }
   if (meta.source_name?.trim()) safeMeta.source_name = meta.source_name.trim();
   if (meta.source_url?.trim()) safeMeta.source_url = meta.source_url.trim();
+  if (meta.video_url?.trim()) safeMeta.video_url = meta.video_url.trim();
+  if (meta.show_video === true) safeMeta.show_video = true;
 
   const trimmed = cleanDescription.trim().replace(/<!--ALMASAHA_AUDIO_META:[\s\S]*?-->/g, '').trim();
   const marker = `<!--ALMASAHA_AUDIO_META:${JSON.stringify(safeMeta)}-->`;
@@ -256,7 +267,31 @@ export function episodeToAudioWork(ep: PodcastEpisode): AudioWork {
     source_file_size: meta.source_file_size,
     source_name: meta.source_name,
     source_url: meta.source_url,
+    video_url: meta.video_url,
+    show_video: meta.show_video === true,
   };
+}
+
+/**
+ * Resolves the video URL for an audio work ONLY when admin explicitly enabled video display.
+ * Supports either the dedicated optional video_url field or a legacy YouTube audio_url.
+ */
+export function getVisibleAudioWorkVideoUrl(
+  work: Pick<AudioWork, 'video_url' | 'show_video' | 'audio_url' | 'source_kind'>
+): string | null {
+  if (work.show_video !== true) return null;
+  if (work.video_url?.trim()) return work.video_url.trim();
+  if (work.source_kind === 'youtube' || classifyAudioUrl(work.audio_url) === 'youtube') {
+    return work.audio_url?.trim() || null;
+  }
+  return null;
+}
+
+export function hasDirectPlayableAudio(
+  work: Pick<AudioWork, 'audio_url' | 'source_kind'>
+): boolean {
+  const kind = classifyAudioUrl(work.audio_url);
+  return kind === 'storage' || kind === 'direct';
 }
 
 export function audioWorkAttribution(work: Pick<AudioWork, 'poet_name' | 'performer_name'>): string {

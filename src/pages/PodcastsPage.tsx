@@ -4,11 +4,11 @@ import {
   Bookmark,
   BookmarkCheck,
   Check,
+  Film,
   Headphones,
   Pause,
   Play,
   Plus,
-  Youtube,
 } from 'lucide-react';
 import { fetchPodcastEpisodes, fetchPodcastShows } from '../services/contentService';
 import {
@@ -20,7 +20,7 @@ import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
-import { classifyAudioUrl } from '../lib/mediaMeta';
+import { getVisiblePodcastVideoUrl, isPodcastDirectlyPlayable } from '../lib/podcastMeta';
 import { formatArabicDate, formatDuration } from '../lib/utils';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
@@ -179,8 +179,8 @@ export function PodcastsPage() {
             {visibleEpisodes.map((ep) => {
               const active = currentEpisode?.id === ep.id;
               const saved = savedEpisodeIds.includes(ep.id);
-              const sourceKind = classifyAudioUrl(ep.audio_url);
-              const isYoutube = sourceKind === 'youtube';
+              const hasDirectAudio = isPodcastDirectlyPlayable(ep);
+              const visibleVideoUrl = getVisiblePodcastVideoUrl(ep);
               const coverSrc = ep.cover_image_url || ep.show?.cover_image_url || null;
 
               return (
@@ -189,15 +189,7 @@ export function PodcastsPage() {
                   className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5"
                 >
                   <div className="flex items-center gap-4 shrink-0">
-                    {isYoutube ? (
-                      <Link
-                        to={`/podcast/${ep.slug}`}
-                        aria-label="مشاهدة الحلقة عبر YouTube"
-                        className="ios-tap w-12 h-12 rounded-full bg-rose-500/12 text-rose-600 dark:text-rose-300 inline-flex items-center justify-center shrink-0"
-                      >
-                        <Youtube className="w-5 h-5" />
-                      </Link>
-                    ) : (
+                    {hasDirectAudio ? (
                       <button
                         type="button"
                         onClick={() => (active ? togglePlay() : playEpisode(ep))}
@@ -214,6 +206,21 @@ export function PodcastsPage() {
                           <Play className="w-4 h-4 mr-0.5" />
                         )}
                       </button>
+                    ) : visibleVideoUrl ? (
+                      <Link
+                        to={`/podcast/${ep.slug}`}
+                        aria-label="مشاهدة فيديو الحلقة"
+                        className="ios-tap w-12 h-12 rounded-full bg-accent-soft text-accent inline-flex items-center justify-center shrink-0"
+                      >
+                        <Film className="w-5 h-5" />
+                      </Link>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="w-12 h-12 rounded-full bg-surface-subtle text-ink-muted inline-flex items-center justify-center shrink-0 opacity-60"
+                      >
+                        <Headphones className="w-5 h-5" />
+                      </span>
                     )}
 
                     <Link
@@ -246,10 +253,14 @@ export function PodcastsPage() {
                           · {formatDuration(ep.duration_seconds)}
                         </span>
                       )}
-                      {isYoutube && (
-                        <span className="px-2 py-0.5 rounded-full bg-rose-500/12 text-rose-700 dark:text-rose-300 text-[10px] font-semibold">
-                          YouTube
-                        </span>
+                      {visibleVideoUrl && (
+                        <Link
+                          to={`/podcast/${ep.slug}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-subtle hairline text-ink text-[10px] font-semibold hover:text-accent"
+                        >
+                          <Film className="w-3 h-3 text-accent" />
+                          <span>مشاهدة الفيديو</span>
+                        </Link>
                       )}
                     </div>
                     <Link to={`/podcast/${ep.slug}`} className="block group">

@@ -9,6 +9,7 @@ import {
   DEFAULT_HOMEPAGE_MEDIA_SETTINGS,
   normalizeHomepageMediaSettings,
 } from '../lib/homepageMediaSettings';
+import { hydratePodcastEpisode } from '../lib/podcastMeta';
 import type {
   Article,
   ArticleBlock,
@@ -422,9 +423,9 @@ export async function fetchPodcastEpisodes(showId?: string): Promise<PodcastEpis
   if (showId) q = q.eq('show_id', showId);
   const { data, error } = await q;
   if (error) throw error;
-  return ((data ?? []) as PodcastEpisode[]).filter(
-    (ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG
-  );
+  return ((data ?? []) as PodcastEpisode[])
+    .filter((ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG)
+    .map(hydratePodcastEpisode);
 }
 
 export async function fetchPodcastEpisodeBySlug(
@@ -443,7 +444,7 @@ export async function fetchPodcastEpisodeBySlug(
   if (error) throw error;
   const ep = (data as PodcastEpisode) ?? null;
   if (!ep || ep.show?.slug === AUDIO_WORKS_SHOW_SLUG) return null;
-  return ep;
+  return hydratePodcastEpisode(ep);
 }
 
 export async function fetchAudioWorks(workType?: AudioWorkType): Promise<AudioWork[]> {

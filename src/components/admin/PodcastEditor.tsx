@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Film,
   Headphones,
   Loader2,
   Plus,
@@ -31,6 +32,7 @@ import { formatDuration, slugify } from '../../lib/utils';
 import { useToast } from '../../contexts/ToastContext';
 import { MediaUploadField } from './MediaUploadField';
 import { UnifiedMediaSourcePanel, type UnifiedMethod } from './UnifiedMediaSourcePanel';
+import { AlmasahaVideoPlayer } from '../media/AlmasahaVideoPlayer';
 import type { Category, PodcastEpisode, PodcastShow } from '../../types/database';
 
 type AudioSourceMode = 'upload' | 'direct' | 'youtube';
@@ -80,6 +82,8 @@ export function PodcastEditor({
   const [coverFileName, setCoverFileName] = useState('');
   const [coverFileSize, setCoverFileSize] = useState(0);
   const [coverPreviewError, setCoverPreviewError] = useState(false);
+  const [videoUrl, setVideoUrl] = useState(episode?.video_url ?? '');
+  const [showVideo, setShowVideo] = useState<boolean>(episode?.show_video === true);
 
   const [sourceMode, setSourceMode] = useState<AudioSourceMode>(detectInitialMode);
   const [method, setMethod] = useState<UnifiedMethod>(
@@ -212,6 +216,12 @@ export function PodcastEditor({
       return;
     }
 
+    const cleanVideoUrl = videoUrl.trim();
+    if (cleanVideoUrl && !isValidHttpUrl(cleanVideoUrl)) {
+      setLastError('رابط الفيديو الاختياري غير صالح. يرجى التأكد من أنه يبدأ بـ https:// أو http://');
+      return;
+    }
+
     setSaving(true);
     try {
       const finalSlug = slugify(slug.trim() || title.trim());
@@ -224,6 +234,8 @@ export function PodcastEditor({
           description,
           audio_url: cleanAudioUrl,
           cover_image_url: cleanCoverUrl || null,
+          video_url: cleanVideoUrl || null,
+          show_video: showVideo,
           duration_seconds: durationSeconds,
           episode_number: episodeNumber ? Number(episodeNumber) : null,
           published_at: fromDatetimeLocalValue(publishedAt),
@@ -443,6 +455,106 @@ export function PodcastEditor({
               }}
               onError={(msg) => setLastError(msg)}
             />
+          </section>
+
+          {/* Optional Separate Video Display & Toggle */}
+          <section className="admin-glass-panel p-5 sm:p-6 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-ink inline-flex items-center gap-2">
+                <Film className="w-4 h-4 text-accent" />
+                <span>عرض الفيديو الاختياري (منفصل عن مشغّل الصوت)</span>
+              </h3>
+              <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                يبقى مشغّل المساحة الصوتي مخصصاً للصوت فقط. عند التفعيل يظهر الفيديو في قسم مستقل داخل صفحة الحلقة.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-surface-subtle/75 hairline">
+              <span className="text-xs font-bold text-ink">تشغيل عرض الفيديو</span>
+              <div className="grid grid-cols-2 gap-1.5 w-36">
+                <button
+                  type="button"
+                  onClick={() => setShowVideo(false)}
+                  className={`ios-tap min-h-[34px] rounded-lg text-xs font-bold cursor-pointer ${
+                    !showVideo
+                      ? 'bg-accent text-white shadow-sm'
+                      : 'bg-surface text-ink-muted hairline'
+                  }`}
+                >
+                  لا
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowVideo(true)}
+                  className={`ios-tap min-h-[34px] rounded-lg text-xs font-bold cursor-pointer ${
+                    showVideo
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'bg-surface text-ink-muted hairline'
+                  }`}
+                >
+                  نعم
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="pod-video-url" className="block text-xs font-semibold text-ink">
+                رابط الفيديو الاختياري (YouTube أو Vimeo أو رابط MP4 مباشر)
+              </label>
+              <input
+                id="pod-video-url"
+                type="url"
+                dir="ltr"
+                value={videoUrl}
+                onChange={(e) => setVideoUrl(e.target.value)}
+                placeholder="https://www.youtube.com/watch?v=... أو https://example.com/episode.mp4"
+                className="w-full h-10 px-3.5 rounded-xl bg-surface hairline text-xs text-ink text-right outline-none focus:ring-2 focus:ring-accent/40"
+              />
+              <p className="text-[11px] text-ink-muted leading-relaxed">
+                الوضع الافتراضي «لا»: تبقى الحلقة صوتية فقط ولا يظهر أي مشغّل فيديو أو تضمين للزوار.
+              </p>
+            </div>
+
+            {!showVideo && isYouTubeUrl(audioUrl) && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 flex items-start gap-2 text-[11px] leading-relaxed text-amber-900 dark:text-amber-100">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>
+                  مصدر الصوت الحالي هو رابط YouTube بينما عرض الفيديو مضبوط على «لا». لن يُعامل رابط YouTube كملف صوتي مباشر ولن يظهر للزوار؛ أضف ملف MP3 مباشر للاستماع أو فعّل «نعم» لعرض تضمين الفيديو الرسمي.
+                </span>
+              </div>
+            )}
+
+            {showVideo && (() => {
+              const previewUrl =
+                videoUrl.trim() || (isYouTubeUrl(audioUrl.trim()) ? audioUrl.trim() : '');
+              if (!previewUrl) {
+                return (
+                  <p className="text-[11px] text-ink-muted">
+                    أضف رابط فيديو أعلاه (أو رابط YouTube في مصدر الصوت) ليظهر الفيديو داخل صفحة الحلقة.
+                  </p>
+                );
+              }
+              if (!isValidHttpUrl(previewUrl)) {
+                return (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-300">
+                    رابط الفيديو غير صالح. يرجى التأكد من بدايته بـ https:// أو http://
+                  </p>
+                );
+              }
+              return (
+                <div className="space-y-2 pt-1">
+                  <p className="text-[11px] font-semibold text-ink-secondary">
+                    معاينة الفيديو قبل النشر:
+                  </p>
+                  <AlmasahaVideoPlayer
+                    videoUrl={previewUrl}
+                    title={title.trim() || 'معاينة الفيديو'}
+                    posterUrl={coverUrl.trim() || null}
+                    subtitle={selectedShow?.host_name || undefined}
+                  />
+                </div>
+              );
+            })()}
           </section>
 
           {/* Optional SEO section */}
