@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -22,6 +22,21 @@ import { editorialDecisionLabel, formatArabicDate, isEditorOrHigher } from '../.
 import { EDITORIAL_CATEGORIES } from '../../lib/editorialCategories';
 import { ArticleBlockRenderer } from '../articles/ArticleBlockRenderer';
 import { PoemEditor } from './PoemEditor';
+import { DraftStatusBar, type DraftSaveState } from '../ui/DraftStatusBar';
+import { ImageCropModal } from './ImageCropModal';
+import {
+  buildDraftKey,
+  deleteDraft,
+  loadDraft,
+  saveDraft,
+  shouldRestoreDraft,
+  type StoredCoverBlob,
+} from '../../lib/draftStorage';
+import {
+  isSupportedImageFile,
+  MAX_INPUT_IMAGE_BYTES,
+  type ProcessedImageResult,
+} from '../../lib/imageProcessor';
 import type {
   Article,
   ArticleBlock,
@@ -33,6 +48,26 @@ import type {
   EditorialDecision,
   EditorialReview,
 } from '../../types/database';
+
+interface ArticleDraftData {
+  title: string;
+  subtitle: string;
+  excerpt: string;
+  coverUrl: string;
+  coverCaption: string;
+  categoryId: string;
+  authorId: string;
+  kind: Exclude<ContentKind, 'poem'>;
+  status: ArticleStatus;
+  scheduledAt: string;
+  isFeatured: boolean;
+  isEditorsPick: boolean;
+  isVisible: boolean;
+  allowComments: boolean;
+  seoTitle: string;
+  seoDescription: string;
+  blocks: ArticleBlock[];
+}
 
 const BLOCK_TYPE_LABELS: Array<{ type: BlockType; label: string }> = [
   { type: 'paragraph', label: 'فقرة' },
@@ -108,6 +143,36 @@ export function ArticleEditor({
   const [reviewNote, setReviewNote] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
 
+  // Image cropping & local IndexedDB draft autosave state
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const [pendingCoverBlob, setPendingCoverBlob] = useState<StoredCoverBlob | null>(null);
+  const [pendingCoverPreviewUrl, setPendingCoverPreviewUrl] = useState('');
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [draftSaveState, setDraftSaveState] = useState<DraftSaveState>('idle');
+  const [draftLastSavedAt, setDraftLastSavedAt] = useState<number | null>(null);
+  const [draftRestoredAt, setDraftRestoredAt] = useState<number | null>(null);
+  const [hasLocalDraft, setHasLocalDraft] = useState(false);
+  const skipNextAutosaveRef = useRef(false);
+  const draftDeletedRef = useRef(false);
+  const restoredDraftAppliedRef = useRef(false);
+
+  const draftKey = useMemo(
+    () => buildDraftKey('article', user?.id, initial?.id ?? 'new'),
+    [user?.id, initial?.id]
+  );
+
+  useEffect(() => {
+    if (!pendingCoverBlob?.blob) {
+      setPendingCoverPreviewUrl('');
+      return;
+    }
+    const url = URL.createObjectURL(pendingCoverBlob.blob);
+    setPendingCoverPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [pendingCoverBlob]);
+
+  const effectiveCoverUrl = pendingCoverPreviewUrl || coverUrl;
+
   useEffect(() => {
     if (!initial?.id || initial.kind === 'poem') {
       setLoadingBlocks(false);
@@ -115,6 +180,7 @@ export function ArticleEditor({
     }
     fetchArticleBlocks(initial.id)
       .then((loaded) => {
+        if (restoredDraftAppliedRef.current) return;
         if (loaded.length > 0) {
           setBlocks(loaded);
         } else if (initial.body_text) {
@@ -124,7 +190,9 @@ export function ArticleEditor({
         }
       })
       .catch(() => {
-        toast('تعذّر تحميل بعض كتل المقال، تم عرض النص البديل مؤقتاً.', 'info');
+        if (!restoredDraftAppliedRef.current) {
+          toast('تعذّر تحميل بعض كتل المقال، تم عرض النص البديل مؤقتاً.', 'info');
+        }
       })
       .finally(() => setLoadingBlocks(false));
 
@@ -135,6 +203,269 @@ export function ArticleEditor({
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.id, initial?.body_text, initial?.kind]);
+
+  // Restore saved article draft from IndexedDB on mount / record switch
+  useEffect(() => {
+    if (initial?.kind === 'poem') return;
+    let active = true;
+    draftDeletedRef.current = false;
+    restoredDraftAppliedRef.current = false;
+    setDraftHydrated(false);
+    setDraftRestoredAt(null);
+    setHasLocalDraft(false);
+
+    loadDraft<ArticleDraftData>(draftKey)
+      .then((stored) => {
+        if (!active) return;
+        const isNew = !initial?.id;
+        if (stored && shouldRestoreDraft(stored.savedAt, isNew, initial?.updated_at)) {
+          const d = stored.data;
+          const hasBlocksText = (d.blocks ?? []).some((b) =>
+            b.block_type === 'list'
+              ? (b.content.items ?? []).some((x) => x.trim().length > 0)
+              : Boolean(b.content.text?.trim() || b.content.url?.trim() || b.content.title?.trim())
+          );
+          const hasMeaningfulContent =
+            Boolean(d.title?.trim()) ||
+            Boolean(d.subtitle?.trim()) ||
+            Boolean(d.excerpt?.trim()) ||
+            Boolean(d.coverUrl?.trim()) ||
+            Boolean(stored.coverImage?.blob) ||
+            hasBlocksText;
+
+          if (hasMeaningfulContent) {
+            restoredDraftAppliedRef.current = true;
+            skipNextAutosaveRef.current = true;
+            setTitle(d.title ?? '');
+            setSubtitle(d.subtitle ?? '');
+            setExcerpt(d.excerpt ?? '');
+            setCoverUrl(d.coverUrl ?? '');
+            setCoverCaption(d.coverCaption ?? '');
+            if (d.categoryId) setCategoryId(d.categoryId);
+            if (d.authorId !== undefined) setAuthorId(d.authorId);
+            if (d.kind) setKind(d.kind);
+            if (d.status) setStatus(d.status);
+            setScheduledAt(d.scheduledAt ?? '');
+            if (typeof d.isFeatured === 'boolean') setIsFeatured(d.isFeatured);
+            if (typeof d.isEditorsPick === 'boolean') setIsEditorsPick(d.isEditorsPick);
+            if (typeof d.isVisible === 'boolean') setIsVisible(d.isVisible);
+            if (typeof d.allowComments === 'boolean') setAllowComments(d.allowComments);
+            setSeoTitle(d.seoTitle ?? '');
+            setSeoDescription(d.seoDescription ?? '');
+            if (Array.isArray(d.blocks) && d.blocks.length > 0) {
+              setBlocks(d.blocks);
+            }
+            if (stored.coverImage?.blob) {
+              setPendingCoverBlob(stored.coverImage);
+            }
+            setDraftLastSavedAt(stored.savedAt);
+            setDraftRestoredAt(stored.savedAt);
+            setDraftSaveState('saved');
+            setHasLocalDraft(true);
+            toast('تمت استعادة مسودة المقال السابقة مع جميع حقولها.', 'info');
+          }
+        }
+      })
+      .finally(() => {
+        if (active) setDraftHydrated(true);
+      });
+
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  const currentDraftData = useMemo<ArticleDraftData>(
+    () => ({
+      title,
+      subtitle,
+      excerpt,
+      coverUrl,
+      coverCaption,
+      categoryId,
+      authorId,
+      kind,
+      status,
+      scheduledAt,
+      isFeatured,
+      isEditorsPick,
+      isVisible,
+      allowComments,
+      seoTitle,
+      seoDescription,
+      blocks,
+    }),
+    [
+      title,
+      subtitle,
+      excerpt,
+      coverUrl,
+      coverCaption,
+      categoryId,
+      authorId,
+      kind,
+      status,
+      scheduledAt,
+      isFeatured,
+      isEditorsPick,
+      isVisible,
+      allowComments,
+      seoTitle,
+      seoDescription,
+      blocks,
+    ]
+  );
+
+  const hasUnsavedContent = useMemo(() => {
+    if (pendingCoverBlob?.blob) return true;
+    const hasBlockText = blocks.some((b) =>
+      b.block_type === 'list'
+        ? (b.content.items ?? []).some((x) => x.trim().length > 0)
+        : Boolean(b.content.text?.trim() || b.content.url?.trim() || b.content.title?.trim())
+    );
+    if (!initial?.id) {
+      return Boolean(
+        title.trim() ||
+          subtitle.trim() ||
+          excerpt.trim() ||
+          coverUrl.trim() ||
+          coverCaption.trim() ||
+          seoTitle.trim() ||
+          seoDescription.trim() ||
+          hasBlockText
+      );
+    }
+    return (
+      title !== (initial.title ?? '') ||
+      subtitle !== (initial.subtitle ?? '') ||
+      excerpt !== (initial.excerpt ?? '') ||
+      coverUrl !== (initial.cover_image_url ?? '') ||
+      coverCaption !== (initial.cover_caption ?? '') ||
+      categoryId !== (initial.category_id ?? '') ||
+      authorId !== (initial.author_id ?? '') ||
+      seoTitle !== (initial.seo_title ?? '') ||
+      seoDescription !== (initial.seo_description ?? '') ||
+      hasBlockText
+    );
+  }, [pendingCoverBlob, initial, title, subtitle, excerpt, coverUrl, coverCaption, categoryId, authorId, seoTitle, seoDescription, blocks]);
+
+  const latestDraftRef = useRef({
+    data: currentDraftData,
+    coverBlob: pendingCoverBlob,
+    hasContent: hasUnsavedContent,
+    key: draftKey,
+    ownerId: user?.id ?? 'guest',
+    recordId: initial?.id ?? 'new',
+    baseUpdatedAt: initial?.updated_at ?? null,
+  });
+
+  useEffect(() => {
+    latestDraftRef.current = {
+      data: currentDraftData,
+      coverBlob: pendingCoverBlob,
+      hasContent: hasUnsavedContent,
+      key: draftKey,
+      ownerId: user?.id ?? 'guest',
+      recordId: initial?.id ?? 'new',
+      baseUpdatedAt: initial?.updated_at ?? null,
+    };
+  }, [currentDraftData, pendingCoverBlob, hasUnsavedContent, draftKey, user?.id, initial?.id, initial?.updated_at]);
+
+  const persistDraftNow = async (silent = false) => {
+    const snap = latestDraftRef.current;
+    if (!snap.hasContent || draftDeletedRef.current || initial?.kind === 'poem') return;
+    if (!silent) setDraftSaveState('saving');
+    const savedAt = Date.now();
+    const ok = await saveDraft<ArticleDraftData>({
+      key: snap.key,
+      scope: 'article',
+      ownerId: snap.ownerId,
+      recordId: snap.recordId,
+      savedAt,
+      baseUpdatedAt: snap.baseUpdatedAt,
+      data: snap.data,
+      coverImage: snap.coverBlob,
+    });
+    if (ok) {
+      setDraftLastSavedAt(savedAt);
+      setDraftSaveState('saved');
+      setHasLocalDraft(true);
+    } else if (!silent) {
+      setDraftSaveState('unavailable');
+    }
+  };
+
+  useEffect(() => {
+    if (!draftHydrated || draftDeletedRef.current || initial?.kind === 'poem') return;
+    if (skipNextAutosaveRef.current) {
+      skipNextAutosaveRef.current = false;
+      return;
+    }
+    if (!hasUnsavedContent) return;
+
+    const timer = window.setTimeout(() => {
+      void persistDraftNow(false);
+    }, 700);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftHydrated, hasUnsavedContent, currentDraftData, pendingCoverBlob]);
+
+  useEffect(() => {
+    if (!draftHydrated || initial?.kind === 'poem') return;
+    const flush = () => {
+      void persistDraftNow(true);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftHydrated]);
+
+  const handleDiscardDraft = async () => {
+    draftDeletedRef.current = true;
+    restoredDraftAppliedRef.current = false;
+    await deleteDraft(draftKey);
+    skipNextAutosaveRef.current = true;
+    setTitle(initial?.title ?? '');
+    setSubtitle(initial?.subtitle ?? '');
+    setExcerpt(initial?.excerpt ?? '');
+    setCoverUrl(initial?.cover_image_url ?? '');
+    setCoverCaption(initial?.cover_caption ?? '');
+    setPendingCoverBlob(null);
+    setCategoryId(initial?.category_id ?? categories[0]?.id ?? '');
+    setAuthorId(
+      initial?.author_id ?? (canPublish ? authors[0]?.id ?? '' : availableAuthors[0]?.id ?? '')
+    );
+    setKind(initial?.kind && initial.kind !== 'poem' ? initial.kind : 'article');
+    setStatus(initial?.status ?? 'draft');
+    setScheduledAt(initial?.scheduled_at ? initial.scheduled_at.slice(0, 16) : '');
+    setIsFeatured(initial?.is_featured ?? false);
+    setIsEditorsPick(initial?.is_editors_pick ?? false);
+    setIsVisible(initial?.is_visible ?? true);
+    setAllowComments(initial?.allow_comments ?? true);
+    setSeoTitle(initial?.seo_title ?? '');
+    setSeoDescription(initial?.seo_description ?? '');
+    setBlocks([
+      { id: 'init-1', block_order: 0, block_type: 'paragraph', content: { text: initial?.body_text ?? '' } },
+    ]);
+    setHasLocalDraft(false);
+    setDraftRestoredAt(null);
+    setDraftLastSavedAt(null);
+    setDraftSaveState('idle');
+    window.setTimeout(() => {
+      draftDeletedRef.current = false;
+    }, 300);
+    toast('تم حذف المسودة المحلية.', 'info');
+  };
 
   const handleAddEditorialReview = async () => {
     if (!initial?.id || !user || !canPublish || submittingReview) return;
@@ -188,21 +519,87 @@ export function ArticleEditor({
     setBlocks((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !user) return;
+  const uploadProcessedCover = async (blobData: StoredCoverBlob): Promise<string | null> => {
+    if (!user) return null;
     setUploadingCover(true);
     try {
-      const asset = await uploadMediaFile(STORAGE_BUCKETS.articleCovers, file, user.id, 'covers', title);
+      const fileToUpload = new File([blobData.blob], blobData.fileName, {
+        type: blobData.mimeType || 'image/jpeg',
+      });
+      const asset = await uploadMediaFile(
+        STORAGE_BUCKETS.articleCovers,
+        fileToUpload,
+        user.id,
+        'covers',
+        title || 'article'
+      );
       if (!asset.public_url) throw new Error('لم يُرجع التخزين رابطاً صالحاً للصورة.');
       setCoverUrl(asset.public_url);
+      setPendingCoverBlob(null);
+      await saveDraft<ArticleDraftData>({
+        key: draftKey,
+        scope: 'article',
+        ownerId: user.id,
+        recordId: initial?.id ?? 'new',
+        savedAt: Date.now(),
+        baseUpdatedAt: initial?.updated_at ?? null,
+        data: { ...latestDraftRef.current.data, coverUrl: asset.public_url },
+        coverImage: null,
+      });
       toast('تم رفع صورة الغلاف بنجاح.', 'success');
+      return asset.public_url;
     } catch (err) {
-      toast(formatSupabaseError(err, 'تعذّر رفع الغلاف.'), 'error');
+      toast(
+        formatSupabaseError(
+          err,
+          'تعذّر رفع الغلاف الآن، لكنه محفوظ محلياً ضمن المسودة ويمكنك إعادة المحاولة.'
+        ),
+        'error'
+      );
+      return null;
     } finally {
       setUploadingCover(false);
     }
+  };
+
+  const handleCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !user) return;
+    if (!isSupportedImageFile(file)) {
+      toast('صيغة الصورة غير مدعومة. اختر JPG أو PNG أو WebP أو AVIF.', 'error');
+      return;
+    }
+    if (file.size > MAX_INPUT_IMAGE_BYTES) {
+      toast('حجم الصورة كبير جداً. الحد الأقصى قبل المعالجة هو 15 ميجابايت.', 'error');
+      return;
+    }
+    setCropFile(file);
+  };
+
+  const handleCropConfirm = async (result: ProcessedImageResult) => {
+    setCropFile(null);
+    const blobEntry: StoredCoverBlob = {
+      blob: result.file,
+      fileName: result.file.name,
+      mimeType: result.file.type || 'image/jpeg',
+    };
+    setPendingCoverBlob(blobEntry);
+    await saveDraft<ArticleDraftData>({
+      key: draftKey,
+      scope: 'article',
+      ownerId: user?.id ?? 'guest',
+      recordId: initial?.id ?? 'new',
+      savedAt: Date.now(),
+      baseUpdatedAt: initial?.updated_at ?? null,
+      data: latestDraftRef.current.data,
+      coverImage: blobEntry,
+    });
+    setHasLocalDraft(true);
+    setDraftLastSavedAt(Date.now());
+    setDraftSaveState('saved');
+
+    await uploadProcessedCover(blobEntry);
   };
 
   const handleSave = async (targetStatus: ArticleStatus) => {
@@ -238,6 +635,16 @@ export function ArticleEditor({
 
     setSaving(true);
     try {
+      let resolvedCoverUrl = coverUrl.trim() || null;
+      if (pendingCoverBlob?.blob) {
+        const uploadedUrl = await uploadProcessedCover(pendingCoverBlob);
+        if (!uploadedUrl) {
+          setSaving(false);
+          return;
+        }
+        resolvedCoverUrl = uploadedUrl;
+      }
+
       await saveArticle({
         id: initial?.id,
         slug: initial?.slug,
@@ -245,7 +652,7 @@ export function ArticleEditor({
         title,
         subtitle,
         excerpt,
-        cover_image_url: coverUrl.trim() || null,
+        cover_image_url: resolvedCoverUrl,
         cover_caption: coverCaption,
         author_id: authorId || null,
         category_id: categoryId || null,
@@ -263,6 +670,17 @@ export function ArticleEditor({
         blocks,
         actorId: user.id,
       });
+
+      // Delete local draft ONLY after successful publishing (keep on draft save or failure)
+      if (effectiveStatus === 'published') {
+        draftDeletedRef.current = true;
+        await deleteDraft(draftKey);
+        setHasLocalDraft(false);
+        setDraftRestoredAt(null);
+      } else {
+        await persistDraftNow(true);
+      }
+
       toast(
         effectiveStatus === 'published'
           ? 'تم نشر المقال بنجاح وحفظ جميع الحقول.'
@@ -273,7 +691,8 @@ export function ArticleEditor({
       );
       onSaved();
     } catch (err) {
-      toast(formatSupabaseError(err, 'تعذّر حفظ المقال.'), 'error');
+      await persistDraftNow(true);
+      toast(formatSupabaseError(err, 'تعذّر حفظ المقال — تم الاحتفاظ بمسودتك المحلية بأمان.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -344,6 +763,14 @@ export function ArticleEditor({
         </div>
       </div>
 
+      <DraftStatusBar
+        saveState={draftSaveState}
+        lastSavedAt={draftLastSavedAt}
+        restoredFromAt={draftRestoredAt}
+        hasLocalDraft={hasLocalDraft}
+        onDiscardDraft={() => void handleDiscardDraft()}
+      />
+
       {loadingBlocks ? (
         <div className="ios-card p-10 text-center text-sm text-ink-muted">
           جارٍ تحميل محتوى المقال...
@@ -352,8 +779,8 @@ export function ArticleEditor({
         <div className="max-w-3xl mx-auto ios-card-lg p-7 sm:p-10 space-y-6">
           <h1 className="text-3xl sm:text-4xl font-bold text-ink text-center">{title || 'عنوان المقال'}</h1>
           {subtitle && <p className="text-base text-ink-muted text-center">{subtitle}</p>}
-          {coverUrl && (
-            <img src={coverUrl} alt={title} referrerPolicy="no-referrer" className="w-full rounded-2xl aspect-[16/10] object-cover" />
+          {effectiveCoverUrl && (
+            <img src={effectiveCoverUrl} alt={title} referrerPolicy="no-referrer" className="w-full rounded-2xl aspect-[16/10] object-cover" />
           )}
           <ArticleBlockRenderer blocks={blocks} />
         </div>
@@ -614,22 +1041,61 @@ export function ArticleEditor({
 
             <div className="ios-card p-5 space-y-3">
               <h3 className="text-sm font-bold text-ink">صورة الغلاف</h3>
-              {coverUrl && (
-                <img src={coverUrl} alt="غلاف المقال" referrerPolicy="no-referrer" className="w-full rounded-xl aspect-[4/3] object-cover" />
+              {effectiveCoverUrl && (
+                <div className="relative rounded-xl overflow-hidden bg-surface-subtle">
+                  <img src={effectiveCoverUrl} alt="غلاف المقال" referrerPolicy="no-referrer" className="w-full aspect-[16/10] object-cover" />
+                </div>
+              )}
+              {pendingCoverBlob && (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="text-amber-800 dark:text-amber-300 font-medium">
+                    محفوظة محلياً ولم تُرفع بعد
+                  </span>
+                  <button
+                    type="button"
+                    disabled={uploadingCover}
+                    onClick={() => void uploadProcessedCover(pendingCoverBlob)}
+                    className="px-2.5 py-1 rounded-full bg-amber-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    رفع الآن
+                  </button>
+                </div>
               )}
               <input
                 type="url"
                 dir="ltr"
                 value={coverUrl}
-                onChange={(e) => setCoverUrl(e.target.value)}
+                onChange={(e) => {
+                  setCoverUrl(e.target.value);
+                  if (e.target.value.trim()) setPendingCoverBlob(null);
+                }}
                 placeholder="https://..."
                 className="w-full px-3 py-2.5 rounded-xl bg-canvas hairline text-xs text-ink text-right outline-none"
               />
-              <label className="ios-tap w-full min-h-[40px] rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                <span>{uploadingCover ? 'جارٍ الرفع...' : 'رفع صورة من الجهاز'}</span>
-                <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={handleCoverUpload} disabled={uploadingCover} className="sr-only" />
-              </label>
+              <div className="flex flex-wrap gap-2">
+                <label className="ios-tap flex-1 min-h-[40px] rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingCover ? 'جارٍ الرفع...' : effectiveCoverUrl ? 'استبدال الصورة' : 'رفع صورة من الجهاز'}</span>
+                  <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={handleCoverUpload} disabled={uploadingCover} className="sr-only" />
+                </label>
+                {effectiveCoverUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverUrl('');
+                      setPendingCoverBlob(null);
+                    }}
+                    disabled={uploadingCover}
+                    className="ios-tap min-h-[40px] px-3.5 rounded-full bg-red-500/10 text-red-700 dark:text-red-400 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                    aria-label="حذف صورة الغلاف"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-ink-muted leading-relaxed">
+                يُتاح قص وتوسيط الصورة وتحسين حجمها تلقائياً عند الرفع دون الحاجة لتعديلها خارج الموقع.
+              </p>
               <input
                 type="text"
                 value={coverCaption}
@@ -658,6 +1124,16 @@ export function ArticleEditor({
             </div>
           </aside>
         </div>
+      )}
+
+      {cropFile && (
+        <ImageCropModal
+          file={cropFile}
+          defaultPresetId="16:10"
+          title="تجهيز وقص غلاف المقال"
+          onCancel={() => setCropFile(null)}
+          onConfirm={(result) => void handleCropConfirm(result)}
+        />
       )}
     </div>
   );

@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getCategoryVisual } from '../../lib/editorialCategories';
+import { resolveCoverImageUrl } from '../../lib/imageProcessor';
 import { CategoryIcon } from './CategoryIcon';
 
 interface EditorialImageProps {
@@ -10,6 +11,7 @@ interface EditorialImageProps {
   priority?: boolean;
   categorySlug?: string | null;
   categoryName?: string | null;
+  objectPosition?: string;
 }
 
 export function EditorialImage({
@@ -20,10 +22,19 @@ export function EditorialImage({
   priority = false,
   categorySlug,
   categoryName,
+  objectPosition = 'center',
 }: EditorialImageProps) {
+  const cleanSrc = resolveCoverImageUrl(src);
   const [failed, setFailed] = useState(false);
+  const [retried, setRetried] = useState(false);
 
-  if (!src || failed) {
+  // Reset error/retry flags whenever the image URL changes so valid covers are never stuck on fallback
+  useEffect(() => {
+    setFailed(false);
+    setRetried(false);
+  }, [cleanSrc]);
+
+  if (!cleanSrc || failed) {
     const visual = getCategoryVisual(categorySlug);
     return (
       <div
@@ -55,12 +66,19 @@ export function EditorialImage({
   return (
     <div className={`relative overflow-hidden bg-surface-subtle ${aspectClass} ${className}`}>
       <img
-        src={src}
+        src={cleanSrc}
         alt={alt}
-        referrerPolicy="no-referrer"
+        referrerPolicy={retried ? undefined : 'no-referrer'}
         loading={priority ? 'eager' : 'lazy'}
         decoding="async"
-        onError={() => setFailed(true)}
+        onError={() => {
+          if (!retried) {
+            setRetried(true);
+          } else {
+            setFailed(true);
+          }
+        }}
+        style={{ objectPosition }}
         className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
       />
     </div>

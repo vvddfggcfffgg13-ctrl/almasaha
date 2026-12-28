@@ -13,8 +13,9 @@ import {
   shareContent,
 } from '../lib/utils';
 import { applyPageSeo, buildPersonSchema } from '../lib/seo';
-import { isIraqiPopularPoem } from '../lib/poetryConfig';
+import { isIraqiPopularPoem, resolvePoemPoetName } from '../lib/poetryConfig';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { PoemCover } from '../components/articles/PoemCover';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import type { Article, Author } from '../types/database';
 
@@ -198,14 +199,30 @@ export function AuthorProfilePage() {
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
             {articles.map((art) => (
               <Link key={art.id} to={`/article/${art.slug}`} className="ios-tap ios-card p-3.5 group space-y-3">
-                <EditorialImage
-                  src={art.cover_image_url}
-                  alt={art.title}
-                  aspectClass="aspect-[4/3]"
-                  className="rounded-xl"
-                  categorySlug={art.category?.slug}
-                  categoryName={art.category?.name_ar}
-                />
+                {art.kind === 'poem' ? (
+                  <PoemCover
+                    title={art.title}
+                    poetName={resolvePoemPoetName(art) || author.display_name}
+                    coverUrl={art.cover_image_url}
+                    poetryType={art.poetry_type}
+                    categorySlug={art.category?.slug}
+                    isIraqi={isIraqiPopularPoem(art)}
+                    variant="card"
+                    aspectClass="aspect-[4/3]"
+                    showExcerpt={false}
+                    showTextOnPhoto={false}
+                    className="rounded-xl"
+                  />
+                ) : (
+                  <EditorialImage
+                    src={art.cover_image_url}
+                    alt={art.title}
+                    aspectClass="aspect-[4/3]"
+                    className="rounded-xl"
+                    categorySlug={art.category?.slug}
+                    categoryName={art.category?.name_ar}
+                  />
+                )}
                 <div className="px-1 pb-1 space-y-1.5">
                   <p className="text-xs text-ink-muted">
                     {art.kind === 'poem' && art.poetry_type ? art.poetry_type : kindLabel(art.kind)} · {formatArabicDate(art.published_at)}

@@ -11,6 +11,8 @@ import {
   normalizeClassicalPoetryForm,
   resolvePoemPoetName,
 } from '../lib/poetryConfig';
+import { PoemCover } from '../components/articles/PoemCover';
+import { EditorialImage } from '../components/ui/EditorialImage';
 
 const SUGGESTIONS = ['بغداد', 'الشعر', 'الشعر الشعبي العراقي', 'الأبوذية', 'الدارمي', 'الزهيري', 'الفلسفة'];
 
@@ -156,12 +158,24 @@ export function SearchPage() {
               <h2 className="font-display text-2xl font-bold text-ink">المقالات</h2>
               <div className="divide-y divide-[var(--border-hairline)]">
                 {results.articles.map((art) => (
-                  <Link key={art.id} to={`/article/${art.slug}`} className="block py-4 group space-y-1">
-                    <p className="text-xs text-ink-muted">
-                      {art.category?.name_ar} · {art.author?.display_name} · {formatArabicDate(art.published_at)}
-                    </p>
-                    <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{art.title}</h3>
-                    <p className="text-sm text-ink-secondary line-clamp-2">{art.excerpt}</p>
+                  <Link key={art.id} to={`/article/${art.slug}`} className="py-4 group flex items-center gap-4">
+                    <div className="w-24 sm:w-32 shrink-0">
+                      <EditorialImage
+                        src={art.cover_image_url}
+                        alt={art.title}
+                        aspectClass="aspect-[4/3]"
+                        className="rounded-xl"
+                        categorySlug={art.category?.slug}
+                        categoryName={art.category?.name_ar}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-xs text-ink-muted">
+                        {art.category?.name_ar} · {art.author?.display_name} · {formatArabicDate(art.published_at)}
+                      </p>
+                      <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{art.title}</h3>
+                      <p className="text-sm text-ink-secondary line-clamp-2">{art.excerpt}</p>
+                    </div>
                   </Link>
                 ))}
               </div>
@@ -174,22 +188,40 @@ export function SearchPage() {
               <div className="divide-y divide-[var(--border-hairline)]">
                 {results.poems.map((p) => {
                   const iraqi = isIraqiPopularPoem(p);
+                  const poetName = resolvePoemPoetName(p);
                   return (
-                    <Link key={p.id} to={`/article/${p.slug}`} className="block py-4 group space-y-1">
-                      <p className="text-xs text-ink-muted">
-                        <span className={iraqi ? 'text-amber-800 dark:text-amber-300 font-semibold' : ''}>
-                          {p.poetry_type
-                            ? iraqi
-                              ? p.poetry_type
-                              : normalizeClassicalPoetryForm(p.poetry_type)
-                            : iraqi
-                            ? 'شعر شعبي عراقي'
-                            : 'قصيدة'}
-                        </span>
-                        {iraqi ? ' · شعر شعبي عراقي' : ''}
-                        {resolvePoemPoetName(p) ? ` · ${resolvePoemPoetName(p)}` : ''}
-                      </p>
-                      <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{p.title}</h3>
+                    <Link key={p.id} to={`/article/${p.slug}`} className="py-4 group flex items-center gap-4">
+                      <div className="w-24 sm:w-32 shrink-0">
+                        <PoemCover
+                          title={p.title}
+                          poetName={poetName}
+                          coverUrl={p.cover_image_url}
+                          poetryType={p.poetry_type}
+                          categorySlug={p.category?.slug}
+                          isIraqi={iraqi}
+                          variant="compact"
+                          aspectClass="aspect-[4/3]"
+                          showExcerpt={false}
+                          showTextOnPhoto={false}
+                          className="rounded-xl"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="text-xs text-ink-muted">
+                          <span className={iraqi ? 'text-amber-800 dark:text-amber-300 font-semibold' : ''}>
+                            {p.poetry_type
+                              ? iraqi
+                                ? p.poetry_type
+                                : normalizeClassicalPoetryForm(p.poetry_type)
+                              : iraqi
+                              ? 'شعر شعبي عراقي'
+                              : 'قصيدة'}
+                          </span>
+                          {iraqi ? ' · شعر شعبي عراقي' : ''}
+                          {poetName ? ` · ${poetName}` : ''}
+                        </p>
+                        <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{p.title}</h3>
+                      </div>
                     </Link>
                   );
                 })}

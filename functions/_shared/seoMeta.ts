@@ -92,9 +92,19 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export function inferImageMime(url?: string | null): string {
+  const clean = (url ?? '').split('?')[0].split('#')[0].toLowerCase();
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  if (clean.endsWith('.avif')) return 'image/avif';
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+  return '';
+}
+
 export function cleanText(text?: string | null, maxLength = 160): string {
   if (!text) return '';
   const plain = text
+    .replace(/\|\|\|/g, ' … ')
     .replace(/<[^>]*>/g, ' ')
     .replace(/[#*_`>]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -143,6 +153,7 @@ export function injectSeoMeta(html: string, meta: PageMetaPayload): string {
   })();
 
   const ogImage = meta.imageUrl || `${origin}/og-image.png`;
+  const secureOgImage = ogImage.replace(/^http:\/\//i, 'https://');
   const twitterImage = meta.twitterImageUrl || (meta.isDefaultImage !== false && !meta.imageUrl
     ? `${origin}/twitter-card.png`
     : ogImage);
@@ -169,13 +180,18 @@ export function injectSeoMeta(html: string, meta: PageMetaPayload): string {
   out = replaceOrInsertMeta(out, 'property', 'og:description', meta.description);
   out = replaceOrInsertMeta(out, 'property', 'og:url', meta.canonicalUrl);
   out = replaceOrInsertMeta(out, 'property', 'og:image', ogImage);
-  out = replaceOrInsertMeta(out, 'property', 'og:image:secure_url', ogImage);
+  out = replaceOrInsertMeta(out, 'property', 'og:image:secure_url', secureOgImage);
   out = replaceOrInsertMeta(out, 'property', 'og:image:alt', imageAlt);
 
   if (meta.imageUrl && meta.isDefaultImage === false) {
     out = removeMetaTag(out, 'property', 'og:image:width');
     out = removeMetaTag(out, 'property', 'og:image:height');
-    out = removeMetaTag(out, 'property', 'og:image:type');
+    const inferredMime = inferImageMime(meta.imageUrl);
+    if (inferredMime) {
+      out = replaceOrInsertMeta(out, 'property', 'og:image:type', inferredMime);
+    } else {
+      out = removeMetaTag(out, 'property', 'og:image:type');
+    }
   } else {
     out = replaceOrInsertMeta(out, 'property', 'og:image:type', 'image/png');
     out = replaceOrInsertMeta(out, 'property', 'og:image:width', '1200');

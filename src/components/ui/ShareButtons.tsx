@@ -35,6 +35,51 @@ export function ShareButtons({ title, description, path, label = 'مشاركة:'
   const shareText = description?.trim()
     ? `${title} — ${description.trim().slice(0, 120)}`
     : title;
+  const telegramText = shareText.replace(/\|\|\|/g, ' … ').replace(/\s+/g, ' ').trim();
+  const telegramWebUrl = `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(telegramText)}`;
+  const telegramAppUrl = `tg://msg_url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(telegramText)}`;
+
+  const handleTelegramClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    if (!isMobile || typeof window === 'undefined') {
+      // Desktop: let the native <a href="https://t.me/share/url?..." target="_blank"> handle it
+      return;
+    }
+
+    e.preventDefault();
+    let appOpened = false;
+    const markOpened = () => {
+      if (document.visibilityState === 'hidden') {
+        appOpened = true;
+      }
+    };
+    const markPageHide = () => {
+      appOpened = true;
+    };
+
+    const cleanup = () => {
+      document.removeEventListener('visibilitychange', markOpened);
+      window.removeEventListener('pagehide', markPageHide);
+      window.removeEventListener('blur', markPageHide);
+    };
+
+    document.addEventListener('visibilitychange', markOpened);
+    window.addEventListener('pagehide', markPageHide);
+    window.addEventListener('blur', markPageHide);
+
+    // Attempt to open the installed Telegram app directly on Android/iOS
+    window.location.href = telegramAppUrl;
+
+    // Fallback to official Telegram Web share page if the app is not installed
+    window.setTimeout(() => {
+      cleanup();
+      if (!appOpened) {
+        window.location.href = telegramWebUrl;
+      }
+    }, 900);
+  };
 
   const platforms = [
     {
@@ -53,7 +98,7 @@ export function ShareButtons({ title, description, path, label = 'مشاركة:'
       id: 'telegram',
       name: 'تيليجرام',
       ariaLabel: 'مشاركة عبر تيليجرام',
-      href: `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareText)}`,
+      href: telegramWebUrl,
       className: 'hover:bg-[#26A5E4]/15 hover:text-[#1D8AC0] dark:hover:text-[#26A5E4]',
       icon: (
         <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
@@ -117,6 +162,7 @@ export function ShareButtons({ title, description, path, label = 'مشاركة:'
           href={platform.href}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={platform.id === 'telegram' ? handleTelegramClick : undefined}
           aria-label={platform.ariaLabel}
           title={platform.ariaLabel}
           className={`ios-tap w-9 h-9 rounded-full bg-surface-subtle text-ink-secondary inline-flex items-center justify-center transition-colors ${platform.className}`}

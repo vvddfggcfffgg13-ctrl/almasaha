@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isIraqiPopularPoem, normalizeClassicalPoetryForm } from '../../lib/poetryConfig';
+import { resolveCoverImageUrl } from '../../lib/imageProcessor';
 
 export interface PoemCoverProps {
   title: string;
@@ -12,6 +13,9 @@ export interface PoemCoverProps {
   variant?: 'hero' | 'card' | 'compact';
   priority?: boolean;
   showExcerpt?: boolean;
+  /** When false on compact cards that already display title/poet below/beside the image, show only the clean cover photo if one exists. */
+  showTextOnPhoto?: boolean;
+  aspectClass?: string;
   className?: string;
 }
 
@@ -150,14 +154,18 @@ export function PoemCover({
   variant = 'hero',
   priority = false,
   showExcerpt = true,
+  showTextOnPhoto = true,
+  aspectClass: aspectClassOverride,
   className = '',
 }: PoemCoverProps) {
   const [imageFailed, setImageFailed] = useState(false);
+  const [imageRetried, setImageRetried] = useState(false);
 
-  const normalizedCoverUrl = (coverUrl ?? '').trim();
+  const normalizedCoverUrl = resolveCoverImageUrl(coverUrl);
 
   useEffect(() => {
     setImageFailed(false);
+    setImageRetried(false);
   }, [normalizedCoverUrl]);
 
   const isIraqi = useMemo(() => {
@@ -193,11 +201,12 @@ export function PoemCover({
   const hasPhoto = Boolean(normalizedCoverUrl) && !imageFailed;
 
   const aspectClass =
-    variant === 'hero'
+    aspectClassOverride ||
+    (variant === 'hero'
       ? 'aspect-[4/3] sm:aspect-[16/9]'
       : variant === 'card'
       ? 'aspect-[16/10]'
-      : 'aspect-[16/10]';
+      : 'aspect-[16/10]');
 
   const paddingClass =
     variant === 'hero'
@@ -235,31 +244,41 @@ export function PoemCover({
           <img
             src={normalizedCoverUrl}
             alt={cleanTitle}
-            referrerPolicy="no-referrer"
+            referrerPolicy={imageRetried ? undefined : 'no-referrer'}
             loading={priority ? 'eager' : 'lazy'}
             decoding="async"
-            onError={() => setImageFailed(true)}
+            onError={() => {
+              if (!imageRetried) {
+                setImageRetried(true);
+              } else {
+                setImageFailed(true);
+              }
+            }}
             className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.03]"
           />
-          {/* Balanced literary scrim for crisp Arabic contrast without hiding artwork */}
-          <div
-            aria-hidden="true"
-            className="absolute inset-0"
-            style={{
-              background:
-                'linear-gradient(180deg, rgba(10,12,16,0.34) 0%, rgba(10,12,16,0.46) 45%, rgba(10,12,16,0.84) 100%)',
-            }}
-          />
+          {showTextOnPhoto && (
+            /* Balanced literary scrim for crisp Arabic contrast without hiding artwork */
+            <div
+              aria-hidden="true"
+              className="absolute inset-0"
+              style={{
+                background:
+                  'linear-gradient(180deg, rgba(10,12,16,0.34) 0%, rgba(10,12,16,0.46) 45%, rgba(10,12,16,0.84) 100%)',
+              }}
+            />
+          )}
         </>
       )}
 
       {/* Subtle architectural editorial inner frame */}
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute ${
-          variant === 'hero' ? 'inset-3 sm:inset-5' : 'inset-2.5 sm:inset-3'
-        } rounded-xl border ${hasPhoto ? 'border-white/18' : palette.borderColor}`}
-      />
+      {(!hasPhoto || showTextOnPhoto) && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute ${
+            variant === 'hero' ? 'inset-3 sm:inset-5' : 'inset-2.5 sm:inset-3'
+          } rounded-xl border ${hasPhoto ? 'border-white/18' : palette.borderColor}`}
+        />
+      )}
 
       {/* Quiet watermark emblem in default literary covers */}
       {!hasPhoto && (
@@ -276,6 +295,7 @@ export function PoemCover({
       )}
 
       {/* Foreground independent editable text layers */}
+      {(!hasPhoto || showTextOnPhoto) && (
       <div className={`relative z-10 h-full w-full flex flex-col justify-between ${paddingClass}`}>
         {/* Top editorial row */}
         <div className="flex items-center justify-between gap-3">
@@ -360,6 +380,7 @@ export function PoemCover({
           <div className="sr-only">مجلة المساحة | ALMASAHA</div>
         )}
       </div>
+      )}
     </div>
   );
 }

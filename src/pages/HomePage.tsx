@@ -15,7 +15,7 @@ import {
   getCategoryRoute,
   getCategoryVisual,
 } from '../lib/editorialCategories';
-import { isIraqiPopularPoem } from '../lib/poetryConfig';
+import { isIraqiPopularPoem, resolvePoemPoetName } from '../lib/poetryConfig';
 import {
   canAccessAdmin,
   formatArabicDate,
@@ -29,6 +29,7 @@ import {
   FOUNDER_ROLE,
 } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { PoemCover } from '../components/articles/PoemCover';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
 import { HomePageSkeleton } from '../components/ui/Skeleton';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -43,6 +44,48 @@ interface LoadIssue {
 function getEditorialOrder(author: Author): number {
   const n = Number(author.social_links?.editorial_order);
   return Number.isFinite(n) ? n : 9999;
+}
+
+function ContentCardCover({
+  article,
+  aspectClass,
+  className = '',
+  priority = false,
+}: {
+  article: Article;
+  aspectClass: string;
+  className?: string;
+  priority?: boolean;
+}) {
+  if (article.kind === 'poem') {
+    return (
+      <PoemCover
+        title={article.title}
+        poetName={resolvePoemPoetName(article)}
+        coverUrl={article.cover_image_url}
+        poetryType={article.poetry_type}
+        categorySlug={article.category?.slug}
+        isIraqi={isIraqiPopularPoem(article)}
+        variant="card"
+        aspectClass={aspectClass}
+        showExcerpt={false}
+        showTextOnPhoto={false}
+        priority={priority}
+        className={className}
+      />
+    );
+  }
+  return (
+    <EditorialImage
+      src={article.cover_image_url}
+      alt={article.title}
+      aspectClass={aspectClass}
+      className={className}
+      categorySlug={article.category?.slug}
+      categoryName={article.category?.name_ar}
+      priority={priority}
+    />
+  );
 }
 
 function TopicShelf({
@@ -76,12 +119,9 @@ function TopicShelf({
             to={`/article/${art.slug}`}
             className="ios-tap group ios-card overflow-hidden flex flex-col"
           >
-            <EditorialImage
-              src={art.cover_image_url}
-              alt={art.title}
+            <ContentCardCover
+              article={art}
               aspectClass="aspect-[4/3]"
-              categorySlug={art.category?.slug}
-              categoryName={art.category?.name_ar}
             />
             <div className="p-5 flex-1 flex flex-col space-y-2">
               <p className="text-xs text-ink-muted">
@@ -337,13 +377,10 @@ export function HomePage() {
               >
                 <div className="grid lg:grid-cols-12 items-stretch">
                   <div className="lg:col-span-7">
-                    <EditorialImage
-                      src={lead.cover_image_url}
-                      alt={lead.title}
+                    <ContentCardCover
+                      article={lead}
                       aspectClass="aspect-[16/10]"
                       className="h-full"
-                      categorySlug={lead.category?.slug}
-                      categoryName={lead.category?.name_ar}
                       priority
                     />
                   </div>
@@ -393,12 +430,9 @@ export function HomePage() {
                     to={`/article/${art.slug}`}
                     className="ios-tap group ios-card overflow-hidden flex flex-col"
                   >
-                    <EditorialImage
-                      src={art.cover_image_url}
-                      alt={art.title}
+                    <ContentCardCover
+                      article={art}
                       aspectClass="aspect-[4/3]"
-                      categorySlug={art.category?.slug}
-                      categoryName={art.category?.name_ar}
                     />
                     <div className="p-5 flex-1 flex flex-col space-y-2.5">
                       <p className="text-xs text-ink-muted">
@@ -458,13 +492,10 @@ export function HomePage() {
                       </p>
                     </div>
                     <div className="sm:col-span-4 order-1 sm:order-2">
-                      <EditorialImage
-                        src={art.cover_image_url}
-                        alt={art.title}
+                      <ContentCardCover
+                        article={art}
                         aspectClass="aspect-[4/3]"
                         className="rounded-xl"
-                        categorySlug={art.category?.slug}
-                        categoryName={art.category?.name_ar}
                       />
                     </div>
                   </Link>

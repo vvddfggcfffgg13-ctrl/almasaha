@@ -30,7 +30,7 @@ import { EditorialImage } from '../components/ui/EditorialImage';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
-import { getPoemDisplaySubtitle, resolvePoemPoetName } from '../lib/poetryConfig';
+import { getPoemDisplaySubtitle, isIraqiPopularPoem, resolvePoemPoetName } from '../lib/poetryConfig';
 import { PoemView } from '../components/articles/PoemView';
 import { PoemCover } from '../components/articles/PoemCover';
 import { CommentsSection } from '../components/articles/CommentsSection';
@@ -555,14 +555,30 @@ export function ArticlePage() {
           <div className="grid md:grid-cols-3 gap-5">
             {related.map((art) => (
               <Link key={art.id} to={`/article/${art.slug}`} className="ios-tap ios-card p-3.5 group space-y-3">
-                <EditorialImage
-                  src={art.cover_image_url}
-                  alt={art.title}
-                  aspectClass="aspect-[4/3]"
-                  className="rounded-xl"
-                  categorySlug={art.category?.slug}
-                  categoryName={art.category?.name_ar}
-                />
+                {art.kind === 'poem' ? (
+                  <PoemCover
+                    title={art.title}
+                    poetName={resolvePoemPoetName(art)}
+                    coverUrl={art.cover_image_url}
+                    poetryType={art.poetry_type}
+                    categorySlug={art.category?.slug}
+                    isIraqi={isIraqiPopularPoem(art)}
+                    variant="card"
+                    aspectClass="aspect-[4/3]"
+                    showExcerpt={false}
+                    showTextOnPhoto={false}
+                    className="rounded-xl"
+                  />
+                ) : (
+                  <EditorialImage
+                    src={art.cover_image_url}
+                    alt={art.title}
+                    aspectClass="aspect-[4/3]"
+                    className="rounded-xl"
+                    categorySlug={art.category?.slug}
+                    categoryName={art.category?.name_ar}
+                  />
+                )}
                 <div className="px-1 space-y-1.5 pb-1">
                   <p className="text-xs text-ink-muted">{art.category?.name_ar} · {art.reading_time_minutes} د</p>
                   <h3 className="text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">

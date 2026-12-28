@@ -11,7 +11,9 @@ import {
 import { canAccessAdmin, formatArabicDate, kindLabel } from '../lib/utils';
 import { applyPageSeo, buildBreadcrumbSchema, buildCollectionSchema } from '../lib/seo';
 import { useAuth } from '../contexts/AuthContext';
+import { isIraqiPopularPoem, resolvePoemPoetName } from '../lib/poetryConfig';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { PoemCover } from '../components/articles/PoemCover';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
 import { EmptyState } from '../components/ui/EmptyState';
 import type { Article, Category } from '../types/database';
@@ -179,14 +181,30 @@ export function CategoryPage() {
               to={`/article/${art.slug}`}
               className="ios-tap ios-card p-3.5 group space-y-3 flex flex-col"
             >
-              <EditorialImage
-                src={art.cover_image_url}
-                alt={art.title}
-                aspectClass="aspect-[4/3]"
-                className="rounded-xl"
-                categorySlug={art.category?.slug || slug}
-                categoryName={art.category?.name_ar || title}
-              />
+              {art.kind === 'poem' ? (
+                <PoemCover
+                  title={art.title}
+                  poetName={resolvePoemPoetName(art)}
+                  coverUrl={art.cover_image_url}
+                  poetryType={art.poetry_type}
+                  categorySlug={art.category?.slug || slug}
+                  isIraqi={isIraqiPopularPoem(art)}
+                  variant="card"
+                  aspectClass="aspect-[4/3]"
+                  showExcerpt={false}
+                  showTextOnPhoto={false}
+                  className="rounded-xl"
+                />
+              ) : (
+                <EditorialImage
+                  src={art.cover_image_url}
+                  alt={art.title}
+                  aspectClass="aspect-[4/3]"
+                  className="rounded-xl"
+                  categorySlug={art.category?.slug || slug}
+                  categoryName={art.category?.name_ar || title}
+                />
+              )}
               <div className="px-1 pb-1 space-y-2 flex-1 flex flex-col">
                 <div className="flex items-center gap-2 text-xs text-ink-muted">
                   <span className="text-accent font-medium">{kindLabel(art.kind)}</span>

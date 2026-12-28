@@ -46,6 +46,21 @@ import {
 } from '../../lib/poetryConfig';
 import { PoemView } from '../articles/PoemView';
 import { PoemCover } from '../articles/PoemCover';
+import { DraftStatusBar, type DraftSaveState } from '../ui/DraftStatusBar';
+import { ImageCropModal } from './ImageCropModal';
+import {
+  buildDraftKey,
+  deleteDraft,
+  loadDraft,
+  saveDraft,
+  shouldRestoreDraft,
+  type StoredCoverBlob,
+} from '../../lib/draftStorage';
+import {
+  isSupportedImageFile,
+  MAX_INPUT_IMAGE_BYTES,
+  type ProcessedImageResult,
+} from '../../lib/imageProcessor';
 import type {
   Article,
   ArticleStatus,
@@ -54,6 +69,34 @@ import type {
   EditorialDecision,
   EditorialReview,
 } from '../../types/database';
+
+interface PoemDraftData {
+  title: string;
+  track: PoetryTrack;
+  selectedForm: string;
+  customForm: string;
+  meter: string;
+  rhyme: string;
+  rawi: string;
+  theme: string;
+  extraNote: string;
+  specialty: PoetrySpecialty;
+  bodyText: string;
+  excerpt: string;
+  poetName: string;
+  authorId: string;
+  categoryId: string;
+  status: ArticleStatus;
+  coverUrl: string;
+  coverCaption: string;
+  scheduledAt: string;
+  isFeatured: boolean;
+  isEditorsPick: boolean;
+  isVisible: boolean;
+  allowComments: boolean;
+  seoDescription: string;
+  showExcerptOnCover: boolean;
+}
 
 type PoetryTrack = 'classical' | 'iraqi';
 
@@ -167,6 +210,36 @@ export function PoemEditor({
   const [reviewNote, setReviewNote] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
 
+  // Image cropping & local draft autosave state
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const [pendingCoverBlob, setPendingCoverBlob] = useState<StoredCoverBlob | null>(null);
+  const [pendingCoverPreviewUrl, setPendingCoverPreviewUrl] = useState<string>('');
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [draftSaveState, setDraftSaveState] = useState<DraftSaveState>('idle');
+  const [draftLastSavedAt, setDraftLastSavedAt] = useState<number | null>(null);
+  const [draftRestoredAt, setDraftRestoredAt] = useState<number | null>(null);
+  const [hasLocalDraft, setHasLocalDraft] = useState(false);
+  const skipNextAutosaveRef = useRef(false);
+  const draftDeletedRef = useRef(false);
+
+  const draftKey = useMemo(
+    () => buildDraftKey('poem', user?.id, initial?.id ?? 'new'),
+    [user?.id, initial?.id]
+  );
+
+  // Maintain live object URL for any un-uploaded cover Blob restored from IndexedDB or cropped locally
+  useEffect(() => {
+    if (!pendingCoverBlob?.blob) {
+      setPendingCoverPreviewUrl('');
+      return;
+    }
+    const url = URL.createObjectURL(pendingCoverBlob.blob);
+    setPendingCoverPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [pendingCoverBlob]);
+
+  const effectiveCoverUrl = pendingCoverPreviewUrl || coverUrl;
+
   const isIraqi = track === 'iraqi';
   const effectivePoetryType =
     selectedForm === 'أخرى' ? customForm.trim() || 'أخرى' : selectedForm;
@@ -184,6 +257,319 @@ export function PoemEditor({
         // Role may not have reviews yet
       });
   }, [initial?.id]);
+
+  // Restore saved poem draft from IndexedDB on mount / record switch
+  useEffect(() => {
+    let active = true;
+    draftDeletedRef.current = false;
+    setDraftHydrated(false);
+    setDraftRestoredAt(null);
+    setHasLocalDraft(false);
+
+    loadDraft<PoemDraftData>(draftKey)
+      .then((stored) => {
+        if (!active) return;
+        const isNew = !initial?.id;
+        if (stored && shouldRestoreDraft(stored.savedAt, isNew, initial?.updated_at)) {
+          const d = stored.data;
+          const hasMeaningfulContent =
+            Boolean(d.title?.trim()) ||
+            Boolean(d.bodyText?.trim()) ||
+            Boolean(d.excerpt?.trim()) ||
+            Boolean(d.poetName?.trim()) ||
+            Boolean(d.coverUrl?.trim()) ||
+            Boolean(stored.coverImage?.blob);
+
+          if (hasMeaningfulContent) {
+            skipNextAutosaveRef.current = true;
+            setTitle(d.title ?? '');
+            setTrack(d.track ?? initialTrack);
+            setSelectedForm(d.selectedForm ?? initialFormSelection.selected);
+            setCustomForm(d.customForm ?? '');
+            setMeter(d.meter ?? '');
+            setRhyme(d.rhyme ?? '');
+            setRawi(d.rawi ?? '');
+            setTheme(d.theme ?? '');
+            setExtraNote(d.extraNote ?? '');
+            if (d.specialty) setSpecialty(d.specialty);
+            setBodyText(d.bodyText ?? '');
+            setExcerpt(d.excerpt ?? '');
+            setPoetName(d.poetName ?? '');
+            setAuthorId(d.authorId ?? '');
+            if (d.categoryId) setCategoryId(d.categoryId);
+            if (d.status) setStatus(d.status);
+            setCoverUrl(d.coverUrl ?? '');
+            setCoverCaption(d.coverCaption ?? '');
+            setScheduledAt(d.scheduledAt ?? '');
+            if (typeof d.isFeatured === 'boolean') setIsFeatured(d.isFeatured);
+            if (typeof d.isEditorsPick === 'boolean') setIsEditorsPick(d.isEditorsPick);
+            if (typeof d.isVisible === 'boolean') setIsVisible(d.isVisible);
+            if (typeof d.allowComments === 'boolean') setAllowComments(d.allowComments);
+            setSeoDescription(d.seoDescription ?? '');
+            if (typeof d.showExcerptOnCover === 'boolean') {
+              setShowExcerptOnCover(d.showExcerptOnCover);
+            }
+            if (stored.coverImage?.blob) {
+              setPendingCoverBlob(stored.coverImage);
+            }
+            setDraftLastSavedAt(stored.savedAt);
+            setDraftRestoredAt(stored.savedAt);
+            setDraftSaveState('saved');
+            setHasLocalDraft(true);
+            toast('تمت استعادة مسودة القصيدة السابقة مع جميع حقولها.', 'info');
+          }
+        }
+      })
+      .finally(() => {
+        if (active) setDraftHydrated(true);
+      });
+
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  const currentDraftData = useMemo<PoemDraftData>(
+    () => ({
+      title,
+      track,
+      selectedForm,
+      customForm,
+      meter,
+      rhyme,
+      rawi,
+      theme,
+      extraNote,
+      specialty,
+      bodyText,
+      excerpt,
+      poetName,
+      authorId,
+      categoryId,
+      status,
+      coverUrl,
+      coverCaption,
+      scheduledAt,
+      isFeatured,
+      isEditorsPick,
+      isVisible,
+      allowComments,
+      seoDescription,
+      showExcerptOnCover,
+    }),
+    [
+      title,
+      track,
+      selectedForm,
+      customForm,
+      meter,
+      rhyme,
+      rawi,
+      theme,
+      extraNote,
+      specialty,
+      bodyText,
+      excerpt,
+      poetName,
+      authorId,
+      categoryId,
+      status,
+      coverUrl,
+      coverCaption,
+      scheduledAt,
+      isFeatured,
+      isEditorsPick,
+      isVisible,
+      allowComments,
+      seoDescription,
+      showExcerptOnCover,
+    ]
+  );
+
+  const hasUnsavedContent = useMemo(() => {
+    if (pendingCoverBlob?.blob) return true;
+    if (!initial?.id) {
+      return Boolean(
+        title.trim() ||
+          bodyText.trim() ||
+          excerpt.trim() ||
+          poetName.trim() ||
+          coverUrl.trim() ||
+          coverCaption.trim() ||
+          meter.trim() ||
+          rhyme.trim() ||
+          rawi.trim() ||
+          theme.trim() ||
+          extraNote.trim() ||
+          seoDescription.trim()
+      );
+    }
+    return (
+      title !== (initial.title ?? '') ||
+      bodyText !== (initial.body_text ?? '') ||
+      excerpt !== (initial.excerpt ?? '') ||
+      coverUrl !== (initial.cover_image_url ?? '') ||
+      coverCaption !== (initial.cover_caption ?? '') ||
+      authorId !== (initial.author_id ?? '') ||
+      categoryId !== (initial.category_id ?? '') ||
+      effectivePoetryType !== (initial.poetry_type ?? '') ||
+      poetName !== (initialParsedMeta.poetName ?? initial.author?.display_name ?? '') ||
+      meter !== (initialParsedMeta.meter ?? '') ||
+      rhyme !== (initialParsedMeta.rhyme ?? '') ||
+      rawi !== (initialParsedMeta.rawi ?? '') ||
+      theme !== (initialParsedMeta.theme ?? '') ||
+      extraNote !== (initialParsedMeta.extraNote ?? '') ||
+      seoDescription !== (initial.seo_description ?? '')
+    );
+  }, [
+    pendingCoverBlob,
+    initial,
+    initialParsedMeta,
+    title,
+    bodyText,
+    excerpt,
+    poetName,
+    coverUrl,
+    coverCaption,
+    authorId,
+    categoryId,
+    effectivePoetryType,
+    meter,
+    rhyme,
+    rawi,
+    theme,
+    extraNote,
+    seoDescription,
+  ]);
+
+  const latestDraftRef = useRef({
+    data: currentDraftData,
+    coverBlob: pendingCoverBlob,
+    hasContent: hasUnsavedContent,
+    key: draftKey,
+    ownerId: user?.id ?? 'guest',
+    recordId: initial?.id ?? 'new',
+    baseUpdatedAt: initial?.updated_at ?? null,
+  });
+
+  useEffect(() => {
+    latestDraftRef.current = {
+      data: currentDraftData,
+      coverBlob: pendingCoverBlob,
+      hasContent: hasUnsavedContent,
+      key: draftKey,
+      ownerId: user?.id ?? 'guest',
+      recordId: initial?.id ?? 'new',
+      baseUpdatedAt: initial?.updated_at ?? null,
+    };
+  }, [currentDraftData, pendingCoverBlob, hasUnsavedContent, draftKey, user?.id, initial?.id, initial?.updated_at]);
+
+  const persistDraftNow = async (silent = false) => {
+    const snap = latestDraftRef.current;
+    if (!snap.hasContent || draftDeletedRef.current) return;
+    if (!silent) setDraftSaveState('saving');
+    const savedAt = Date.now();
+    const ok = await saveDraft<PoemDraftData>({
+      key: snap.key,
+      scope: 'poem',
+      ownerId: snap.ownerId,
+      recordId: snap.recordId,
+      savedAt,
+      baseUpdatedAt: snap.baseUpdatedAt,
+      data: snap.data,
+      coverImage: snap.coverBlob,
+    });
+    if (ok) {
+      setDraftLastSavedAt(savedAt);
+      setDraftSaveState('saved');
+      setHasLocalDraft(true);
+    } else if (!silent) {
+      setDraftSaveState('unavailable');
+    }
+  };
+
+  // Debounced autosave to IndexedDB while typing or editing cover
+  useEffect(() => {
+    if (!draftHydrated || draftDeletedRef.current) return;
+    if (skipNextAutosaveRef.current) {
+      skipNextAutosaveRef.current = false;
+      return;
+    }
+    if (!hasUnsavedContent) return;
+
+    const timer = window.setTimeout(() => {
+      void persistDraftNow(false);
+    }, 700);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftHydrated, hasUnsavedContent, currentDraftData, pendingCoverBlob]);
+
+  // Best-effort flush when tab is hidden or browser closes
+  useEffect(() => {
+    if (!draftHydrated) return;
+    const flush = () => {
+      void persistDraftNow(true);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftHydrated]);
+
+  const handleDiscardDraft = async () => {
+    draftDeletedRef.current = true;
+    await deleteDraft(draftKey);
+    skipNextAutosaveRef.current = true;
+    setTitle(initial?.title ?? '');
+    setTrack(initialTrack);
+    setSelectedForm(initialFormSelection.selected);
+    setCustomForm(initialFormSelection.custom);
+    setMeter(initialParsedMeta.meter ?? '');
+    setRhyme(initialParsedMeta.rhyme ?? '');
+    setRawi(initialParsedMeta.rawi ?? '');
+    setTheme(initialParsedMeta.theme ?? '');
+    setExtraNote(initialParsedMeta.extraNote ?? '');
+    setSpecialty(
+      initial
+        ? inferPoetrySpecialty(initial)
+        : initialTrack === 'iraqi'
+        ? 'الشعر الشعبي العراقي'
+        : 'الشعر العمودي والبحور'
+    );
+    setBodyText(initial?.body_text ?? '');
+    setExcerpt(initial?.excerpt ?? '');
+    setPoetName(initialParsedMeta.poetName ?? initial?.author?.display_name ?? '');
+    setAuthorId(initial?.author_id ?? '');
+    setCategoryId(defaultCategoryId);
+    setStatus(initial?.status ?? 'draft');
+    setCoverUrl(initial?.cover_image_url ?? '');
+    setCoverCaption(initial?.cover_caption ?? '');
+    setPendingCoverBlob(null);
+    setScheduledAt(initial?.scheduled_at ? initial.scheduled_at.slice(0, 16) : '');
+    setIsFeatured(initial?.is_featured ?? false);
+    setIsEditorsPick(initial?.is_editors_pick ?? false);
+    setIsVisible(initial?.is_visible ?? true);
+    setAllowComments(initial?.allow_comments ?? true);
+    setSeoDescription(initial?.seo_description ?? '');
+    setShowExcerptOnCover(true);
+    setHasLocalDraft(false);
+    setDraftRestoredAt(null);
+    setDraftLastSavedAt(null);
+    setDraftSaveState('idle');
+    window.setTimeout(() => {
+      draftDeletedRef.current = false;
+    }, 300);
+    toast('تم حذف المسودة المحلية.', 'info');
+  };
 
   const suggestSpecialtyFor = (nextTrack: PoetryTrack, nextForm: string): PoetrySpecialty => {
     if (nextTrack === 'iraqi') return 'الشعر الشعبي العراقي';
@@ -233,41 +619,99 @@ export function PoemEditor({
     });
   };
 
-  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !user) return;
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
-    if (!allowedTypes.includes(file.type)) {
-      toast('صيغة الصورة غير مدعومة. اختر JPG أو PNG أو WebP أو AVIF.', 'error');
-      return;
-    }
-    if (file.size > 8 * 1024 * 1024) {
-      toast('حجم الصورة كبير جداً. الحد الأقصى المسموح هو 8 ميجابايت.', 'error');
-      return;
-    }
+  const uploadProcessedCover = async (blobData: StoredCoverBlob): Promise<string | null> => {
+    if (!user) return null;
     setUploadingCover(true);
     try {
+      const fileToUpload = new File([blobData.blob], blobData.fileName, {
+        type: blobData.mimeType || 'image/jpeg',
+      });
       const asset = await uploadMediaFile(
         STORAGE_BUCKETS.articleCovers,
-        file,
+        fileToUpload,
         user.id,
         'covers',
         title || 'poem'
       );
       if (!asset.public_url) throw new Error('لم يُرجع التخزين رابطاً صالحاً للصورة.');
+      const previousUrl = coverUrl;
       setCoverUrl(asset.public_url);
-      toast(coverUrl ? 'تم استبدال صورة غلاف القصيدة بنجاح.' : 'تم رفع صورة غلاف القصيدة بنجاح.', 'success');
+      setPendingCoverBlob(null);
+      // Persist updated draft immediately with the permanent public URL
+      await saveDraft<PoemDraftData>({
+        key: draftKey,
+        scope: 'poem',
+        ownerId: user.id,
+        recordId: initial?.id ?? 'new',
+        savedAt: Date.now(),
+        baseUpdatedAt: initial?.updated_at ?? null,
+        data: { ...latestDraftRef.current.data, coverUrl: asset.public_url },
+        coverImage: null,
+      });
+      toast(
+        previousUrl ? 'تم استبدال صورة غلاف القصيدة بنجاح.' : 'تم رفع صورة غلاف القصيدة بنجاح.',
+        'success'
+      );
+      return asset.public_url;
     } catch (err) {
-      toast(formatSupabaseError(err, 'تعذّر رفع الصورة.'), 'error');
+      toast(
+        formatSupabaseError(
+          err,
+          'تعذّر رفع الصورة الآن، لكنها محفوظة محلياً ضمن المسودة ويمكنك إعادة المحاولة.'
+        ),
+        'error'
+      );
+      return null;
     } finally {
       setUploadingCover(false);
     }
   };
 
+  const handleCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !user) return;
+    if (!isSupportedImageFile(file)) {
+      toast('صيغة الصورة غير مدعومة. اختر JPG أو PNG أو WebP أو AVIF.', 'error');
+      return;
+    }
+    if (file.size > MAX_INPUT_IMAGE_BYTES) {
+      toast('حجم الصورة كبير جداً. الحد الأقصى قبل المعالجة هو 15 ميجابايت.', 'error');
+      return;
+    }
+    setCropFile(file);
+  };
+
+  const handleCropConfirm = async (result: ProcessedImageResult) => {
+    setCropFile(null);
+    const blobEntry: StoredCoverBlob = {
+      blob: result.file,
+      fileName: result.file.name,
+      mimeType: result.file.type || 'image/jpeg',
+    };
+    // Save image blob locally in IndexedDB BEFORE upload so it is never lost
+    setPendingCoverBlob(blobEntry);
+    await saveDraft<PoemDraftData>({
+      key: draftKey,
+      scope: 'poem',
+      ownerId: user?.id ?? 'guest',
+      recordId: initial?.id ?? 'new',
+      savedAt: Date.now(),
+      baseUpdatedAt: initial?.updated_at ?? null,
+      data: latestDraftRef.current.data,
+      coverImage: blobEntry,
+    });
+    setHasLocalDraft(true);
+    setDraftLastSavedAt(Date.now());
+    setDraftSaveState('saved');
+
+    await uploadProcessedCover(blobEntry);
+  };
+
   const handleRemoveCover = () => {
     setCoverUrl('');
     setCoverCaption('');
+    setPendingCoverBlob(null);
     toast('تم حذف صورة الغلاف والعودة إلى التصميم الأدبي الافتراضي.', 'info');
   };
 
@@ -324,6 +768,17 @@ export function PoemEditor({
 
     setSaving(true);
     try {
+      let resolvedCoverUrl = coverUrl.trim() || null;
+      // If a cropped cover image is still saved locally (e.g., previous offline/failed upload), upload it first
+      if (pendingCoverBlob?.blob) {
+        const uploadedUrl = await uploadProcessedCover(pendingCoverBlob);
+        if (!uploadedUrl) {
+          setSaving(false);
+          return;
+        }
+        resolvedCoverUrl = uploadedUrl;
+      }
+
       await saveArticle({
         id: initial?.id,
         slug: initial?.slug,
@@ -331,7 +786,7 @@ export function PoemEditor({
         title,
         subtitle: formatPoemMetaSubtitle(currentMeta),
         excerpt: autoExcerpt,
-        cover_image_url: coverUrl.trim() || null,
+        cover_image_url: resolvedCoverUrl,
         cover_caption: coverCaption,
         author_id: authorId || null,
         category_id: categoryId || null,
@@ -350,6 +805,16 @@ export function PoemEditor({
         actorId: user.id,
       });
 
+      // Delete local draft ONLY after successful publishing (never on draft save or failure)
+      if (effectiveStatus === 'published') {
+        draftDeletedRef.current = true;
+        await deleteDraft(draftKey);
+        setHasLocalDraft(false);
+        setDraftRestoredAt(null);
+      } else {
+        await persistDraftNow(true);
+      }
+
       toast(
         effectiveStatus === 'published'
           ? 'تم نشر القصيدة بنجاح.'
@@ -360,7 +825,9 @@ export function PoemEditor({
       );
       onSaved();
     } catch (err) {
-      toast(formatSupabaseError(err, 'تعذّر حفظ القصيدة.'), 'error');
+      // Keep local draft intact on any failure
+      await persistDraftNow(true);
+      toast(formatSupabaseError(err, 'تعذّر حفظ القصيدة — تم الاحتفاظ بمسودتك المحلية بأمان.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -461,6 +928,14 @@ export function PoemEditor({
         </div>
       </div>
 
+      <DraftStatusBar
+        saveState={draftSaveState}
+        lastSavedAt={draftLastSavedAt}
+        restoredFromAt={draftRestoredAt}
+        hasLocalDraft={hasLocalDraft}
+        onDiscardDraft={() => void handleDiscardDraft()}
+      />
+
       {preview ? (
         <div className="max-w-3xl mx-auto ios-card-lg p-6 sm:p-10 space-y-6">
           <div className="text-center space-y-2">
@@ -474,14 +949,14 @@ export function PoemEditor({
               title={title || 'عنوان القصيدة'}
               poetName={effectivePoetName}
               excerpt={showExcerptOnCover ? excerpt : ''}
-              coverUrl={coverUrl}
+              coverUrl={effectiveCoverUrl}
               poetryType={effectivePoetryType}
               categorySlug={selectedCategorySlug}
               isIraqi={isIraqi}
               variant="hero"
               className="rounded-2xl shadow-sm"
             />
-            {coverUrl && coverCaption && (
+            {effectiveCoverUrl && coverCaption && (
               <figcaption className="text-xs text-ink-muted text-center">
                 {coverCaption}
               </figcaption>
@@ -664,7 +1139,7 @@ export function PoemEditor({
                   title={title || 'عنوان القصيدة'}
                   poetName={effectivePoetName}
                   excerpt={showExcerptOnCover ? excerpt : ''}
-                  coverUrl={coverUrl}
+                  coverUrl={effectiveCoverUrl}
                   poetryType={effectivePoetryType}
                   categorySlug={selectedCategorySlug}
                   isIraqi={isIraqi}
@@ -704,13 +1179,29 @@ export function PoemEditor({
 
               {/* Upload / Replace / Remove Controls */}
               <div className="space-y-2.5 pt-2 border-t border-divider">
+                {pendingCoverBlob && (
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-amber-800 dark:text-amber-300 font-medium">
+                      صورة الغلاف محفوظة محلياً في المسودة ولم تُرفع إلى التخزين بعد.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={uploadingCover}
+                      onClick={() => void uploadProcessedCover(pendingCoverBlob)}
+                      className="px-3 py-1 rounded-full bg-amber-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {uploadingCover ? 'جارٍ الرفع...' : 'رفع الصورة الآن'}
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="ios-tap min-h-[40px] px-4 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-accent-hover transition-colors">
                     <Upload className="w-3.5 h-3.5" />
                     <span>
                       {uploadingCover
                         ? 'جارٍ رفع الصورة...'
-                        : coverUrl
+                        : effectiveCoverUrl
                         ? 'استبدال صورة الغلاف'
                         : 'رفع صورة غلاف'}
                     </span>
@@ -723,7 +1214,7 @@ export function PoemEditor({
                     />
                   </label>
 
-                  {coverUrl && (
+                  {effectiveCoverUrl && (
                     <button
                       type="button"
                       onClick={handleRemoveCover}
@@ -736,7 +1227,9 @@ export function PoemEditor({
                   )}
 
                   <span className="text-[11px] text-ink-muted mr-auto">
-                    {coverUrl
+                    {pendingCoverBlob
+                      ? 'صورة محفوظة محلياً (قيد الرفع)'
+                      : coverUrl
                       ? 'صورة مخصّصة مرفوعة'
                       : 'يُستخدم حالياً التصميم الافتراضي لهوية مجلة المساحة'}
                   </span>
@@ -747,7 +1240,10 @@ export function PoemEditor({
                     type="url"
                     dir="ltr"
                     value={coverUrl}
-                    onChange={(e) => setCoverUrl(e.target.value)}
+                    onChange={(e) => {
+                      setCoverUrl(e.target.value);
+                      if (e.target.value.trim()) setPendingCoverBlob(null);
+                    }}
                     placeholder="أو ألصق رابط صورة مباشرة https://..."
                     className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink text-right outline-none focus:border-accent"
                   />
@@ -760,7 +1256,7 @@ export function PoemEditor({
                   />
                 </div>
                 <p className="text-[11px] text-ink-muted">
-                  الأبعاد الموصى بها: أفقية (16:9 أو 16:10) بدقة مناسبة، JPG / PNG / WebP / AVIF حتى 8 ميجابايت.
+                  يمكنك رفع أي صورة من جهازك (JPG / PNG / WebP / AVIF) وسيتم ضبطها وقصّها وتحسين حجمها تلقائياً لتناسب الغلاف والبطاقة دون الحاجة لتعديلها مسبقاً.
                 </p>
               </div>
             </div>
@@ -1156,6 +1652,16 @@ export function PoemEditor({
             )}
           </aside>
         </div>
+      )}
+
+      {cropFile && (
+        <ImageCropModal
+          file={cropFile}
+          defaultPresetId="16:9"
+          title="تجهيز وقص غلاف القصيدة"
+          onCancel={() => setCropFile(null)}
+          onConfirm={(result) => void handleCropConfirm(result)}
+        />
       )}
     </div>
   );

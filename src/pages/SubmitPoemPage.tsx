@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -25,9 +25,30 @@ import {
   IRAQI_POETRY_TYPES,
 } from '../lib/poetryConfig';
 import { PoemView } from '../components/articles/PoemView';
+import { DraftStatusBar, type DraftSaveState } from '../components/ui/DraftStatusBar';
+import {
+  buildDraftKey,
+  deleteDraft,
+  loadDraft,
+  saveDraft,
+} from '../lib/draftStorage';
 import type { Category } from '../types/database';
 
 type TrackMode = 'iraqi' | 'classical';
+
+interface SubmitPoemDraftData {
+  track: TrackMode;
+  title: string;
+  poetryType: string;
+  customType: string;
+  theme: string;
+  bodyText: string;
+  notes: string;
+  fullName: string;
+  email: string;
+  rightsAck: boolean;
+  volunteerAck: boolean;
+}
 
 export function SubmitPoemPage() {
   const { user, profile, role } = useAuth();
@@ -61,6 +82,20 @@ export function SubmitPoemPage() {
   const [submittedMode, setSubmittedMode] = useState<'article' | 'submission' | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
 
+  // Local IndexedDB autosave state for poem submissions
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [draftSaveState, setDraftSaveState] = useState<DraftSaveState>('idle');
+  const [draftLastSavedAt, setDraftLastSavedAt] = useState<number | null>(null);
+  const [draftRestoredAt, setDraftRestoredAt] = useState<number | null>(null);
+  const [hasLocalDraft, setHasLocalDraft] = useState(false);
+  const skipNextAutosaveRef = useRef(false);
+  const draftDeletedRef = useRef(false);
+
+  const draftKey = useMemo(
+    () => buildDraftKey('poem-submit', user?.id ?? 'guest', 'new'),
+    [user?.id]
+  );
+
   const canSubmitAsContributor =
     Boolean(user) &&
     (role === 'founder' || role === 'editor_in_chief' || role === 'editor' || role === 'contributor');
@@ -80,6 +115,154 @@ export function SubmitPoemPage() {
     if (profile?.full_name && !fullName) setFullName(profile.full_name);
     if (user?.email && !email) setEmail(user.email);
   }, [profile?.full_name, user?.email, fullName, email]);
+
+  useEffect(() => {
+    let active = true;
+    draftDeletedRef.current = false;
+    setDraftHydrated(false);
+    loadDraft<SubmitPoemDraftData>(draftKey)
+      .then((stored) => {
+        if (!active || !stored) return;
+        const d = stored.data;
+        const hasMeaningful =
+          Boolean(d.title?.trim()) ||
+          Boolean(d.bodyText?.trim()) ||
+          Boolean(d.notes?.trim());
+        if (!hasMeaningful) return;
+        skipNextAutosaveRef.current = true;
+        if (d.track) setTrack(d.track);
+        setTitle(d.title ?? '');
+        if (d.poetryType) setPoetryType(d.poetryType);
+        setCustomType(d.customType ?? '');
+        if (d.theme) setTheme(d.theme);
+        setBodyText(d.bodyText ?? '');
+        setNotes(d.notes ?? '');
+        if (d.fullName) setFullName(d.fullName);
+        if (d.email) setEmail(d.email);
+        setRightsAck(Boolean(d.rightsAck));
+        setVolunteerAck(Boolean(d.volunteerAck));
+        setDraftLastSavedAt(stored.savedAt);
+        setDraftRestoredAt(stored.savedAt);
+        setDraftSaveState('saved');
+        setHasLocalDraft(true);
+        toast('تمت استعادة مسودة قصيدتك السابقة.', 'info');
+      })
+      .finally(() => {
+        if (active) setDraftHydrated(true);
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  const currentDraftData = useMemo<SubmitPoemDraftData>(
+    () => ({
+      track,
+      title,
+      poetryType,
+      customType,
+      theme,
+      bodyText,
+      notes,
+      fullName,
+      email,
+      rightsAck,
+      volunteerAck,
+    }),
+    [track, title, poetryType, customType, theme, bodyText, notes, fullName, email, rightsAck, volunteerAck]
+  );
+
+  const hasUnsavedContent = Boolean(title.trim() || bodyText.trim() || notes.trim() || customType.trim());
+
+  const latestRef = useRef({
+    data: currentDraftData,
+    hasContent: hasUnsavedContent,
+    key: draftKey,
+    ownerId: user?.id ?? 'guest',
+  });
+
+  useEffect(() => {
+    latestRef.current = {
+      data: currentDraftData,
+      hasContent: hasUnsavedContent,
+      key: draftKey,
+      ownerId: user?.id ?? 'guest',
+    };
+  }, [currentDraftData, hasUnsavedContent, draftKey, user?.id]);
+
+  const persistDraftNow = async (silent = false) => {
+    const snap = latestRef.current;
+    if (!snap.hasContent || draftDeletedRef.current || submittedMode) return;
+    if (!silent) setDraftSaveState('saving');
+    const savedAt = Date.now();
+    const ok = await saveDraft<SubmitPoemDraftData>({
+      key: snap.key,
+      scope: 'poem-submit',
+      ownerId: snap.ownerId,
+      recordId: 'new',
+      savedAt,
+      data: snap.data,
+    });
+    if (ok) {
+      setDraftLastSavedAt(savedAt);
+      setDraftSaveState('saved');
+      setHasLocalDraft(true);
+    } else if (!silent) {
+      setDraftSaveState('unavailable');
+    }
+  };
+
+  useEffect(() => {
+    if (!draftHydrated || draftDeletedRef.current || submittedMode) return;
+    if (skipNextAutosaveRef.current) {
+      skipNextAutosaveRef.current = false;
+      return;
+    }
+    if (!hasUnsavedContent) return;
+    const timer = window.setTimeout(() => {
+      void persistDraftNow(false);
+    }, 700);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftHydrated, hasUnsavedContent, currentDraftData, submittedMode]);
+
+  useEffect(() => {
+    if (!draftHydrated || submittedMode) return;
+    const flush = () => void persistDraftNow(true);
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftHydrated, submittedMode]);
+
+  const handleDiscardDraft = async () => {
+    draftDeletedRef.current = true;
+    await deleteDraft(draftKey);
+    skipNextAutosaveRef.current = true;
+    setTitle('');
+    setCustomType('');
+    setBodyText('');
+    setNotes('');
+    setRightsAck(false);
+    setVolunteerAck(false);
+    setHasLocalDraft(false);
+    setDraftRestoredAt(null);
+    setDraftLastSavedAt(null);
+    setDraftSaveState('idle');
+    window.setTimeout(() => {
+      draftDeletedRef.current = false;
+    }, 300);
+    toast('تم حذف مسودة القصيدة المحلية.', 'info');
+  };
 
   const handleTrackSwitch = (next: TrackMode) => {
     setTrack(next);
@@ -160,6 +343,10 @@ export function SubmitPoemPage() {
           actorId: user.id,
         });
 
+        draftDeletedRef.current = true;
+        await deleteDraft(draftKey);
+        setHasLocalDraft(false);
+        setDraftRestoredAt(null);
         setSubmittedMode('article');
         toast('أُرسلت القصيدة للمراجعة التحريرية بنجاح ولن تُنشر إلا بعد الموافقة.', 'success');
       } else {
@@ -211,6 +398,10 @@ export function SubmitPoemPage() {
           return;
         }
 
+        draftDeletedRef.current = true;
+        await deleteDraft(draftKey);
+        setHasLocalDraft(false);
+        setDraftRestoredAt(null);
         setSubmittedMode('submission');
         toast('استلمنا قصيدتك بنجاح ضمن قائمة المراجعة التحريرية.', 'success');
       }
@@ -315,6 +506,14 @@ export function SubmitPoemPage() {
           </div>
         </button>
       </div>
+
+      <DraftStatusBar
+        saveState={draftSaveState}
+        lastSavedAt={draftLastSavedAt}
+        restoredFromAt={draftRestoredAt}
+        hasLocalDraft={hasLocalDraft}
+        onDiscardDraft={() => void handleDiscardDraft()}
+      />
 
       <form onSubmit={handleSubmit} noValidate className="ios-card-lg p-6 sm:p-8 space-y-6">
         {!canSubmitAsContributor && (
