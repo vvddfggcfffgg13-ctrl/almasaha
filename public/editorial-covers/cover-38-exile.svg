@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Editorial cover artwork">
+  <defs>
+    <linearGradient id="g_cover_38_exile_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141c24"/>
+      <stop offset="100%" stop-color="#263442"/>
+    </linearGradient>
+    <radialGradient id="r_cover_38_exile_svg" cx="52%" cy="44%" r="62%">
+      <stop offset="0%" stop-color="#d7a96c" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#141c24" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#g_cover_38_exile_svg)"/>
+  <rect width="1600" height="900" fill="url(#r_cover_38_exile_svg)"/>
+  
+  <circle cx="800" cy="450" r="300" fill="none" stroke="#d7a96c" stroke-width="1.6" stroke-dasharray="10 12" opacity="0.45"/>
+  <circle cx="800" cy="450" r="210" fill="none" stroke="#9db5c8" stroke-width="1.4" opacity="0.42"/>
+  <path d="M180 610 Q520 340 800 450 T1420 270" fill="none" stroke="#d7a96c" stroke-width="3" opacity="0.9"/>
+  <path d="M180 650 Q560 440 860 510 T1420 350" fill="none" stroke="#8aa5bc" stroke-width="1.8" opacity="0.45"/>
+  <circle cx="465" cy="452" r="14" fill="#d7a96c"/>
+  <circle cx="1155" cy="368" r="10" fill="#e6c99b" opacity="0.85"/>
+  <line x1="180" y1="690" x2="1420" y2="690" stroke="#9db5c8" stroke-width="1.2" opacity="0.28"/>
+  <polygon points="800,190 818,225 800,215 782,225" fill="#d7a96c" opacity="0.75"/>
+
+  <rect x="88" y="72" width="1424" height="756" fill="none" stroke="#e6c99b" stroke-opacity="0.22" stroke-width="1.5"/>
+</svg>

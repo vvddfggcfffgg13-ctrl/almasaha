@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="Editorial visual diagram">
+  <rect width="1200" height="480" fill="#181614"/>
+  <rect x="28" y="28" width="1144" height="424" fill="none" stroke="#c99b66" stroke-opacity="0.22" stroke-width="1.5"/>
+  
+    <line x1="110" y1="245" x2="1090" y2="245" stroke="#c99b66" stroke-width="2.5" opacity="0.7"/>
+    <line x1="150" y1="245" x2="150" y2="140" stroke="#e2d2b5" stroke-opacity="0.45" stroke-width="1.4"/><circle cx="150" cy="245" r="10" fill="#c99b66"/><circle cx="150" cy="135" r="5" fill="#e2d2b5" opacity="0.8"/><line x1="330" y1="245" x2="330" y2="340" stroke="#e2d2b5" stroke-opacity="0.45" stroke-width="1.4"/><circle cx="330" cy="245" r="8" fill="#c99b66"/><circle cx="330" cy="345" r="5" fill="#e2d2b5" opacity="0.8"/><line x1="510" y1="245" x2="510" y2="140" stroke="#e2d2b5" stroke-opacity="0.45" stroke-width="1.4"/><circle cx="510" cy="245" r="8" fill="#c99b66"/><circle cx="510" cy="135" r="5" fill="#e2d2b5" opacity="0.8"/><line x1="690" y1="245" x2="690" y2="340" stroke="#e2d2b5" stroke-opacity="0.45" stroke-width="1.4"/><circle cx="690" cy="245" r="8" fill="#c99b66"/><circle cx="690" cy="345" r="5" fill="#e2d2b5" opacity="0.8"/><line x1="870" y1="245" x2="870" y2="140" stroke="#e2d2b5" stroke-opacity="0.45" stroke-width="1.4"/><circle cx="870" cy="245" r="8" fill="#c99b66"/><circle cx="870" cy="135" r="5" fill="#e2d2b5" opacity="0.8"/><line x1="1050" y1="245" x2="1050" y2="340" stroke="#e2d2b5" stroke-opacity="0.45" stroke-width="1.4"/><circle cx="1050" cy="245" r="10" fill="#c99b66"/><circle cx="1050" cy="345" r="5" fill="#e2d2b5" opacity="0.8"/>
+  
+</svg>

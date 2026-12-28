@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Editorial cover artwork">
+  <defs>
+    <linearGradient id="g_cover_42_prose_poem_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#181a24"/>
+      <stop offset="100%" stop-color="#2a2e40"/>
+    </linearGradient>
+    <radialGradient id="r_cover_42_prose_poem_svg" cx="52%" cy="44%" r="62%">
+      <stop offset="0%" stop-color="#cf8ba3" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#181a24" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#g_cover_42_prose_poem_svg)"/>
+  <rect width="1600" height="900" fill="url(#r_cover_42_prose_poem_svg)"/>
+  
+  <g stroke="#7d859c" stroke-width="2" opacity="0.35">
+    <line x1="180" y1="260" x2="660" y2="260"/><line x1="180" y1="320" x2="660" y2="320"/>
+    <line x1="180" y1="380" x2="660" y2="380"/><line x1="180" y1="440" x2="660" y2="440"/>
+    <line x1="180" y1="500" x2="660" y2="500"/><line x1="180" y1="560" x2="660" y2="560"/>
+    <line x1="180" y1="620" x2="660" y2="620"/>
+  </g>
+  <path d="M660 260 C840 240, 920 390, 1410 280" fill="none" stroke="#cf8ba3" stroke-width="3.2" opacity="0.9"/>
+  <path d="M660 380 C880 460, 1020 300, 1410 430" fill="none" stroke="#ebd2dc" stroke-width="2.2" opacity="0.72"/>
+  <path d="M660 500 C840 430, 1090 650, 1410 540" fill="none" stroke="#cf8ba3" stroke-width="2.6" opacity="0.65"/>
+  <path d="M660 620 C900 710, 1140 580, 1410 660" fill="none" stroke="#8a96ba" stroke-width="1.8" opacity="0.45"/>
+  <line x1="660" y1="190" x2="660" y2="710" stroke="#ebd2dc" stroke-width="1.5" stroke-dasharray="6 8" opacity="0.4"/>
+
+  <rect x="88" y="72" width="1424" height="756" fill="none" stroke="#ebd2dc" stroke-opacity="0.22" stroke-width="1.5"/>
+</svg>

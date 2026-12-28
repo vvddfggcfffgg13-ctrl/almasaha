@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="Editorial visual diagram">
+  <rect width="1200" height="480" fill="#1f1b18"/>
+  <rect x="28" y="28" width="1144" height="424" fill="none" stroke="#d8a468" stroke-opacity="0.22" stroke-width="1.5"/>
+  
+    <circle cx="330" cy="240" r="120" fill="#d8a468" fill-opacity="0.1" stroke="#d8a468" stroke-width="2.2"/>
+    <circle cx="330" cy="240" r="68" fill="none" stroke="#e3c7a2" stroke-width="1.6"/>
+    <circle cx="330" cy="240" r="24" fill="#d8a468"/>
+    <line x1="485" y1="240" x2="625" y2="240" stroke="#e3c7a2" stroke-width="2" stroke-dasharray="6 6"/>
+    <rect x="680" y="119" width="120" height="92" fill="#9eb8b3" fill-opacity="0.1" stroke="#9eb8b3" stroke-width="2"/><circle cx="740" cy="165" r="11" fill="#d8a468"/><rect x="860" y="119" width="120" height="92" fill="#9eb8b3" fill-opacity="0.1" stroke="#9eb8b3" stroke-width="2"/><circle cx="920" cy="165" r="11" fill="#d8a468"/><rect x="680" y="269" width="120" height="92" fill="#9eb8b3" fill-opacity="0.1" stroke="#9eb8b3" stroke-width="2"/><circle cx="740" cy="315" r="11" fill="#d8a468"/><rect x="860" y="269" width="120" height="92" fill="#9eb8b3" fill-opacity="0.1" stroke="#9eb8b3" stroke-width="2"/><circle cx="920" cy="315" r="11" fill="#d8a468"/>
+  
+</svg>

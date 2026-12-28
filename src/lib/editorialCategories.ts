@@ -14,7 +14,8 @@ export type CategoryIconKey =
   | 'languages'
   | 'layers'
   | 'globe'
-  | 'graduation-cap';
+  | 'graduation-cap'
+  | 'user-round';
 
 export interface EditorialCategorySpec {
   slug: string;
@@ -243,6 +244,19 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
     gradientClass: 'from-zinc-500/12 via-slate-500/5 to-transparent dark:from-zinc-400/16 dark:via-transparent dark:to-transparent',
     coverGradientStyle: 'linear-gradient(135deg, rgba(63,63,70,0.16) 0%, rgba(24,24,27,0.05) 100%)',
     barColorClass: 'bg-zinc-700 dark:bg-zinc-300',
+  },
+  {
+    slug: 'iraqi-arab-figures',
+    name_ar: 'شخصيات عراقية وعربية',
+    name_en: 'Iraqi & Arab Figures',
+    description: 'سير ودراسات صحفية وتحليلات موسوعية لشخصيات عراقية وعربية مؤثرة في الأدب والشعر والفكر والسياسة والتاريخ.',
+    display_order: 17,
+    icon: 'user-round',
+    accentTextClass: 'text-amber-900 dark:text-amber-200',
+    tintBgClass: 'bg-amber-700/10 dark:bg-amber-300/15',
+    gradientClass: 'from-amber-700/14 via-stone-500/6 to-transparent dark:from-amber-500/18 dark:via-transparent dark:to-transparent',
+    coverGradientStyle: 'linear-gradient(135deg, rgba(146,64,14,0.18) 0%, rgba(41,37,36,0.08) 100%)',
+    barColorClass: 'bg-amber-800 dark:bg-amber-300',
   },
 ];
 

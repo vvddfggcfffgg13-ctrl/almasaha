@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Editorial cover plate">
+  <defs>
+    <linearGradient id="g_cover_26_katea_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1d242b"/>
+      <stop offset="100%" stop-color="#3b4652"/>
+    </linearGradient>
+    <radialGradient id="r_cover_26_katea_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#d6a45b" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#1d242b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#g_cover_26_katea_svg)"/>
+  <rect width="1600" height="900" fill="url(#r_cover_26_katea_svg)"/>
+  
+      <path d="M0 640 Q400 540 800 620 T1600 580 L1600 900 L0 900 Z" fill="#14191e" opacity="0.72"/>
+      <path d="M0 700 Q380 610 780 690 T1600 660 L1600 900 L0 900 Z" fill="#0d1115" opacity="0.88"/>
+      <circle cx="1140" cy="300" r="145" fill="none" stroke="#d6a45b" stroke-width="2" opacity="0.5"/>
+      <path d="M1070 215 A110 110 0 1 0 1210 385 A86 86 0 1 1 1070 215 Z" fill="#d6a45b" opacity="0.9"/>
+      <g stroke="#8aa2b8" stroke-width="1.5" opacity="0.4">
+        <line x1="200" y1="680" x2="1400" y2="680"/>
+        <line x1="280" y1="715" x2="1320" y2="715"/>
+        <line x1="360" y1="750" x2="1240" y2="750"/>
+      </g>
+      <path d="M260 640 L480 280 L700 640 Z" fill="none" stroke="#d6a45b" stroke-width="1.8" opacity="0.42"/>
+      <circle cx="480" cy="280" r="8" fill="#d6a45b"/>
+      <rect x="110" y="90" width="1380" height="720" fill="none" stroke="#d6a45b" stroke-opacity="0.22" stroke-width="1.5"/>
+    
+</svg>

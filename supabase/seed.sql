@@ -44,7 +44,8 @@ insert into public.categories (slug, name_ar, name_en, description, display_orde
   ('translations',        'الترجمات',            'Translations',         'نصوص ومقالات وقصائد وحوارات عالمية مختارة منقولة إلى العربية بعناية أدبية.', 12, true),
   ('special-dossiers',    'ملفات خاصة',          'Special Dossiers',     'ملفات تحريرية جامعة تتناول قضية فكرية أو أدبية أو تاريخية من زوايا متعددة.', 13, true),
   ('contemporary-issues', 'قضايا معاصرة',        'Contemporary Issues',  'مقاربات في التقنية والإنسان، والتحولات الرقمية والبيئية والفكرية في عالم اليوم.', 14, true),
-  ('studies-research',    'دراسات وأبحاث',       'Studies & Research',   'أوراق بحثية ودراسات مطوّلة وموثّقة في العلوم الإنسانية والاجتماعية والفكرية.', 15, true)
+  ('studies-research',    'دراسات وأبحاث',       'Studies & Research',   'أوراق بحثية ودراسات مطوّلة وموثّقة في العلوم الإنسانية والاجتماعية والفكرية.', 15, true),
+  ('iraqi-arab-figures',  'شخصيات عراقية وعربية', 'Iraqi & Arab Figures', 'سير ودراسات صحفية وتحليلات موسوعية لشخصيات عراقية وعربية مؤثرة في الأدب والشعر والفكر والسياسة والتاريخ.', 17, true)
 on conflict (slug) do nothing;
 
 insert into public.tags (slug, name) values

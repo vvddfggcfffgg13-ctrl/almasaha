@@ -62,6 +62,7 @@ const FALLBACK_CATEGORY_SLUGS = [
   'special-dossiers',
   'contemporary-issues',
   'studies-research',
+  'iraqi-arab-figures',
 ];
 
 function extractHostname(raw?: string): string {

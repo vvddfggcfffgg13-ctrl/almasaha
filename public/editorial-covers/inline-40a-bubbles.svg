@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="Editorial visual diagram">
+  <rect width="1200" height="480" fill="#121821"/>
+  <rect x="28" y="28" width="1144" height="424" fill="none" stroke="#64a6bd" stroke-opacity="0.22" stroke-width="1.5"/>
+  
+    <circle cx="340" cy="240" r="130" fill="#64a6bd" fill-opacity="0.14" stroke="#64a6bd" stroke-width="2.2"/>
+    <circle cx="860" cy="240" r="130" fill="#e07a5f" fill-opacity="0.14" stroke="#e07a5f" stroke-width="2.2"/>
+    <line x1="470" y1="240" x2="730" y2="240" stroke="#b8d7e3" stroke-opacity="0.35" stroke-dasharray="6 10" stroke-width="2"/>
+    <circle cx="600" cy="240" r="8" fill="#e9eef2" opacity="0.7"/>
+    <circle cx="300" cy="215" r="14" fill="#64a6bd"/><circle cx="375" cy="275" r="10" fill="#b8d7e3"/>
+    <circle cx="835" cy="220" r="14" fill="#e07a5f"/><circle cx="905" cy="270" r="10" fill="#e9a998"/>
+  
+</svg>

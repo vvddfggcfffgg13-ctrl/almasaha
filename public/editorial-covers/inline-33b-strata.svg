@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="Editorial visual diagram">
+  <rect width="1200" height="480" fill="#16181a"/>
+  <rect x="28" y="28" width="1144" height="424" fill="none" stroke="#b89463" stroke-opacity="0.22" stroke-width="1.5"/>
+  
+    <path d="M90 360 Q360 320 600 350 T1110 330 L1110 410 L90 410 Z" fill="#b89463" opacity="0.22"/>
+    <path d="M90 290 Q360 245 600 285 T1110 265 L1110 330 L90 360 Z" fill="#7f93a3" opacity="0.22"/>
+    <path d="M90 215 Q380 175 640 220 T1110 190 L1110 265 L90 290 Z" fill="#b89463" opacity="0.32"/>
+    <path d="M90 140 Q420 110 700 155 T1110 120 L1110 190 L90 215 Z" fill="#e4d6bb" opacity="0.14"/>
+  
+</svg>

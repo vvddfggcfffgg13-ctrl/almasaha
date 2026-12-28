@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" width="1200" height="675">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22151B"/><stop offset="55%" stop-color="#3A1E2B"/><stop offset="100%" stop-color="#171115"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="68%" cy="42%" r="55%">
+      <stop offset="0%" stop-color="#E19AA8" stop-opacity="0.28"/><stop offset="100%" stop-color="#E19AA8" stop-opacity="0"/>
+    </radialGradient>
+    
+  <filter id="g3" x="0%" y="0%" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+    <feComponentTransfer><feFuncA type="linear" slope="0.08"/></feComponentTransfer>
+  </filter>
+  </defs>
+  <rect width="1200" height="675" fill="url(#bg)"/>
+  <rect width="1200" height="675" fill="url(#glow)"/>
+  <g fill="none" stroke="#F4D8DC" stroke-opacity="0.26" stroke-width="1.4">
+    <path d="M-40 360 C 180 230, 340 490, 560 350 S 940 200, 1240 340"/>
+    <path d="M-40 390 C 190 265, 355 510, 580 375 S 960 245, 1240 370" stroke-opacity="0.18"/>
+    <path d="M-40 325 C 160 195, 325 455, 540 320 S 920 175, 1240 310" stroke-opacity="0.16"/>
+    <path d="M-40 425 C 210 305, 370 540, 600 405 S 980 285, 1240 405" stroke-opacity="0.12"/>
+  </g>
+  <g fill="none" stroke="#E9A6B2" stroke-opacity="0.55" stroke-width="2">
+    <path d="M-40 342 C 185 215, 350 470, 570 336 S 950 185, 1240 326"/>
+  </g>
+  <g stroke="#F8E7E9" stroke-opacity="0.22" stroke-width="1">
+    <line x1="250" y1="90" x2="250" y2="585"/>
+    <line x1="480" y1="150" x2="480" y2="525"/>
+    <line x1="760" y1="110" x2="760" y2="565"/>
+    <line x1="950" y1="180" x2="950" y2="495"/>
+  </g>
+  <g fill="#F6D4DA">
+    <circle cx="250" cy="316" r="5" opacity="0.8"/>
+    <circle cx="480" cy="396" r="4" opacity="0.65"/>
+    <circle cx="760" cy="259" r="6" opacity="0.85"/>
+    <circle cx="950" cy="274" r="4" opacity="0.6"/>
+  </g>
+  <rect width="1200" height="675" filter="url(#g3)" opacity="0.65"/>
+</svg>

@@ -306,6 +306,7 @@ export function AdminDashboard() {
   const [poemSearch, setPoemSearch] = useState('');
   const [reviewKindTab, setReviewKindTab] = useState<'articles' | 'poems'>('articles');
   const [draftKindTab, setDraftKindTab] = useState<'articles' | 'poems'>('articles');
+  const [importingDraftBatch, setImportingDraftBatch] = useState<'b1' | 'b2' | 'b3' | 'b4' | null>(null);
   const [editingArticle, setEditingArticle] = useState<Article | null | 'new'>(null);
   const [editingPoem, setEditingPoem] = useState<Article | null | 'new'>(null);
 
@@ -2083,25 +2084,240 @@ export function AdminDashboard() {
                     تابع مسوداتك وأعمالك قيد الإعداد قبل إرسالها للمراجعة أو نشرها.
                   </p>
                 </div>
-                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setDraftKindTab('articles')}
-                    className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                      draftKindTab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                    }`}
-                  >
-                    مسودات المقالات ({articleDrafts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDraftKindTab('poems')}
-                    className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                      draftKindTab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                    }`}
-                  >
-                    مسودات القصائد ({poemDrafts.length})
-                  </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isEditorOrHigher(role) && draftKindTab === 'articles' && user && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={importingDraftBatch !== null}
+                        onClick={async () => {
+                          setImportingDraftBatch('b1');
+                          try {
+                            const { EDITORIAL_LIBRARY_BATCH_01, importEditorialDraftBatch } =
+                              await import('../data/editorialLibrary');
+                            const result = await importEditorialDraftBatch({
+                              batch: EDITORIAL_LIBRARY_BATCH_01,
+                              categories,
+                              existingArticles: articles,
+                              actorId: user.id,
+                            });
+                            if (result.added > 0) {
+                              toast(
+                                `تمت إضافة ${result.added} مسودة تحريرية للمراجعة${
+                                  result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
+                                }.`,
+                                'success'
+                              );
+                              await loadData();
+                            } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                              toast(
+                                'بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.',
+                                'error'
+                              );
+                            } else if (result.failed > 0) {
+                              toast(
+                                `تعذّر حفظ ${result.failed} مسودة (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                                'error'
+                              );
+                            } else {
+                              toast('جميع مسودات الدفعة الأولى موجودة مسبقاً ولم يُنشأ أي تكرار.', 'info');
+                            }
+                          } catch (err) {
+                            toast(
+                              formatSupabaseError(err, 'تعذّر استيراد دفعة المسودات التحريرية.'),
+                              'error'
+                            );
+                          } finally {
+                            setImportingDraftBatch(null);
+                          }
+                        }}
+                        className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-surface-subtle hover:bg-accent/10 text-ink text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                      >
+                        {importingDraftBatch === 'b1'
+                          ? 'جارٍ الاستيراد…'
+                          : 'استيراد دفعة المسودات (16)'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={importingDraftBatch !== null}
+                        onClick={async () => {
+                          setImportingDraftBatch('b2');
+                          try {
+                            const { EDITORIAL_LIBRARY_BATCH_02, importEditorialDraftBatch } =
+                              await import('../data/editorialLibrary');
+                            const result = await importEditorialDraftBatch({
+                              batch: EDITORIAL_LIBRARY_BATCH_02,
+                              categories,
+                              existingArticles: articles,
+                              actorId: user.id,
+                            });
+                            if (result.added > 0) {
+                              toast(
+                                `تمت إضافة ${result.added} مقالات مطوّلة (الدفعة 2) كمسودات للمراجعة${
+                                  result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
+                                }.`,
+                                'success'
+                              );
+                              await loadData();
+                            } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                              toast(
+                                'بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.',
+                                'error'
+                              );
+                            } else if (result.failed > 0) {
+                              toast(
+                                `تعذّر حفظ ${result.failed} مسودة من الدفعة الثانية (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                                'error'
+                              );
+                            } else {
+                              toast('مسودات الدفعة الثانية موجودة مسبقاً ولم يُنشأ أي تكرار.', 'info');
+                            }
+                          } catch (err) {
+                            toast(
+                              formatSupabaseError(err, 'تعذّر استيراد مسودات الدفعة الثانية.'),
+                              'error'
+                            );
+                          } finally {
+                            setImportingDraftBatch(null);
+                          }
+                        }}
+                        className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-surface-subtle hover:bg-accent/10 text-ink text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                      >
+                        {importingDraftBatch === 'b2'
+                          ? 'جارٍ الاستيراد…'
+                          : 'استيراد الدفعة 2 (3 مطوّلة)'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={importingDraftBatch !== null}
+                        onClick={async () => {
+                          setImportingDraftBatch('b3');
+                          try {
+                            let activeCategories = categories;
+                            const hasFiguresCat = activeCategories.some(
+                              (c) => c.slug.trim().toLowerCase() === 'iraqi-arab-figures'
+                            );
+                            if (!hasFiguresCat && isAdminOrFounder(role)) {
+                              await ensureCoreCategories(user.id);
+                              activeCategories = await fetchCategories(true);
+                              setCategories(activeCategories);
+                            }
+                            const { EDITORIAL_LIBRARY_BATCH_03, importEditorialDraftBatch } =
+                              await import('../data/editorialLibrary');
+                            const result = await importEditorialDraftBatch({
+                              batch: EDITORIAL_LIBRARY_BATCH_03,
+                              categories: activeCategories,
+                              existingArticles: articles,
+                              actorId: user.id,
+                            });
+                            if (result.added > 0) {
+                              toast(
+                                `تمت إضافة ${result.added} مقالاً من ملف «شخصيات عراقية وعربية» كمسودات للمراجعة${
+                                  result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
+                                }.`,
+                                'success'
+                              );
+                              await loadData();
+                            } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                              toast(
+                                'قسم «شخصيات عراقية وعربية» غير مفعّل بعد في قاعدة البيانات؛ فعّله من تبويب الأقسام (زر تجهيز الأقسام) أو شغّل الترحيل 007 ثم أعد الاستيراد.',
+                                'error'
+                              );
+                            } else if (result.failed > 0) {
+                              toast(
+                                `تعذّر حفظ ${result.failed} مسودة من ملف الشخصيات (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                                'error'
+                              );
+                            } else {
+                              toast('جميع مقالات ملف «شخصيات عراقية وعربية» موجودة مسبقاً ولم يُنشأ أي تكرار.', 'info');
+                            }
+                          } catch (err) {
+                            toast(
+                              formatSupabaseError(err, 'تعذّر استيراد ملف الشخصيات العراقية والعربية.'),
+                              'error'
+                            );
+                          } finally {
+                            setImportingDraftBatch(null);
+                          }
+                        }}
+                        className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-amber-700/12 hover:bg-amber-700/20 text-amber-900 dark:text-amber-200 text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                      >
+                        {importingDraftBatch === 'b3'
+                          ? 'جارٍ الاستيراد…'
+                          : 'استيراد ملف الشخصيات (12)'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={importingDraftBatch !== null}
+                        onClick={async () => {
+                          setImportingDraftBatch('b4');
+                          try {
+                            const { EDITORIAL_LIBRARY_BATCH_04, importEditorialDraftBatch } =
+                              await import('../data/editorialLibrary');
+                            const result = await importEditorialDraftBatch({
+                              batch: EDITORIAL_LIBRARY_BATCH_04,
+                              categories,
+                              existingArticles: articles,
+                              actorId: user.id,
+                            });
+                            if (result.added > 0) {
+                              toast(
+                                `تمت إضافة ${result.added} مقالاً مطوّلاً (الدفعة 4: #32–#43) كمسودات للمراجعة${
+                                  result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
+                                }.`,
+                                'success'
+                              );
+                              await loadData();
+                            } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                              toast(
+                                'بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.',
+                                'error'
+                              );
+                            } else if (result.failed > 0) {
+                              toast(
+                                `تعذّر حفظ ${result.failed} مسودة من الدفعة الرابعة (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                                'error'
+                              );
+                            } else {
+                              toast('جميع مقالات الدفعة الرابعة (#32–#43) موجودة مسبقاً ولم يُنشأ أي تكرار.', 'info');
+                            }
+                          } catch (err) {
+                            toast(
+                              formatSupabaseError(err, 'تعذّر استيراد مسودات الدفعة الرابعة.'),
+                              'error'
+                            );
+                          } finally {
+                            setImportingDraftBatch(null);
+                          }
+                        }}
+                        className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-emerald-700/12 hover:bg-emerald-700/20 text-emerald-900 dark:text-emerald-200 text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                      >
+                        {importingDraftBatch === 'b4'
+                          ? 'جارٍ الاستيراد…'
+                          : 'استيراد الدفعة 4 (12 مطوّلة)'}
+                      </button>
+                    </>
+                  )}
+                  <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setDraftKindTab('articles')}
+                      className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                        draftKindTab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+                      }`}
+                    >
+                      مسودات المقالات ({articleDrafts.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDraftKindTab('poems')}
+                      className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                        draftKindTab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+                      }`}
+                    >
+                      مسودات القصائد ({poemDrafts.length})
+                    </button>
+                  </div>
                 </div>
               </div>
 

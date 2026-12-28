@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="Editorial visual diagram">
+  <rect width="1200" height="480" fill="#191b20"/>
+  <rect x="28" y="28" width="1144" height="424" fill="none" stroke="#d5a664" stroke-opacity="0.22" stroke-width="1.5"/>
+  
+    <line x1="120" y1="240" x2="1080" y2="240" stroke="#82a9c4" stroke-width="2.4" opacity="0.7"/>
+    <polygon points="170,222 184,240 170,258 156,240" fill="#d5a664"/><line x1="170" y1="140" x2="170" y2="222" stroke="#e5d7be" stroke-opacity="0.35" stroke-width="1.2"/><polygon points="360,222 374,240 360,258 346,240" fill="#82a9c4"/><line x1="360" y1="258" x2="360" y2="340" stroke="#e5d7be" stroke-opacity="0.35" stroke-width="1.2"/><polygon points="550,222 564,240 550,258 536,240" fill="#d5a664"/><line x1="550" y1="140" x2="550" y2="222" stroke="#e5d7be" stroke-opacity="0.35" stroke-width="1.2"/><polygon points="740,222 754,240 740,258 726,240" fill="#82a9c4"/><line x1="740" y1="258" x2="740" y2="340" stroke="#e5d7be" stroke-opacity="0.35" stroke-width="1.2"/><polygon points="930,222 944,240 930,258 916,240" fill="#d5a664"/><line x1="930" y1="140" x2="930" y2="222" stroke="#e5d7be" stroke-opacity="0.35" stroke-width="1.2"/><polygon points="1040,222 1054,240 1040,258 1026,240" fill="#82a9c4"/><line x1="1040" y1="258" x2="1040" y2="340" stroke="#e5d7be" stroke-opacity="0.35" stroke-width="1.2"/>
+  
+</svg>

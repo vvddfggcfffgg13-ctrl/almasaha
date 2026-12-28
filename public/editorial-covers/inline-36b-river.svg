@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="Editorial visual diagram">
+  <rect width="1200" height="480" fill="#14191b"/>
+  <rect x="28" y="28" width="1144" height="424" fill="none" stroke="#d0a060" stroke-opacity="0.22" stroke-width="1.5"/>
+  
+    <path d="M80 280 C300 130, 520 390, 740 220 S1020 150, 1120 260" fill="none" stroke="#6d9fb0" stroke-width="18" opacity="0.35"/>
+    <path d="M80 280 C300 130, 520 390, 740 220 S1020 150, 1120 260" fill="none" stroke="#9fc6d4" stroke-width="2.4"/>
+    <circle cx="260" cy="210" r="14" fill="#14191b" stroke="#d0a060" stroke-width="3"/><circle cx="260" cy="210" r="5" fill="#d0a060"/><circle cx="510" cy="295" r="14" fill="#14191b" stroke="#d0a060" stroke-width="3"/><circle cx="510" cy="295" r="5" fill="#d0a060"/><circle cx="770" cy="205" r="14" fill="#14191b" stroke="#d0a060" stroke-width="3"/><circle cx="770" cy="205" r="5" fill="#d0a060"/><circle cx="990" cy="215" r="14" fill="#14191b" stroke="#d0a060" stroke-width="3"/><circle cx="990" cy="215" r="5" fill="#d0a060"/>
+  
+</svg>

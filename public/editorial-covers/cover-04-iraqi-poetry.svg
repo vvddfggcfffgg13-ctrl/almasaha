@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" width="1200" height="675">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E8D8BE"/><stop offset="52%" stop-color="#C8A26A"/><stop offset="100%" stop-color="#6B4423"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="50%" cy="38%" r="48%">
+      <stop offset="0%" stop-color="#FFF6E5" stop-opacity="0.55"/><stop offset="100%" stop-color="#C8A26A" stop-opacity="0"/>
+    </radialGradient>
+    
+  <filter id="g4" x="0%" y="0%" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+    <feComponentTransfer><feFuncA type="linear" slope="0.08"/></feComponentTransfer>
+  </filter>
+  </defs>
+  <rect width="1200" height="675" fill="url(#bg)"/>
+  <rect width="1200" height="675" fill="url(#sun)"/>
+  <g opacity="0.22" fill="#3D2612">
+    <polygon points="0,675 0,430 160,360 320,445 480,350 640,455 800,340 960,440 1120,355 1200,400 1200,675"/>
+  </g>
+  <g fill="none" stroke="#3B2311" stroke-opacity="0.48" stroke-width="2">
+    <path d="M220 500 A 210 210 0 0 1 640 500"/>
+    <path d="M390 500 A 210 210 0 0 1 810 500"/>
+    <path d="M560 500 A 210 210 0 0 1 980 500"/>
+  </g>
+  <g fill="#2A180B" opacity="0.16">
+    <path d="M320 500 L370 430 L420 500 Z"/>
+    <path d="M550 500 L600 410 L650 500 Z"/>
+    <path d="M780 500 L830 430 L880 500 Z"/>
+  </g>
+  <rect x="0" y="500" width="1200" height="175" fill="#2A190C" opacity="0.32"/>
+  <g stroke="#F8E7CA" stroke-opacity="0.32" stroke-width="1.2">
+    <line x1="120" y1="538" x2="1080" y2="538"/>
+    <line x1="200" y1="572" x2="1000" y2="572"/>
+    <line x1="290" y1="606" x2="910" y2="606"/>
+  </g>
+  <rect width="1200" height="675" filter="url(#g4)" opacity="0.7"/>
+</svg>

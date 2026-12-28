@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Editorial cover plate">
+  <defs>
+    <linearGradient id="g_cover_29_jawahiri_politics_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1a1817"/>
+      <stop offset="100%" stop-color="#3b2320"/>
+    </linearGradient>
+    <radialGradient id="r_cover_29_jawahiri_politics_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#c95b45" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#1a1817" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#g_cover_29_jawahiri_politics_svg)"/>
+  <rect width="1600" height="900" fill="url(#r_cover_29_jawahiri_politics_svg)"/>
+  
+      <rect x="96" y="76" width="1408" height="748" fill="none" stroke="#d8c4a2" stroke-opacity="0.2" stroke-width="1.5"/>
+      <g opacity="0.88">
+        <rect x="240" y="210" width="42" height="480" fill="#d8c4a2" opacity="0.22"/>
+        <rect x="330" y="210" width="42" height="480" fill="#d8c4a2" opacity="0.34"/>
+        <rect x="420" y="210" width="42" height="480" fill="#d8c4a2" opacity="0.48"/>
+        <rect x="510" y="210" width="42" height="480" fill="#d8c4a2" opacity="0.62"/>
+      </g>
+      <path d="M720 690 L1320 200 L1360 245 L760 735 Z" fill="#c95b45" opacity="0.92"/>
+      <path d="M680 735 L770 725 L710 660 Z" fill="#d8c4a2" opacity="0.9"/>
+      <line x1="200" y1="690" x2="1400" y2="690" stroke="#d8c4a2" stroke-width="2" opacity="0.5"/>
+      <circle cx="1160" cy="480" r="160" fill="none" stroke="#c95b45" stroke-width="2" opacity="0.45"/>
+      <circle cx="1160" cy="480" r="110" fill="none" stroke="#d8c4a2" stroke-width="1.5" stroke-dasharray="6 8" opacity="0.5"/>
+    
+</svg>

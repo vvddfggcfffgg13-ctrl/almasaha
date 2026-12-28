@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Editorial cover artwork">
+  <defs>
+    <linearGradient id="g_cover_40_algorithms_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#121821"/>
+      <stop offset="100%" stop-color="#212f42"/>
+    </linearGradient>
+    <radialGradient id="r_cover_40_algorithms_svg" cx="52%" cy="44%" r="62%">
+      <stop offset="0%" stop-color="#64a6bd" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#121821" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#g_cover_40_algorithms_svg)"/>
+  <rect width="1600" height="900" fill="url(#r_cover_40_algorithms_svg)"/>
+  
+  <g stroke="#64a6bd" stroke-opacity="0.34" stroke-width="1.6">
+    <line x1="800" y1="450" x2="360" y2="250"/><line x1="800" y1="450" x2="320" y2="490"/>
+    <line x1="800" y1="450" x2="430" y2="690"/><line x1="800" y1="450" x2="1190" y2="220"/>
+    <line x1="800" y1="450" x2="1280" y2="470"/><line x1="800" y1="450" x2="1130" y2="700"/>
+    <line x1="360" y1="250" x2="320" y2="490"/><line x1="1190" y1="220" x2="1280" y2="470"/>
+  </g>
+  <circle cx="800" cy="450" r="170" fill="none" stroke="#64a6bd" stroke-width="1.5" opacity="0.35"/>
+  <circle cx="800" cy="450" r="285" fill="none" stroke="#e07a5f" stroke-width="1.4" stroke-dasharray="14 10" opacity="0.35"/>
+  <circle cx="800" cy="450" r="36" fill="#e07a5f" opacity="0.88"/>
+  <circle cx="360" cy="250" r="22" fill="#64a6bd" opacity="0.82"/>
+  <circle cx="320" cy="490" r="16" fill="#b8d7e3" opacity="0.72"/>
+  <circle cx="430" cy="690" r="20" fill="#64a6bd" opacity="0.78"/>
+  <circle cx="1190" cy="220" r="24" fill="#64a6bd" opacity="0.82"/>
+  <circle cx="1280" cy="470" r="18" fill="#e07a5f" opacity="0.72"/>
+  <circle cx="1130" cy="700" r="20" fill="#b8d7e3" opacity="0.75"/>
+
+  <rect x="88" y="72" width="1424" height="756" fill="none" stroke="#b8d7e3" stroke-opacity="0.22" stroke-width="1.5"/>
+</svg>

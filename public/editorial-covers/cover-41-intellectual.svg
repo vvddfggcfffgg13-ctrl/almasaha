@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Editorial cover artwork">
+  <defs>
+    <linearGradient id="g_cover_41_intellectual_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b1615"/>
+      <stop offset="100%" stop-color="#322624"/>
+    </linearGradient>
+    <radialGradient id="r_cover_41_intellectual_svg" cx="52%" cy="44%" r="62%">
+      <stop offset="0%" stop-color="#c96f4d" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1b1615" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#g_cover_41_intellectual_svg)"/>
+  <rect width="1600" height="900" fill="url(#r_cover_41_intellectual_svg)"/>
+  
+  <g fill="#2b211f" stroke="#c96f4d" stroke-opacity="0.28" stroke-width="1.4">
+    <rect x="260" y="180" width="90" height="540"/>
+    <rect x="410" y="180" width="90" height="540"/>
+    <rect x="560" y="180" width="90" height="540"/>
+    <rect x="210" y="150" width="490" height="34"/>
+  </g>
+  <line x1="700" y1="720" x2="1360" y2="720" stroke="#e4c9b8" stroke-width="1.8" opacity="0.45"/>
+  <line x1="1080" y1="720" x2="1080" y2="250" stroke="#c96f4d" stroke-width="4" opacity="0.9"/>
+  <circle cx="1080" cy="230" r="24" fill="#c96f4d"/>
+  <circle cx="1080" cy="230" r="72" fill="none" stroke="#e4c9b8" stroke-width="1.4" opacity="0.45"/>
+  <circle cx="1080" cy="230" r="126" fill="none" stroke="#c96f4d" stroke-width="1.1" stroke-dasharray="6 8" opacity="0.32"/>
+
+  <rect x="88" y="72" width="1424" height="756" fill="none" stroke="#e4c9b8" stroke-opacity="0.22" stroke-width="1.5"/>
+</svg>

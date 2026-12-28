@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Editorial cover artwork">
+  <defs>
+    <linearGradient id="g_cover_43_education_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14201f"/>
+      <stop offset="100%" stop-color="#213533"/>
+    </linearGradient>
+    <radialGradient id="r_cover_43_education_svg" cx="52%" cy="44%" r="62%">
+      <stop offset="0%" stop-color="#d4a65a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#14201f" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#g_cover_43_education_svg)"/>
+  <rect width="1600" height="900" fill="url(#r_cover_43_education_svg)"/>
+  
+  <g fill="none" stroke="#d4a65a" stroke-width="2" opacity="0.55">
+    <rect x="200" y="590" width="180" height="120"/>
+    <rect x="420" y="510" width="180" height="200"/>
+    <rect x="640" y="420" width="180" height="290"/>
+    <rect x="860" y="320" width="180" height="390"/>
+    <rect x="1080" y="210" width="260" height="500"/>
+  </g>
+  <rect x="1080" y="210" width="260" height="500" fill="#d4a65a" fill-opacity="0.1"/>
+  <path d="M290 545 L510 465 L730 375 L950 275 L1210 165" fill="none" stroke="#e8d5ad" stroke-width="3" opacity="0.88"/>
+  <circle cx="290" cy="545" r="8" fill="#d4a65a"/>
+  <circle cx="510" cy="465" r="8" fill="#d4a65a"/>
+  <circle cx="730" cy="375" r="8" fill="#d4a65a"/>
+  <circle cx="950" cy="275" r="9" fill="#d4a65a"/>
+  <circle cx="1210" cy="165" r="13" fill="#e8d5ad"/>
+
+  <rect x="88" y="72" width="1424" height="756" fill="none" stroke="#e8d5ad" stroke-opacity="0.22" stroke-width="1.5"/>
+</svg>

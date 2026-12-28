@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="Editorial visual diagram">
+  <rect width="1200" height="480" fill="#161b22"/>
+  <rect x="28" y="28" width="1144" height="424" fill="none" stroke="#82a9c4" stroke-opacity="0.22" stroke-width="1.5"/>
+  
+    <line x1="600" y1="80" x2="600" y2="400" stroke="#e4d6be" stroke-opacity="0.4" stroke-width="1.6"/>
+    <line x1="160" y1="240" x2="1040" y2="240" stroke="#e4d6be" stroke-opacity="0.4" stroke-width="1.6"/>
+    <circle cx="380" cy="170" r="56" fill="none" stroke="#82a9c4" stroke-width="2.2"/>
+    <circle cx="820" cy="170" r="56" fill="none" stroke="#d5a664" stroke-width="2.2"/>
+    <circle cx="380" cy="310" r="56" fill="#82a9c4" fill-opacity="0.15" stroke="#82a9c4" stroke-width="1.8"/>
+    <circle cx="820" cy="310" r="56" fill="#d5a664" fill-opacity="0.15" stroke="#d5a664" stroke-width="1.8"/>
+    <circle cx="600" cy="240" r="10" fill="#e4d6be"/>
+  
+</svg>

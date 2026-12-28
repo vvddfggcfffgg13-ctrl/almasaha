@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Editorial cover artwork">
+  <defs>
+    <linearGradient id="g_cover_39_family_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1f1b18"/>
+      <stop offset="100%" stop-color="#362d26"/>
+    </linearGradient>
+    <radialGradient id="r_cover_39_family_svg" cx="52%" cy="44%" r="62%">
+      <stop offset="0%" stop-color="#d8a468" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1f1b18" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#g_cover_39_family_svg)"/>
+  <rect width="1600" height="900" fill="url(#r_cover_39_family_svg)"/>
+  
+  <rect x="240" y="210" width="440" height="480" fill="none" stroke="#d8a468" stroke-width="2.4" opacity="0.72"/>
+  <rect x="305" y="275" width="310" height="350" fill="none" stroke="#d8a468" stroke-width="1.6" opacity="0.5"/>
+  <rect x="370" y="340" width="180" height="220" fill="#d8a468" fill-opacity="0.12" stroke="#e3c7a2" stroke-width="1.4" opacity="0.75"/>
+  <path d="M680 450 L920 450" stroke="#e3c7a2" stroke-width="2" stroke-dasharray="8 8" opacity="0.6"/>
+  <circle cx="800" cy="450" r="12" fill="#d8a468"/>
+  <g fill="none" stroke="#9eb8b3" stroke-width="2" opacity="0.72">
+    <rect x="920" y="210" width="195" height="220"/>
+    <rect x="1140" y="210" width="195" height="220"/>
+    <rect x="920" y="455" width="195" height="235"/>
+    <rect x="1140" y="455" width="195" height="235"/>
+  </g>
+  <rect x="945" y="235" width="145" height="170" fill="#9eb8b3" fill-opacity="0.09"/>
+  <rect x="1165" y="480" width="145" height="185" fill="#d8a468" fill-opacity="0.12"/>
+
+  <rect x="88" y="72" width="1424" height="756" fill="none" stroke="#e3c7a2" stroke-opacity="0.22" stroke-width="1.5"/>
+</svg>

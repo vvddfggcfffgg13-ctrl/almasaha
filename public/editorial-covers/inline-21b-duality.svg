@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="Editorial visual plate">
+  <rect width="1200" height="480" fill="#1d1a26"/>
+  <rect x="28" y="28" width="1144" height="424" fill="none" stroke="#d99466" stroke-opacity="0.22" stroke-width="1.5"/>
+  <circle cx="440" cy="240" r="155" fill="#d99466" opacity="0.16" stroke="#d99466" stroke-width="2"/><circle cx="760" cy="240" r="155" fill="#96a8cf" opacity="0.16" stroke="#96a8cf" stroke-width="2"/><path d="M600 105 A155 155 0 0 1 600 375 A155 155 0 0 1 600 105 Z" fill="#d99466" opacity="0.32"/><line x1="140" y1="240" x2="1060" y2="240" stroke="#96a8cf" stroke-dasharray="6 8" opacity="0.45"/><circle cx="600" cy="240" r="10" fill="#fff" opacity="0.9"/>
+</svg>

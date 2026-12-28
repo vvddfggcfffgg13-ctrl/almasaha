@@ -14,6 +14,7 @@ import {
   PenLine,
   ScrollText,
   SearchCode,
+  UserRound,
   Users,
 } from 'lucide-react';
 import type { CategoryIconKey } from '../../lib/editorialCategories';
@@ -60,6 +61,8 @@ export function CategoryIcon({
       return <Globe className={className} strokeWidth={strokeWidth} />;
     case 'graduation-cap':
       return <GraduationCap className={className} strokeWidth={strokeWidth} />;
+    case 'user-round':
+      return <UserRound className={className} strokeWidth={strokeWidth} />;
     default:
       return <BookOpen className={className} strokeWidth={strokeWidth} />;
   }

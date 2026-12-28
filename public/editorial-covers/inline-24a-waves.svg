@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="Editorial visual plate">
+  <rect width="1200" height="480" fill="#191c2b"/>
+  <rect x="28" y="28" width="1144" height="424" fill="none" stroke="#dfd0a8" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#7f96c4" stroke-width="1.5" opacity="0.28"><line x1="120" y1="70" x2="120" y2="410"/><line x1="200" y1="70" x2="200" y2="410"/><line x1="280" y1="70" x2="280" y2="410"/><line x1="360" y1="70" x2="360" y2="410"/><line x1="440" y1="70" x2="440" y2="410"/><line x1="520" y1="70" x2="520" y2="410"/><line x1="600" y1="70" x2="600" y2="410"/><line x1="680" y1="70" x2="680" y2="410"/><line x1="760" y1="70" x2="760" y2="410"/><line x1="840" y1="70" x2="840" y2="410"/><line x1="920" y1="70" x2="920" y2="410"/><line x1="1000" y1="70" x2="1000" y2="410"/><line x1="1080" y1="70" x2="1080" y2="410"/></g><path d="M120 240 Q240 90 360 240 T600 240 T840 240 T1080 240" fill="none" stroke="#dfd0a8" stroke-width="3.2"/><path d="M120 240 Q200 170 280 240 T440 240 T600 240 T760 240 T920 240 T1080 240" fill="none" stroke="#7f96c4" stroke-width="2" stroke-dasharray="7 7" opacity="0.8"/>
+</svg>

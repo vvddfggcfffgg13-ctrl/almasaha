@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="Editorial visual diagram">
+  <rect width="1200" height="480" fill="#151c27"/>
+  <rect x="28" y="28" width="1144" height="424" fill="none" stroke="#64a6bd" stroke-opacity="0.22" stroke-width="1.5"/>
+  
+    <polygon points="180,100 1020,100 720,280 720,380 480,380 480,280" fill="#64a6bd" fill-opacity="0.1" stroke="#64a6bd" stroke-width="2"/>
+    <line x1="300" y1="160" x2="900" y2="160" stroke="#b8d7e3" stroke-opacity="0.35" stroke-width="1.5"/>
+    <line x1="420" y1="230" x2="780" y2="230" stroke="#e07a5f" stroke-opacity="0.6" stroke-width="2"/>
+    <circle cx="600" cy="330" r="16" fill="#e07a5f"/>
+  
+</svg>

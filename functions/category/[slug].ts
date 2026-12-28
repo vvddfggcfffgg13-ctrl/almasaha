@@ -24,6 +24,7 @@ const FALLBACK_CATEGORIES: Record<string, { name: string; description: string }>
   'special-dossiers': { name: 'الملفات الخاصة', description: 'ملفات تحريرية معمّقة تعالج قضايا ثقافية وفكرية كبرى.' },
   'contemporary-issues': { name: 'قضايا معاصرة', description: 'قراءات في التحولات الرقمية والمعرفية والفكرية الراهنة.' },
   'studies-research': { name: 'الدراسات والبحوث', description: 'بحوث ودراسات مطوّلة وموثّقة في الآداب والإنسانيات.' },
+  'iraqi-arab-figures': { name: 'شخصيات عراقية وعربية', description: 'سير ودراسات صحفية وتحليلات موسوعية لشخصيات عراقية وعربية مؤثرة في الأدب والشعر والفكر والسياسة والتاريخ.' },
 };
 
 interface CategoryMetaRow {
