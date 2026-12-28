@@ -1,6 +1,14 @@
+import { BookOpen, ExternalLink } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { ArticleBlock } from '../../types/database';
 import { getEmbedUrl, sanitizeUrl } from '../../lib/utils';
+import {
+  isInternalRelativeLink,
+  isSourcesBlock,
+  sanitizeArticleLinkUrl,
+} from '../../lib/articleLinks';
 import { EditorialImage } from '../ui/EditorialImage';
+import { RichInlineText } from './RichInlineText';
 
 export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
   return (
@@ -18,7 +26,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                     : ''
                 }
               >
-                {c.text}
+                <RichInlineText text={c.text} />
               </p>
             );
 
@@ -28,7 +36,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 key={block.id || index}
                 className="font-display text-2xl sm:text-3xl font-bold text-ink pt-5 leading-snug"
               >
-                {c.text}
+                <RichInlineText text={c.text} />
               </h2>
             );
 
@@ -38,7 +46,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 key={block.id || index}
                 className="font-display text-xl sm:text-2xl font-bold text-ink pt-3 leading-snug"
               >
-                {c.text}
+                <RichInlineText text={c.text} />
               </h3>
             );
 
@@ -49,7 +57,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 className="my-10 py-8 hairline-t hairline-b text-center space-y-3"
               >
                 <p className="font-display text-2xl sm:text-3xl text-ink leading-[1.7] max-w-2xl mx-auto">
-                  «{c.text}»
+                  «<RichInlineText text={c.text} />»
                 </p>
                 {c.attribution && (
                   <footer className="text-xs text-ink-muted">— {c.attribution}</footer>
@@ -78,13 +86,17 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
             return c.ordered ? (
               <ol key={block.id || index} className="list-decimal list-inside space-y-2 pr-2">
                 {(c.items ?? []).map((item, idx) => (
-                  <li key={idx}>{item}</li>
+                  <li key={idx}>
+                    <RichInlineText text={item} />
+                  </li>
                 ))}
               </ol>
             ) : (
               <ul key={block.id || index} className="list-disc list-inside space-y-2 pr-2">
                 {(c.items ?? []).map((item, idx) => (
-                  <li key={idx}>{item}</li>
+                  <li key={idx}>
+                    <RichInlineText text={item} />
+                  </li>
                 ))}
               </ul>
             );
@@ -102,20 +114,92 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 key={block.id || index}
                 className="poem-verse text-xl sm:text-2xl text-ink text-center py-6 px-4 bg-surface-subtle/60 rounded-lg"
               >
-                {c.text}
+                <RichInlineText text={c.text} />
               </div>
             );
 
-          case 'callout':
+          case 'callout': {
+            if (isSourcesBlock(block) && Array.isArray(c.sources) && c.sources.length > 0) {
+              return (
+                <section
+                  key={block.id || index}
+                  aria-label="المصادر والمراجع"
+                  className="mt-10 p-5 sm:p-6 rounded-xl bg-surface-subtle hairline space-y-4 not-prose"
+                >
+                  <h3 className="font-display text-lg font-bold text-ink inline-flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-accent shrink-0" />
+                    <span>{c.title?.trim() || 'المصادر والمراجع'}</span>
+                  </h3>
+                  <ol className="space-y-3 text-sm leading-relaxed">
+                    {c.sources.map((src, srcIdx) => {
+                      const safeUrl = sanitizeArticleLinkUrl(src.url);
+                      const isInternal = safeUrl ? isInternalRelativeLink(safeUrl) : false;
+                      const labelText =
+                        src.title?.trim() || src.source_name?.trim() || safeUrl || '';
+                      const openNew = Boolean(src.open_in_new_tab);
+
+                      return (
+                        <li
+                          key={src.id || srcIdx}
+                          className="flex items-start gap-2.5 text-ink-secondary"
+                        >
+                          <span className="font-mono tabular-nums text-xs text-accent font-semibold pt-0.5 shrink-0">
+                            {srcIdx + 1}.
+                          </span>
+                          <div className="min-w-0 flex-1 break-words space-y-0.5">
+                            {src.source_name?.trim() && src.title?.trim() && (
+                              <span className="font-semibold text-ink">
+                                {src.source_name.trim()} —{' '}
+                              </span>
+                            )}
+                            {safeUrl ? (
+                              isInternal && !openNew ? (
+                                <Link
+                                  to={safeUrl}
+                                  className="text-accent underline underline-offset-4 decoration-accent/55 hover:decoration-accent font-medium break-words"
+                                >
+                                  {labelText}
+                                </Link>
+                              ) : (
+                                <a
+                                  href={safeUrl}
+                                  target={openNew ? '_blank' : undefined}
+                                  rel={openNew ? 'noopener noreferrer' : undefined}
+                                  className="text-accent underline underline-offset-4 decoration-accent/55 hover:decoration-accent font-medium break-words inline-flex items-baseline gap-1"
+                                >
+                                  <span>{labelText}</span>
+                                  {openNew && (
+                                    <ExternalLink
+                                      className="w-3 h-3 shrink-0 inline translate-y-[1px]"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </a>
+                              )
+                            ) : (
+                              <span className="text-ink-secondary">{labelText}</span>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </section>
+              );
+            }
+
             return (
               <aside
                 key={block.id || index}
                 className="p-6 rounded-lg bg-surface-subtle hairline space-y-2"
               >
                 {c.title && <h4 className="font-semibold text-ink text-sm">{c.title}</h4>}
-                <p className="text-sm leading-relaxed text-ink-secondary">{c.text}</p>
+                <p className="text-sm leading-relaxed text-ink-secondary">
+                  <RichInlineText text={c.text} />
+                </p>
               </aside>
             );
+          }
 
           case 'audio': {
             const safe = sanitizeUrl(c.url);

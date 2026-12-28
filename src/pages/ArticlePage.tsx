@@ -30,6 +30,8 @@ import { EditorialImage } from '../components/ui/EditorialImage';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
+import { RichInlineText } from '../components/articles/RichInlineText';
+import { stripInlineLinkSyntax } from '../lib/articleLinks';
 import { getPoemDisplaySubtitle, isIraqiPopularPoem, resolvePoemPoetName } from '../lib/poetryConfig';
 import { PoemView } from '../components/articles/PoemView';
 import { PoemCover } from '../components/articles/PoemCover';
@@ -180,17 +182,18 @@ export function ArticlePage() {
       for (const b of article.blocks) {
         const c = b.content || {};
         if (b.block_type === 'list' && Array.isArray(c.items)) {
-          chunks.push(c.items.map((item) => `• ${item}`).join('\n'));
+          chunks.push(c.items.map((item) => `• ${stripInlineLinkSyntax(item)}`).join('\n'));
         } else if (typeof c.text === 'string' && c.text.trim()) {
+          const clean = stripInlineLinkSyntax(c.text.trim());
           chunks.push(
             b.block_type === 'quote'
-              ? `«${c.text.trim()}»${c.attribution ? ` — ${c.attribution}` : ''}`
-              : c.text.trim()
+              ? `«${clean}»${c.attribution ? ` — ${c.attribution}` : ''}`
+              : clean
           );
         }
       }
     } else if (article.body_text?.trim()) {
-      chunks.push(article.body_text.trim());
+      chunks.push(stripInlineLinkSyntax(article.body_text.trim()));
     } else if (article.excerpt?.trim()) {
       chunks.push(article.excerpt.trim());
     }
@@ -396,7 +399,7 @@ export function ArticlePage() {
           <ArticleBlockRenderer blocks={article.blocks} />
         ) : (
           <div className="reading-prose space-y-6 text-ink-secondary whitespace-pre-line">
-            {article.body_text || article.excerpt}
+            <RichInlineText text={article.body_text || article.excerpt} />
           </div>
         )}
 

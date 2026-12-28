@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
-  ListMusic,
   Loader2,
   Maximize2,
   Pause,
@@ -19,6 +18,10 @@ import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
 import { isAudioWorkEpisode } from '../../lib/audioWorksConfig';
 import { formatDuration } from '../../lib/utils';
 
+/**
+ * Persistent audio-only bottom player bar.
+ * Strictly renders NO cover images and NO video/visual media inside the player.
+ */
 export function MiniAudioPlayer() {
   const {
     currentEpisode,
@@ -48,23 +51,19 @@ export function MiniAudioPlayer() {
   const progressMax = Math.max(1, duration || currentEpisode.duration_seconds || 1);
   const isWork = isAudioWorkEpisode(currentEpisode);
   const detailPath = isWork ? `/audio/${currentEpisode.slug}` : `/podcast/${currentEpisode.slug}`;
-  const subtitleParts: string[] = [];
-  if (currentEpisode.show?.title) subtitleParts.push(currentEpisode.show.title);
-  if (
-    currentEpisode.show?.host_name &&
-    currentEpisode.show.host_name !== currentEpisode.show.title
-  ) {
-    subtitleParts.push(currentEpisode.show.host_name);
-  }
-  const subtitle = subtitleParts.join(' · ') || (isWork ? 'الأغاني والشعر الصوتي' : 'بودكاست المساحة');
+
+  const rawHost = currentEpisode.show?.host_name?.trim() || '';
+  const rawShow = currentEpisode.show?.title?.trim() || '';
+  const performerLine =
+    rawHost && rawHost !== rawShow && rawHost !== 'الأغاني والشعر الصوتي' ? rawHost : '';
 
   return (
     <aside
-      aria-label={isWork ? 'مشغل الأغاني والشعر الصوتي' : 'مشغل البودكاست'}
-      className="fixed bottom-[72px] lg:bottom-4 left-3 right-3 lg:left-6 lg:right-6 max-w-5xl mx-auto z-40 glass-strong rounded-2xl px-3.5 sm:px-4 py-2.5 space-y-2 shadow-lg"
+      aria-label={isWork ? 'مشغل الصوتيات' : 'مشغل البودكاست'}
+      className="fixed bottom-[72px] lg:bottom-4 left-3 right-3 lg:left-6 lg:right-6 max-w-5xl mx-auto z-40 glass-strong rounded-2xl px-3.5 sm:px-5 py-2.5 space-y-2 shadow-lg"
     >
-      <div className="flex items-center gap-2.5 sm:gap-3">
-        {/* Previous (RTL: SkipForward points right / back in sequence visually) */}
+      <div className="flex items-center gap-2.5 sm:gap-3.5">
+        {/* Previous track (when queue exists) */}
         {queue.length > 1 && (
           <button
             type="button"
@@ -94,7 +93,7 @@ export function MiniAudioPlayer() {
           )}
         </button>
 
-        {/* Next */}
+        {/* Next track (when queue exists) */}
         {queue.length > 1 && (
           <button
             type="button"
@@ -107,27 +106,18 @@ export function MiniAudioPlayer() {
           </button>
         )}
 
-        {/* Cover (clickable to work page without stopping playback) */}
-        {currentEpisode.cover_image_url && (
-          <Link to={detailPath} className="hidden sm:block shrink-0" aria-label={`فتح صفحة ${currentEpisode.title}`}>
-            <img
-              src={currentEpisode.cover_image_url}
-              alt={currentEpisode.title}
-              className="w-10 h-10 rounded-xl object-cover hairline hover:opacity-90 transition-opacity"
-            />
-          </Link>
-        )}
-
-        {/* Title & Attribution (clickable to detail page without interrupting audio) */}
+        {/* Title & Performer/Host only (no cover image) */}
         <Link to={detailPath} className="min-w-0 flex-1 group">
           <p className="text-sm font-semibold text-ink truncate group-hover:text-accent transition-colors">
             {currentEpisode.title}
           </p>
-          <p className="text-xs text-ink-muted truncate">{subtitle}</p>
+          {performerLine && (
+            <p className="text-xs text-ink-muted truncate">{performerLine}</p>
+          )}
         </Link>
 
         {/* Desktop Seek Bar */}
-        <div className="hidden md:flex items-center gap-2 w-56 lg:w-64 shrink-0">
+        <div className="hidden md:flex items-center gap-2 w-60 lg:w-72 shrink-0">
           <button
             type="button"
             onClick={() => skip(15)}
@@ -147,7 +137,7 @@ export function MiniAudioPlayer() {
             value={Math.min(currentTime, progressMax)}
             disabled={!hasRealAudio}
             onChange={(e) => seek(Number(e.target.value))}
-            aria-label="شريط التقدم"
+            aria-label="شريط تقدم الصوت"
             className="flex-1 accent-[var(--brand-accent)] cursor-pointer disabled:opacity-40"
           />
           <span className="text-[11px] font-mono tabular-nums text-ink-muted">
@@ -186,21 +176,17 @@ export function MiniAudioPlayer() {
           />
         </div>
 
-        {/* Expand Player / Queue */}
+        {/* Expand */}
         <button
           type="button"
           onClick={() => setExpanded(true)}
-          aria-label="توسيع المشغل وعرض القائمة"
+          aria-label="توسيع المشغل"
           title="توسيع المشغل"
           className="ios-tap h-8 px-2 rounded-full inline-flex items-center gap-1 text-ink-secondary hover:text-accent hover:bg-surface-subtle cursor-pointer shrink-0"
         >
-          {queue.length > 1 ? (
-            <>
-              <ListMusic className="w-4 h-4" />
-              <span className="text-[11px] font-mono tabular-nums">{queue.length}</span>
-            </>
-          ) : (
-            <Maximize2 className="w-4 h-4" />
+          <Maximize2 className="w-4 h-4" />
+          {queue.length > 1 && (
+            <span className="text-[11px] font-mono tabular-nums">{queue.length}</span>
           )}
         </button>
 
@@ -238,7 +224,7 @@ export function MiniAudioPlayer() {
             max={progressMax}
             value={Math.min(currentTime, progressMax)}
             onChange={(e) => seek(Number(e.target.value))}
-            aria-label="شريط التقدم"
+            aria-label="شريط تقدم الصوت"
             className="flex-1 accent-[var(--brand-accent)]"
           />
           <span className="text-[10px] font-mono tabular-nums text-ink-muted">

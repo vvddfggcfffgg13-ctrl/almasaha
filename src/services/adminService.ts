@@ -208,6 +208,9 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
           if (b.block_type === 'image' || b.block_type === 'audio' || b.block_type === 'video') {
             return Boolean(b.content.url?.trim());
           }
+          if (b.block_type === 'callout' && Array.isArray(b.content.sources) && b.content.sources.length > 0) {
+            return true;
+          }
           return Boolean(b.content.text?.trim());
         });
 

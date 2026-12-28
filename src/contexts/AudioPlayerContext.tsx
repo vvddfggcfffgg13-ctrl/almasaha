@@ -117,6 +117,50 @@ function persistQueueState(state: PersistedQueueState) {
   }
 }
 
+function resolveAudioArtist(episode: PodcastEpisode): string {
+  const host = episode.show?.host_name?.trim() || '';
+  const showTitle = episode.show?.title?.trim() || '';
+  if (host && host !== showTitle && host !== 'الأغاني والشعر الصوتي') return host;
+  return '';
+}
+
+function syncMediaSessionMetadata(episode: PodcastEpisode | null) {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  try {
+    if (!episode) {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = 'none';
+      return;
+    }
+    if (typeof MediaMetadata !== 'undefined') {
+      // Strictly audio-only metadata (no artwork image)
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: episode.title,
+        artist: resolveAudioArtist(episode) || 'مجلة المساحة | ALMASAHA',
+        album: episode.show?.title?.trim() || 'مجلة المساحة',
+      });
+    }
+  } catch {
+    // Ignore unsupported browser implementations
+  }
+}
+
+function syncMediaSessionPosition(durationVal: number, currentTimeVal: number) {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  if (typeof navigator.mediaSession.setPositionState !== 'function') return;
+  if (!Number.isFinite(durationVal) || durationVal <= 0) return;
+  const clampedPos = Math.max(0, Math.min(currentTimeVal, durationVal));
+  try {
+    navigator.mediaSession.setPositionState({
+      duration: durationVal,
+      playbackRate: 1,
+      position: clampedPos,
+    });
+  } catch {
+    // Ignore range errors from partially buffered audio
+  }
+}
+
 export function AudioPlayerProvider({ children }: { children: React.ReactNode }) {
   const initial = useRef<PersistedQueueState | null>(null);
   if (initial.current === null && typeof window !== 'undefined') {
@@ -155,7 +199,21 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     currentEpisodeRef.current = currentEpisode;
+    syncMediaSessionMetadata(currentEpisode);
   }, [currentEpisode]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = currentEpisode
+        ? isPlaying
+          ? 'playing'
+          : 'paused'
+        : 'none';
+    } catch {
+      // ignore
+    }
+  }, [currentEpisode, isPlaying]);
 
   useEffect(() => {
     queueRef.current = queue;
@@ -184,7 +242,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     const audio = audioRef.current;
     const kind = classifyAudioUrl(episode.audio_url);
 
-    // Always halt any previously playing audio cleanly before switching
+    // Halt any previous track before loading the new one
     if (audio) {
       audio.pause();
     }
@@ -193,6 +251,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     currentEpisodeRef.current = episode;
     setDuration(episode.duration_seconds || 0);
     setError(null);
+    syncMediaSessionMetadata(episode);
 
     if (kind === 'youtube') {
       if (audio) {
@@ -251,7 +310,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     audio.volume = volume;
     audioRef.current = audio;
 
-    // Preload saved episode metadata without auto-playing
+    // Preload saved episode metadata without auto-playing on initial page load
     const savedEp = currentEpisodeRef.current;
     if (savedEp && isPlayable(savedEp)) {
       audio.src = savedEp.audio_url;
@@ -264,10 +323,14 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       if (ep?.id && audio.currentTime > 0) {
         savePosition(ep.id, audio.currentTime);
       }
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        syncMediaSessionPosition(audio.duration, audio.currentTime);
+      }
     };
     const onLoaded = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
+        syncMediaSessionPosition(audio.duration, audio.currentTime);
       }
       if (pendingSeekRef.current > 0 && audio.duration > pendingSeekRef.current) {
         audio.currentTime = pendingSeekRef.current;
@@ -288,7 +351,6 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       const ep = currentEpisodeRef.current;
       if (ep?.id) savePosition(ep.id, 0);
 
-      // Auto-advance to the next playable item in the active queue
       if (autoAdvanceRef.current) {
         const list = queueRef.current;
         let nextIdx = currentIndexRef.current + 1;
@@ -351,6 +413,27 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
           currentIndexRef.current = 0;
         }
       }
+      // If same episode is already loaded and paused, resume without jumping back to start
+      if (
+        currentEpisodeRef.current?.id === episode.id &&
+        audioRef.current &&
+        audioRef.current.src === episode.audio_url &&
+        audioRef.current.paused
+      ) {
+        setError(null);
+        setIsLoading(true);
+        audioRef.current
+          .play()
+          .then(() => {
+            setIsPlaying(true);
+            setIsLoading(false);
+          })
+          .catch(() => {
+            setIsPlaying(false);
+            setIsLoading(false);
+          });
+        return;
+      }
       startPlayback(episode, false);
     },
     [startPlayback]
@@ -392,7 +475,6 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
   const prevTrack = useCallback(() => {
     const audio = audioRef.current;
-    // If more than 4 seconds played, restart current track first
     if (audio && audio.currentTime > 4) {
       audio.currentTime = 0;
       setCurrentTime(0);
@@ -513,6 +595,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       setCurrentTime(clamped);
       if (audioRef.current && hasRealAudio) {
         audioRef.current.currentTime = clamped;
+        syncMediaSessionPosition(maxVal, clamped);
       }
     },
     [duration, hasRealAudio]
@@ -545,7 +628,67 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     currentIndexRef.current = -1;
     setCurrentTime(0);
     setDuration(0);
+    syncMediaSessionMetadata(null);
   }, []);
+
+  // Wire Media Session API lock-screen / notification / headset action handlers
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    const safeSet = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Browser may not support this specific action
+      }
+    };
+
+    safeSet('play', () => {
+      const audio = audioRef.current;
+      const ep = currentEpisodeRef.current;
+      if (!audio || !ep || !isPlayable(ep)) return;
+      audio
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          setIsLoading(false);
+        })
+        .catch(() => undefined);
+    });
+    safeSet('pause', () => {
+      audioRef.current?.pause();
+      setIsPlaying(false);
+    });
+    safeSet('previoustrack', hasPrev || currentTime > 4 ? () => prevTrack() : null);
+    safeSet('nexttrack', hasNext ? () => nextTrack() : null);
+    safeSet('seekbackward', (details) => {
+      const offset = typeof details.seekOffset === 'number' ? details.seekOffset : 15;
+      const audio = audioRef.current;
+      if (audio) seek(audio.currentTime - offset);
+    });
+    safeSet('seekforward', (details) => {
+      const offset = typeof details.seekOffset === 'number' ? details.seekOffset : 15;
+      const audio = audioRef.current;
+      if (audio) seek(audio.currentTime + offset);
+    });
+    safeSet('seekto', (details) => {
+      if (typeof details.seekTime === 'number') {
+        seek(details.seekTime);
+      }
+    });
+    safeSet('stop', () => closePlayer());
+
+    return () => {
+      safeSet('play', null);
+      safeSet('pause', null);
+      safeSet('previoustrack', null);
+      safeSet('nexttrack', null);
+      safeSet('seekbackward', null);
+      safeSet('seekforward', null);
+      safeSet('seekto', null);
+      safeSet('stop', null);
+    };
+  }, [hasPrev, hasNext, currentTime, prevTrack, nextTrack, seek, closePlayer]);
 
   return (
     <AudioPlayerContext.Provider

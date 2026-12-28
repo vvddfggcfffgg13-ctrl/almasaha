@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Eye,
+  Link2,
   PenLine,
   Plus,
   Trash2,
@@ -24,6 +25,18 @@ import { ArticleBlockRenderer } from '../articles/ArticleBlockRenderer';
 import { PoemEditor } from './PoemEditor';
 import { DraftStatusBar, type DraftSaveState } from '../ui/DraftStatusBar';
 import { ImageCropModal } from './ImageCropModal';
+import { ArticleLinkModal } from './ArticleLinkModal';
+import { ArticleSourcesEditor } from './ArticleSourcesEditor';
+import {
+  extractInlineLinks,
+  getArticleLinkValidationError,
+  insertLinkAtSelection,
+  mergeSourcesBlock,
+  removeLinkKeepText,
+  replaceLinkInText,
+  splitSourcesBlock,
+  type ExtractedInlineLink,
+} from '../../lib/articleLinks';
 import {
   buildDraftKey,
   deleteDraft,
@@ -40,6 +53,7 @@ import {
 import type {
   Article,
   ArticleBlock,
+  ArticleSourceItem,
   ArticleStatus,
   Author,
   BlockType,
@@ -67,6 +81,7 @@ interface ArticleDraftData {
   seoTitle: string;
   seoDescription: string;
   blocks: ArticleBlock[];
+  sources?: ArticleSourceItem[];
 }
 
 const BLOCK_TYPE_LABELS: Array<{ type: BlockType; label: string }> = [
@@ -137,6 +152,27 @@ export function ArticleEditor({
   const [blocks, setBlocks] = useState<ArticleBlock[]>([
     { id: 'init-1', block_order: 0, block_type: 'paragraph', content: { text: initial?.body_text ?? '' } },
   ]);
+  const [sources, setSources] = useState<ArticleSourceItem[]>([]);
+  const textareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const [linkModal, setLinkModal] = useState<{
+    open: boolean;
+    mode: 'add' | 'edit';
+    blockIdx: number;
+    selectionStart: number;
+    selectionEnd: number;
+    initialLabel: string;
+    initialUrl: string;
+    initialOpenInNewTab: boolean;
+  }>({
+    open: false,
+    mode: 'add',
+    blockIdx: -1,
+    selectionStart: 0,
+    selectionEnd: 0,
+    initialLabel: '',
+    initialUrl: '',
+    initialOpenInNewTab: true,
+  });
 
   const [reviews, setReviews] = useState<EditorialReview[]>([]);
   const [reviewDecision, setReviewDecision] = useState<EditorialDecision>('approved');
@@ -182,7 +218,13 @@ export function ArticleEditor({
       .then((loaded) => {
         if (restoredDraftAppliedRef.current) return;
         if (loaded.length > 0) {
-          setBlocks(loaded);
+          const split = splitSourcesBlock(loaded);
+          setBlocks(
+            split.contentBlocks.length > 0
+              ? split.contentBlocks
+              : [{ id: 'init-empty', block_order: 0, block_type: 'paragraph', content: { text: '' } }]
+          );
+          setSources(split.sources);
         } else if (initial.body_text) {
           setBlocks([
             { id: 'body-fallback', block_order: 0, block_type: 'paragraph', content: { text: initial.body_text } },
@@ -231,6 +273,7 @@ export function ArticleEditor({
             Boolean(d.excerpt?.trim()) ||
             Boolean(d.coverUrl?.trim()) ||
             Boolean(stored.coverImage?.blob) ||
+            Boolean(d.sources && d.sources.length > 0) ||
             hasBlocksText;
 
           if (hasMeaningfulContent) {
@@ -253,7 +296,15 @@ export function ArticleEditor({
             setSeoTitle(d.seoTitle ?? '');
             setSeoDescription(d.seoDescription ?? '');
             if (Array.isArray(d.blocks) && d.blocks.length > 0) {
-              setBlocks(d.blocks);
+              const split = splitSourcesBlock(d.blocks);
+              setBlocks(
+                split.contentBlocks.length > 0
+                  ? split.contentBlocks
+                  : [{ id: 'init-1', block_order: 0, block_type: 'paragraph', content: { text: '' } }]
+              );
+              setSources(Array.isArray(d.sources) ? d.sources : split.sources);
+            } else if (Array.isArray(d.sources)) {
+              setSources(d.sources);
             }
             if (stored.coverImage?.blob) {
               setPendingCoverBlob(stored.coverImage);
@@ -295,6 +346,7 @@ export function ArticleEditor({
       seoTitle,
       seoDescription,
       blocks,
+      sources,
     }),
     [
       title,
@@ -314,11 +366,15 @@ export function ArticleEditor({
       seoTitle,
       seoDescription,
       blocks,
+      sources,
     ]
   );
 
   const hasUnsavedContent = useMemo(() => {
     if (pendingCoverBlob?.blob) return true;
+    const hasSourcesContent = sources.some(
+      (s) => Boolean(s.source_name?.trim() || s.title?.trim() || s.url?.trim())
+    );
     const hasBlockText = blocks.some((b) =>
       b.block_type === 'list'
         ? (b.content.items ?? []).some((x) => x.trim().length > 0)
@@ -333,6 +389,7 @@ export function ArticleEditor({
           coverCaption.trim() ||
           seoTitle.trim() ||
           seoDescription.trim() ||
+          hasSourcesContent ||
           hasBlockText
       );
     }
@@ -346,9 +403,10 @@ export function ArticleEditor({
       authorId !== (initial.author_id ?? '') ||
       seoTitle !== (initial.seo_title ?? '') ||
       seoDescription !== (initial.seo_description ?? '') ||
+      hasSourcesContent ||
       hasBlockText
     );
-  }, [pendingCoverBlob, initial, title, subtitle, excerpt, coverUrl, coverCaption, categoryId, authorId, seoTitle, seoDescription, blocks]);
+  }, [pendingCoverBlob, initial, title, subtitle, excerpt, coverUrl, coverCaption, categoryId, authorId, seoTitle, seoDescription, blocks, sources]);
 
   const latestDraftRef = useRef({
     data: currentDraftData,
@@ -457,6 +515,7 @@ export function ArticleEditor({
     setBlocks([
       { id: 'init-1', block_order: 0, block_type: 'paragraph', content: { text: initial?.body_text ?? '' } },
     ]);
+    setSources([]);
     setHasLocalDraft(false);
     setDraftRestoredAt(null);
     setDraftLastSavedAt(null);
@@ -517,6 +576,104 @@ export function ArticleEditor({
 
   const removeBlock = (idx: number) => {
     setBlocks((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const getBlockRawText = (block: ArticleBlock): string =>
+    block.block_type === 'list' ? (block.content.items ?? []).join('\n') : block.content.text ?? '';
+
+  const setBlockRawText = (idx: number, blockType: BlockType, nextText: string) => {
+    if (blockType === 'list') {
+      updateBlock(idx, { items: nextText.split('\n') });
+    } else {
+      updateBlock(idx, { text: nextText });
+    }
+  };
+
+  const openAddLinkModal = (idx: number) => {
+    const block = blocks[idx];
+    if (!block) return;
+    const key = block.id || String(idx);
+    const el = textareaRefs.current[key];
+    const rawText = getBlockRawText(block);
+    const start = el ? el.selectionStart ?? rawText.length : rawText.length;
+    const end = el ? el.selectionEnd ?? start : start;
+    const selected = rawText.slice(start, end).replace(/\r?\n/g, ' ').trim();
+    setLinkModal({
+      open: true,
+      mode: 'add',
+      blockIdx: idx,
+      selectionStart: start,
+      selectionEnd: end,
+      initialLabel: selected,
+      initialUrl: '',
+      initialOpenInNewTab: true,
+    });
+  };
+
+  const openEditLinkModal = (idx: number, link: ExtractedInlineLink) => {
+    setLinkModal({
+      open: true,
+      mode: 'edit',
+      blockIdx: idx,
+      selectionStart: link.start,
+      selectionEnd: link.end,
+      initialLabel: link.label,
+      initialUrl: link.url,
+      initialOpenInNewTab: link.openInNewTab,
+    });
+  };
+
+  const handleConfirmLink = (payload: { label: string; url: string; openInNewTab: boolean }) => {
+    const idx = linkModal.blockIdx;
+    const block = blocks[idx];
+    if (!block) return;
+    const rawText = getBlockRawText(block);
+    const nextText =
+      linkModal.mode === 'edit'
+        ? replaceLinkInText(
+            rawText,
+            linkModal.selectionStart,
+            linkModal.selectionEnd,
+            payload.label,
+            payload.url,
+            payload.openInNewTab
+          )
+        : insertLinkAtSelection(
+            rawText,
+            linkModal.selectionStart,
+            linkModal.selectionEnd,
+            payload.label,
+            payload.url,
+            payload.openInNewTab
+          );
+    setBlockRawText(idx, block.block_type, nextText);
+    setLinkModal((prev) => ({ ...prev, open: false }));
+    toast(linkModal.mode === 'edit' ? 'تم تحديث الرابط داخل النص.' : 'تمت إضافة الرابط داخل النص.', 'success');
+  };
+
+  const handleRemoveLinkKeepText = () => {
+    const idx = linkModal.blockIdx;
+    const block = blocks[idx];
+    if (!block) return;
+    const rawText = getBlockRawText(block);
+    const nextText = removeLinkKeepText(
+      rawText,
+      linkModal.selectionStart,
+      linkModal.selectionEnd,
+      linkModal.initialLabel
+    );
+    setBlockRawText(idx, block.block_type, nextText);
+    setLinkModal((prev) => ({ ...prev, open: false }));
+    toast('تم حذف الرابط مع الاحتفاظ بالنص.', 'info');
+  };
+
+  const handleQuickRemoveLink = (idx: number, link: ExtractedInlineLink) => {
+    const block = blocks[idx];
+    if (!block) return;
+    const rawText = getBlockRawText(block);
+    const nextText = removeLinkKeepText(rawText, link.start, link.end, link.label);
+    setBlockRawText(idx, block.block_type, nextText);
+    toast('تم حذف الرابط مع الاحتفاظ بالنص.', 'info');
   };
 
   const uploadProcessedCover = async (blobData: StoredCoverBlob): Promise<string | null> => {
@@ -633,6 +790,18 @@ export function ArticleEditor({
       }
     }
 
+    // Validate all non-empty source URLs before saving/publishing
+    for (let i = 0; i < sources.length; i += 1) {
+      const src = sources[i];
+      if (src.url?.trim()) {
+        const srcErr = getArticleLinkValidationError(src.url);
+        if (srcErr) {
+          toast(`خطأ في رابط المرجع رقم ${i + 1}: ${srcErr}`, 'error');
+          return;
+        }
+      }
+    }
+
     setSaving(true);
     try {
       let resolvedCoverUrl = coverUrl.trim() || null;
@@ -644,6 +813,8 @@ export function ArticleEditor({
         }
         resolvedCoverUrl = uploadedUrl;
       }
+
+      const finalBlocks = mergeSourcesBlock(blocks, sources);
 
       await saveArticle({
         id: initial?.id,
@@ -667,7 +838,7 @@ export function ArticleEditor({
         scheduled_at: canPublish ? scheduledAt || null : null,
         seo_title: seoTitle,
         seo_description: seoDescription,
-        blocks,
+        blocks: finalBlocks,
         actorId: user.id,
       });
 
@@ -782,7 +953,7 @@ export function ArticleEditor({
           {effectiveCoverUrl && (
             <img src={effectiveCoverUrl} alt={title} referrerPolicy="no-referrer" className="w-full rounded-2xl aspect-[16/10] object-cover" />
           )}
-          <ArticleBlockRenderer blocks={blocks} />
+          <ArticleBlockRenderer blocks={mergeSourcesBlock(blocks, sources)} />
         </div>
       ) : (
         <div className="grid lg:grid-cols-12 gap-6">
@@ -812,13 +983,38 @@ export function ArticleEditor({
             </div>
 
             <div className="space-y-3">
-                {blocks.map((block, idx) => (
-                  <div key={block.id || idx} className="ios-card p-4 space-y-3">
-                    <div className="flex items-center justify-between text-xs text-ink-muted">
+                {blocks.map((block, idx) => {
+                  const blockKey = block.id || String(idx);
+                  const supportsInlineLinks =
+                    block.block_type === 'paragraph' ||
+                    block.block_type === 'heading2' ||
+                    block.block_type === 'heading3' ||
+                    block.block_type === 'quote' ||
+                    block.block_type === 'callout' ||
+                    block.block_type === 'poem_stanza' ||
+                    block.block_type === 'list';
+                  const rawBlockText = supportsInlineLinks ? getBlockRawText(block) : '';
+                  const detectedLinks = supportsInlineLinks ? extractInlineLinks(rawBlockText) : [];
+
+                  return (
+                  <div key={blockKey} className="ios-card p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                       <span className="font-semibold text-accent">
                         {BLOCK_TYPE_LABELS.find((l) => l.type === block.block_type)?.label}
                       </span>
                       <div className="flex items-center gap-1">
+                        {supportsInlineLinks && (
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => openAddLinkModal(idx)}
+                            className="ios-tap px-2.5 py-1 rounded-full bg-accent-soft text-accent text-[11px] font-semibold inline-flex items-center gap-1 ml-1 cursor-pointer"
+                            title="حدّد كلمة أو عبارة ثم اضغط لإضافة رابط"
+                          >
+                            <Link2 className="w-3 h-3" />
+                            <span>إضافة رابط</span>
+                          </button>
+                        )}
                         <button type="button" onClick={() => moveBlock(idx, -1)} className="p-1.5 hover:text-ink cursor-pointer" aria-label="لأعلى"><ArrowUp className="w-3.5 h-3.5" /></button>
                         <button type="button" onClick={() => moveBlock(idx, 1)} className="p-1.5 hover:text-ink cursor-pointer" aria-label="لأسفل"><ArrowDown className="w-3.5 h-3.5" /></button>
                         <button type="button" onClick={() => removeBlock(idx)} className="p-1.5 hover:text-red-600 cursor-pointer" aria-label="حذف"><Trash2 className="w-3.5 h-3.5" /></button>
@@ -847,6 +1043,9 @@ export function ArticleEditor({
                       </div>
                     ) : block.block_type === 'list' ? (
                       <textarea
+                        ref={(el) => {
+                          textareaRefs.current[blockKey] = el;
+                        }}
                         rows={4}
                         value={(block.content.items ?? []).join('\n')}
                         onChange={(e) => updateBlock(idx, { items: e.target.value.split('\n') })}
@@ -865,10 +1064,13 @@ export function ArticleEditor({
                           />
                         )}
                         <textarea
+                          ref={(el) => {
+                            textareaRefs.current[blockKey] = el;
+                          }}
                           rows={block.block_type === 'heading2' || block.block_type === 'heading3' ? 2 : 4}
                           value={block.content.text ?? ''}
                           onChange={(e) => updateBlock(idx, { text: e.target.value })}
-                          placeholder="اكتب النص..."
+                          placeholder="اكتب النص... (حدّد أي كلمة واضغط «إضافة رابط»)"
                           className="w-full p-3 rounded-xl bg-canvas hairline text-sm text-ink leading-relaxed outline-none"
                         />
                         {block.block_type === 'quote' && (
@@ -882,8 +1084,51 @@ export function ArticleEditor({
                         )}
                       </div>
                     )}
+
+                    {detectedLinks.length > 0 && (
+                      <div className="pt-2 hairline-t space-y-1.5">
+                        <p className="text-[11px] font-medium text-ink-muted">
+                          الروابط داخل هذه الكتلة ({detectedLinks.length}):
+                        </p>
+                        <div className="space-y-1.5">
+                          {detectedLinks.map((lnk, lIdx) => (
+                            <div
+                              key={`${lnk.start}-${lnk.end}-${lIdx}`}
+                              className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-canvas hairline text-[11px]"
+                            >
+                              <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span className="font-semibold text-ink break-words">{lnk.label}</span>
+                                <span dir="ltr" className="text-ink-muted truncate max-w-[220px]">
+                                  {lnk.url}
+                                </span>
+                                {lnk.openInNewTab && (
+                                  <span className="text-[10px] text-accent">تبويب جديد</span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditLinkModal(idx, lnk)}
+                                  className="text-accent hover:underline font-medium cursor-pointer"
+                                >
+                                  تعديل
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickRemoveLink(idx, lnk)}
+                                  className="text-red-600 dark:text-red-400 hover:underline font-medium cursor-pointer"
+                                >
+                                  حذف الرابط
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                ))}
+                  );
+                })}
 
                 <div className="ios-card p-4 flex flex-wrap gap-2">
                   {BLOCK_TYPE_LABELS.map((b) => (
@@ -896,7 +1141,9 @@ export function ArticleEditor({
                       <Plus className="w-3 h-3 text-accent" /> {b.label}
                     </button>
                   ))}
-              </div>
+                </div>
+
+                <ArticleSourcesEditor sources={sources} onChange={setSources} />
             </div>
           </div>
 
@@ -1135,6 +1382,17 @@ export function ArticleEditor({
           onConfirm={(result) => void handleCropConfirm(result)}
         />
       )}
+
+      <ArticleLinkModal
+        open={linkModal.open}
+        mode={linkModal.mode}
+        initialLabel={linkModal.initialLabel}
+        initialUrl={linkModal.initialUrl}
+        initialOpenInNewTab={linkModal.initialOpenInNewTab}
+        onClose={() => setLinkModal((prev) => ({ ...prev, open: false }))}
+        onConfirm={handleConfirmLink}
+        onRemoveKeepText={linkModal.mode === 'edit' ? handleRemoveLinkKeepText : undefined}
+      />
     </div>
   );
 }

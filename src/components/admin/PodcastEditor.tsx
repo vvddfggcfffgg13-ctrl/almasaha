@@ -20,6 +20,7 @@ import {
   classifyAudioUrl,
   fromDatetimeLocalValue,
   getMediaExtraMeta,
+  isValidHttpUrl,
   isYouTubeUrl,
   parseYouTubeVideoId,
   saveMediaExtraMeta,
@@ -78,6 +79,7 @@ export function PodcastEditor({
   const [coverUrl, setCoverUrl] = useState(episode?.cover_image_url ?? '');
   const [coverFileName, setCoverFileName] = useState('');
   const [coverFileSize, setCoverFileSize] = useState(0);
+  const [coverPreviewError, setCoverPreviewError] = useState(false);
 
   const [sourceMode, setSourceMode] = useState<AudioSourceMode>(detectInitialMode);
   const [method, setMethod] = useState<UnifiedMethod>(
@@ -204,6 +206,12 @@ export function PodcastEditor({
       return;
     }
 
+    const cleanCoverUrl = coverUrl.trim();
+    if (cleanCoverUrl && !isValidHttpUrl(cleanCoverUrl)) {
+      setLastError('رابط صورة الغلاف غير صالح. يرجى التأكد من أنه يبدأ بـ https:// أو http://');
+      return;
+    }
+
     setSaving(true);
     try {
       const finalSlug = slugify(slug.trim() || title.trim());
@@ -215,7 +223,7 @@ export function PodcastEditor({
           slug: finalSlug,
           description,
           audio_url: cleanAudioUrl,
-          cover_image_url: coverUrl || null,
+          cover_image_url: cleanCoverUrl || null,
           duration_seconds: durationSeconds,
           episode_number: episodeNumber ? Number(episodeNumber) : null,
           published_at: fromDatetimeLocalValue(publishedAt),
@@ -538,17 +546,47 @@ export function PodcastEditor({
         <div className="lg:col-span-4 space-y-5">
           {/* Cover image */}
           <section className="admin-glass-panel p-5 space-y-4">
-            <h3 className="text-sm font-bold text-ink">صورة غلاف الحلقة</h3>
-            {coverUrl ? (
-              <img
-                src={coverUrl}
-                alt={coverAlt || title || 'غلاف الحلقة'}
-                className="w-full aspect-square rounded-2xl object-cover hairline"
+            <h3 className="text-sm font-bold text-ink">صورة غلاف الحلقة (اختياري)</h3>
+            <p className="text-[11px] text-ink-muted leading-relaxed">
+              تظهر صورة الغلاف في بطاقة الحلقة وصفحتها فقط، ولا تظهر داخل مشغل الصوت.
+            </p>
+
+            <div className="space-y-1.5">
+              <label htmlFor="pod-cover-url" className="block text-xs font-semibold text-ink-secondary">
+                رابط صورة الغلاف (اختياري)
+              </label>
+              <input
+                id="pod-cover-url"
+                type="url"
+                dir="ltr"
+                value={coverUrl}
+                onChange={(e) => {
+                  setCoverUrl(e.target.value);
+                  setCoverPreviewError(false);
+                }}
+                placeholder="https://example.com/podcast-cover.jpg"
+                className="w-full h-10 px-3.5 rounded-xl bg-surface hairline text-xs text-ink text-right outline-none focus:ring-2 focus:ring-accent/40"
               />
+            </div>
+
+            {coverUrl.trim() ? (
+              coverPreviewError ? (
+                <div className="p-3 rounded-xl bg-amber-500/12 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>تعذّر تحميل معاينة الغلاف من هذا الرابط. تحقق من صلاحيته.</span>
+                </div>
+              ) : (
+                <img
+                  src={coverUrl.trim()}
+                  alt={coverAlt || title || 'معاينة غلاف الحلقة'}
+                  onError={() => setCoverPreviewError(true)}
+                  className="w-full aspect-square rounded-2xl object-cover hairline"
+                />
+              )
             ) : (
               <div className="w-full aspect-square rounded-2xl bg-surface-subtle hairline flex flex-col items-center justify-center gap-2 text-ink-muted text-xs">
                 <Headphones className="w-8 h-8 opacity-50" />
-                <span>لم تُحدَّد صورة غلاف بعد</span>
+                <span>بدون صورة غلاف (يعمل بشكل طبيعي)</span>
               </div>
             )}
             <MediaUploadField
@@ -557,19 +595,21 @@ export function PodcastEditor({
               folder="covers"
               actorId={actorId}
               accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-              label="رفع غلاف (podcast-covers)"
+              label="أو رفع غلاف من الجهاز (اختياري)"
               hint="JPG، PNG، WebP — حتى 10 MB."
               currentUrl={coverUrl}
               fileName={coverFileName}
               fileSize={coverFileSize}
               onUploaded={({ asset, publicUrl }) => {
                 setCoverUrl(publicUrl);
+                setCoverPreviewError(false);
                 setCoverFileName(asset.file_name);
                 setCoverFileSize(asset.size_bytes);
                 toast('تم رفع صورة غلاف الحلقة والتحقق منها.', 'success');
               }}
               onRemove={() => {
                 setCoverUrl('');
+                setCoverPreviewError(false);
                 setCoverFileName('');
                 setCoverFileSize(0);
               }}

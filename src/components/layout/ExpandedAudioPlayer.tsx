@@ -4,10 +4,8 @@ import {
   AlertCircle,
   ChevronDown,
   ExternalLink,
-  Headphones,
   ListMusic,
   Loader2,
-  Music,
   Pause,
   Play,
   RefreshCw,
@@ -23,15 +21,17 @@ import {
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
 import { isAudioWorkEpisode } from '../../lib/audioWorksConfig';
 import { formatDuration } from '../../lib/utils';
-import { ShareButtons } from '../ui/ShareButtons';
 
+/**
+ * Expanded audio-only player panel.
+ * Strictly displays NO cover image and NO video/visual media inside the player.
+ */
 export function ExpandedAudioPlayer() {
   const {
     currentEpisode,
     queue,
     queueTitle,
     currentIndex,
-    hasPrev,
     hasNext,
     autoAdvance,
     isExpanded,
@@ -70,19 +70,13 @@ export function ExpandedAudioPlayer() {
 
   const isWork = isAudioWorkEpisode(currentEpisode);
   const detailPath = isWork ? `/audio/${currentEpisode.slug}` : `/podcast/${currentEpisode.slug}`;
-  const coverUrl = currentEpisode.cover_image_url || currentEpisode.show?.cover_image_url || null;
   const totalDuration = duration || currentEpisode.duration_seconds || 0;
   const progressMax = Math.max(1, totalDuration);
 
-  const attributionParts: string[] = [];
-  if (currentEpisode.show?.title) attributionParts.push(currentEpisode.show.title);
-  if (
-    currentEpisode.show?.host_name &&
-    currentEpisode.show.host_name !== currentEpisode.show.title
-  ) {
-    attributionParts.push(currentEpisode.show.host_name);
-  }
-  const attribution = attributionParts.join(' · ');
+  const rawHost = currentEpisode.show?.host_name?.trim() || '';
+  const rawShow = currentEpisode.show?.title?.trim() || '';
+  const performerLine =
+    rawHost && rawHost !== rawShow && rawHost !== 'الأغاني والشعر الصوتي' ? rawHost : '';
 
   return (
     <div
@@ -94,7 +88,7 @@ export function ExpandedAudioPlayer() {
         if (e.target === e.currentTarget) setExpanded(false);
       }}
     >
-      <div className="w-full max-w-2xl max-h-[92vh] flex flex-col bg-surface border border-[var(--border-hairline)] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+      <div className="w-full max-w-xl max-h-[90vh] flex flex-col bg-surface border border-[var(--border-hairline)] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
         {/* Top bar */}
         <header className="px-5 py-3.5 hairline-b flex items-center justify-between gap-3 shrink-0">
           <button
@@ -108,7 +102,7 @@ export function ExpandedAudioPlayer() {
 
           <div className="min-w-0 text-center">
             <p className="text-[11px] font-semibold text-accent">
-              {queueTitle || (isWork ? 'الأغاني والشعر الصوتي' : 'بودكاست المساحة')}
+              {queueTitle || (isWork ? 'مشغل الصوتيات' : 'مشغل البودكاست')}
             </p>
             {queue.length > 1 && (
               <p className="text-[10px] text-ink-muted font-mono tabular-nums">
@@ -127,62 +121,38 @@ export function ExpandedAudioPlayer() {
           </button>
         </header>
 
-        {/* Scrollable body */}
+        {/* Scrollable body — strictly audio-only */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
-          {/* Now Playing */}
-          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
+          {/* Audio Title & Attribution */}
+          <div className="text-center space-y-2">
             <Link
               to={detailPath}
               onClick={() => setExpanded(false)}
-              className="w-40 sm:w-44 aspect-square rounded-2xl overflow-hidden bg-surface-subtle hairline shrink-0 flex items-center justify-center hover:opacity-95 transition-opacity"
+              className="block group"
             >
-              {coverUrl ? (
-                <img
-                  src={coverUrl}
-                  alt={currentEpisode.title}
-                  className="w-full h-full object-cover"
-                />
-              ) : isWork ? (
-                <Music className="w-12 h-12 text-accent/55" />
-              ) : (
-                <Headphones className="w-12 h-12 text-accent/55" />
-              )}
+              <h2 className="text-xl sm:text-2xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                {currentEpisode.title}
+              </h2>
             </Link>
 
-            <div className="min-w-0 flex-1 text-center sm:text-right space-y-2.5 w-full">
-              <span className="inline-block px-3 py-1 rounded-full bg-accent-soft text-accent text-[11px] font-semibold">
-                {isWork ? currentEpisode.show?.title || 'عمل صوتي' : 'حلقة بودكاست'}
-              </span>
+            {performerLine && (
+              <p className="text-sm text-ink-secondary">{performerLine}</p>
+            )}
 
+            <div className="pt-1 flex justify-center">
               <Link
                 to={detailPath}
                 onClick={() => setExpanded(false)}
-                className="block group"
+                className="ios-tap h-8 px-3.5 rounded-full bg-surface-subtle hover:bg-canvas hairline text-xs font-medium text-ink inline-flex items-center gap-1.5"
               >
-                <h2 className="text-xl sm:text-2xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                  {currentEpisode.title}
-                </h2>
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{isWork ? 'فتح صفحة العمل' : 'فتح صفحة الحلقة'}</span>
               </Link>
-
-              {attribution && (
-                <p className="text-xs sm:text-sm text-ink-secondary">{attribution}</p>
-              )}
-
-              <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                <Link
-                  to={detailPath}
-                  onClick={() => setExpanded(false)}
-                  className="ios-tap h-8 px-3.5 rounded-full bg-surface-subtle hover:bg-canvas hairline text-xs font-medium text-ink inline-flex items-center gap-1.5"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>{isWork ? 'فتح صفحة العمل' : 'فتح صفحة الحلقة'}</span>
-                </Link>
-              </div>
             </div>
           </div>
 
-          {/* Seek & Main Controls */}
-          <div className="p-4 rounded-2xl bg-surface-subtle/75 hairline space-y-4">
+          {/* Seek & Main Audio Controls */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-surface-subtle/75 hairline space-y-5">
             <div className="space-y-1.5">
               <input
                 type="range"
@@ -194,22 +164,23 @@ export function ExpandedAudioPlayer() {
                 aria-label="شريط تقدم الصوت"
                 className="w-full accent-[var(--brand-accent)] cursor-pointer disabled:opacity-40"
               />
-              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-ink-muted">
+              <div className="flex items-center justify-between text-xs font-mono tabular-nums text-ink-muted">
                 <span>{formatDuration(currentTime)}</span>
                 <span>{formatDuration(totalDuration)}</span>
               </div>
             </div>
 
             <div className="flex items-center justify-center gap-3 sm:gap-5">
-              <button
-                type="button"
-                onClick={prevTrack}
-                disabled={queue.length <= 1 && currentTime <= 4}
-                aria-label="المقطع السابق"
-                className="ios-tap w-10 h-10 rounded-full hover:bg-surface inline-flex items-center justify-center text-ink disabled:opacity-35 cursor-pointer"
-              >
-                <SkipForward className="w-5 h-5" />
-              </button>
+              {queue.length > 1 && (
+                <button
+                  type="button"
+                  onClick={prevTrack}
+                  aria-label="المقطع السابق"
+                  className="ios-tap w-10 h-10 rounded-full hover:bg-surface inline-flex items-center justify-center text-ink cursor-pointer"
+                >
+                  <SkipForward className="w-5 h-5" />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -247,18 +218,20 @@ export function ExpandedAudioPlayer() {
                 <RotateCcw className="w-4 h-4" />
               </button>
 
-              <button
-                type="button"
-                onClick={nextTrack}
-                disabled={!hasNext}
-                aria-label="المقطع التالي"
-                className="ios-tap w-10 h-10 rounded-full hover:bg-surface inline-flex items-center justify-center text-ink disabled:opacity-35 cursor-pointer"
-              >
-                <SkipBack className="w-5 h-5" />
-              </button>
+              {queue.length > 1 && (
+                <button
+                  type="button"
+                  onClick={nextTrack}
+                  disabled={!hasNext}
+                  aria-label="المقطع التالي"
+                  className="ios-tap w-10 h-10 rounded-full hover:bg-surface inline-flex items-center justify-center text-ink disabled:opacity-35 cursor-pointer"
+                >
+                  <SkipBack className="w-5 h-5" />
+                </button>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 hairline-t">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 hairline-t">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -276,19 +249,21 @@ export function ExpandedAudioPlayer() {
                   value={volume}
                   onChange={(e) => setVolume(Number(e.target.value))}
                   aria-label="مستوى الصوت"
-                  className="w-24 accent-[var(--brand-accent)] cursor-pointer"
+                  className="w-28 accent-[var(--brand-accent)] cursor-pointer"
                 />
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={autoAdvance}
-                  onChange={(e) => setAutoAdvance(e.target.checked)}
-                  className="accent-[var(--brand-accent)] w-4 h-4 cursor-pointer"
-                />
-                <span>تشغيل التالي تلقائياً</span>
-              </label>
+              {queue.length > 1 && (
+                <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoAdvance}
+                    onChange={(e) => setAutoAdvance(e.target.checked)}
+                    className="accent-[var(--brand-accent)] w-4 h-4 cursor-pointer"
+                  />
+                  <span>تشغيل التالي تلقائياً</span>
+                </label>
+              )}
             </div>
 
             {error && (
@@ -311,39 +286,32 @@ export function ExpandedAudioPlayer() {
             )}
           </div>
 
-          {/* Share */}
-          <div className="flex items-center justify-center sm:justify-start">
-            <ShareButtons
-              title={currentEpisode.title}
-              description={currentEpisode.description}
-              path={detailPath}
-              label="مشاركة المقطع:"
-            />
-          </div>
-
-          {/* Active Queue List */}
-          {queue.length > 0 && (
+          {/* Active Queue List (audio-only, no thumbnails) */}
+          {queue.length > 1 && (
             <section className="space-y-2.5 pt-2 hairline-t">
               <div className="flex items-center justify-between gap-3">
                 <h3 className="text-sm font-bold text-ink inline-flex items-center gap-2">
                   <ListMusic className="w-4 h-4 text-accent" />
-                  <span>قائمة التشغيل الحالية ({queue.length})</span>
+                  <span>قائمة التشغيل ({queue.length})</span>
                 </h3>
-                {queue.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={clearQueue}
-                    className="text-xs text-ink-muted hover:text-rose-600 cursor-pointer"
-                  >
-                    إبقاء المقطع الحالي فقط
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={clearQueue}
+                  className="text-xs text-ink-muted hover:text-rose-600 cursor-pointer"
+                >
+                  إبقاء المقطع الحالي فقط
+                </button>
               </div>
 
               <div className="divide-y divide-[var(--border-hairline)] rounded-2xl bg-surface-subtle/50 hairline overflow-hidden">
                 {queue.map((item, idx) => {
                   const isActive = item.id === currentEpisode.id;
-                  const itemIsWork = isAudioWorkEpisode(item);
+                  const itemHost = item.show?.host_name?.trim() || '';
+                  const itemShow = item.show?.title?.trim() || '';
+                  const itemArtist =
+                    itemHost && itemHost !== itemShow && itemHost !== 'الأغاني والشعر الصوتي'
+                      ? itemHost
+                      : '';
                   return (
                     <div
                       key={`${item.id}-${idx}`}
@@ -376,22 +344,23 @@ export function ExpandedAudioPlayer() {
                         <p className={`text-sm truncate ${isActive ? 'font-bold text-accent' : 'font-medium text-ink'}`}>
                           {item.title}
                         </p>
-                        <p className="text-[11px] text-ink-muted truncate">
-                          {item.show?.title || (itemIsWork ? 'عمل صوتي' : 'بودكاست')}
-                          {item.duration_seconds > 0 ? ` · ${formatDuration(item.duration_seconds)}` : ''}
-                        </p>
+                        {(itemArtist || item.duration_seconds > 0) && (
+                          <p className="text-[11px] text-ink-muted truncate">
+                            {itemArtist}
+                            {itemArtist && item.duration_seconds > 0 ? ' · ' : ''}
+                            {item.duration_seconds > 0 ? formatDuration(item.duration_seconds) : ''}
+                          </p>
+                        )}
                       </button>
 
-                      {queue.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeFromQueue(item.id)}
-                          aria-label={`إزالة ${item.title} من القائمة`}
-                          className="p-1.5 rounded-full text-ink-muted hover:text-rose-600 cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => removeFromQueue(item.id)}
+                        aria-label={`إزالة ${item.title} من القائمة`}
+                        className="p-1.5 rounded-full text-ink-muted hover:text-rose-600 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   );
                 })}

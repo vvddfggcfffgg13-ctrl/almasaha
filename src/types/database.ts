@@ -95,6 +95,14 @@ export interface Tag {
   name: string;
 }
 
+export interface ArticleSourceItem {
+  id: string;
+  source_name: string;
+  title: string;
+  url: string;
+  open_in_new_tab: boolean;
+}
+
 export interface ArticleBlock {
   id: string;
   article_id?: string;
@@ -109,6 +117,8 @@ export interface ArticleBlock {
     items?: string[];
     ordered?: boolean;
     title?: string;
+    role?: 'sources';
+    sources?: ArticleSourceItem[];
   };
 }
 

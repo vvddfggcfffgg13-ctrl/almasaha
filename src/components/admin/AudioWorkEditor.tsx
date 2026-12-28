@@ -82,6 +82,7 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
   const [saving, setSaving] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const [showSlugEdit, setShowSlugEdit] = useState(false);
+  const [coverPreviewError, setCoverPreviewError] = useState(false);
 
   const selectedCategory = getAudioWorkCategory(workType);
 
@@ -191,6 +192,14 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
       return;
     }
 
+    const cleanCover = coverUrl.trim();
+    if (cleanCover && !isValidHttpUrl(cleanCover)) {
+      const msg = 'رابط صورة الغلاف غير صالح. يجب أن يبدأ بـ https:// أو http://';
+      setLastError(msg);
+      toast(msg, 'error');
+      return;
+    }
+
     setSaving(true);
     try {
       const saved = await saveAudioWork(
@@ -200,7 +209,7 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
           slug: slug.trim() || slugify(cleanTitle),
           description: description.trim(),
           audio_url: cleanAudio,
-          cover_image_url: coverUrl.trim() || null,
+          cover_image_url: cleanCover || null,
           duration_seconds: Math.max(0, Math.round(Number(durationSeconds) || 0)),
           published_at: fromDatetimeLocalValue(publishedAt) || new Date().toISOString(),
           is_published: targetPublished,
@@ -542,29 +551,64 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
 
           <section className="ios-card p-5 space-y-3">
             <h3 className="text-sm font-bold text-ink">صورة الغلاف (اختياري)</h3>
-            {coverUrl && (
-              <div className="aspect-square w-full max-w-[220px] rounded-2xl overflow-hidden hairline bg-surface-subtle mx-auto">
-                <img
-                  src={coverUrl}
-                  alt={title || 'غلاف العمل الصوتي'}
-                  className="w-full h-full object-cover"
-                />
-              </div>
+            <p className="text-[11px] text-ink-muted leading-relaxed">
+              تظهر صورة الغلاف في البطاقات وصفحة العمل فقط، ولا تظهر داخل مشغل الصوت.
+            </p>
+
+            <div className="space-y-1.5">
+              <label htmlFor="aw-cover-url" className="block text-xs font-semibold text-ink-secondary">
+                رابط صورة الغلاف (اختياري)
+              </label>
+              <input
+                id="aw-cover-url"
+                type="url"
+                dir="ltr"
+                value={coverUrl}
+                onChange={(e) => {
+                  setCoverUrl(e.target.value);
+                  setCoverPreviewError(false);
+                }}
+                placeholder="https://example.com/cover.jpg"
+                className="w-full min-h-[40px] px-3.5 rounded-xl bg-canvas hairline text-xs text-ink text-right outline-none focus:border-accent"
+              />
+            </div>
+
+            {coverUrl.trim() && (
+              coverPreviewError ? (
+                <div className="p-3 rounded-xl bg-amber-500/12 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>تعذّر تحميل معاينة الغلاف من هذا الرابط. تحقق من صلاحيته.</span>
+                </div>
+              ) : (
+                <div className="aspect-square w-full max-w-[220px] rounded-2xl overflow-hidden hairline bg-surface-subtle mx-auto">
+                  <img
+                    src={coverUrl.trim()}
+                    alt={title || 'معاينة غلاف العمل الصوتي'}
+                    onError={() => setCoverPreviewError(true)}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              )
             )}
+
             <MediaUploadField
               kind="image"
               bucket={STORAGE_BUCKETS.podcastCovers}
               folder={AUDIO_WORKS_STORAGE_FOLDER}
               actorId={actorId}
               accept="image/jpeg,image/png,image/webp"
-              label="رفع صورة غلاف من الجهاز"
-              hint="JPG أو PNG أو WebP حتى 10 MB — يمكنك أيضاً الاحتفاظ بالغلاف المجلوب من الرابط."
+              label="أو رفع صورة غلاف من الجهاز (اختياري)"
+              hint="JPG أو PNG أو WebP حتى 10 MB — يمكنك الاعتماد على الرابط وحده دون رفع ملف."
               currentUrl={coverUrl}
               onUploaded={({ publicUrl }) => {
                 setCoverUrl(publicUrl);
+                setCoverPreviewError(false);
                 toast('تم رفع صورة الغلاف بنجاح.', 'success');
               }}
-              onRemove={() => setCoverUrl('')}
+              onRemove={() => {
+                setCoverUrl('');
+                setCoverPreviewError(false);
+              }}
               onError={(msg) => toast(msg, 'error')}
             />
           </section>
