@@ -455,209 +455,225 @@ html[data-bg-preset] body {
 
 .almasaha-animated-logo-stage {
   isolation: isolate;
+  overflow: visible;
 }
 
 .almasaha-logo-aura {
   position: absolute;
-  inset: -12%;
+  inset: -14%;
   border-radius: 9999px;
-  background: radial-gradient(circle, var(--brand-accent-soft) 0%, transparent 68%);
+  background: radial-gradient(circle, var(--brand-accent-soft) 0%, transparent 70%);
   pointer-events: none;
-  opacity: 0.45;
-  transform: scale(calc(0.92 + var(--almasaha-audio-energy, 0) * 0.18));
+  opacity: 0.4;
+  transform: scale(calc(0.94 + var(--almasaha-audio-energy, 0) * 0.14));
   transition: opacity 280ms ease, transform 180ms ease-out;
 }
 
 .almasaha-logo-aura.is-playing {
-  opacity: 0.9;
-  animation: almasahaAuraBreath 2.8s ease-in-out infinite;
+  opacity: 0.88;
+  animation: almasahaAuraBreath 2.6s ease-in-out infinite;
 }
 
 @keyframes almasahaAuraBreath {
   0%, 100% {
-    opacity: 0.55;
-    transform: scale(0.92);
+    opacity: 0.5;
+    transform: scale(0.93);
   }
   50% {
-    opacity: 1;
-    transform: scale(1.08);
+    opacity: 0.96;
+    transform: scale(1.07);
   }
 }
 
 .almasaha-wave-svg {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  inset: -8%;
+  z-index: 0;
+  width: 116%;
+  height: 116%;
+  overflow: visible;
   pointer-events: none;
   opacity: 0.22;
   transition: opacity 280ms ease;
 }
 
 .almasaha-wave-svg.is-playing {
-  opacity: 0.72;
+  opacity: 0.78;
 }
 
 .almasaha-wave-svg.is-paused * {
   animation-play-state: paused !important;
 }
 
-/* 1 — نبض الموجة الأفقية (Horizontal Acoustic Ripple) */
+/* Shared image safety rules: always keep exact aspect ratio, full colors & visibility */
+.almasaha-logo-motion-1,
+.almasaha-logo-motion-2,
+.almasaha-logo-motion-3,
+.almasaha-logo-motion-4,
+.almasaha-logo-motion-5,
+.almasaha-logo-motion-6,
+.almasaha-logo-motion-7,
+.almasaha-logo-motion-8 {
+  transform-origin: center center;
+  will-change: transform;
+  object-fit: contain;
+  filter: none;
+  opacity: 1;
+}
+
+/* 1 — نبض الموجة الأفقية (Horizontal Acoustic Ripple — strictly uniform scale) */
 @keyframes almasahaLogoRipple {
   0%, 100% {
-    transform: translate3d(0, 0, 0) skewX(0deg) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
   25% {
-    transform: translate3d(2px, -1.5px, 0) skewX(-2.2deg) scale(1.03, 0.985);
+    transform: translate3d(calc(3px * var(--almasaha-motion-scale, 1)), calc(-1.4px * var(--almasaha-motion-scale, 1)), 0) scale(1.032);
   }
   50% {
-    transform: translate3d(-1.5px, 1px, 0) skewX(1.6deg) scale(0.985, 1.03);
+    transform: translate3d(calc(-2.6px * var(--almasaha-motion-scale, 1)), calc(1.4px * var(--almasaha-motion-scale, 1)), 0) scale(0.978);
   }
   75% {
-    transform: translate3d(1.5px, -0.5px, 0) skewX(-1.2deg) scale(1.02, 0.99);
+    transform: translate3d(calc(1.6px * var(--almasaha-motion-scale, 1)), calc(-0.8px * var(--almasaha-motion-scale, 1)), 0) scale(1.02);
   }
 }
 .almasaha-logo-motion-1 {
-  animation: almasahaLogoRipple 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  animation: almasahaLogoRipple 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
-/* 2 — تموّج الحبر الصوتي (Liquid Wave Undulation) */
+/* 2 — تموّج الحبر الصوتي (Liquid Wave Float) */
 @keyframes almasahaLogoLiquid {
   0%, 100% {
-    transform: translate3d(0, 0, 0) skewY(0deg) skewX(0deg);
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
   }
-  20% {
-    transform: translate3d(1.5px, -2px, 0) skewY(2.2deg) skewX(-1deg);
+  25% {
+    transform: translate3d(calc(2.5px * var(--almasaha-motion-scale, 1)), calc(-2.2px * var(--almasaha-motion-scale, 1)), 0) rotate(2deg) scale(1.024);
   }
-  45% {
-    transform: translate3d(-2px, 1.5px, 0) skewY(-2deg) skewX(1.8deg);
+  50% {
+    transform: translate3d(calc(-2.5px * var(--almasaha-motion-scale, 1)), calc(1.8px * var(--almasaha-motion-scale, 1)), 0) rotate(-2deg) scale(0.985);
   }
-  70% {
-    transform: translate3d(1px, 2px, 0) skewY(1.4deg) skewX(-1.5deg);
+  75% {
+    transform: translate3d(calc(1.4px * var(--almasaha-motion-scale, 1)), calc(2.2px * var(--almasaha-motion-scale, 1)), 0) rotate(1.1deg) scale(1.018);
   }
 }
 .almasaha-logo-motion-2 {
-  animation: almasahaLogoLiquid 3.1s ease-in-out infinite;
+  animation: almasahaLogoLiquid 2.9s ease-in-out infinite;
 }
 
 /* 3 — رنين الأوتار (Resonant String Vibration) */
 @keyframes almasahaLogoStrings {
   0%, 100% {
-    transform: translate3d(0, 0, 0) scaleY(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
   12% {
-    transform: translate3d(1.8px, -1px, 0) scaleY(1.035);
+    transform: translate3d(calc(2.8px * var(--almasaha-motion-scale, 1)), calc(-1.2px * var(--almasaha-motion-scale, 1)), 0) rotate(0.9deg) scale(1.018);
   }
   24% {
-    transform: translate3d(-1.8px, 0.8px, 0) scaleY(0.975);
+    transform: translate3d(calc(-2.6px * var(--almasaha-motion-scale, 1)), calc(1.2px * var(--almasaha-motion-scale, 1)), 0) rotate(-0.9deg) scale(0.992);
   }
   36% {
-    transform: translate3d(1.1px, -0.6px, 0) scaleY(1.02);
+    transform: translate3d(calc(1.8px * var(--almasaha-motion-scale, 1)), calc(-0.8px * var(--almasaha-motion-scale, 1)), 0) rotate(0.5deg) scale(1.01);
   }
   48% {
-    transform: translate3d(-0.8px, 0.4px, 0) scaleY(0.99);
+    transform: translate3d(calc(-1.1px * var(--almasaha-motion-scale, 1)), calc(0.5px * var(--almasaha-motion-scale, 1)), 0) rotate(-0.3deg);
   }
   65% {
-    transform: translate3d(0.4px, 0, 0) scaleY(1.005);
+    transform: translate3d(calc(0.5px * var(--almasaha-motion-scale, 1)), 0, 0);
   }
 }
 .almasaha-logo-motion-3 {
-  animation: almasahaLogoStrings 1.9s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite;
+  animation: almasahaLogoStrings 1.85s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite;
 }
 
 /* 4 — تنفّس الأفق (Horizon Breath) */
 @keyframes almasahaLogoBreath {
   0%, 100% {
-    transform: translate3d(0, 1.5px, 0) scale(0.97);
-    opacity: 0.94;
+    transform: translate3d(0, calc(2.4px * var(--almasaha-motion-scale, 1)), 0) scale(0.965);
   }
   50% {
-    transform: translate3d(0, -3px, 0) scale(1.045);
-    opacity: 1;
+    transform: translate3d(0, calc(-3.2px * var(--almasaha-motion-scale, 1)), 0) scale(1.042);
   }
 }
 .almasaha-logo-motion-4 {
-  animation: almasahaLogoBreath 3.6s ease-in-out infinite;
+  animation: almasahaLogoBreath 3.2s ease-in-out infinite;
 }
 
 /* 5 — تدفّق الترددات (Frequency Drift Stream) */
 @keyframes almasahaLogoStream {
   0%, 100% {
-    transform: translate3d(-2px, 1px, 0) rotate(-1.5deg) scale(1);
+    transform: translate3d(calc(-2.6px * var(--almasaha-motion-scale, 1)), calc(1.2px * var(--almasaha-motion-scale, 1)), 0) rotate(-1.8deg) scale(0.99);
   }
   33% {
-    transform: translate3d(2px, -2px, 0) rotate(1.6deg) scale(1.03, 0.98);
+    transform: translate3d(calc(2.8px * var(--almasaha-motion-scale, 1)), calc(-2.2px * var(--almasaha-motion-scale, 1)), 0) rotate(2.2deg) scale(1.03);
   }
   66% {
-    transform: translate3d(0.5px, 1.5px, 0) rotate(-0.8deg) scale(0.98, 1.025);
+    transform: translate3d(calc(0.8px * var(--almasaha-motion-scale, 1)), calc(2px * var(--almasaha-motion-scale, 1)), 0) rotate(-1.2deg) scale(0.995);
   }
 }
 .almasaha-logo-motion-5 {
-  animation: almasahaLogoStream 2.7s ease-in-out infinite;
+  animation: almasahaLogoStream 2.5s ease-in-out infinite;
 }
 
 /* 6 — أصداء الدائرة (Radial Echo Float) */
 @keyframes almasahaLogoEcho {
   0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, calc(-2.4px * var(--almasaha-motion-scale, 1)), 0) scale(1.028);
   }
-  30% {
-    transform: translate3d(-1px, -2.5px, 0) scale(1.035, 0.975);
+  25% {
+    transform: translate3d(calc(2.4px * var(--almasaha-motion-scale, 1)), 0, 0) scale(0.995);
   }
-  60% {
-    transform: translate3d(1.5px, 1.5px, 0) scale(0.975, 1.03);
+  50% {
+    transform: translate3d(0, calc(2.4px * var(--almasaha-motion-scale, 1)), 0) scale(0.976);
+  }
+  75% {
+    transform: translate3d(calc(-2.4px * var(--almasaha-motion-scale, 1)), 0, 0) scale(1.012);
   }
 }
 .almasaha-logo-motion-6 {
-  animation: almasahaLogoEcho 2.9s ease-in-out infinite;
+  animation: almasahaLogoEcho 2.8s ease-in-out infinite;
 }
 
 /* 7 — توازن المقام (Maqam Cadence Swing) */
 @keyframes almasahaLogoMaqam {
   0%, 100% {
-    transform: translate3d(0, 0, 0) rotate(0deg) skewX(0deg);
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
   }
   20% {
-    transform: translate3d(2px, -2px, 0) rotate(2.4deg) skewX(-1.2deg);
+    transform: translate3d(calc(2.6px * var(--almasaha-motion-scale, 1)), calc(-2.4px * var(--almasaha-motion-scale, 1)), 0) rotate(2.6deg) scale(1.028);
   }
-  40% {
-    transform: translate3d(0, 1px, 0) rotate(0.4deg) scale(0.98, 1.02);
+  42% {
+    transform: translate3d(0, calc(1.4px * var(--almasaha-motion-scale, 1)), 0) rotate(0.4deg) scale(0.99);
   }
   65% {
-    transform: translate3d(-2px, -2.2px, 0) rotate(-2.4deg) skewX(1.2deg);
+    transform: translate3d(calc(-2.6px * var(--almasaha-motion-scale, 1)), calc(-2.4px * var(--almasaha-motion-scale, 1)), 0) rotate(-2.6deg) scale(1.028);
   }
   85% {
-    transform: translate3d(0, 0.8px, 0) rotate(-0.5deg) scale(1.02, 0.985);
+    transform: translate3d(0, calc(1.2px * var(--almasaha-motion-scale, 1)), 0) rotate(-0.4deg) scale(0.992);
   }
 }
 .almasaha-logo-motion-7 {
-  animation: almasahaLogoMaqam 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: almasahaLogoMaqam 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-/* 8 — وميض الطيف (Spectral Shimmer Wave) */
+/* 8 — مدار الطيف (Spectral Orbit Drift — zero color/brightness filter) */
 @keyframes almasahaLogoShimmer {
   0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1) skewX(0deg);
-    filter: brightness(1);
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
   }
   25% {
-    transform: translate3d(1.2px, -2px, 0) scale(1.03, 0.98) skewX(1.4deg);
-    filter: brightness(1.05);
+    transform: translate3d(calc(2.2px * var(--almasaha-motion-scale, 1)), calc(-2.4px * var(--almasaha-motion-scale, 1)), 0) rotate(1.6deg) scale(1.032);
   }
   50% {
-    transform: translate3d(-1.4px, 0.8px, 0) scale(0.985, 1.03) skewX(-1.4deg);
-    filter: brightness(0.98);
+    transform: translate3d(calc(-2.2px * var(--almasaha-motion-scale, 1)), calc(1.8px * var(--almasaha-motion-scale, 1)), 0) rotate(-1.6deg) scale(0.978);
   }
   75% {
-    transform: translate3d(0.8px, -1.2px, 0) scale(1.02) skewX(0.8deg);
-    filter: brightness(1.04);
+    transform: translate3d(calc(1.4px * var(--almasaha-motion-scale, 1)), calc(-1.4px * var(--almasaha-motion-scale, 1)), 0) rotate(1deg) scale(1.022);
   }
 }
 .almasaha-logo-motion-8 {
-  animation: almasahaLogoShimmer 2.3s ease-in-out infinite;
+  animation: almasahaLogoShimmer 2.15s ease-in-out infinite;
 }
 
-/* Pause logo transform motion cleanly whenever playback is paused */
+/* Settle logo cleanly back to upright calm position whenever playback is paused */
 .almasaha-logo-motion-1.is-paused,
 .almasaha-logo-motion-2.is-paused,
 .almasaha-logo-motion-3.is-paused,
@@ -666,7 +682,11 @@ html[data-bg-preset] body {
 .almasaha-logo-motion-6.is-paused,
 .almasaha-logo-motion-7.is-paused,
 .almasaha-logo-motion-8.is-paused {
-  animation-play-state: paused;
+  animation: none;
+  transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  filter: none;
+  opacity: 1;
+  transition: transform 280ms ease;
 }
 
 /* SVG Acoustic Wave Sub-animations */

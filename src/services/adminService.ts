@@ -1854,6 +1854,8 @@ export interface SavePodcastEpisodeInput {
   video_url?: string | null;
   show_video?: boolean;
   player_logo_id?: number;
+  allow_official_embed?: boolean;
+  show_source_link?: boolean;
   duration_seconds?: number;
   episode_number?: number | null;
   published_at?: string;
@@ -1888,6 +1890,8 @@ export async function savePodcastEpisode(
     video_url: input.video_url?.trim() || undefined,
     show_video: input.show_video === true,
     player_logo_id: normalizePlayerLogoId(input.player_logo_id),
+    allow_official_embed: input.allow_official_embed !== false,
+    show_source_link: input.show_source_link !== false,
   });
   const payload = {
     show_id: input.show_id,
@@ -1997,6 +2001,8 @@ export interface SaveAudioWorkInput {
   video_url?: string;
   show_video?: boolean;
   player_logo_id?: number;
+  allow_official_embed?: boolean;
+  show_source_link?: boolean;
 }
 
 export async function ensureAudioWorksShow(): Promise<PodcastShow> {
@@ -2082,6 +2088,8 @@ export async function saveAudioWork(
     video_url: input.video_url?.trim() || undefined,
     show_video: input.show_video === true,
     player_logo_id: normalizePlayerLogoId(input.player_logo_id),
+    allow_official_embed: input.allow_official_embed !== false,
+    show_source_link: input.show_source_link !== false,
   });
 
   const payload = {

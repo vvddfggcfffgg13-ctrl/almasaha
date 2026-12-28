@@ -297,7 +297,7 @@ export function VideoEditor({
               onMediaUrlChange={setVideoUrl}
               providerMode={provider}
               onProviderModeChange={(next) => {
-                if (next !== 'soundcloud') setProvider(next);
+                if (next !== 'soundcloud' && next !== 'spotify') setProvider(next);
               }}
               fileName={videoFileName}
               fileSize={videoFileSize}

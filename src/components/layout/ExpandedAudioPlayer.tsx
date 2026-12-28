@@ -46,8 +46,10 @@ export function ExpandedAudioPlayer() {
     duration,
     volume,
     hasPlayableAudio,
+    canToggleCurrent,
     isExternalOnly,
     externalSourceUrl,
+    isRealAudioReactive,
     togglePlay,
     nextTrack,
     prevTrack,
@@ -80,7 +82,6 @@ export function ExpandedAudioPlayer() {
   const progressMax = Math.max(1, totalDuration);
   const progressPct = Math.min(100, Math.max(0, (currentTime / progressMax) * 100));
   const volumePct = Math.min(100, Math.max(0, volume * 100));
-  const activeLogo = getPlayerLogoById(currentEpisode.player_logo_id);
 
   const rawHost = currentEpisode.show?.host_name?.trim() || '';
   const rawShow = currentEpisode.show?.title?.trim() || '';
@@ -138,7 +139,7 @@ export function ExpandedAudioPlayer() {
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
           {/* Animated Logo Centerpiece */}
           <div className="flex flex-col items-center justify-center gap-4 pt-1">
-            <div className="relative p-3 rounded-[2rem] bg-surface-subtle/70 hairline">
+            <div className="relative p-4 sm:p-5 rounded-[2.25rem] bg-surface-subtle/70 hairline overflow-visible">
               <AnimatedAudioLogo
                 logoId={currentEpisode.player_logo_id}
                 isPlaying={isPlaying}
@@ -149,8 +150,12 @@ export function ExpandedAudioPlayer() {
             <AudioWaveBars isPlaying={isPlaying} variant="wide" />
 
             <div className="text-center space-y-1.5 max-w-md">
-              <p className="text-[11px] font-semibold text-accent">
-                ALMASAHA · المساحة · شعار {activeLogo.code}
+              <p className="text-[10px] text-ink-muted">
+                {isPlaying
+                  ? isRealAudioReactive
+                    ? 'حركة متفاعلة مع الصوت المباشر'
+                    : 'حركة بصرية متزامنة مع حالة التشغيل'
+                  : 'الحركة متوقفة مؤقتاً'}
               </p>
 
               <Link
@@ -177,7 +182,7 @@ export function ExpandedAudioPlayer() {
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>{isWork ? 'فتح صفحة العمل' : 'فتح صفحة الحلقة'}</span>
               </Link>
-              {isExternalOnly && externalSourceUrl && (
+              {isExternalOnly && externalSourceUrl && currentEpisode.show_source_link !== false && (
                 <a
                   href={externalSourceUrl}
                   target="_blank"
@@ -236,7 +241,7 @@ export function ExpandedAudioPlayer() {
               <button
                 type="button"
                 onClick={togglePlay}
-                disabled={!hasPlayableAudio}
+                disabled={!canToggleCurrent}
                 aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
                 className="ios-tap w-14 h-14 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shadow-md disabled:opacity-45 cursor-pointer"
               >

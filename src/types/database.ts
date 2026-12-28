@@ -212,6 +212,10 @@ export interface PodcastEpisode {
   show_video?: boolean;
   /** Hydrated selected animated player logo id (1..8) stored inside metadata marker */
   player_logo_id?: number | null;
+  /** Admin toggle: allow rendering official external embed widget on detail page when supported (default true) */
+  allow_official_embed?: boolean;
+  /** Admin toggle: show original source attribution link to visitors (default true) */
+  show_source_link?: boolean;
 }
 
 export interface VideoItem {

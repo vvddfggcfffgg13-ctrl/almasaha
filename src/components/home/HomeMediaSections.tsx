@@ -27,6 +27,7 @@ import {
   getVisiblePodcastVideoUrl,
   isPodcastPlayableInAudioPlayer,
 } from '../../lib/podcastMeta';
+import { classifyAudioUrl } from '../../lib/mediaMeta';
 import { isPlayableInGlobalPlayer } from '../../lib/mediaPlaylists';
 import { formatArabicDate, formatDuration, formatNumber } from '../../lib/utils';
 import { EditorialImage } from '../ui/EditorialImage';
@@ -84,6 +85,16 @@ export function HomeAudioWorksSection({ works, featuredId }: HomeAudioWorksSecti
       navigate(`/audio/${work.slug}`);
       return;
     }
+    const playerEp = audioWorkToPlayerEpisode(work);
+    const kind = classifyAudioUrl(work.audio_url);
+    if (kind === 'soundcloud' || kind === 'spotify' || kind === 'youtube') {
+      if (currentEpisode?.id === work.id && kind === 'soundcloud') {
+        togglePlay();
+        return;
+      }
+      playEpisode(playerEp);
+      return;
+    }
     if (currentEpisode?.id === work.id) {
       togglePlay();
       return;
@@ -97,7 +108,7 @@ export function HomeAudioWorksSection({ works, featuredId }: HomeAudioWorksSecti
           : AUDIO_WORK_CATEGORIES.find((c) => c.id === activeTab)?.label || 'الأغاني والشعر الصوتي';
       playQueue(queue, idx, catLabel);
     } else {
-      playEpisode(audioWorkToPlayerEpisode(work));
+      playEpisode(playerEp);
     }
   };
 
@@ -237,11 +248,17 @@ export function HomeAudioWorksSection({ works, featuredId }: HomeAudioWorksSecti
           return (
             <article
               key={work.id}
-              className={`ios-card overflow-hidden flex flex-col transition-shadow ${
+              className={`ios-card ${
+                work.cover_image_url ? 'overflow-hidden' : 'overflow-visible'
+              } flex flex-col transition-shadow ${
                 isCurrent ? 'ring-2 ring-accent/45' : 'hover:shadow-md'
               }`}
             >
-              <div className="relative aspect-[4/3] bg-surface-subtle overflow-hidden">
+              <div
+                className={`relative aspect-[4/3] bg-surface-subtle ${
+                  work.cover_image_url ? 'overflow-hidden' : 'overflow-visible rounded-t-[inherit]'
+                }`}
+              >
                 {work.cover_image_url ? (
                   <EditorialImage
                     src={work.cover_image_url}
@@ -249,7 +266,7 @@ export function HomeAudioWorksSection({ works, featuredId }: HomeAudioWorksSecti
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-accent/15 to-surface-subtle">
+                  <div className="w-full h-full flex items-center justify-center p-6 rounded-t-[inherit] bg-gradient-to-br from-accent/15 to-surface-subtle overflow-visible">
                     <AnimatedAudioLogo
                       logoId={work.player_logo_id}
                       isPlaying={isThisPlaying}
@@ -357,6 +374,15 @@ export function HomePodcastsSection({ episodes, featuredId }: HomePodcastsSectio
   const handlePlay = (ep: PodcastEpisode) => {
     if (!isPodcastPlayableInAudioPlayer(ep)) {
       navigate(`/podcast/${ep.slug}`);
+      return;
+    }
+    const kind = classifyAudioUrl(ep.audio_url);
+    if (kind === 'soundcloud' || kind === 'spotify' || kind === 'youtube') {
+      if (currentEpisode?.id === ep.id && kind === 'soundcloud') {
+        togglePlay();
+        return;
+      }
+      playEpisode(ep);
       return;
     }
     if (currentEpisode?.id === ep.id) {

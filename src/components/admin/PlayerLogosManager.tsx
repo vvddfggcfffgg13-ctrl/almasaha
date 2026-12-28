@@ -97,9 +97,9 @@ export function PlayerLogosManager() {
           <Info className="w-3.5 h-3.5 text-accent shrink-0" />
           <span>
             {discoveredCount === 0
-              ? 'يُعرض حالياً شعار المساحة الافتراضي مؤقتاً'
+              ? 'بانتظار رفع الصور الثماني — لا يُدمج شعار المجلة معها'
               : discoveredCount < 8
-              ? 'تُستكمل الخانات المتبقية بشعار المساحة الافتراضي'
+              ? 'الخانات الفارغة بانتظار رفع صورها المخصصة'
               : 'جميع الشعارات الثمانية مكتشفة ومفعّلة'}
           </span>
         </div>
@@ -111,7 +111,6 @@ export function PlayerLogosManager() {
           logoId={selectedLogo.id}
           isPlaying={Boolean(playingMap[selectedLogo.id])}
           size="xl"
-          showNumberBadge
         />
 
         <div className="flex-1 min-w-0 text-center sm:text-right space-y-2.5">
@@ -194,7 +193,7 @@ export function PlayerLogosManager() {
                 )}
               </div>
 
-              <div className="py-3 rounded-2xl bg-surface-subtle/75 hairline flex flex-col items-center justify-center gap-3">
+              <div className="py-5 px-4 rounded-2xl bg-surface-subtle/75 hairline flex flex-col items-center justify-center gap-4 overflow-visible">
                 <AnimatedAudioLogo
                   logoId={logo.id}
                   isPlaying={isActive}
@@ -218,7 +217,7 @@ export function PlayerLogosManager() {
                       : 'text-ink-muted'
                   }`}
                 >
-                  {logo.isCustomUploaded ? 'صورة مخصصة مكتشفة' : 'شعار المساحة الافتراضي'}
+                  {logo.isCustomUploaded ? 'صورة مخصصة مكتشفة' : 'بانتظار رفع الصورة'}
                 </span>
 
                 <button

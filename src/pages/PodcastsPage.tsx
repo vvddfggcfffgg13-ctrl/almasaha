@@ -20,6 +20,7 @@ import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
+import { classifyAudioUrl } from '../lib/mediaMeta';
 import { getVisiblePodcastVideoUrl, isPodcastPlayableInAudioPlayer } from '../lib/podcastMeta';
 import { formatArabicDate, formatDuration } from '../lib/utils';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
@@ -193,7 +194,16 @@ export function PodcastsPage() {
                     {hasDirectAudio ? (
                       <button
                         type="button"
-                        onClick={() => (active ? togglePlay() : playEpisode(ep))}
+                        onClick={() => {
+                          const kind = classifyAudioUrl(ep.audio_url);
+                          if (kind === 'soundcloud' || kind === 'spotify' || kind === 'youtube') {
+                            if (active && kind === 'soundcloud') togglePlay();
+                            else playEpisode(ep);
+                            return;
+                          }
+                          if (active) togglePlay();
+                          else playEpisode(ep);
+                        }}
                         aria-label={active && isPlaying ? 'إيقاف الحلقة' : 'تشغيل الحلقة'}
                         className={`ios-tap w-12 h-12 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                           active

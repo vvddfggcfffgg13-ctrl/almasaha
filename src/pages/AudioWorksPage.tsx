@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { fetchAudioWorks } from '../services/contentService';
 import { useAudioPlayer } from '../contexts/AudioPlayerContext';
+import { classifyAudioUrl } from '../lib/mediaMeta';
 import { buildRealPlaylists, isPlayableInGlobalPlayer } from '../lib/mediaPlaylists';
 import {
   AUDIO_WORK_CATEGORIES,
@@ -32,8 +33,14 @@ import { AnimatedAudioLogo } from '../components/audio/AnimatedAudioLogo';
 import { AudioWaveBars } from '../components/audio/AudioWaveBars';
 
 export function AudioWorksPage() {
-  const { currentEpisode, isPlaying, isLoading: audioLoading, playEpisode, playQueue, togglePlay } =
-    useAudioPlayer();
+  const {
+    currentEpisode,
+    isPlaying,
+    isLoading: audioLoading,
+    playEpisode,
+    playQueue,
+    togglePlay,
+  } = useAudioPlayer();
 
   const [works, setWorks] = useState<AudioWork[]>([]);
   const [activeCategory, setActiveCategory] = useState<'all' | AudioWorkType>('all');
@@ -84,6 +91,16 @@ export function AudioWorksPage() {
   );
 
   const handleCardPlay = (work: AudioWork) => {
+    const playerEp = audioWorkToPlayerEpisode(work);
+    const kind = classifyAudioUrl(work.audio_url);
+    if (kind === 'soundcloud' || kind === 'spotify' || kind === 'youtube') {
+      if (currentEpisode?.id === work.id && kind === 'soundcloud') {
+        togglePlay();
+        return;
+      }
+      playEpisode(playerEp);
+      return;
+    }
     if (currentEpisode?.id === work.id) {
       togglePlay();
       return;
@@ -94,7 +111,7 @@ export function AudioWorksPage() {
         activeCategory === 'all' ? 'الأغاني والشعر الصوتي' : audioWorkTypeLabel(activeCategory);
       playQueue(playableFiltered, idx, title);
     } else {
-      playEpisode(audioWorkToPlayerEpisode(work));
+      playEpisode(playerEp);
     }
   };
 
@@ -262,12 +279,18 @@ export function AudioWorksPage() {
             return (
               <article
                 key={work.id}
-                className={`ios-card overflow-hidden flex flex-col transition-all ${
+                className={`ios-card ${
+                  work.cover_image_url ? 'overflow-hidden' : 'overflow-visible'
+                } flex flex-col transition-all ${
                   isCurrent ? 'ring-2 ring-accent/45' : 'hover:shadow-md'
                 }`}
               >
                 {/* Cover Art + Direct Play Overlay */}
-                <div className="relative aspect-[4/3] bg-surface-subtle overflow-hidden">
+                <div
+                  className={`relative aspect-[4/3] bg-surface-subtle ${
+                    work.cover_image_url ? 'overflow-hidden' : 'overflow-visible rounded-t-[inherit]'
+                  }`}
+                >
                   {work.cover_image_url ? (
                     <EditorialImage
                       src={work.cover_image_url}
@@ -275,7 +298,7 @@ export function AudioWorksPage() {
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-accent/15 to-surface-subtle">
+                    <div className="w-full h-full flex items-center justify-center p-6 rounded-t-[inherit] bg-gradient-to-br from-accent/15 to-surface-subtle overflow-visible">
                       <AnimatedAudioLogo
                         logoId={work.player_logo_id}
                         isPlaying={isThisPlaying}

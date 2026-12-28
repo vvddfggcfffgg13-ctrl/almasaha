@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   AlertCircle,
   ExternalLink,
@@ -21,6 +21,8 @@ import { isAudioWorkEpisode } from '../../lib/audioWorksConfig';
 import { formatDuration } from '../../lib/utils';
 import { AnimatedAudioLogo } from '../audio/AnimatedAudioLogo';
 import { AudioWaveBars } from '../audio/AudioWaveBars';
+import { PersistentOfficialEmbedBar } from '../audio/PersistentOfficialEmbedBar';
+import { getExternalPlatformLabel } from '../../lib/mediaMeta';
 
 /**
  * Persistent ALMASAHA-branded centralized audio player bar.
@@ -28,6 +30,8 @@ import { AudioWaveBars } from '../audio/AudioWaveBars';
  * Strictly renders NO external platform players, logos, widgets, or video media.
  */
 export function MiniAudioPlayer() {
+  const { pathname } = useLocation();
+  const isAdminRoute = pathname.startsWith('/admin');
   const {
     currentEpisode,
     queue,
@@ -39,7 +43,9 @@ export function MiniAudioPlayer() {
     currentTime,
     duration,
     volume,
+    sourceKind,
     hasPlayableAudio,
+    canToggleCurrent,
     isExternalOnly,
     externalSourceUrl,
     togglePlay,
@@ -54,6 +60,10 @@ export function MiniAudioPlayer() {
   } = useAudioPlayer();
 
   if (!currentEpisode) return null;
+
+  const showOfficialEmbedBar = isExternalOnly && currentEpisode.allow_official_embed !== false;
+  const showSourceLink = currentEpisode.show_source_link !== false;
+  const platformLabel = isExternalOnly ? getExternalPlatformLabel(sourceKind) : '';
 
   const totalDuration = duration || currentEpisode.duration_seconds || 0;
   const progressMax = Math.max(1, totalDuration);
@@ -72,7 +82,9 @@ export function MiniAudioPlayer() {
   return (
     <aside
       aria-label={isWork ? 'مشغّل المساحة الصوتي' : 'مشغّل بودكاست المساحة'}
-      className="fixed bottom-[72px] lg:bottom-4 left-3 right-3 lg:left-6 lg:right-6 max-w-5xl mx-auto z-40 glass-strong rounded-2xl border border-[var(--border-hairline)] px-3 sm:px-4.5 py-2.5 space-y-2 shadow-xl"
+      className={`fixed ${
+        isAdminRoute ? 'bottom-4' : 'bottom-[72px] lg:bottom-4'
+      } left-3 right-3 lg:left-6 lg:right-6 max-w-5xl mx-auto z-40 glass-strong rounded-2xl border border-[var(--border-hairline)] px-3 sm:px-4.5 py-2.5 space-y-2 shadow-xl`}
     >
       <div className="flex items-center gap-2.5 sm:gap-3.5">
         {/* Work's selected animated audio logo */}
@@ -94,7 +106,7 @@ export function MiniAudioPlayer() {
           <div className="flex items-center gap-2 mb-0.5">
             <AudioWaveBars isPlaying={isPlaying} variant="compact" className="shrink-0" />
             <span className="text-[10px] font-semibold text-accent truncate">
-              المساحة · {kindLabel}
+              المساحة · {isExternalOnly ? `${kindLabel} · تضمين رسمي (${platformLabel})` : kindLabel}
             </span>
           </div>
           <p className="text-sm font-semibold text-ink truncate group-hover:text-accent transition-colors leading-tight">
@@ -121,21 +133,23 @@ export function MiniAudioPlayer() {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={togglePlay}
-            disabled={!hasPlayableAudio}
-            aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
-            className="ios-tap w-10 h-10 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45 shadow-sm"
-          >
-            {isLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : isPlaying ? (
-              <Pause className="w-4 h-4" />
-            ) : (
-              <Play className="w-4 h-4 mr-0.5" />
-            )}
-          </button>
+          {(hasPlayableAudio || canToggleCurrent) && (
+            <button
+              type="button"
+              onClick={togglePlay}
+              disabled={!canToggleCurrent}
+              aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+              className="ios-tap w-10 h-10 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45 shadow-sm"
+            >
+              {isLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : isPlaying ? (
+                <Pause className="w-4 h-4" />
+              ) : (
+                <Play className="w-4 h-4 mr-0.5" />
+              )}
+            </button>
+          )}
 
           {queue.length > 1 && (
             <button
@@ -237,6 +251,11 @@ export function MiniAudioPlayer() {
         </button>
       </div>
 
+      {/* Visible official embed bar when source requires its official player (persists across routes) */}
+      {showOfficialEmbedBar && (
+        <PersistentOfficialEmbedBar episode={currentEpisode} />
+      )}
+
       {/* Compact mobile seek bar */}
       {hasPlayableAudio && (
         <div className="flex md:hidden items-center gap-2">
@@ -288,7 +307,7 @@ export function MiniAudioPlayer() {
             <span className="leading-snug">{error}</span>
           </span>
           <div className="flex items-center gap-3 shrink-0">
-            {isExternalOnly && externalSourceUrl && (
+            {isExternalOnly && externalSourceUrl && showSourceLink && (
               <a
                 href={externalSourceUrl}
                 target="_blank"

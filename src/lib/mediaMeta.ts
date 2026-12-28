@@ -1,4 +1,4 @@
-export type AudioSourceKind = 'storage' | 'direct' | 'youtube' | 'soundcloud' | 'invalid';
+export type AudioSourceKind = 'storage' | 'direct' | 'youtube' | 'soundcloud' | 'spotify' | 'invalid';
 export type VideoProviderKind = 'storage' | 'youtube' | 'vimeo' | 'direct';
 
 export interface MediaExtraMeta {
@@ -177,9 +177,15 @@ export function isVimeoUrl(url?: string | null): boolean {
   }
 }
 
-export function getYouTubeEmbedUrl(url?: string | null): string | null {
+export function getYouTubeEmbedUrl(
+  url?: string | null,
+  options?: { autoPlay?: boolean }
+): string | null {
   const id = parseYouTubeVideoId(url);
-  return id ? `https://www.youtube-nocookie.com/embed/${id}?rel=0` : null;
+  if (!id) return null;
+  const params = new URLSearchParams({ rel: '0' });
+  if (options?.autoPlay) params.set('autoplay', '1');
+  return `https://www.youtube-nocookie.com/embed/${id}?${params.toString()}`;
 }
 
 export function getYouTubeThumbnailUrl(url?: string | null): string | null {
@@ -247,12 +253,65 @@ export function getVimeoEmbedUrl(url?: string | null): string | null {
   }
 }
 
+export function isSpotifyUrl(url?: string | null): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    return host === 'open.spotify.com' || host === 'spotify.link';
+  } catch {
+    return false;
+  }
+}
+
+export function getSpotifyEmbedUrl(url?: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.hostname.toLowerCase().replace(/^www\./, '') !== 'open.spotify.com') return null;
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    // Strip optional locale segment (e.g. /intl-ar/track/...)
+    const startIdx = segments[0]?.startsWith('intl-') ? 1 : 0;
+    const kind = segments[startIdx];
+    const id = segments[startIdx + 1];
+    const allowed = new Set(['track', 'album', 'episode', 'show', 'playlist']);
+    if (kind === 'embed' && allowed.has(segments[startIdx + 1] ?? '') && segments[startIdx + 2]) {
+      return `https://open.spotify.com/embed/${segments[startIdx + 1]}/${segments[startIdx + 2]}`;
+    }
+    if (allowed.has(kind ?? '') && id && /^[a-zA-Z0-9]{10,40}$/.test(id)) {
+      return `https://open.spotify.com/embed/${kind}/${id}`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function getExternalPlatformLabel(kind: AudioSourceKind): string {
+  switch (kind) {
+    case 'soundcloud':
+      return 'SoundCloud';
+    case 'spotify':
+      return 'Spotify';
+    case 'youtube':
+      return 'YouTube';
+    case 'storage':
+      return 'تخزين المجلة';
+    case 'direct':
+      return 'رابط صوتي مباشر';
+    default:
+      return 'غير محدد';
+  }
+}
+
 export function classifyAudioUrl(url?: string | null): AudioSourceKind {
   if (!url) return 'invalid';
   const trimmed = url.trim();
   if (!trimmed) return 'invalid';
   if (isYouTubeUrl(trimmed)) return parseYouTubeVideoId(trimmed) ? 'youtube' : 'invalid';
   if (isSoundCloudUrl(trimmed)) return 'soundcloud';
+  if (isSpotifyUrl(trimmed)) return 'spotify';
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return 'invalid';

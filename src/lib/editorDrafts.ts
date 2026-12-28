@@ -30,6 +30,8 @@ export interface AudioWorkDraftFields {
   publishedAt: string;
   isPublished: boolean;
   playerLogoId?: number;
+  allowOfficialEmbed?: boolean;
+  showSourceLink?: boolean;
 }
 
 export interface PodcastDraftFields {
@@ -44,7 +46,7 @@ export interface PodcastDraftFields {
   coverUrl: string;
   videoUrl: string;
   showVideo: boolean;
-  sourceMode: 'upload' | 'direct' | 'youtube' | 'soundcloud';
+  sourceMode: 'upload' | 'direct' | 'youtube' | 'soundcloud' | 'spotify';
   method: 'link' | 'upload';
   audioUrl: string;
   audioFileName: string;
@@ -58,6 +60,8 @@ export interface PodcastDraftFields {
   coverAlt: string;
   coverCaption: string;
   playerLogoId?: number;
+  allowOfficialEmbed?: boolean;
+  showSourceLink?: boolean;
 }
 
 export interface SavedEditorDraft<T = AudioWorkDraftFields | PodcastDraftFields> {

@@ -2,6 +2,21 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { classifyAudioUrl, type AudioSourceKind } from '../lib/mediaMeta';
 import type { PodcastEpisode } from '../types/database';
 
+export interface ExternalEmbedController {
+  togglePlay?: () => void;
+  pause?: () => void;
+  seek?: (seconds: number) => void;
+  setVolume?: (volume: number) => void;
+}
+
+export interface ExternalPlaybackReport {
+  isPlaying?: boolean;
+  isLoading?: boolean;
+  currentTime?: number;
+  duration?: number;
+  error?: string | null;
+}
+
 interface AudioContextValue {
   currentEpisode: PodcastEpisode | null;
   queue: PodcastEpisode[];
@@ -23,6 +38,9 @@ interface AudioContextValue {
   isExternalOnly: boolean;
   externalSourceUrl: string | null;
   isRealAudioReactive: boolean;
+  shouldAutoPlayEmbed: boolean;
+  embedPlayNonce: number;
+  canToggleCurrent: boolean;
   playEpisode: (episode: PodcastEpisode, options?: { keepQueue?: boolean }) => void;
   playQueue: (episodes: PodcastEpisode[], startIndex?: number, title?: string) => void;
   nextTrack: () => void;
@@ -40,6 +58,8 @@ interface AudioContextValue {
   skip: (deltaSeconds: number) => void;
   setVolume: (vol: number) => void;
   closePlayer: () => void;
+  reportExternalPlaybackState: (state: ExternalPlaybackReport) => void;
+  registerExternalController: (controller: ExternalEmbedController | null) => void;
 }
 
 const AudioPlayerContext = createContext<AudioContextValue | null>(null);
@@ -65,7 +85,7 @@ function isDirectPlayable(ep: PodcastEpisode | null | undefined): boolean {
 }
 
 function isExternalOnlyKind(kind: AudioSourceKind): boolean {
-  return kind === 'soundcloud' || kind === 'youtube';
+  return kind === 'soundcloud' || kind === 'youtube' || kind === 'spotify';
 }
 
 function isSameOriginAudioUrl(rawUrl: string | null | undefined): boolean {
@@ -200,6 +220,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   const analyserRef = useRef<AnalyserNode | null>(null);
   const mediaSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const energyRafRef = useRef<number | null>(null);
+  const externalControllerRef = useRef<ExternalEmbedController | null>(null);
 
   const currentTimeRef = useRef<number>(
     initial.current?.currentEpisode ? readSavedPosition(initial.current.currentEpisode.id) : 0
@@ -230,12 +251,17 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   const [duration, setDuration] = useState(initial.current?.currentEpisode?.duration_seconds ?? 0);
   const [volume, setVolumeState] = useState(initial.current?.volume ?? 0.85);
   const [isRealAudioReactive, setIsRealAudioReactive] = useState(false);
+  const [shouldAutoPlayEmbed, setShouldAutoPlayEmbed] = useState(false);
+  const [embedPlayNonce, setEmbedPlayNonce] = useState(0);
 
   const sourceKind = classifyAudioUrl(currentEpisode?.audio_url);
   const hasRealAudio = sourceKind === 'storage' || sourceKind === 'direct';
   const isExternalOnly = isExternalOnlyKind(sourceKind);
   const externalSourceUrl = isExternalOnly ? currentEpisode?.audio_url ?? null : null;
   const hasPlayableAudio = hasRealAudio;
+  const canToggleCurrent =
+    hasRealAudio ||
+    (sourceKind === 'soundcloud' && currentEpisode?.allow_official_embed !== false);
   const hasPrev = queue.length > 1 && currentIndex > 0;
   const hasNext = queue.length > 1 && currentIndex >= 0 && currentIndex < queue.length - 1;
 
@@ -402,9 +428,12 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       const audio = audioRef.current;
       const kind = classifyAudioUrl(episode.audio_url);
 
-      // Always stop any active HTML5 playback first so two tracks never play simultaneously
+      // Always stop any active HTML5 or official-embed playback first so two tracks never play simultaneously
       if (audio) {
         audio.pause();
+      }
+      if (externalControllerRef.current?.pause) {
+        externalControllerRef.current.pause();
       }
 
       setCurrentEpisode(episode);
@@ -414,7 +443,8 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       setError(null);
       syncMediaSessionMetadata(episode);
 
-      // External-only sources (e.g., SoundCloud / YouTube) are NEVER embedded or unofficially extracted
+      // Official external embed sources (SoundCloud / Spotify / YouTube) are mounted visibly inside the persistent dock.
+      // Never extract audio streams or hide mandatory platform branding/controls.
       if (isExternalOnlyKind(kind)) {
         if (audio) {
           audio.removeAttribute('src');
@@ -424,10 +454,20 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         setCurrentTime(0);
         currentTimeRef.current = 0;
         setIsPlaying(false);
-        setIsLoading(false);
-        setError(EXTERNAL_SOURCE_NOTICE);
+        setShouldAutoPlayEmbed(autoPlay);
+        if (autoPlay) setEmbedPlayNonce((n) => n + 1);
+
+        if (episode.allow_official_embed === false) {
+          setIsLoading(false);
+          setError(EXTERNAL_SOURCE_NOTICE);
+        } else {
+          setIsLoading(kind === 'soundcloud' && autoPlay);
+          setError(null);
+        }
         return;
       }
+
+      setShouldAutoPlayEmbed(false);
 
       if (kind === 'invalid') {
         if (audio) {
@@ -499,7 +539,10 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         audio.src = savedEp.audio_url;
         pendingSeekRef.current = readSavedPosition(savedEp.id);
       } else if (isExternalOnlyKind(savedKind)) {
-        setError(EXTERNAL_SOURCE_NOTICE);
+        setShouldAutoPlayEmbed(false);
+        if (savedEp.allow_official_embed === false) {
+          setError(EXTERNAL_SOURCE_NOTICE);
+        }
       }
     }
 
@@ -588,7 +631,18 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
       const kind = classifyAudioUrl(episode.audio_url);
       if (isExternalOnlyKind(kind)) {
-        startPlayback(episode, false, false);
+        // Same official embed already loaded in the persistent dock: toggle playback without reloading
+        if (
+          currentEpisodeRef.current?.id === episode.id &&
+          externalControllerRef.current?.togglePlay &&
+          episode.allow_official_embed !== false
+        ) {
+          setCurrentEpisode(episode);
+          currentEpisodeRef.current = episode;
+          externalControllerRef.current.togglePlay();
+          return;
+        }
+        startPlayback(episode, false, episode.allow_official_embed !== false);
         return;
       }
 
@@ -627,7 +681,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     (episodes: PodcastEpisode[], startIndex = 0, title?: string) => {
       const playableList = episodes.filter((ep) => Boolean(ep && ep.id && isDirectPlayable(ep)));
       if (playableList.length === 0) {
-        // If user clicked an external-only item directly, surface its notice cleanly in the player
+        // If user clicked an official-embed item directly, launch it in the persistent dock
         const requested = episodes[startIndex] || episodes[0];
         if (requested && isExternalOnlyKind(classifyAudioUrl(requested.audio_url))) {
           setQueue([requested]);
@@ -635,7 +689,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
           setQueueTitle(title?.trim() || null);
           setCurrentIndex(0);
           currentIndexRef.current = 0;
-          startPlayback(requested, false, false);
+          startPlayback(requested, false, requested.allow_official_embed !== false);
           return;
         }
         setError('لا توجد أعمال صوتية مباشرة قابلة للتشغيل في هذه القائمة حالياً.');
@@ -744,7 +798,14 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
   const togglePlay = useCallback(() => {
     const ep = currentEpisodeRef.current;
-    if (!ep || !isDirectPlayable(ep)) return;
+    if (!ep) return;
+
+    if (!isDirectPlayable(ep)) {
+      if (externalControllerRef.current?.togglePlay) {
+        externalControllerRef.current.togglePlay();
+      }
+      return;
+    }
 
     const audio = audioRef.current;
     if (!audio) return;
@@ -781,6 +842,9 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     if (audio && !audio.paused) {
       audio.pause();
     }
+    if (externalControllerRef.current?.pause) {
+      externalControllerRef.current.pause();
+    }
     setIsPlaying(false);
     setIsLoading(false);
   }, []);
@@ -798,9 +862,16 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
   const seek = useCallback(
     (seconds: number) => {
-      if (!hasRealAudio) return;
       const maxVal = durationRef.current || currentEpisodeRef.current?.duration_seconds || seconds;
       const clamped = Math.max(0, Math.min(seconds, maxVal));
+      if (!hasRealAudio) {
+        if (externalControllerRef.current?.seek) {
+          setCurrentTime(clamped);
+          currentTimeRef.current = clamped;
+          externalControllerRef.current.seek(clamped);
+        }
+        return;
+      }
       setCurrentTime(clamped);
       currentTimeRef.current = clamped;
       if (audioRef.current) {
@@ -818,6 +889,27 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     setVolumeState(clamped);
     volumeRef.current = clamped;
     if (audioRef.current) audioRef.current.volume = clamped;
+    if (externalControllerRef.current?.setVolume) {
+      externalControllerRef.current.setVolume(clamped);
+    }
+  }, []);
+
+  const reportExternalPlaybackState = useCallback((state: ExternalPlaybackReport) => {
+    if (typeof state.isPlaying === 'boolean') setIsPlaying(state.isPlaying);
+    if (typeof state.isLoading === 'boolean') setIsLoading(state.isLoading);
+    if (typeof state.currentTime === 'number' && Number.isFinite(state.currentTime)) {
+      setCurrentTime(state.currentTime);
+      currentTimeRef.current = state.currentTime;
+    }
+    if (typeof state.duration === 'number' && Number.isFinite(state.duration) && state.duration > 0) {
+      setDuration(state.duration);
+      durationRef.current = state.duration;
+    }
+    if (state.error !== undefined) setError(state.error);
+  }, []);
+
+  const registerExternalController = useCallback((controller: ExternalEmbedController | null) => {
+    externalControllerRef.current = controller;
   }, []);
 
   const closePlayer = useCallback(() => {
@@ -826,6 +918,11 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       audioRef.current.removeAttribute('src');
       audioRef.current.load();
     }
+    if (externalControllerRef.current?.pause) {
+      externalControllerRef.current.pause();
+    }
+    externalControllerRef.current = null;
+    setShouldAutoPlayEmbed(false);
     setIsRealAudioReactive(false);
     setGlobalAudioEnergy(0);
     setIsPlaying(false);
@@ -928,6 +1025,9 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         isExternalOnly,
         externalSourceUrl,
         isRealAudioReactive,
+        shouldAutoPlayEmbed,
+        embedPlayNonce,
+        canToggleCurrent,
         playEpisode,
         playQueue,
         nextTrack,
@@ -945,6 +1045,8 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         skip,
         setVolume,
         closePlayer,
+        reportExternalPlaybackState,
+        registerExternalController,
       }}
     >
       {children}

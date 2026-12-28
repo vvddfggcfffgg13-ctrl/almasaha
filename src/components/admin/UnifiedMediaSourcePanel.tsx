@@ -12,9 +12,11 @@ import {
   Youtube,
 } from 'lucide-react';
 import {
+  getSpotifyEmbedUrl,
   getVimeoEmbedUrl,
   getYouTubeEmbedUrl,
   isSoundCloudUrl,
+  isSpotifyUrl,
   isValidHttpUrl,
   isYouTubeUrl,
 } from '../../lib/mediaMeta';
@@ -39,8 +41,10 @@ interface UnifiedMediaSourcePanelProps {
   mediaUrl: string;
   onMediaUrlChange: (url: string) => void;
   /** Current detected/selected provider mode */
-  providerMode: 'storage' | 'direct' | 'youtube' | 'vimeo' | 'soundcloud';
-  onProviderModeChange: (mode: 'storage' | 'direct' | 'youtube' | 'vimeo' | 'soundcloud') => void;
+  providerMode: 'storage' | 'direct' | 'youtube' | 'vimeo' | 'soundcloud' | 'spotify';
+  onProviderModeChange: (
+    mode: 'storage' | 'direct' | 'youtube' | 'vimeo' | 'soundcloud' | 'spotify'
+  ) => void;
   /** Uploaded file metadata (kept across edits) */
   fileName: string;
   fileSize: number;
@@ -121,6 +125,11 @@ export function UnifiedMediaSourcePanel({
 
   const effectiveIsSoundCloud =
     kind === 'audio' && (providerMode === 'soundcloud' || isSoundCloudUrl(mediaUrl));
+  const effectiveIsSpotify =
+    kind === 'audio' && (providerMode === 'spotify' || isSpotifyUrl(mediaUrl));
+  const requiresOfficialExternalPlayer =
+    kind === 'audio' &&
+    (effectiveIsSoundCloud || effectiveIsSpotify || providerMode === 'youtube' || isYouTubeUrl(mediaUrl));
 
   // Debounced live official SoundCloud oEmbed preview
   useEffect(() => {
@@ -207,6 +216,7 @@ export function UnifiedMediaSourcePanel({
 
   const youtubeEmbed = providerMode === 'youtube' ? getYouTubeEmbedUrl(mediaUrl) : null;
   const vimeoEmbed = providerMode === 'vimeo' ? getVimeoEmbedUrl(mediaUrl) : null;
+  const spotifyEmbed = effectiveIsSpotify ? getSpotifyEmbedUrl(mediaUrl) : null;
   const directLooksLikeYouTube =
     kind === 'audio' && providerMode === 'direct' && isYouTubeUrl(mediaUrl);
 
@@ -234,7 +244,7 @@ export function UnifiedMediaSourcePanel({
             <span className="block text-xs font-bold text-ink">الاستيراد من رابط</span>
             <span className="block text-[11px] text-ink-muted leading-snug mt-0.5">
               {kind === 'audio'
-                ? 'رابط صوت مباشر أو SoundCloud أو YouTube رسمي'
+                ? 'رابط صوت مباشر أو SoundCloud أو Spotify أو YouTube رسمي'
                 : 'جلب البيانات من YouTube أو Vimeo أو رابط مباشر'}
             </span>
           </span>
@@ -285,6 +295,8 @@ export function UnifiedMediaSourcePanel({
                     onProviderModeChange('youtube');
                   } else if (kind === 'audio' && isSoundCloudUrl(val)) {
                     onProviderModeChange('soundcloud');
+                  } else if (kind === 'audio' && isSpotifyUrl(val)) {
+                    onProviderModeChange('spotify');
                   } else if (kind === 'video' && val.toLowerCase().includes('vimeo.com')) {
                     onProviderModeChange('vimeo');
                   } else if (val.includes('/storage/v1/object/public/')) {
@@ -317,7 +329,7 @@ export function UnifiedMediaSourcePanel({
             </div>
             <p className="text-[11px] text-ink-muted leading-relaxed">
               {kind === 'audio'
-                ? 'يدعم روابط الصوت المباشرة (MP3/M4A/WAV/OGG) وروابط SoundCloud (بما في ذلك on.soundcloud.com) وروابط YouTube الرسمية. لا يتم استخراج الصوت من أي منصة بطريقة غير مصرّح بها.'
+                ? 'يدعم روابط الصوت المباشرة (MP3/M4A/WAV/OGG) وروابط SoundCloud وSpotify وYouTube الرسمية. لا يتم استخراج الصوت من أي منصة بطريقة غير مصرّح بها.'
                 : 'لا يُلزم رفع ملف فيديو إذا كان الرابط من YouTube أو Vimeo أو رابط MP4 مباشر صالح.'}
             </p>
           </div>
@@ -380,21 +392,24 @@ export function UnifiedMediaSourcePanel({
             </div>
           )}
 
-          {/* Direct YouTube warning when kind === 'audio' */}
-          {directLooksLikeYouTube && (
-            <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-500/12 text-amber-900 dark:text-amber-100 text-xs">
-              <Youtube className="w-4 h-4 shrink-0 mt-0.5" />
+          {/* Clear compliance warning for external platforms that forbid custom players */}
+          {requiresOfficialExternalPlayer && (
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/12 border border-amber-500/30 text-amber-950 dark:text-amber-100 text-xs leading-relaxed">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
               <div className="space-y-1">
-                <p className="font-semibold">
-                  سيتم التعامل مع رابط YouTube كـ «تضمين رسمي» وليس كملف MP3 مباشر.
+                <p className="font-bold">
+                  هذا المصدر لا يدعم المشغّل المخصص بالكامل؛ يفرض إظهار مشغّله الرسمي وعناصره الإلزامية. لا يتم استخراج الصوت أو إخفاء عناصر المصدر.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onProviderModeChange('youtube')}
-                  className="font-bold underline cursor-pointer"
-                >
-                  تأكيد التبديل إلى التضمين الرسمي
-                </button>
+                {directLooksLikeYouTube && (
+                  <button
+                    type="button"
+                    onClick={() => onProviderModeChange('youtube')}
+                    className="font-bold underline cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <Youtube className="w-3.5 h-3.5" />
+                    <span>تأكيد التبديل إلى التضمين الرسمي</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -496,6 +511,8 @@ export function UnifiedMediaSourcePanel({
             <span className="text-[11px] text-ink-muted">
               {effectiveIsSoundCloud
                 ? 'مشغّل SoundCloud الرسمي'
+                : effectiveIsSpotify
+                ? 'مشغّل Spotify الرسمي'
                 : providerMode === 'youtube'
                 ? 'تضمين YouTube الرسمي'
                 : providerMode === 'vimeo'
@@ -580,6 +597,55 @@ export function UnifiedMediaSourcePanel({
                   <span>
                     {scPreview?.error ||
                       'تعذّر التحقق من قابلية تضمين هذا الرابط في SoundCloud.'}
+                  </span>
+                </span>
+                {isValidHttpUrl(mediaUrl.trim()) && (
+                  <a
+                    href={mediaUrl.trim()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold underline shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>فتح المصدر الأصلي</span>
+                  </a>
+                )}
+              </div>
+            )
+          ) : effectiveIsSpotify ? (
+            spotifyEmbed ? (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-900 dark:text-emerald-100">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>معاينة التضمين الرسمي من Spotify (يظهر بعناصره الإلزامية كاملة)</span>
+                  </span>
+                  <a
+                    href={mediaUrl.trim()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold hover:underline"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>فتح المصدر</span>
+                  </a>
+                </div>
+                <div className="rounded-2xl overflow-hidden hairline bg-surface">
+                  <iframe
+                    src={spotifyEmbed}
+                    title={title || 'معاينة Spotify الرسمية'}
+                    allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                    loading="lazy"
+                    className="w-full h-[152px] border-0 block"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-100">
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    استخدم رابط Spotify الكامل (open.spotify.com/track/... أو episode/...) ليعرض التضمين الرسمي. الروابط المختصرة spotify.link لا تدعم التضمين المباشر.
                   </span>
                 </span>
                 {isValidHttpUrl(mediaUrl.trim()) && (

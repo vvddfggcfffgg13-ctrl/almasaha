@@ -17,7 +17,7 @@ export interface MediaPlaylist {
 
 export function isPlayableInGlobalPlayer(episode: Pick<PodcastEpisode, 'audio_url'>): boolean {
   const kind = classifyAudioUrl(episode.audio_url);
-  return kind === 'storage' || kind === 'direct' || kind === 'soundcloud';
+  return kind === 'storage' || kind === 'direct';
 }
 
 const PRESET_AUDIO_PLAYLIST_META: Record<

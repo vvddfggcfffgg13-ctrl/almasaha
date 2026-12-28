@@ -48,6 +48,7 @@ import { ShareButtons } from '../components/ui/ShareButtons';
 import { AlmasahaVideoPlayer } from '../components/media/AlmasahaVideoPlayer';
 import { AnimatedAudioLogo } from '../components/audio/AnimatedAudioLogo';
 import { AudioWaveBars } from '../components/audio/AudioWaveBars';
+import { getExternalPlatformLabel } from '../lib/mediaMeta';
 
 export function AudioWorkDetailPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -176,7 +177,8 @@ export function AudioWorkDetailPage() {
 
   const hasAudio = hasPlayableAudio(work);
   const sourceKind = classifyAudioUrl(work.audio_url);
-  const isExternalOnly = sourceKind === 'soundcloud' || sourceKind === 'youtube';
+  const isExternalOnly =
+    sourceKind === 'soundcloud' || sourceKind === 'spotify' || sourceKind === 'youtube';
   const visibleVideoUrl = getVisibleAudioWorkVideoUrl(work);
   const isCurrent = currentEpisode?.id === work.id;
   const isThisPlaying = isCurrent && isPlaying;
@@ -332,6 +334,83 @@ export function AudioWorkDetailPage() {
         {/* Branded Audio-Only Player Section */}
         <div className="px-6 sm:px-8 pb-6 sm:pb-8 space-y-5">
           {hasAudio ? (
+            isExternalOnly ? (
+              <div className="rounded-2xl bg-surface-subtle/80 hairline p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 hairline-b">
+                  <div className="inline-flex items-center gap-2.5">
+                    <AudioWaveBars isPlaying={isThisPlaying} variant="compact" />
+                    <span className="text-xs font-semibold text-accent">
+                      المشغّل الدائم · تضمين رسمي ({getExternalPlatformLabel(sourceKind)})
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-ink-muted">
+                    {isCurrent
+                      ? 'مفتوح في المشغّل الثابت أسفل الشاشة'
+                      : 'يستمر أثناء التنقّل بين الصفحات'}
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  <AnimatedAudioLogo
+                    logoId={work.player_logo_id}
+                    isPlaying={isThisPlaying}
+                    size="md"
+                    className="shrink-0 mx-auto sm:mx-0"
+                  />
+                  <div className="flex-1 space-y-2.5 text-center sm:text-right">
+                    <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
+                      {work.allow_official_embed === false
+                        ? 'تم إيقاف التضمين الرسمي لهذا العمل من قِبل الإدارة. يمكنك فتحه في مصدره الأصلي للاستماع.'
+                        : isCurrent
+                        ? 'يعرض هذا العمل الآن داخل المشغّل الرسمي الثابت أسفل الشاشة ليبقى الصوت مستمراً أثناء تنقّلك بين صفحات المجلة.'
+                        : `اضغط لتشغيل العمل مباشرة داخل المشغّل الرسمي الثابت أسفل الشاشة (${getExternalPlatformLabel(sourceKind)}) دون الحاجة لمغادرة الصفحة.`}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+                      {work.allow_official_embed !== false && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isCurrent && sourceKind === 'soundcloud') {
+                              togglePlay();
+                            } else {
+                              playEpisode(audioWorkToPlayerEpisode(work));
+                            }
+                          }}
+                          className="ios-tap h-10 px-5 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                        >
+                          {isThisPlaying ? (
+                            <>
+                              <Pause className="w-3.5 h-3.5" />
+                              <span>إيقاف مؤقت</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-3.5 h-3.5 mr-0.5" />
+                              <span>
+                                {isCurrent && sourceKind !== 'soundcloud'
+                                  ? 'إعادة التحميل في المشغّل الدائم'
+                                  : 'تشغيل في المشغّل الدائم'}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {work.show_source_link !== false && (
+                        <a
+                          href={work.audio_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="ios-tap h-10 px-4 rounded-full bg-surface hover:bg-surface-subtle hairline text-xs font-semibold text-ink inline-flex items-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>فتح في المصدر الأصلي</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="rounded-2xl bg-surface-subtle/80 hairline p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2 pb-3 hairline-b">
                 <div className="inline-flex items-center gap-2.5">
@@ -341,38 +420,10 @@ export function AudioWorkDetailPage() {
                   </span>
                 </div>
                 <span className="text-[11px] text-ink-muted">
-                  {isExternalOnly
-                    ? 'مصدر خارجي'
-                    : isThisPlaying
-                    ? 'يستمر أثناء التصفح'
-                    : 'تشغيل صوتي مباشر'}
+                  {isThisPlaying ? 'يستمر أثناء التصفح' : 'تشغيل صوتي مباشر'}
                 </span>
               </div>
 
-              {isExternalOnly ? (
-                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                  <AnimatedAudioLogo
-                    logoId={work.player_logo_id}
-                    isPlaying={false}
-                    size="md"
-                    className="shrink-0 mx-auto sm:mx-0"
-                  />
-                  <div className="flex-1 space-y-2 text-center sm:text-right">
-                    <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
-                      يتطلب هذا المصدر مشغّله الرسمي ولا يسمح بالتشغيل المباشر داخل مشغّل المساحة المخصص. يمكنك فتحه في مصدره الأصلي للاستماع.
-                    </p>
-                    <a
-                      href={work.audio_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ios-tap h-10 px-4 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>فتح في المصدر الأصلي</span>
-                    </a>
-                  </div>
-                </div>
-              ) : (
                 <div className="flex flex-col sm:flex-row items-center gap-4">
                   <div className="flex items-center gap-3 shrink-0">
                     <AnimatedAudioLogo
@@ -472,9 +523,8 @@ export function AudioWorkDetailPage() {
                     </div>
                   </div>
                 </div>
-              )}
 
-              {isCurrent && audioError && !isExternalOnly && (
+              {isCurrent && audioError && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/12 text-amber-900 dark:text-amber-100 text-xs">
                   <span className="inline-flex items-center gap-1.5">
                     <AlertCircle className="w-4 h-4 shrink-0" />
@@ -491,6 +541,7 @@ export function AudioWorkDetailPage() {
                 </div>
               )}
             </div>
+            )
           ) : !visibleVideoUrl ? (
             <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center gap-2.5 text-xs sm:text-sm text-amber-900 dark:text-amber-100">
               <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -560,7 +611,7 @@ export function AudioWorkDetailPage() {
             />
           </div>
 
-          {(work.source_name || work.source_url) && (
+          {work.show_source_link !== false && (work.source_name || work.source_url) && (
             <div className="pt-3 hairline-t flex flex-wrap items-center gap-2 text-xs text-ink-muted">
               <span>المصدر:</span>
               {work.source_url ? (
@@ -599,7 +650,14 @@ export function AudioWorkDetailPage() {
                     onClick={() => {
                       if (!hasPlayableAudio(item)) {
                         navigate(`/audio/${item.slug}`);
-                      } else if (isRelCurrent) {
+                        return;
+                      }
+                      const relKind = classifyAudioUrl(item.audio_url);
+                      if (relKind === 'soundcloud' && isRelCurrent) {
+                        togglePlay();
+                        return;
+                      }
+                      if (isRelCurrent && relKind !== 'spotify' && relKind !== 'youtube') {
                         togglePlay();
                       } else {
                         playEpisode(audioWorkToPlayerEpisode(item));

@@ -107,6 +107,8 @@ export interface AudioWorkMeta {
   video_url?: string;
   show_video?: boolean;
   player_logo_id?: PlayerLogoId;
+  allow_official_embed?: boolean;
+  show_source_link?: boolean;
 }
 
 export interface AudioWork {
@@ -135,6 +137,8 @@ export interface AudioWork {
   video_url?: string;
   show_video: boolean;
   player_logo_id: PlayerLogoId;
+  allow_official_embed: boolean;
+  show_source_link: boolean;
 }
 
 const META_REGEX = /\s*<!--ALMASAHA_AUDIO_META:(\{[\s\S]*?\})-->\s*$/;
@@ -151,6 +155,8 @@ export function parseAudioWorkDescription(
     performer_name: '',
     source_kind: detectedKind === 'invalid' ? 'direct' : detectedKind,
     player_logo_id: DEFAULT_PLAYER_LOGO_ID,
+    allow_official_embed: true,
+    show_source_link: true,
   };
 
   const match = raw.match(META_REGEX);
@@ -168,7 +174,8 @@ export function parseAudioWorkDescription(
       parsed.source_kind === 'storage' ||
       parsed.source_kind === 'direct' ||
       parsed.source_kind === 'youtube' ||
-      parsed.source_kind === 'soundcloud'
+      parsed.source_kind === 'soundcloud' ||
+      parsed.source_kind === 'spotify'
         ? parsed.source_kind
         : fallback.source_kind;
 
@@ -217,6 +224,8 @@ export function parseAudioWorkDescription(
             : undefined,
         show_video: parsed.show_video === true,
         player_logo_id: normalizePlayerLogoId(parsed.player_logo_id),
+        allow_official_embed: parsed.allow_official_embed !== false,
+        show_source_link: parsed.show_source_link !== false,
       },
     };
   } catch {
@@ -249,6 +258,8 @@ export function serializeAudioWorkDescription(
   if (meta.player_logo_id !== undefined) {
     safeMeta.player_logo_id = normalizePlayerLogoId(meta.player_logo_id);
   }
+  if (meta.allow_official_embed === false) safeMeta.allow_official_embed = false;
+  if (meta.show_source_link === false) safeMeta.show_source_link = false;
 
   const trimmed = cleanDescription.trim().replace(/<!--ALMASAHA_AUDIO_META:[\s\S]*?-->/g, '').trim();
   const marker = `<!--ALMASAHA_AUDIO_META:${JSON.stringify(safeMeta)}-->`;
@@ -283,6 +294,8 @@ export function episodeToAudioWork(ep: PodcastEpisode): AudioWork {
     video_url: meta.video_url,
     show_video: meta.show_video === true,
     player_logo_id: normalizePlayerLogoId(meta.player_logo_id),
+    allow_official_embed: meta.allow_official_embed !== false,
+    show_source_link: meta.show_source_link !== false,
   };
 }
 
@@ -322,7 +335,7 @@ export function hasPlayableAudio(
   work: Pick<AudioWork, 'audio_url' | 'source_kind'>
 ): boolean {
   const kind = classifyAudioUrl(work.audio_url);
-  return kind === 'storage' || kind === 'direct' || kind === 'soundcloud';
+  return kind === 'storage' || kind === 'direct' || kind === 'soundcloud' || kind === 'spotify';
 }
 
 export function audioWorkAttribution(work: Pick<AudioWork, 'poet_name' | 'performer_name'>): string {
@@ -347,6 +360,8 @@ export function audioWorkToPlayerEpisode(work: AudioWork): PodcastEpisode {
     published_at: work.published_at,
     is_published: work.is_published,
     player_logo_id: normalizePlayerLogoId(work.player_logo_id),
+    allow_official_embed: work.allow_official_embed !== false,
+    show_source_link: work.show_source_link !== false,
     show: {
       id: work.show_id,
       slug: AUDIO_WORKS_SHOW_SLUG,

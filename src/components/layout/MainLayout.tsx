@@ -9,19 +9,29 @@ import {
   SiteNavigationDrawer,
 } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
-import { MiniAudioPlayer } from './MiniAudioPlayer';
-import { ExpandedAudioPlayer } from './ExpandedAudioPlayer';
+import { classifyAudioUrl } from '../../lib/mediaMeta';
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
-  const { currentEpisode } = useAudioPlayer();
+  const { currentEpisode, isExternalOnly } = useAudioPlayer();
   const { pathname } = useLocation();
   const isAdminRoute = pathname.startsWith('/admin');
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
 
+  const hasOfficialEmbedDock =
+    Boolean(currentEpisode) && isExternalOnly && currentEpisode?.allow_official_embed !== false;
+  const activeKind = classifyAudioUrl(currentEpisode?.audio_url);
+  const bottomClearanceClass = hasOfficialEmbedDock
+    ? activeKind === 'youtube'
+      ? 'pb-[280px] sm:pb-[210px] lg:pb-[195px]'
+      : 'pb-[220px] sm:pb-[195px] lg:pb-[175px]'
+    : currentEpisode
+    ? 'pb-36 lg:pb-24'
+    : 'pb-20 lg:pb-0';
+
   if (isAdminRoute) {
     return (
       <div className="min-h-screen bg-canvas text-ink">
-        <main className="min-h-screen">{children}</main>
+        <main className={`min-h-screen ${currentEpisode ? 'pb-28' : ''}`}>{children}</main>
       </div>
     );
   }
@@ -41,11 +51,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
         onClose={() => setNavDrawerOpen(false)}
       />
 
-      <div
-        className={`flex-1 flex flex-col ${
-          currentEpisode ? 'pb-36 lg:pb-24' : 'pb-20 lg:pb-0'
-        }`}
-      >
+      <div className={`flex-1 flex flex-col ${bottomClearanceClass}`}>
         {!isSupabaseConfigured && (
           <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 mt-4">
             <div className="p-4 ios-card flex flex-wrap items-center justify-between gap-3 text-xs text-ink-secondary">
@@ -64,8 +70,6 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
         <SiteFooter />
       </div>
 
-      <MiniAudioPlayer />
-      <ExpandedAudioPlayer />
       <MobileBottomNav />
     </div>
   );

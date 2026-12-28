@@ -28,7 +28,7 @@ export function PlayerLogoPicker({ value, onChange }: PlayerLogoPickerProps) {
       <div className="flex items-center justify-between gap-2">
         <label className="text-xs font-bold text-ink inline-flex items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5 text-accent" />
-          <span>اختيار شعار المشغّل</span>
+          <span>شعار المشغّل</span>
         </label>
         <span className="text-[11px] text-ink-muted font-mono tabular-nums">
           #{selectedLogo.code}
@@ -46,7 +46,6 @@ export function PlayerLogoPicker({ value, onChange }: PlayerLogoPickerProps) {
           logoId={selectedLogo.id}
           isPlaying
           size="sm"
-          showNumberBadge
         />
         <div className="min-w-0 flex-1">
           <p className="text-xs font-bold text-ink truncate">
@@ -99,7 +98,6 @@ export function PlayerLogoPicker({ value, onChange }: PlayerLogoPickerProps) {
                     logoId={logo.id}
                     isPlaying
                     size="md"
-                    showNumberBadge
                   />
                   <div className="min-w-0 w-full">
                     <p className={`text-[11px] font-bold truncate ${active ? 'text-accent' : 'text-ink'}`}>

@@ -36,6 +36,7 @@ import {
   fromDatetimeLocalValue,
   getMediaExtraMeta,
   isSoundCloudUrl,
+  isSpotifyUrl,
   isValidHttpUrl,
   isYouTubeUrl,
   parseYouTubeVideoId,
@@ -53,7 +54,7 @@ import { PlayerLogoPicker } from './PlayerLogoPicker';
 import { normalizePlayerLogoId, type PlayerLogoId } from '../../lib/playerLogos';
 import type { Category, PodcastEpisode, PodcastShow } from '../../types/database';
 
-type AudioSourceMode = 'upload' | 'direct' | 'youtube' | 'soundcloud';
+type AudioSourceMode = 'upload' | 'direct' | 'youtube' | 'soundcloud' | 'spotify';
 type SaveStatus = 'idle' | 'saving' | 'saved_db' | 'saved_local' | 'error_local';
 
 interface PodcastEditorProps {
@@ -86,6 +87,7 @@ export function PodcastEditor({
     if (!episode?.audio_url) return 'upload';
     const kind = classifyAudioUrl(episode.audio_url);
     if (kind === 'soundcloud') return 'soundcloud';
+    if (kind === 'spotify') return 'spotify';
     if (kind === 'youtube') return 'youtube';
     if (kind === 'direct') return 'direct';
     return 'upload';
@@ -119,6 +121,12 @@ export function PodcastEditor({
   );
   const [playerLogoId, setPlayerLogoId] = useState<PlayerLogoId>(
     normalizePlayerLogoId(d?.playerLogoId ?? episode?.player_logo_id)
+  );
+  const [allowOfficialEmbed, setAllowOfficialEmbed] = useState<boolean>(
+    d?.allowOfficialEmbed ?? episode?.allow_official_embed ?? true
+  );
+  const [showSourceLink, setShowSourceLink] = useState<boolean>(
+    d?.showSourceLink ?? episode?.show_source_link ?? true
   );
 
   const [sourceMode, setSourceMode] = useState<AudioSourceMode>(initialMode);
@@ -180,6 +188,8 @@ export function PodcastEditor({
     videoUrl,
     showVideo,
     playerLogoId,
+    allowOfficialEmbed,
+    showSourceLink,
     sourceMode,
     method,
     audioUrl,
@@ -208,6 +218,8 @@ export function PodcastEditor({
     setVideoUrl(fields.videoUrl);
     setShowVideo(fields.showVideo === true);
     setPlayerLogoId(normalizePlayerLogoId(fields.playerLogoId));
+    setAllowOfficialEmbed(fields.allowOfficialEmbed ?? true);
+    setShowSourceLink(fields.showSourceLink ?? true);
     setSourceMode(fields.sourceMode);
     setMethod(fields.method);
     setAudioUrl(fields.audioUrl);
@@ -288,6 +300,8 @@ export function PodcastEditor({
     videoUrl,
     showVideo,
     playerLogoId,
+    allowOfficialEmbed,
+    showSourceLink,
     sourceMode,
     method,
     audioUrl,
@@ -419,6 +433,8 @@ export function PodcastEditor({
       ? 'youtube'
       : isSoundCloudUrl(cleanAudioUrl)
       ? 'soundcloud'
+      : isSpotifyUrl(cleanAudioUrl)
+      ? 'spotify'
       : sourceMode === 'upload'
       ? 'upload'
       : 'direct';
@@ -426,7 +442,12 @@ export function PodcastEditor({
       setLastError('رابط YouTube غير صالح. استخدم رابط حلقة YouTube مثل https://www.youtube.com/watch?v=... أو https://youtu.be/...');
       return;
     }
-    if (effectiveMode !== 'youtube' && effectiveMode !== 'soundcloud' && directAudioKind === 'invalid') {
+    if (
+      effectiveMode !== 'youtube' &&
+      effectiveMode !== 'soundcloud' &&
+      effectiveMode !== 'spotify' &&
+      directAudioKind === 'invalid'
+    ) {
       setLastError('رابط الملف الصوتي غير صالح. يرجى التأكد من أن الرابط يبدأ بـ https:// أو http://');
       return;
     }
@@ -472,6 +493,8 @@ export function PodcastEditor({
           video_url: cleanVideoUrl || null,
           show_video: showVideo,
           player_logo_id: playerLogoId,
+          allow_official_embed: allowOfficialEmbed,
+          show_source_link: showSourceLink,
           duration_seconds: durationSeconds,
           episode_number: episodeNumber ? Number(episodeNumber) : null,
           published_at: fromDatetimeLocalValue(publishedAt),
@@ -748,6 +771,7 @@ export function PodcastEditor({
                 if (next === 'storage') setSourceMode('upload');
                 else if (next === 'youtube') setSourceMode('youtube');
                 else if (next === 'soundcloud') setSourceMode('soundcloud');
+                else if (next === 'spotify') setSourceMode('spotify');
                 else setSourceMode('direct');
               }}
               fileName={audioFileName}
@@ -758,8 +782,8 @@ export function PodcastEditor({
               accept="audio/mpeg,audio/mp3,audio/mp4,audio/x-m4a,audio/wav,audio/ogg,.mp3,.m4a,.wav,.ogg"
               uploadLabel="رفع ملف صوتي إلى حاوية podcast-audio"
               uploadHint="يُفضّل صيغة MP3 (وتدعم الحاوية أيضاً M4A، WAV، OGG، MP4) بحد أقصى 100 MB (اختياري)."
-              linkLabel="رابط الحلقة (MP3 مباشر أو SoundCloud أو YouTube رسمي)"
-              linkPlaceholder="https://on.soundcloud.com/... أو https://cdn.example.com/ep.mp3 أو YouTube"
+              linkLabel="رابط الحلقة (MP3 مباشر أو SoundCloud أو Spotify أو YouTube رسمي)"
+              linkPlaceholder="https://on.soundcloud.com/... أو https://open.spotify.com/episode/... أو MP3"
               sourceName={sourceName}
               onSourceNameChange={setSourceName}
               sourceUrl={sourceUrl}
@@ -1065,6 +1089,44 @@ export function PodcastEditor({
           {/* Animated Audio Player Logo Selector */}
           <section className="admin-glass-panel p-5 space-y-3">
             <PlayerLogoPicker value={playerLogoId} onChange={setPlayerLogoId} />
+          </section>
+
+          {/* Official Embed & Source Link Controls */}
+          <section className="admin-glass-panel p-5 space-y-3">
+            <h3 className="text-sm font-bold text-ink">إعدادات التشغيل والمصدر</h3>
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-surface-subtle/75 hairline cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowOfficialEmbed}
+                onChange={(e) => setAllowOfficialEmbed(e.target.checked)}
+                className="mt-0.5 accent-[var(--color-accent)]"
+              />
+              <span className="space-y-0.5 text-xs">
+                <span className="block font-semibold text-ink">
+                  السماح بالتضمين الرسمي داخل صفحة الحلقة
+                </span>
+                <span className="block text-[11px] text-ink-muted leading-relaxed">
+                  يعرض مشغّل المنصة الرسمي (SoundCloud / Spotify / YouTube) بعناصره الإلزامية داخل الصفحة دون استخراج الصوت.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-surface-subtle/75 hairline cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showSourceLink}
+                onChange={(e) => setShowSourceLink(e.target.checked)}
+                className="mt-0.5 accent-[var(--color-accent)]"
+              />
+              <span className="space-y-0.5 text-xs">
+                <span className="block font-semibold text-ink">
+                  عرض رابط المصدر الأصلي للزائر
+                </span>
+                <span className="block text-[11px] text-ink-muted leading-relaxed">
+                  يُظهر رابط المنصة الأصلية في أسفل الحلقة وعند تعذّر التضمين المباشر.
+                </span>
+              </span>
+            </label>
           </section>
 
           {/* Show, Host & Category */}

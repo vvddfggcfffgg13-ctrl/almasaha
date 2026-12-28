@@ -37,6 +37,7 @@ import {
   fromDatetimeLocalValue,
   getYouTubeEmbedUrl,
   isSoundCloudUrl,
+  isSpotifyUrl,
   isValidHttpUrl,
   isYouTubeUrl,
   toDatetimeLocalValue,
@@ -77,6 +78,7 @@ export function AudioWorkEditor({
 
   const detectInitialKind = (target?: AudioWork | null): AudioSourceKind => {
     if (target?.audio_url && isSoundCloudUrl(target.audio_url)) return 'soundcloud';
+    if (target?.audio_url && isSpotifyUrl(target.audio_url)) return 'spotify';
     if (target?.source_kind) return target.source_kind;
     const detected = classifyAudioUrl(target?.audio_url);
     return detected === 'invalid' ? 'storage' : detected;
@@ -107,6 +109,12 @@ export function AudioWorkEditor({
   );
   const [playerLogoId, setPlayerLogoId] = useState<PlayerLogoId>(
     normalizePlayerLogoId(d?.playerLogoId ?? work?.player_logo_id)
+  );
+  const [allowOfficialEmbed, setAllowOfficialEmbed] = useState<boolean>(
+    d?.allowOfficialEmbed ?? work?.allow_official_embed ?? true
+  );
+  const [showSourceLink, setShowSourceLink] = useState<boolean>(
+    d?.showSourceLink ?? work?.show_source_link ?? true
   );
   const [audioUrl, setAudioUrl] = useState(d?.audioUrl ?? work?.audio_url ?? '');
   const [sourceKind, setSourceKind] = useState<AudioSourceKind>(initialKind);
@@ -154,6 +162,8 @@ export function AudioWorkEditor({
     videoUrl,
     showVideo,
     playerLogoId,
+    allowOfficialEmbed,
+    showSourceLink,
     audioUrl,
     sourceKind,
     method,
@@ -182,6 +192,8 @@ export function AudioWorkEditor({
     setVideoUrl(fields.videoUrl);
     setShowVideo(fields.showVideo === true);
     setPlayerLogoId(normalizePlayerLogoId(fields.playerLogoId));
+    setAllowOfficialEmbed(fields.allowOfficialEmbed ?? true);
+    setShowSourceLink(fields.showSourceLink ?? true);
     setAudioUrl(fields.audioUrl);
     setSourceKind(fields.sourceKind);
     setMethod(fields.method);
@@ -257,6 +269,8 @@ export function AudioWorkEditor({
     videoUrl,
     showVideo,
     playerLogoId,
+    allowOfficialEmbed,
+    showSourceLink,
     audioUrl,
     sourceKind,
     method,
@@ -365,6 +379,8 @@ export function AudioWorkEditor({
       ? 'youtube'
       : isSoundCloudUrl(cleanAudio)
       ? 'soundcloud'
+      : isSpotifyUrl(cleanAudio)
+      ? 'spotify'
       : sourceKind === 'storage'
       ? 'storage'
       : 'direct';
@@ -440,6 +456,8 @@ export function AudioWorkEditor({
           video_url: cleanVideoUrl || undefined,
           show_video: showVideo,
           player_logo_id: playerLogoId,
+          allow_official_embed: allowOfficialEmbed,
+          show_source_link: showSourceLink,
         },
         actorId
       );
@@ -661,8 +679,8 @@ export function AudioWorkEditor({
               accept=".mp3,.m4a,.mp4,.wav,.ogg,audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/x-m4a"
               uploadLabel="اختيار ورفع ملف صوتي (MP3)"
               uploadHint="يدعم MP3، M4A، WAV، OGG حتى 100 MB (اختياري)."
-              linkLabel="رابط العمل الصوتي (MP3 مباشر أو SoundCloud أو YouTube رسمي)"
-              linkPlaceholder="https://on.soundcloud.com/... أو https://example.com/poem.mp3 أو YouTube"
+              linkLabel="رابط العمل الصوتي (MP3 مباشر أو SoundCloud أو Spotify أو YouTube رسمي)"
+              linkPlaceholder="https://on.soundcloud.com/... أو https://open.spotify.com/track/... أو MP3"
               sourceName={sourceName}
               onSourceNameChange={setSourceName}
               sourceUrl={sourceUrl}
@@ -962,6 +980,43 @@ export function AudioWorkEditor({
 
           <section className="ios-card p-5 space-y-3">
             <PlayerLogoPicker value={playerLogoId} onChange={setPlayerLogoId} />
+          </section>
+
+          <section className="ios-card p-5 space-y-3">
+            <h3 className="text-sm font-bold text-ink">إعدادات التشغيل والمصدر</h3>
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-surface-subtle/75 hairline cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowOfficialEmbed}
+                onChange={(e) => setAllowOfficialEmbed(e.target.checked)}
+                className="mt-0.5 accent-[var(--color-accent)]"
+              />
+              <span className="space-y-0.5 text-xs">
+                <span className="block font-semibold text-ink">
+                  السماح بالتضمين الرسمي داخل صفحة العمل
+                </span>
+                <span className="block text-[11px] text-ink-muted leading-relaxed">
+                  يعرض مشغّل المنصة الرسمي (SoundCloud / Spotify / YouTube) بعناصره الإلزامية داخل الصفحة دون استخراج الصوت.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-surface-subtle/75 hairline cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showSourceLink}
+                onChange={(e) => setShowSourceLink(e.target.checked)}
+                className="mt-0.5 accent-[var(--color-accent)]"
+              />
+              <span className="space-y-0.5 text-xs">
+                <span className="block font-semibold text-ink">
+                  عرض رابط المصدر الأصلي للزائر
+                </span>
+                <span className="block text-[11px] text-ink-muted leading-relaxed">
+                  يُظهر رابط المنصة الأصلية في أسفل العمل وعند تعذّر التضمين المباشر.
+                </span>
+              </span>
+            </label>
           </section>
 
           <section className="ios-card p-5 space-y-3">

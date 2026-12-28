@@ -5,6 +5,7 @@ import { SiteSettingsProvider } from './contexts/SiteSettingsContext';
 import { AudioPlayerProvider } from './contexts/AudioPlayerContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { MainLayout } from './components/layout/MainLayout';
+import { GlobalAudioDock } from './components/layout/GlobalAudioDock';
 import { HomePage } from './pages/HomePage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { ArticlePage } from './pages/ArticlePage';
@@ -73,6 +74,7 @@ export default function App() {
                     <Route path="*" element={<NotFoundPage />} />
                   </Routes>
                 </MainLayout>
+                <GlobalAudioDock />
               </BrowserRouter>
             </AudioPlayerProvider>
           </SiteSettingsProvider>
