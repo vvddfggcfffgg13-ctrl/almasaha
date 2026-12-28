@@ -412,11 +412,23 @@ export async function fetchPodcastEpisodes(showId?: string): Promise<PodcastEpis
   return (data ?? []) as PodcastEpisode[];
 }
 
+export async function fetchPodcastEpisodeBySlug(slug: string): Promise<PodcastEpisode | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  const { data, error } = await supabase
+    .from('podcast_episodes')
+    .select('*, show:podcast_shows(*)')
+    .eq('slug', slug)
+    .eq('is_published', true)
+    .maybeSingle();
+  if (error) throw error;
+  return (data as PodcastEpisode) ?? null;
+}
+
 export async function fetchVideos(categorySlug?: string): Promise<VideoItem[]> {
   if (!isSupabaseConfigured || !supabase) return [];
   let q = supabase
     .from('videos')
-    .select('*')
+    .select('*, category:categories(*)')
     .eq('is_published', true)
     .order('published_at', { ascending: false });
 
@@ -439,8 +451,9 @@ export async function fetchVideoBySlug(slug: string): Promise<VideoItem | null> 
   if (!isSupabaseConfigured || !supabase) return null;
   const { data, error } = await supabase
     .from('videos')
-    .select('*')
+    .select('*, category:categories(*)')
     .eq('slug', slug)
+    .eq('is_published', true)
     .maybeSingle();
   if (error) throw error;
   return (data as VideoItem) ?? null;

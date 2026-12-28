@@ -15,7 +15,9 @@ import {
   Feather,
   FileEdit,
   FileText,
+  Film,
   FolderKanban,
+  Headphones,
   History,
   LayoutDashboard,
   Mail,
@@ -31,6 +33,7 @@ import {
   Upload,
   UserCheck,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -49,9 +52,12 @@ import {
   ensureCoreCategories,
   fetchAdminArticles,
   fetchAdminComments,
+  fetchAdminPodcastEpisodes,
+  fetchAdminPodcastShows,
   fetchAdminReports,
   fetchAdminSubmissions,
   fetchAdminUsers,
+  fetchAdminVideos,
   fetchArchiveEmailSetting,
   fetchAuditLogs,
   fetchDashboardStats,
@@ -97,6 +103,8 @@ import { SubmissionsManager } from '../components/admin/SubmissionsManager';
 import { EmailLogsTab } from '../components/admin/EmailLogsTab';
 import { UsersManager } from '../components/admin/UsersManager';
 import { AuditLogsTab } from '../components/admin/AuditLogsTab';
+import { PodcastsManager } from '../components/admin/PodcastsManager';
+import { VideosManager } from '../components/admin/VideosManager';
 import { EmptyState } from '../components/ui/EmptyState';
 import type {
   AppRole,
@@ -108,11 +116,14 @@ import type {
   CommentItem,
   MediaAsset,
   NewsletterSubscriber,
+  PodcastEpisode,
+  PodcastShow,
   Profile,
   ReportItem,
   SiteSettingsMap,
   Submission,
   SubmissionEmailLog,
+  VideoItem,
 } from '../types/database';
 
 type AdminTab =
@@ -129,6 +140,14 @@ type AdminTab =
   | 'emails'
   | 'comments'
   | 'media'
+  | 'podcasts'
+  | 'podcast-new'
+  | 'podcast-published'
+  | 'podcast-drafts'
+  | 'videos'
+  | 'video-new'
+  | 'video-published'
+  | 'video-drafts'
   | 'audit-logs'
   | 'settings';
 
@@ -146,6 +165,14 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'emails',
   'comments',
   'media',
+  'podcasts',
+  'podcast-new',
+  'podcast-published',
+  'podcast-drafts',
+  'videos',
+  'video-new',
+  'video-published',
+  'video-drafts',
   'audit-logs',
   'settings',
 ];
@@ -286,6 +313,9 @@ export function AdminDashboard() {
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [media, setMedia] = useState<MediaAsset[]>([]);
+  const [podcastShows, setPodcastShows] = useState<PodcastShow[]>([]);
+  const [podcastEpisodes, setPodcastEpisodes] = useState<PodcastEpisode[]>([]);
+  const [videos, setVideos] = useState<VideoItem[]>([]);
   const [subscribers, setSubscribers] = useState<NewsletterSubscriber[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [settings, setSettings] = useState<SiteSettingsMap | null>(null);
@@ -346,6 +376,9 @@ export function AdminDashboard() {
         fetchSiteSettings(),
         fetchSubmissionEmailLogs(),
         fetchArchiveEmailSetting(),
+        fetchAdminPodcastShows(),
+        fetchAdminPodcastEpisodes(),
+        fetchAdminVideos(),
       ]);
 
       if (adminResults[0].status === 'fulfilled') setStats(adminResults[0].value);
@@ -381,6 +414,21 @@ export function AdminDashboard() {
       }
       if (adminResults[10].status === 'fulfilled') {
         setSendEmailOnArchive(adminResults[10].value);
+      }
+      if (adminResults[11].status === 'fulfilled') {
+        setPodcastShows(adminResults[11].value);
+      } else {
+        errors.podcasts = extractMsg(adminResults[11].reason, 'تعذّر تحميل برامج البودكاست.');
+      }
+      if (adminResults[12].status === 'fulfilled') {
+        setPodcastEpisodes(adminResults[12].value);
+      } else if (!errors.podcasts) {
+        errors.podcasts = extractMsg(adminResults[12].reason, 'تعذّر تحميل حلقات البودكاست.');
+      }
+      if (adminResults[13].status === 'fulfilled') {
+        setVideos(adminResults[13].value);
+      } else {
+        errors.videos = extractMsg(adminResults[13].reason, 'تعذّر تحميل المرئيات.');
       }
     }
 
@@ -784,7 +832,12 @@ export function AdminDashboard() {
       ? submissions.filter((s) => s.status === 'pending' || s.status === 'under_review').length
       : stats?.submissionsPendingCount ?? 0;
 
-  type NavGroupId = 'editorial' | 'structure' | 'members' | 'system';
+  const podcastPublishedCount = podcastEpisodes.filter((e) => e.is_published).length;
+  const podcastDraftsCount = podcastEpisodes.filter((e) => !e.is_published).length;
+  const videosPublishedCount = videos.filter((v) => v.is_published).length;
+  const videosDraftsCount = videos.filter((v) => !v.is_published).length;
+
+  type NavGroupId = 'editorial' | 'media' | 'videos' | 'structure' | 'members' | 'system';
 
   const tabs: Array<{
     id: AdminTab;
@@ -811,30 +864,68 @@ export function AdminDashboard() {
       group: 'editorial',
       badge: totalDrafts > 0 ? totalDrafts : undefined,
     },
+    { id: 'podcasts', label: 'إدارة البودكاست', icon: Headphones, group: 'media', adminOnly: true },
+    { id: 'podcast-new', label: 'إضافة حلقة صوتية', icon: Plus, group: 'media', adminOnly: true },
+    {
+      id: 'podcast-published',
+      label: 'الحلقات المنشورة',
+      icon: CheckCircle2,
+      group: 'media',
+      adminOnly: true,
+      badge: podcastPublishedCount > 0 ? podcastPublishedCount : undefined,
+    },
+    {
+      id: 'podcast-drafts',
+      label: 'مسودات البودكاست',
+      icon: FileEdit,
+      group: 'media',
+      adminOnly: true,
+      badge: podcastDraftsCount > 0 ? podcastDraftsCount : undefined,
+    },
+    { id: 'videos', label: 'إدارة المرئيات', icon: Film, group: 'videos', adminOnly: true },
+    { id: 'video-new', label: 'إضافة فيديو', icon: Video, group: 'videos', adminOnly: true },
+    {
+      id: 'video-published',
+      label: 'الفيديوهات المنشورة',
+      icon: CheckCircle2,
+      group: 'videos',
+      adminOnly: true,
+      badge: videosPublishedCount > 0 ? videosPublishedCount : undefined,
+    },
+    {
+      id: 'video-drafts',
+      label: 'مسودات المرئيات',
+      icon: FileEdit,
+      group: 'videos',
+      adminOnly: true,
+      badge: videosDraftsCount > 0 ? videosDraftsCount : undefined,
+    },
+    { id: 'media', label: 'مكتبة الوسائط والصور', icon: Upload, group: 'videos', adminOnly: true },
     { id: 'categories', label: 'الأقسام', icon: FolderKanban, group: 'structure', adminOnly: true },
-    { id: 'authors', label: 'الكتّاب', icon: Users, group: 'structure', adminOnly: true },
+    { id: 'authors', label: 'الكتّاب والشعراء', icon: Users, group: 'structure', adminOnly: true },
     { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, group: 'structure', adminOnly: true },
     { id: 'users', label: 'المستخدمون', icon: ShieldCheck, group: 'members', adminOnly: true },
     {
       id: 'submissions',
-      label: 'الطلبات',
+      label: 'طلبات الانضمام',
       icon: UserCheck,
       group: 'members',
       adminOnly: true,
       badge: pendingSubmissionsCount > 0 ? pendingSubmissionsCount : undefined,
     },
     { id: 'emails', label: 'سجل البريد', icon: Mail, group: 'members', adminOnly: true },
-    { id: 'comments', label: 'التعليقات', icon: MessageSquare, group: 'system', adminOnly: true },
-    { id: 'media', label: 'الوسائط', icon: Upload, group: 'system', adminOnly: true },
+    { id: 'comments', label: 'التعليقات والبلاغات', icon: MessageSquare, group: 'system', adminOnly: true },
     { id: 'audit-logs', label: 'سجل التدقيق', icon: History, group: 'system', adminOnly: true },
-    { id: 'settings', label: 'الإعدادات', icon: Settings, group: 'system', adminOnly: true },
+    { id: 'settings', label: 'إعدادات الموقع والمؤسس', icon: Settings, group: 'system', adminOnly: true },
   ];
 
   const navGroups: Array<{ id: NavGroupId; label: string }> = [
-    { id: 'editorial', label: 'التحرير والمحتوى' },
-    { id: 'structure', label: 'البنية والكتّاب' },
-    { id: 'members', label: 'الأعضاء والطلبات' },
-    { id: 'system', label: 'التفاعل والنظام' },
+    { id: 'editorial', label: 'نظرة عامة والمحتوى' },
+    { id: 'media', label: 'البودكاست والصوتيات' },
+    { id: 'videos', label: 'المرئيات ومكتبة الوسائط' },
+    { id: 'structure', label: 'الأقسام والكتّاب' },
+    { id: 'members', label: 'المستخدمون والطلبات' },
+    { id: 'system', label: 'التفاعل وإعدادات الموقع' },
   ];
 
   const visibleTabs = tabs.filter((t) => !t.adminOnly || isAdminOrFounder(role));
@@ -874,6 +965,14 @@ export function AdminDashboard() {
   const activeTabError =
     effectiveTab === 'poems' || effectiveTab === 'reviews' || effectiveTab === 'drafts'
       ? sectionErrors.articles
+      : effectiveTab === 'podcast-new' ||
+        effectiveTab === 'podcast-published' ||
+        effectiveTab === 'podcast-drafts'
+      ? sectionErrors.podcasts
+      : effectiveTab === 'video-new' ||
+        effectiveTab === 'video-published' ||
+        effectiveTab === 'video-drafts'
+      ? sectionErrors.videos
       : sectionErrors[effectiveTab];
   const dashboardTitle =
     role === 'editor'
@@ -1128,6 +1227,10 @@ export function AdminDashboard() {
     const hasErr = Boolean(
       id === 'poems' || id === 'reviews' || id === 'drafts'
         ? sectionErrors.articles
+        : id === 'podcast-new' || id === 'podcast-published' || id === 'podcast-drafts'
+        ? sectionErrors.podcasts
+        : id === 'video-new' || id === 'video-published' || id === 'video-drafts'
+        ? sectionErrors.videos
         : sectionErrors[id]
     );
     return (
@@ -1250,16 +1353,21 @@ export function AdminDashboard() {
           </div>
         </header>
 
-        {/* Mobile Slide-In Vertical Drawer */}
+        {/* Mobile Slide-In Vertical Drawer (Independently scrollable on Android/iPhone) */}
         {mobileNavOpen && (
-          <div className="lg:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="قائمة أقسام لوحة الإدارة">
+          <div
+            className="lg:hidden fixed inset-0 z-50 flex overflow-hidden overscroll-contain"
+            role="dialog"
+            aria-modal="true"
+            aria-label="قائمة أقسام لوحة الإدارة"
+          >
             <div
-              className="fixed inset-0 bg-slate-950/45 backdrop-blur-xs"
+              className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
               onClick={() => setMobileNavOpen(false)}
               aria-hidden="true"
             />
-            <aside className="admin-glass-drawer admin-drawer-enter relative z-10 w-[min(82vw,300px)] h-full overflow-y-auto p-4 flex flex-col gap-4">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b admin-glass-divider">
+            <aside className="admin-glass-drawer admin-drawer-enter relative z-10 w-[min(86vw,320px)] max-w-full h-[100dvh] max-h-[100dvh] flex flex-col overflow-hidden">
+              <div className="shrink-0 px-4 pt-4 pb-3 flex items-center justify-between gap-2 border-b admin-glass-divider">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-accent">{roleLabel(role)}</p>
                   <p className="text-sm font-bold text-ink truncate">{dashboardTitle}</p>
@@ -1268,24 +1376,27 @@ export function AdminDashboard() {
                   type="button"
                   onClick={() => setMobileNavOpen(false)}
                   aria-label="إغلاق القائمة"
-                  className="w-9 h-9 rounded-xl admin-glass-subtle-btn inline-flex items-center justify-center shrink-0 cursor-pointer"
+                  className="w-10 h-10 rounded-xl admin-glass-subtle-btn inline-flex items-center justify-center shrink-0 cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-              <nav aria-label="أقسام لوحة التحرير والإدارة (الجوال)" className="flex-1">
+              <nav
+                aria-label="أقسام لوحة التحرير والإدارة (الجوال)"
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain admin-scroll-area p-4 pb-[calc(2rem+env(safe-area-inset-bottom))]"
+              >
                 {renderSidebarGroups()}
               </nav>
             </aside>
           </div>
         )}
 
-        {/* Main Workspace: Sticky Vertical Sidebar (Desktop) + Active Content */}
+        {/* Main Workspace: Sticky Independently Scrollable Sidebar (Desktop) + Active Content */}
         <div className="flex flex-col lg:flex-row gap-5 items-start">
-          <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-6">
+          <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100dvh-6rem)] lg:overflow-hidden">
             <nav
               aria-label="أقسام لوحة التحرير والإدارة"
-              className="admin-glass-sidebar p-3"
+              className="admin-glass-sidebar p-3 flex-1 min-h-0 overflow-y-auto overscroll-contain admin-scroll-area"
             >
               {renderSidebarGroups()}
             </nav>
@@ -1324,9 +1435,12 @@ export function AdminDashboard() {
               categories={categories}
               authors={authors}
               onClose={() => setEditingArticle(null)}
+              onSavedSilent={() => {
+                void loadData();
+              }}
               onSaved={() => {
                 setEditingArticle(null);
-                loadData();
+                void loadData();
               }}
             />
           ) : editingAuthor?.id ? (
@@ -1544,7 +1658,7 @@ export function AdminDashboard() {
               </section>
 
               {/* Editorial Split Counters */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 items-stretch">
                 {([
                   { label: 'المقالات', value: onlyArticles.length, target: 'articles' as AdminTab, icon: FileText },
                   { label: 'القصائد', value: onlyPoems.length, target: 'poems' as AdminTab, icon: Feather },
@@ -1557,10 +1671,10 @@ export function AdminDashboard() {
                       key={card.label}
                       type="button"
                       onClick={() => setTab(card.target)}
-                      className="admin-glass-stat p-4 sm:p-5 text-right flex flex-col justify-between gap-3 cursor-pointer"
+                      className="admin-glass-stat min-w-0 h-full p-4 sm:p-5 text-right flex flex-col justify-between gap-3 cursor-pointer"
                     >
-                      <div className="flex items-center justify-between gap-2 w-full">
-                        <span className="text-xs font-medium text-ink-muted">{card.label}</span>
+                      <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                        <span className="text-xs font-medium text-ink-muted truncate">{card.label}</span>
                         <span className="w-8 h-8 rounded-lg admin-glass-icon-box inline-flex items-center justify-center shrink-0">
                           <Icon className="w-4 h-4" />
                         </span>
@@ -1572,6 +1686,52 @@ export function AdminDashboard() {
                   );
                 })}
               </div>
+
+              {/* Clear Admin Shortcuts Guide */}
+              <section className="space-y-2.5">
+                <h2 className="px-1 text-xs font-semibold text-ink-muted">وصول سريع لجميع أقسام الإدارة</h2>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 items-stretch">
+                  {([
+                    { label: 'إضافة مقال', icon: Plus, action: openNewArticle },
+                    { label: 'إضافة قصيدة', icon: Feather, action: openNewPoem },
+                    { label: 'إضافة حلقة صوتية', icon: Headphones, target: 'podcast-new' as AdminTab, adminOnly: true },
+                    { label: 'إدارة المرئيات', icon: Film, target: 'videos' as AdminTab, adminOnly: true },
+                    { label: 'إضافة فيديو', icon: Video, target: 'video-new' as AdminTab, adminOnly: true },
+                    { label: 'رفع صور ووسائط', icon: Upload, target: 'media' as AdminTab, adminOnly: true },
+                    { label: 'إدارة المسودات', icon: FileEdit, target: 'drafts' as AdminTab },
+                    { label: 'إدارة الأقسام', icon: FolderKanban, target: 'categories' as AdminTab, adminOnly: true },
+                    { label: 'الكتّاب والشعراء', icon: Users, target: 'authors' as AdminTab, adminOnly: true },
+                    { label: 'طلبات المستخدمين', icon: UserCheck, target: 'submissions' as AdminTab, adminOnly: true },
+                    { label: 'مراجعة التعليقات', icon: MessageSquare, target: 'comments' as AdminTab, adminOnly: true },
+                    { label: 'إعدادات الموقع والمؤسس', icon: Settings, target: 'settings' as AdminTab, adminOnly: true },
+                  ] as Array<{
+                    label: string;
+                    icon: typeof LayoutDashboard;
+                    action?: () => void;
+                    target?: AdminTab;
+                    adminOnly?: boolean;
+                  }>)
+                    .filter((item) => !item.adminOnly || isAdminOrFounder(role))
+                    .map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.label}
+                          type="button"
+                          onClick={() => (item.action ? item.action() : item.target && setTab(item.target))}
+                          className="admin-glass-stat min-w-0 h-full min-h-[64px] px-3.5 py-3 text-right flex items-center gap-2.5 cursor-pointer"
+                        >
+                          <span className="w-8 h-8 rounded-lg admin-glass-icon-box inline-flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </span>
+                          <span className="text-xs font-semibold text-ink leading-snug line-clamp-2">
+                            {item.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </section>
 
               {stats && (
                 <section className="space-y-2.5">
@@ -2558,6 +2718,49 @@ export function AdminDashboard() {
                 </div>
               )}
             </div>
+          ) : effectiveTab === 'podcasts' ||
+            effectiveTab === 'podcast-new' ||
+            effectiveTab === 'podcast-published' ||
+            effectiveTab === 'podcast-drafts' ? (
+            /* 9.5 البودكاست والصوتيات (يستخدم جداول وحاويات Supabase الموجودة فقط) */
+            <PodcastsManager
+              shows={podcastShows}
+              episodes={podcastEpisodes}
+              categories={categories}
+              currentUserId={user.id}
+              initialMode={
+                effectiveTab === 'podcast-new'
+                  ? 'new'
+                  : effectiveTab === 'podcast-published'
+                  ? 'published'
+                  : effectiveTab === 'podcast-drafts'
+                  ? 'drafts'
+                  : 'all'
+              }
+              onRefresh={loadData}
+              onConfirm={(cfg) => setConfirmState(cfg)}
+            />
+          ) : effectiveTab === 'videos' ||
+            effectiveTab === 'video-new' ||
+            effectiveTab === 'video-published' ||
+            effectiveTab === 'video-drafts' ? (
+            /* 9.6 المرئيات والفيديو (يستخدم جدول وحاويات Supabase الموجودة فقط) */
+            <VideosManager
+              videos={videos}
+              categories={categories}
+              currentUserId={user.id}
+              initialMode={
+                effectiveTab === 'video-new'
+                  ? 'new'
+                  : effectiveTab === 'video-published'
+                  ? 'published'
+                  : effectiveTab === 'video-drafts'
+                  ? 'drafts'
+                  : 'all'
+              }
+              onRefresh={loadData}
+              onConfirm={(cfg) => setConfirmState(cfg)}
+            />
           ) : effectiveTab === 'audit-logs' ? (
             /* 10. سجل التدقيق */
             <AuditLogsTab logs={logs} users={users} />

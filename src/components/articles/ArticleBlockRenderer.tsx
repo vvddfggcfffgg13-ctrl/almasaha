@@ -1,6 +1,52 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
 import type { ArticleBlock } from '../../types/database';
+import { parseInlineTokens } from '../../lib/articleFormatting';
 import { getEmbedUrl, sanitizeUrl } from '../../lib/utils';
 import { EditorialImage } from '../ui/EditorialImage';
+
+function renderInlineContent(text?: string): React.ReactNode {
+  if (!text) return null;
+  const tokens = parseInlineTokens(text);
+  return tokens.map((token, idx) => {
+    switch (token.type) {
+      case 'bold':
+        return (
+          <strong key={idx} className="font-bold text-ink">
+            {token.text}
+          </strong>
+        );
+      case 'italic':
+        return (
+          <em key={idx} className="italic">
+            {token.text}
+          </em>
+        );
+      case 'link':
+        return token.external ? (
+          <a
+            key={idx}
+            href={token.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent underline underline-offset-4 hover:text-accent-hover transition-colors break-words"
+          >
+            {token.text}
+          </a>
+        ) : (
+          <Link
+            key={idx}
+            to={token.href}
+            className="text-accent underline underline-offset-4 hover:text-accent-hover transition-colors break-words"
+          >
+            {token.text}
+          </Link>
+        );
+      default:
+        return <React.Fragment key={idx}>{token.text}</React.Fragment>;
+    }
+  });
+}
 
 export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
   return (
@@ -14,11 +60,11 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 key={block.id || index}
                 className={
                   index === 0
-                    ? 'reading-lead text-ink font-normal'
-                    : ''
+                    ? 'reading-lead text-ink font-normal whitespace-pre-line'
+                    : 'whitespace-pre-line'
                 }
               >
-                {c.text}
+                {renderInlineContent(c.text)}
               </p>
             );
 
@@ -48,11 +94,11 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 key={block.id || index}
                 className="my-10 py-8 hairline-t hairline-b text-center space-y-3"
               >
-                <p className="font-display text-2xl sm:text-3xl text-ink leading-[1.7] max-w-2xl mx-auto">
-                  «{c.text}»
+                <p className="font-display text-2xl sm:text-3xl text-ink leading-[1.7] max-w-2xl mx-auto whitespace-pre-line">
+                  «{renderInlineContent(c.text)}»
                 </p>
                 {c.attribution && (
-                  <footer className="text-xs text-ink-muted">— {c.attribution}</footer>
+                  <footer className="text-xs text-ink-muted">— {renderInlineContent(c.attribution)}</footer>
                 )}
               </blockquote>
             );
@@ -68,26 +114,49 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 />
                 {c.caption && (
                   <figcaption className="text-xs text-ink-muted leading-relaxed text-center">
-                    {c.caption}
+                    {renderInlineContent(c.caption)}
                   </figcaption>
                 )}
               </figure>
             );
 
-          case 'list':
-            return c.ordered ? (
-              <ol key={block.id || index} className="list-decimal list-inside space-y-2 pr-2">
-                {(c.items ?? []).map((item, idx) => (
-                  <li key={idx}>{item}</li>
+          case 'list': {
+            const items = (c.items ?? []).filter((item) => item.trim().length > 0);
+            if (items.length === 0) return null;
+            const listEl = c.ordered ? (
+              <ol className="list-decimal list-inside space-y-2.5 pr-2">
+                {items.map((item, idx) => (
+                  <li key={idx} className="leading-relaxed">
+                    {renderInlineContent(item)}
+                  </li>
                 ))}
               </ol>
             ) : (
-              <ul key={block.id || index} className="list-disc list-inside space-y-2 pr-2">
-                {(c.items ?? []).map((item, idx) => (
-                  <li key={idx}>{item}</li>
+              <ul className="list-disc list-inside space-y-2.5 pr-2">
+                {items.map((item, idx) => (
+                  <li key={idx} className="leading-relaxed">
+                    {renderInlineContent(item)}
+                  </li>
                 ))}
               </ul>
             );
+
+            if (c.title?.trim()) {
+              return (
+                <section
+                  key={block.id || index}
+                  className="mt-10 pt-6 border-t border-[var(--border-hairline)] space-y-3"
+                >
+                  <h3 className="font-display text-lg sm:text-xl font-bold text-ink">
+                    {c.title.trim()}
+                  </h3>
+                  <div className="text-sm sm:text-[15px] text-ink-secondary">{listEl}</div>
+                </section>
+              );
+            }
+
+            return <div key={block.id || index}>{listEl}</div>;
+          }
 
           case 'divider':
             return (
@@ -100,7 +169,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
             return (
               <div
                 key={block.id || index}
-                className="poem-verse text-xl sm:text-2xl text-ink text-center py-6 px-4 bg-surface-subtle/60 rounded-lg"
+                className="poem-verse text-xl sm:text-2xl text-ink text-center py-6 px-4 bg-surface-subtle/60 rounded-lg whitespace-pre-line"
               >
                 {c.text}
               </div>
@@ -113,7 +182,9 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 className="p-6 rounded-lg bg-surface-subtle hairline space-y-2"
               >
                 {c.title && <h4 className="font-semibold text-ink text-sm">{c.title}</h4>}
-                <p className="text-sm leading-relaxed text-ink-secondary">{c.text}</p>
+                <p className="text-sm leading-relaxed text-ink-secondary whitespace-pre-line">
+                  {renderInlineContent(c.text)}
+                </p>
               </aside>
             );
 
