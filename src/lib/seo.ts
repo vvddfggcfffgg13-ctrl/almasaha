@@ -184,7 +184,7 @@ export function applyPageSeo(options: PageSeoOptions): void {
 
   upsertMeta('property', 'og:type', ogType);
   upsertMeta('property', 'og:locale', 'ar_IQ');
-  upsertMeta('property', 'og:site_name', SITE_NAME_FULL);
+  upsertMeta('property', 'og:site_name', SITE_NAME_AR);
   upsertMeta('property', 'og:title', fullTitle);
   upsertMeta('property', 'og:description', desc);
   upsertMeta('property', 'og:url', canonicalUrl);
@@ -339,8 +339,8 @@ export function buildHomeSchema(description?: string): Record<string, unknown> {
         '@type': 'WebSite',
         '@id': `${SITE_ORIGIN}/#website`,
         url: `${SITE_ORIGIN}/`,
-        name: SITE_NAME_FULL,
-        alternateName: [SITE_NAME_AR, SITE_SHORT_NAME, 'ALMASAHA'],
+        name: SITE_NAME_AR,
+        alternateName: ['ALMASAHA', 'مجلة المساحة الثقافية', SITE_SHORT_NAME],
         description: desc,
         inLanguage: 'ar',
         publisher: PUBLISHER_REF,

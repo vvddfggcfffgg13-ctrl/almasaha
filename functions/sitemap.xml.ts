@@ -25,22 +25,26 @@ interface SitemapEntry {
 
 const DEFAULT_ORIGIN = 'https://almasaha.pages.dev';
 
+const AUDIO_WORKS_SHOW_SLUG = 'songs-and-audio-poetry';
+
 const CORE_STATIC_PATHS: Array<{ path: string; changefreq: SitemapEntry['changefreq']; priority: string }> = [
   { path: '/', changefreq: 'daily', priority: '1.0' },
   { path: '/categories', changefreq: 'weekly', priority: '0.9' },
   { path: '/poetry', changefreq: 'weekly', priority: '0.9' },
   { path: '/iraqi-poetry', changefreq: 'weekly', priority: '0.9' },
-  { path: '/authors', changefreq: 'weekly', priority: '0.8' },
+  { path: '/audio', changefreq: 'weekly', priority: '0.9' },
   { path: '/podcasts', changefreq: 'weekly', priority: '0.8' },
   { path: '/videos', changefreq: 'weekly', priority: '0.8' },
+  { path: '/authors', changefreq: 'weekly', priority: '0.8' },
+  { path: '/submit-poem', changefreq: 'monthly', priority: '0.7' },
   { path: '/join', changefreq: 'monthly', priority: '0.7' },
   { path: '/about', changefreq: 'monthly', priority: '0.7' },
   { path: '/founder', changefreq: 'monthly', priority: '0.8' },
   { path: '/editorial-board', changefreq: 'monthly', priority: '0.6' },
   { path: '/contact', changefreq: 'monthly', priority: '0.6' },
+  { path: '/editorial-policy', changefreq: 'yearly', priority: '0.4' },
   { path: '/privacy', changefreq: 'yearly', priority: '0.4' },
   { path: '/terms', changefreq: 'yearly', priority: '0.4' },
-  { path: '/editorial-policy', changefreq: 'yearly', priority: '0.4' },
 ];
 
 const FALLBACK_CATEGORY_SLUGS = [
@@ -110,6 +114,8 @@ function toIsoDate(raw?: string | null): string | undefined {
 function categoryRoute(slug: string): string {
   const cleaned = slug.trim();
   if (cleaned === 'poetry') return '/poetry';
+  if (cleaned === 'iraqi-popular-poetry') return '/iraqi-poetry';
+  if (cleaned === 'audio' || cleaned === AUDIO_WORKS_SHOW_SLUG) return '/audio';
   if (cleaned === 'podcasts') return '/podcasts';
   if (cleaned === 'videos') return '/videos';
   return `/category/${encodeURIComponent(cleaned)}`;
@@ -179,7 +185,7 @@ export async function onRequestGet(context: { env: SitemapEnv }): Promise<Respon
 
   if (hasValidSupabase) {
     const now = Date.now();
-    const [categories, articles, authors, videos] = await Promise.all([
+    const [categories, articles, authors, videos, podcastEpisodes] = await Promise.all([
       fetchSupabaseRest<{ slug: string; updated_at?: string | null }>(
         supabaseUrl,
         supabaseAnonKey,
@@ -204,6 +210,16 @@ export async function onRequestGet(context: { env: SitemapEnv }): Promise<Respon
         supabaseUrl,
         supabaseAnonKey,
         'videos?select=slug,updated_at,published_at&is_published=eq.true&order=published_at.desc.nullslast&limit=1000'
+      ),
+      fetchSupabaseRest<{
+        slug: string;
+        updated_at?: string | null;
+        published_at?: string | null;
+        show?: { slug?: string | null } | null;
+      }>(
+        supabaseUrl,
+        supabaseAnonKey,
+        'podcast_episodes?select=slug,updated_at,published_at,show:podcast_shows(slug)&is_published=eq.true&order=published_at.desc.nullslast&limit=1000'
       ),
     ]);
 
@@ -253,6 +269,19 @@ export async function onRequestGet(context: { env: SitemapEnv }): Promise<Respon
       add({
         loc: `${origin}/video/${encodeURIComponent(slug)}`,
         lastmod: toIsoDate(v.updated_at || v.published_at),
+        changefreq: 'monthly',
+        priority: '0.7',
+      });
+    }
+
+    for (const ep of podcastEpisodes) {
+      const slug = (ep.slug ?? '').trim();
+      if (!slug) continue;
+      const showSlug = (ep.show?.slug ?? '').trim();
+      const basePath = showSlug === AUDIO_WORKS_SHOW_SLUG ? '/audio' : '/podcast';
+      add({
+        loc: `${origin}${basePath}/${encodeURIComponent(slug)}`,
+        lastmod: toIsoDate(ep.updated_at || ep.published_at),
         changefreq: 'monthly',
         priority: '0.7',
       });
