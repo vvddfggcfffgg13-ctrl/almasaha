@@ -19,10 +19,13 @@ import {
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
 import { isAudioWorkEpisode } from '../../lib/audioWorksConfig';
 import { formatDuration } from '../../lib/utils';
+import { AnimatedAudioLogo } from '../audio/AnimatedAudioLogo';
+import { AudioWaveBars } from '../audio/AudioWaveBars';
 
 /**
- * Persistent ALMASAHA-branded audio-only bottom player bar.
- * Strictly renders NO cover images and NO video/visual media inside the player.
+ * Persistent ALMASAHA-branded centralized audio player bar.
+ * Displays the work's selected animated audio logo and coordinated wave equalizer.
+ * Strictly renders NO external platform players, logos, widgets, or video media.
  */
 export function MiniAudioPlayer() {
   const {
@@ -37,8 +40,8 @@ export function MiniAudioPlayer() {
     duration,
     volume,
     hasPlayableAudio,
-    isSoundCloud,
-    soundCloudExternalUrl,
+    isExternalOnly,
+    externalSourceUrl,
     togglePlay,
     nextTrack,
     prevTrack,
@@ -62,74 +65,36 @@ export function MiniAudioPlayer() {
 
   const rawHost = currentEpisode.show?.host_name?.trim() || '';
   const rawShow = currentEpisode.show?.title?.trim() || '';
-  const kindLabel = isWork ? (rawShow || 'صوتيات') : 'بودكاست';
+  const kindLabel = isWork ? rawShow || 'صوتيات' : 'بودكاست';
   const performerLine =
     rawHost && rawHost !== rawShow && rawHost !== 'الأغاني والشعر الصوتي' ? rawHost : '';
 
   return (
     <aside
-      aria-label={isWork ? 'مشغل المساحة الصوتي' : 'مشغل بودكاست المساحة'}
-      className="fixed bottom-[72px] lg:bottom-4 left-3 right-3 lg:left-6 lg:right-6 max-w-5xl mx-auto z-40 glass-strong rounded-2xl border border-[var(--border-hairline)] px-3.5 sm:px-5 py-2.5 space-y-2 shadow-xl"
+      aria-label={isWork ? 'مشغّل المساحة الصوتي' : 'مشغّل بودكاست المساحة'}
+      className="fixed bottom-[72px] lg:bottom-4 left-3 right-3 lg:left-6 lg:right-6 max-w-5xl mx-auto z-40 glass-strong rounded-2xl border border-[var(--border-hairline)] px-3 sm:px-4.5 py-2.5 space-y-2 shadow-xl"
     >
       <div className="flex items-center gap-2.5 sm:gap-3.5">
-        {/* Previous track (when queue exists) */}
-        {queue.length > 1 && (
-          <button
-            type="button"
-            onClick={prevTrack}
-            disabled={!hasPrev && currentTime <= 4}
-            aria-label="المقطع السابق"
-            className="hidden sm:inline-flex ios-tap w-8 h-8 rounded-full items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-subtle disabled:opacity-35 cursor-pointer shrink-0"
-          >
-            <SkipForward className="w-4 h-4" />
-          </button>
-        )}
-
-        {/* Primary Play / Pause */}
+        {/* Work's selected animated audio logo */}
         <button
           type="button"
-          onClick={togglePlay}
-          disabled={!hasPlayableAudio}
-          aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
-          className="ios-tap w-10 h-10 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45 shadow-sm"
+          onClick={() => setExpanded(true)}
+          aria-label="فتح المشغّل الموسّع"
+          className="ios-tap shrink-0 cursor-pointer rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-          {isLoading ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : isPlaying ? (
-            <Pause className="w-4 h-4" />
-          ) : (
-            <Play className="w-4 h-4 mr-0.5" />
-          )}
+          <AnimatedAudioLogo
+            logoId={currentEpisode.player_logo_id}
+            isPlaying={isPlaying}
+            size="sm"
+          />
         </button>
 
-        {/* Next track (when queue exists) */}
-        {queue.length > 1 && (
-          <button
-            type="button"
-            onClick={nextTrack}
-            disabled={!hasNext}
-            aria-label="المقطع التالي"
-            className="hidden sm:inline-flex ios-tap w-8 h-8 rounded-full items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-subtle disabled:opacity-35 cursor-pointer shrink-0"
-          >
-            <SkipBack className="w-4 h-4" />
-          </button>
-        )}
-
-        {/* Branded audio-only title & performer/host (strictly NO cover image) */}
+        {/* Track info + coordinated audio waves */}
         <Link to={detailPath} className="min-w-0 flex-1 group">
-          <div className="flex items-center gap-1.5 mb-0.5">
-            <span
-              aria-hidden="true"
-              className={`inline-flex items-end gap-[2px] h-3 shrink-0 ${
-                isPlaying ? 'almasaha-eq-playing' : ''
-              }`}
-            >
-              <span className="almasaha-eq-bar h-[5px]" />
-              <span className="almasaha-eq-bar h-[9px]" />
-              <span className="almasaha-eq-bar h-[6px]" />
-            </span>
+          <div className="flex items-center gap-2 mb-0.5">
+            <AudioWaveBars isPlaying={isPlaying} variant="compact" className="shrink-0" />
             <span className="text-[10px] font-semibold text-accent truncate">
-              المساحة · {kindLabel}{isSoundCloud ? ' · SoundCloud' : ''}
+              المساحة · {kindLabel}
             </span>
           </div>
           <p className="text-sm font-semibold text-ink truncate group-hover:text-accent transition-colors leading-tight">
@@ -142,8 +107,51 @@ export function MiniAudioPlayer() {
           )}
         </Link>
 
+        {/* Transport controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {queue.length > 1 && (
+            <button
+              type="button"
+              onClick={prevTrack}
+              disabled={!hasPrev && currentTime <= 4}
+              aria-label="المقطع السابق"
+              className="hidden sm:inline-flex ios-tap w-8 h-8 rounded-full items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-subtle disabled:opacity-35 cursor-pointer"
+            >
+              <SkipForward className="w-4 h-4" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={togglePlay}
+            disabled={!hasPlayableAudio}
+            aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+            className="ios-tap w-10 h-10 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45 shadow-sm"
+          >
+            {isLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : isPlaying ? (
+              <Pause className="w-4 h-4" />
+            ) : (
+              <Play className="w-4 h-4 mr-0.5" />
+            )}
+          </button>
+
+          {queue.length > 1 && (
+            <button
+              type="button"
+              onClick={nextTrack}
+              disabled={!hasNext}
+              aria-label="المقطع التالي"
+              className="hidden sm:inline-flex ios-tap w-8 h-8 rounded-full items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-subtle disabled:opacity-35 cursor-pointer"
+            >
+              <SkipBack className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
         {/* Desktop Seek Bar */}
-        <div className="hidden md:flex items-center gap-2 w-60 lg:w-72 shrink-0">
+        <div className="hidden md:flex items-center gap-2 w-56 lg:w-64 shrink-0">
           <button
             type="button"
             onClick={() => skip(15)}
@@ -208,8 +216,8 @@ export function MiniAudioPlayer() {
         <button
           type="button"
           onClick={() => setExpanded(true)}
-          aria-label="توسيع المشغل"
-          title="توسيع المشغل"
+          aria-label="توسيع المشغّل"
+          title="توسيع المشغّل"
           className="ios-tap h-8 px-2 rounded-full inline-flex items-center gap-1 text-ink-secondary hover:text-accent hover:bg-surface-subtle cursor-pointer shrink-0"
         >
           <Maximize2 className="w-4 h-4" />
@@ -222,7 +230,7 @@ export function MiniAudioPlayer() {
         <button
           type="button"
           onClick={closePlayer}
-          aria-label="إغلاق المشغل وإيقاف الصوت"
+          aria-label="إغلاق المشغّل وإيقاف الصوت"
           className="ios-tap w-8 h-8 rounded-full inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-surface-subtle cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" />
@@ -277,18 +285,18 @@ export function MiniAudioPlayer() {
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-amber-500/12 text-amber-800 dark:text-amber-200 text-xs">
           <span className="inline-flex items-center gap-1.5 min-w-0">
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{error}</span>
+            <span className="leading-snug">{error}</span>
           </span>
           <div className="flex items-center gap-3 shrink-0">
-            {isSoundCloud && (
+            {isExternalOnly && externalSourceUrl && (
               <a
-                href={soundCloudExternalUrl || currentEpisode.audio_url}
+                href={externalSourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 font-semibold hover:underline"
               >
                 <ExternalLink className="w-3 h-3" />
-                <span>فتح المصدر الأصلي</span>
+                <span>فتح في المصدر الأصلي</span>
               </a>
             )}
             {hasPlayableAudio ? (
@@ -300,11 +308,11 @@ export function MiniAudioPlayer() {
                 <RefreshCw className="w-3 h-3" />
                 <span>إعادة المحاولة</span>
               </button>
-            ) : (
+            ) : !isExternalOnly ? (
               <Link to={detailPath} className="font-semibold hover:underline">
                 {isWork ? 'فتح العمل الصوتي' : 'فتح الحلقة'}
               </Link>
-            )}
+            ) : null}
           </div>
         </div>
       )}

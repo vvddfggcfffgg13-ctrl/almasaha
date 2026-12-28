@@ -1,4 +1,9 @@
 import { classifyAudioUrl, type AudioSourceKind } from './mediaMeta';
+import {
+  DEFAULT_PLAYER_LOGO_ID,
+  normalizePlayerLogoId,
+  type PlayerLogoId,
+} from './playerLogos';
 import type { PodcastEpisode } from '../types/database';
 
 export const AUDIO_WORKS_SHOW_SLUG = 'songs-and-audio-poetry';
@@ -101,6 +106,7 @@ export interface AudioWorkMeta {
   source_url?: string;
   video_url?: string;
   show_video?: boolean;
+  player_logo_id?: PlayerLogoId;
 }
 
 export interface AudioWork {
@@ -128,6 +134,7 @@ export interface AudioWork {
   source_url?: string;
   video_url?: string;
   show_video: boolean;
+  player_logo_id: PlayerLogoId;
 }
 
 const META_REGEX = /\s*<!--ALMASAHA_AUDIO_META:(\{[\s\S]*?\})-->\s*$/;
@@ -143,6 +150,7 @@ export function parseAudioWorkDescription(
     poet_name: '',
     performer_name: '',
     source_kind: detectedKind === 'invalid' ? 'direct' : detectedKind,
+    player_logo_id: DEFAULT_PLAYER_LOGO_ID,
   };
 
   const match = raw.match(META_REGEX);
@@ -208,6 +216,7 @@ export function parseAudioWorkDescription(
             ? parsed.video_url.trim()
             : undefined,
         show_video: parsed.show_video === true,
+        player_logo_id: normalizePlayerLogoId(parsed.player_logo_id),
       },
     };
   } catch {
@@ -237,6 +246,9 @@ export function serializeAudioWorkDescription(
   if (meta.source_url?.trim()) safeMeta.source_url = meta.source_url.trim();
   if (meta.video_url?.trim()) safeMeta.video_url = meta.video_url.trim();
   if (meta.show_video === true) safeMeta.show_video = true;
+  if (meta.player_logo_id !== undefined) {
+    safeMeta.player_logo_id = normalizePlayerLogoId(meta.player_logo_id);
+  }
 
   const trimmed = cleanDescription.trim().replace(/<!--ALMASAHA_AUDIO_META:[\s\S]*?-->/g, '').trim();
   const marker = `<!--ALMASAHA_AUDIO_META:${JSON.stringify(safeMeta)}-->`;
@@ -270,6 +282,7 @@ export function episodeToAudioWork(ep: PodcastEpisode): AudioWork {
     source_url: meta.source_url,
     video_url: meta.video_url,
     show_video: meta.show_video === true,
+    player_logo_id: normalizePlayerLogoId(meta.player_logo_id),
   };
 }
 
@@ -333,6 +346,7 @@ export function audioWorkToPlayerEpisode(work: AudioWork): PodcastEpisode {
     episode_number: null,
     published_at: work.published_at,
     is_published: work.is_published,
+    player_logo_id: normalizePlayerLogoId(work.player_logo_id),
     show: {
       id: work.show_id,
       slug: AUDIO_WORKS_SHOW_SLUG,

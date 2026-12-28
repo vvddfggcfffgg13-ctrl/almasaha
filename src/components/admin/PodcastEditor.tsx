@@ -49,6 +49,8 @@ import { useToast } from '../../contexts/ToastContext';
 import { MediaUploadField } from './MediaUploadField';
 import { UnifiedMediaSourcePanel, type UnifiedMethod } from './UnifiedMediaSourcePanel';
 import { AlmasahaVideoPlayer } from '../media/AlmasahaVideoPlayer';
+import { PlayerLogoPicker } from './PlayerLogoPicker';
+import { normalizePlayerLogoId, type PlayerLogoId } from '../../lib/playerLogos';
 import type { Category, PodcastEpisode, PodcastShow } from '../../types/database';
 
 type AudioSourceMode = 'upload' | 'direct' | 'youtube' | 'soundcloud';
@@ -115,6 +117,9 @@ export function PodcastEditor({
   const [showVideo, setShowVideo] = useState<boolean>(
     d ? d.showVideo === true : episode?.show_video === true
   );
+  const [playerLogoId, setPlayerLogoId] = useState<PlayerLogoId>(
+    normalizePlayerLogoId(d?.playerLogoId ?? episode?.player_logo_id)
+  );
 
   const [sourceMode, setSourceMode] = useState<AudioSourceMode>(initialMode);
   const [method, setMethod] = useState<UnifiedMethod>(
@@ -174,6 +179,7 @@ export function PodcastEditor({
     coverUrl,
     videoUrl,
     showVideo,
+    playerLogoId,
     sourceMode,
     method,
     audioUrl,
@@ -201,6 +207,7 @@ export function PodcastEditor({
     setCoverUrl(fields.coverUrl);
     setVideoUrl(fields.videoUrl);
     setShowVideo(fields.showVideo === true);
+    setPlayerLogoId(normalizePlayerLogoId(fields.playerLogoId));
     setSourceMode(fields.sourceMode);
     setMethod(fields.method);
     setAudioUrl(fields.audioUrl);
@@ -280,6 +287,7 @@ export function PodcastEditor({
     coverUrl,
     videoUrl,
     showVideo,
+    playerLogoId,
     sourceMode,
     method,
     audioUrl,
@@ -463,6 +471,7 @@ export function PodcastEditor({
           cover_image_url: cleanCoverUrl || null,
           video_url: cleanVideoUrl || null,
           show_video: showVideo,
+          player_logo_id: playerLogoId,
           duration_seconds: durationSeconds,
           episode_number: episodeNumber ? Number(episodeNumber) : null,
           published_at: fromDatetimeLocalValue(publishedAt),
@@ -1051,6 +1060,11 @@ export function PodcastEditor({
                 setCoverFileSize(0);
               }}
             />
+          </section>
+
+          {/* Animated Audio Player Logo Selector */}
+          <section className="admin-glass-panel p-5 space-y-3">
+            <PlayerLogoPicker value={playerLogoId} onChange={setPlayerLogoId} />
           </section>
 
           {/* Show, Host & Category */}

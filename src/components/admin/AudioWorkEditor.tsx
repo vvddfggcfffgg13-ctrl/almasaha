@@ -53,6 +53,8 @@ import {
 import { MediaUploadField } from './MediaUploadField';
 import { UnifiedMediaSourcePanel, type UnifiedMethod } from './UnifiedMediaSourcePanel';
 import { AlmasahaVideoPlayer } from '../media/AlmasahaVideoPlayer';
+import { PlayerLogoPicker } from './PlayerLogoPicker';
+import { normalizePlayerLogoId, type PlayerLogoId } from '../../lib/playerLogos';
 
 type SaveStatus = 'idle' | 'saving' | 'saved_db' | 'saved_local' | 'error_local';
 
@@ -103,6 +105,9 @@ export function AudioWorkEditor({
   const [showVideo, setShowVideo] = useState<boolean>(
     d ? d.showVideo === true : work?.show_video === true
   );
+  const [playerLogoId, setPlayerLogoId] = useState<PlayerLogoId>(
+    normalizePlayerLogoId(d?.playerLogoId ?? work?.player_logo_id)
+  );
   const [audioUrl, setAudioUrl] = useState(d?.audioUrl ?? work?.audio_url ?? '');
   const [sourceKind, setSourceKind] = useState<AudioSourceKind>(initialKind);
   const [method, setMethod] = useState<UnifiedMethod>(
@@ -148,6 +153,7 @@ export function AudioWorkEditor({
     coverUrl,
     videoUrl,
     showVideo,
+    playerLogoId,
     audioUrl,
     sourceKind,
     method,
@@ -175,6 +181,7 @@ export function AudioWorkEditor({
     setCoverUrl(fields.coverUrl);
     setVideoUrl(fields.videoUrl);
     setShowVideo(fields.showVideo === true);
+    setPlayerLogoId(normalizePlayerLogoId(fields.playerLogoId));
     setAudioUrl(fields.audioUrl);
     setSourceKind(fields.sourceKind);
     setMethod(fields.method);
@@ -249,6 +256,7 @@ export function AudioWorkEditor({
     coverUrl,
     videoUrl,
     showVideo,
+    playerLogoId,
     audioUrl,
     sourceKind,
     method,
@@ -431,6 +439,7 @@ export function AudioWorkEditor({
           source_url: sourceUrl.trim() || undefined,
           video_url: cleanVideoUrl || undefined,
           show_video: showVideo,
+          player_logo_id: playerLogoId,
         },
         actorId
       );
@@ -949,6 +958,10 @@ export function AudioWorkEditor({
             <p className="text-xs text-ink-muted leading-relaxed">
               {selectedCategory.description}
             </p>
+          </section>
+
+          <section className="ios-card p-5 space-y-3">
+            <PlayerLogoPicker value={playerLogoId} onChange={setPlayerLogoId} />
           </section>
 
           <section className="ios-card p-5 space-y-3">

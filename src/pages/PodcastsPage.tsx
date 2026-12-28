@@ -20,12 +20,12 @@ import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
-import { classifyAudioUrl } from '../lib/mediaMeta';
 import { getVisiblePodcastVideoUrl, isPodcastPlayableInAudioPlayer } from '../lib/podcastMeta';
 import { formatArabicDate, formatDuration } from '../lib/utils';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
+import { AudioWaveBars } from '../components/audio/AudioWaveBars';
 import type { PodcastEpisode, PodcastShow } from '../types/database';
 
 export function PodcastsPage() {
@@ -181,7 +181,6 @@ export function PodcastsPage() {
               const active = currentEpisode?.id === ep.id;
               const saved = savedEpisodeIds.includes(ep.id);
               const hasDirectAudio = isPodcastPlayableInAudioPlayer(ep);
-              const isSC = classifyAudioUrl(ep.audio_url) === 'soundcloud';
               const visibleVideoUrl = getVisiblePodcastVideoUrl(ep);
               const coverSrc = ep.cover_image_url || ep.show?.cover_image_url || null;
 
@@ -255,10 +254,8 @@ export function PodcastsPage() {
                           · {formatDuration(ep.duration_seconds)}
                         </span>
                       )}
-                      {isSC && (
-                        <span className="px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 text-[10px] font-semibold">
-                          SoundCloud
-                        </span>
+                      {active && (
+                        <AudioWaveBars isPlaying={isPlaying} variant="compact" className="mr-1" />
                       )}
                       {visibleVideoUrl && (
                         <Link

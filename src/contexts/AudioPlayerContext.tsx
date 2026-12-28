@@ -1,11 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ExternalLink, Loader2, Radio } from 'lucide-react';
 import { classifyAudioUrl, type AudioSourceKind } from '../lib/mediaMeta';
-import {
-  loadSoundCloudWidgetApi,
-  resolveSoundCloudTrack,
-  type SCWidgetInstance,
-} from '../lib/soundcloud';
 import type { PodcastEpisode } from '../types/database';
 
 interface AudioContextValue {
@@ -26,9 +20,9 @@ interface AudioContextValue {
   sourceKind: AudioSourceKind;
   hasRealAudio: boolean;
   hasPlayableAudio: boolean;
-  isSoundCloud: boolean;
-  soundCloudExternalUrl: string | null;
-  soundCloudError: string | null;
+  isExternalOnly: boolean;
+  externalSourceUrl: string | null;
+  isRealAudioReactive: boolean;
   playEpisode: (episode: PodcastEpisode, options?: { keepQueue?: boolean }) => void;
   playQueue: (episodes: PodcastEpisode[], startIndex?: number, title?: string) => void;
   nextTrack: () => void;
@@ -52,6 +46,9 @@ const AudioPlayerContext = createContext<AudioContextValue | null>(null);
 const POSITION_KEY = 'almasaha-audio-pos';
 const QUEUE_KEY = 'almasaha-audio-queue-v1';
 
+const EXTERNAL_SOURCE_NOTICE =
+  'يتطلب هذا المصدر مشغّله الرسمي ولا يسمح بالتشغيل المباشر داخل مشغّل المساحة المخصص. يمكنك فتحه في مصدره الأصلي للاستماع.';
+
 interface PersistedQueueState {
   currentEpisode: PodcastEpisode | null;
   queue: PodcastEpisode[];
@@ -61,10 +58,30 @@ interface PersistedQueueState {
   volume: number;
 }
 
-function isPlayable(ep: PodcastEpisode | null | undefined): boolean {
+function isDirectPlayable(ep: PodcastEpisode | null | undefined): boolean {
   if (!ep) return false;
   const kind = classifyAudioUrl(ep.audio_url);
-  return kind === 'storage' || kind === 'direct' || kind === 'soundcloud';
+  return kind === 'storage' || kind === 'direct';
+}
+
+function isExternalOnlyKind(kind: AudioSourceKind): boolean {
+  return kind === 'soundcloud' || kind === 'youtube';
+}
+
+function isSameOriginAudioUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl || typeof window === 'undefined') return false;
+  try {
+    const resolved = new URL(rawUrl, window.location.origin);
+    return resolved.origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+function setGlobalAudioEnergy(value: number) {
+  if (typeof document === 'undefined') return;
+  const clamped = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+  document.documentElement.style.setProperty('--almasaha-audio-energy', clamped.toFixed(3));
 }
 
 function readSavedPosition(episodeId: string): number {
@@ -145,7 +162,6 @@ function syncMediaSessionMetadata(episode: PodcastEpisode | null) {
       return;
     }
     if (typeof MediaMetadata !== 'undefined') {
-      // Strictly audio-only metadata (no artwork image)
       navigator.mediaSession.metadata = new MediaMetadata({
         title: episode.title,
         artist: resolveAudioArtist(episode) || 'مجلة المساحة | ALMASAHA',
@@ -180,13 +196,11 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   }
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const scIframeRef = useRef<HTMLIFrameElement | null>(null);
-  const scWidgetRef = useRef<SCWidgetInstance | null>(null);
-  const scReadyRef = useRef<boolean>(false);
-  const scBoundIframeRef = useRef<HTMLIFrameElement | null>(null);
-  const scPendingPlayRef = useRef<boolean>(false);
-  const scPendingSeekRef = useRef<number>(0);
-  const scRequestIdRef = useRef<number>(0);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const mediaSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const energyRafRef = useRef<number | null>(null);
+
   const currentTimeRef = useRef<number>(
     initial.current?.currentEpisode ? readSavedPosition(initial.current.currentEpisode.id) : 0
   );
@@ -215,19 +229,97 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   );
   const [duration, setDuration] = useState(initial.current?.currentEpisode?.duration_seconds ?? 0);
   const [volume, setVolumeState] = useState(initial.current?.volume ?? 0.85);
-
-  // Official SoundCloud Widget state (mounted once inside AudioPlayerProvider so routes never unmount it)
-  const [scWidgetUrl, setScWidgetUrl] = useState<string | null>(null);
-  const [scExternalUrl, setScExternalUrl] = useState<string | null>(null);
-  const [scError, setScError] = useState<string | null>(null);
-  const [scAuthorLabel, setScAuthorLabel] = useState<string | null>(null);
+  const [isRealAudioReactive, setIsRealAudioReactive] = useState(false);
 
   const sourceKind = classifyAudioUrl(currentEpisode?.audio_url);
   const hasRealAudio = sourceKind === 'storage' || sourceKind === 'direct';
-  const isSoundCloud = sourceKind === 'soundcloud';
-  const hasPlayableAudio = hasRealAudio || isSoundCloud;
+  const isExternalOnly = isExternalOnlyKind(sourceKind);
+  const externalSourceUrl = isExternalOnly ? currentEpisode?.audio_url ?? null : null;
+  const hasPlayableAudio = hasRealAudio;
   const hasPrev = queue.length > 1 && currentIndex > 0;
   const hasNext = queue.length > 1 && currentIndex >= 0 && currentIndex < queue.length - 1;
+
+  // Safely attach Web Audio API analyser ONLY for same-origin audio URLs.
+  // Never force crossOrigin="anonymous" on arbitrary external MP3 URLs because missing CORS headers break playback.
+  const ensureSameOriginAnalyser = useCallback((url: string | null | undefined) => {
+    const audio = audioRef.current;
+    if (!audio || !url || !isSameOriginAudioUrl(url)) {
+      setIsRealAudioReactive(false);
+      return false;
+    }
+    try {
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) {
+        setIsRealAudioReactive(false);
+        return false;
+      }
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => undefined);
+      }
+      if (!mediaSourceRef.current) {
+        const source = ctx.createMediaElementSource(audio);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        analyser.smoothingTimeConstant = 0.78;
+        source.connect(analyser);
+        analyser.connect(ctx.destination);
+        mediaSourceRef.current = source;
+        analyserRef.current = analyser;
+      }
+      setIsRealAudioReactive(Boolean(analyserRef.current));
+      return Boolean(analyserRef.current);
+    } catch {
+      setIsRealAudioReactive(false);
+      return false;
+    }
+  }, []);
+
+  // Drive CSS variable --almasaha-audio-energy via requestAnimationFrame when playing
+  useEffect(() => {
+    if (!isPlaying || !isRealAudioReactive || !analyserRef.current) {
+      if (energyRafRef.current !== null) {
+        cancelAnimationFrame(energyRafRef.current);
+        energyRafRef.current = null;
+      }
+      setGlobalAudioEnergy(0);
+      return;
+    }
+
+    const analyser = analyserRef.current;
+    const bins = new Uint8Array(analyser.frequencyBinCount);
+    let active = true;
+
+    const tick = () => {
+      if (!active) return;
+      analyser.getByteFrequencyData(bins);
+      let weightedSum = 0;
+      let weightTotal = 0;
+      const count = Math.min(bins.length, 16);
+      for (let i = 0; i < count; i += 1) {
+        const weight = i < 6 ? 1.5 : 1;
+        weightedSum += (bins[i] / 255) * weight;
+        weightTotal += weight;
+      }
+      const energy = weightTotal > 0 ? weightedSum / weightTotal : 0;
+      setGlobalAudioEnergy(Math.min(1, energy * 1.25));
+      energyRafRef.current = requestAnimationFrame(tick);
+    };
+
+    energyRafRef.current = requestAnimationFrame(tick);
+    return () => {
+      active = false;
+      if (energyRafRef.current !== null) {
+        cancelAnimationFrame(energyRafRef.current);
+        energyRafRef.current = null;
+      }
+      setGlobalAudioEnergy(0);
+    };
+  }, [isPlaying, isRealAudioReactive]);
 
   useEffect(() => {
     currentEpisodeRef.current = currentEpisode;
@@ -282,6 +374,10 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     });
   }, [currentEpisode, queue, queueTitle, currentIndex, autoAdvance, volume]);
 
+  const startPlaybackRef = useRef<(episode: PodcastEpisode, resetSavedPosition?: boolean, autoPlay?: boolean) => void>(
+    () => undefined
+  );
+
   const advanceQueueOnFinish = useCallback(() => {
     setIsPlaying(false);
     const ep = currentEpisodeRef.current;
@@ -290,7 +386,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     if (autoAdvanceRef.current) {
       const list = queueRef.current;
       let nextIdx = currentIndexRef.current + 1;
-      while (nextIdx < list.length && !isPlayable(list[nextIdx])) {
+      while (nextIdx < list.length && !isDirectPlayable(list[nextIdx])) {
         nextIdx += 1;
       }
       if (nextIdx >= 0 && nextIdx < list.length) {
@@ -301,35 +397,12 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     }
   }, []);
 
-  const startPlaybackRef = useRef<(episode: PodcastEpisode, resetSavedPosition?: boolean, autoPlay?: boolean) => void>(
-    () => undefined
-  );
-
-  const stopSoundCloud = useCallback((clearWidget: boolean) => {
-    scRequestIdRef.current += 1;
-    scPendingPlayRef.current = false;
-    try {
-      scWidgetRef.current?.pause();
-    } catch {
-      // Ignore cross-origin teardown race
-    }
-    if (clearWidget) {
-      scReadyRef.current = false;
-      scWidgetRef.current = null;
-      scBoundIframeRef.current = null;
-      setScWidgetUrl(null);
-      setScExternalUrl(null);
-      setScError(null);
-      setScAuthorLabel(null);
-    }
-  }, []);
-
   const startPlayback = useCallback(
     (episode: PodcastEpisode, resetSavedPosition = false, autoPlay = true) => {
       const audio = audioRef.current;
       const kind = classifyAudioUrl(episode.audio_url);
 
-      // Halt HTML5 audio before loading anything new
+      // Always stop any active HTML5 playback first so two tracks never play simultaneously
       if (audio) {
         audio.pause();
       }
@@ -339,115 +412,20 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       setDuration(episode.duration_seconds || 0);
       durationRef.current = episode.duration_seconds || 0;
       setError(null);
-      setScError(null);
       syncMediaSessionMetadata(episode);
 
-      if (kind === 'soundcloud') {
+      // External-only sources (e.g., SoundCloud / YouTube) are NEVER embedded or unofficially extracted
+      if (isExternalOnlyKind(kind)) {
         if (audio) {
           audio.removeAttribute('src');
           audio.load();
         }
-        const savedPos = resetSavedPosition ? 0 : readSavedPosition(episode.id);
-        if (resetSavedPosition) savePosition(episode.id, 0);
-        scPendingSeekRef.current = savedPos;
-        scPendingPlayRef.current = autoPlay;
-        setCurrentTime(savedPos);
-        currentTimeRef.current = savedPos;
-        setScExternalUrl(episode.audio_url);
-        setIsPlaying(false);
-        setIsLoading(autoPlay);
-
-        const reqId = scRequestIdRef.current + 1;
-        scRequestIdRef.current = reqId;
-
-        void resolveSoundCloudTrack(episode.audio_url, { color: '#2563eb' }).then((resolved) => {
-          if (scRequestIdRef.current !== reqId) return;
-
-          if (!resolved.ok || !resolved.playable || !resolved.widgetUrl || !resolved.widgetTargetUrl) {
-            const msg =
-              resolved.error ||
-              'لا يمكن تشغيل هذا المقطع من SoundCloud داخل الموقع. افتح المصدر الأصلي للاستماع.';
-            scReadyRef.current = false;
-            scWidgetRef.current = null;
-            scBoundIframeRef.current = null;
-            setScWidgetUrl(null);
-            setScError(msg);
-            setError(msg);
-            setIsPlaying(false);
-            setIsLoading(false);
-            return;
-          }
-
-          setScAuthorLabel(resolved.authorName || 'SoundCloud');
-          setScError(null);
-
-          // If official widget iframe is already mounted & ready, load in-place smoothly
-          if (scReadyRef.current && scWidgetRef.current && scIframeRef.current) {
-            try {
-              scWidgetRef.current.load(resolved.widgetTargetUrl, {
-                auto_play: autoPlay,
-                visual: false,
-                show_artwork: false,
-                hide_related: true,
-                show_comments: false,
-                show_user: true,
-                show_reposts: false,
-                show_teaser: false,
-                buying: false,
-                liking: false,
-                sharing: false,
-                download: false,
-                callback: () => {
-                  if (scRequestIdRef.current !== reqId) return;
-                  try {
-                    scWidgetRef.current?.setVolume(volumeRef.current * 100);
-                    scWidgetRef.current?.getDuration((durMs) => {
-                      if (scRequestIdRef.current !== reqId) return;
-                      if (typeof durMs === 'number' && Number.isFinite(durMs) && durMs > 0) {
-                        const sec = durMs / 1000;
-                        setDuration(sec);
-                        durationRef.current = sec;
-                      }
-                    });
-                    if (scPendingSeekRef.current > 0) {
-                      scWidgetRef.current?.seekTo(scPendingSeekRef.current * 1000);
-                      scPendingSeekRef.current = 0;
-                    }
-                    if (scPendingPlayRef.current) {
-                      scPendingPlayRef.current = false;
-                      scWidgetRef.current?.play();
-                    }
-                  } catch {
-                    // ignore widget callback error
-                  }
-                },
-              });
-            } catch {
-              // Fallback: reload iframe src
-              scReadyRef.current = false;
-              scWidgetRef.current = null;
-              scBoundIframeRef.current = null;
-              setScWidgetUrl(resolved.widgetUrl);
-            }
-            return;
-          }
-
-          setScWidgetUrl(resolved.widgetUrl);
-        });
-        return;
-      }
-
-      // Switching away from SoundCloud — halt & hide official widget cleanly
-      stopSoundCloud(true);
-
-      if (kind === 'youtube') {
-        if (audio) {
-          audio.removeAttribute('src');
-          audio.load();
-        }
+        setIsRealAudioReactive(false);
+        setCurrentTime(0);
+        currentTimeRef.current = 0;
         setIsPlaying(false);
         setIsLoading(false);
-        setError('هذا العمل مرفق برابط YouTube؛ افتح صفحته المستقلة لتشغيله عبر المشغل الرسمي.');
+        setError(EXTERNAL_SOURCE_NOTICE);
         return;
       }
 
@@ -456,6 +434,9 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
           audio.removeAttribute('src');
           audio.load();
         }
+        setIsRealAudioReactive(false);
+        setCurrentTime(0);
+        currentTimeRef.current = 0;
         setIsPlaying(false);
         setIsLoading(false);
         setError('لا يوجد ملف صوتي مباشر صالح لهذا العمل.');
@@ -481,6 +462,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
           return;
         }
         setIsLoading(true);
+        ensureSameOriginAnalyser(episode.audio_url);
         audio
           .play()
           .then(() => {
@@ -496,118 +478,12 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
           });
       }
     },
-    [stopSoundCloud]
+    [ensureSameOriginAnalyser]
   );
 
   useEffect(() => {
     startPlaybackRef.current = startPlayback;
   }, [startPlayback]);
-
-  // Bind official SoundCloud Widget API when persistent iframe mounts
-  useEffect(() => {
-    const iframe = scIframeRef.current;
-    if (!scWidgetUrl || !iframe) return;
-    if (scBoundIframeRef.current === iframe) return;
-
-    let cancelled = false;
-    scReadyRef.current = false;
-
-    void loadSoundCloudWidgetApi().then((SC) => {
-      if (cancelled || !SC?.Widget || !scIframeRef.current) return;
-      const widget = SC.Widget(scIframeRef.current);
-      scWidgetRef.current = widget;
-      scBoundIframeRef.current = scIframeRef.current;
-      const E = SC.Widget.Events;
-
-      widget.bind(E.READY, () => {
-        if (cancelled) return;
-        scReadyRef.current = true;
-        try {
-          widget.setVolume(volumeRef.current * 100);
-          widget.getDuration((durMs) => {
-            if (cancelled) return;
-            if (typeof durMs === 'number' && Number.isFinite(durMs) && durMs > 0) {
-              const sec = durMs / 1000;
-              setDuration(sec);
-              durationRef.current = sec;
-              syncMediaSessionPosition(sec, currentTimeRef.current);
-            }
-          });
-          if (scPendingSeekRef.current > 0) {
-            widget.seekTo(scPendingSeekRef.current * 1000);
-            scPendingSeekRef.current = 0;
-          }
-          if (scPendingPlayRef.current) {
-            scPendingPlayRef.current = false;
-            widget.play();
-          } else {
-            setIsLoading(false);
-          }
-        } catch {
-          setIsLoading(false);
-        }
-      });
-
-      widget.bind(E.PLAY, () => {
-        if (cancelled) return;
-        audioRef.current?.pause();
-        setIsLoading(false);
-        setIsPlaying(true);
-        setError(null);
-        setScError(null);
-        widget.getDuration((durMs) => {
-          if (cancelled) return;
-          if (typeof durMs === 'number' && Number.isFinite(durMs) && durMs > 0) {
-            const sec = durMs / 1000;
-            setDuration(sec);
-            durationRef.current = sec;
-          }
-        });
-      });
-
-      widget.bind(E.PAUSE, () => {
-        if (cancelled) return;
-        setIsPlaying(false);
-        setIsLoading(false);
-      });
-
-      widget.bind(E.PLAY_PROGRESS, (rawData?: unknown) => {
-        if (cancelled) return;
-        const data = rawData as { currentPosition?: number } | undefined;
-        if (typeof data?.currentPosition === 'number' && Number.isFinite(data.currentPosition)) {
-          const sec = data.currentPosition / 1000;
-          setCurrentTime(sec);
-          currentTimeRef.current = sec;
-          const ep = currentEpisodeRef.current;
-          if (ep?.id && sec > 0) {
-            savePosition(ep.id, sec);
-          }
-          if (durationRef.current > 0) {
-            syncMediaSessionPosition(durationRef.current, sec);
-          }
-        }
-      });
-
-      widget.bind(E.FINISH, () => {
-        if (cancelled) return;
-        advanceQueueOnFinish();
-      });
-
-      widget.bind(E.ERROR, () => {
-        if (cancelled) return;
-        const msg =
-          'تعذّر تشغيل هذا المقطع عبر مشغّل SoundCloud الرسمي. قد يكون المقطع محمياً أو غير متاح للتضمين الخارجي.';
-        setIsPlaying(false);
-        setIsLoading(false);
-        setScError(msg);
-        setError(msg);
-      });
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [scWidgetUrl, advanceQueueOnFinish]);
 
   useEffect(() => {
     const audio = new Audio();
@@ -615,15 +491,15 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     audio.volume = volume;
     audioRef.current = audio;
 
-    // Preload saved episode metadata without auto-playing on initial page load
+    // Restore saved episode metadata without auto-playing on initial page load
     const savedEp = currentEpisodeRef.current;
-    if (savedEp && isPlayable(savedEp)) {
+    if (savedEp) {
       const savedKind = classifyAudioUrl(savedEp.audio_url);
-      if (savedKind === 'soundcloud') {
-        startPlaybackRef.current(savedEp, false, false);
-      } else {
+      if (isDirectPlayable(savedEp)) {
         audio.src = savedEp.audio_url;
         pendingSeekRef.current = readSavedPosition(savedEp.id);
+      } else if (isExternalOnlyKind(savedKind)) {
+        setError(EXTERNAL_SOURCE_NOTICE);
       }
     }
 
@@ -662,7 +538,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     const onError = () => {
       setIsLoading(false);
       setIsPlaying(false);
-      if (currentEpisodeRef.current?.audio_url) {
+      if (currentEpisodeRef.current && isDirectPlayable(currentEpisodeRef.current)) {
         setError('تعذّر تحميل الملف الصوتي. تحقق من صحة الرابط أو اتصال الشبكة ثم أعد المحاولة.');
       }
     };
@@ -686,6 +562,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnd);
       audio.removeEventListener('error', onError);
+      setGlobalAudioEnergy(0);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -708,50 +585,59 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
           currentIndexRef.current = 0;
         }
       }
-      // If same episode is already loaded and paused, resume without jumping back to start
-      if (currentEpisodeRef.current?.id === episode.id) {
-        const kind = classifyAudioUrl(episode.audio_url);
-        if (kind === 'soundcloud' && scReadyRef.current && scWidgetRef.current) {
-          setError(null);
-          setScError(null);
-          setIsLoading(true);
-          try {
-            scWidgetRef.current.play();
-          } catch {
-            startPlayback(episode, false, true);
-          }
-          return;
-        }
-        if (
-          audioRef.current &&
-          audioRef.current.src === episode.audio_url &&
-          audioRef.current.paused &&
-          kind !== 'soundcloud'
-        ) {
-          setError(null);
-          setIsLoading(true);
-          audioRef.current
-            .play()
-            .then(() => {
-              setIsPlaying(true);
-              setIsLoading(false);
-            })
-            .catch(() => {
-              setIsPlaying(false);
-              setIsLoading(false);
-            });
-          return;
-        }
+
+      const kind = classifyAudioUrl(episode.audio_url);
+      if (isExternalOnlyKind(kind)) {
+        startPlayback(episode, false, false);
+        return;
       }
+
+      // If same direct episode is already loaded and paused, resume smoothly without restarting
+      if (
+        currentEpisodeRef.current?.id === episode.id &&
+        audioRef.current &&
+        audioRef.current.src === episode.audio_url &&
+        audioRef.current.paused
+      ) {
+        // Keep latest episode metadata (e.g. updated player_logo_id) in sync
+        setCurrentEpisode(episode);
+        currentEpisodeRef.current = episode;
+        setError(null);
+        setIsLoading(true);
+        ensureSameOriginAnalyser(episode.audio_url);
+        audioRef.current
+          .play()
+          .then(() => {
+            setIsPlaying(true);
+            setIsLoading(false);
+          })
+          .catch(() => {
+            setIsPlaying(false);
+            setIsLoading(false);
+          });
+        return;
+      }
+
       startPlayback(episode, false, true);
     },
-    [startPlayback]
+    [ensureSameOriginAnalyser, startPlayback]
   );
 
   const playQueue = useCallback(
     (episodes: PodcastEpisode[], startIndex = 0, title?: string) => {
-      const playableList = episodes.filter((ep) => Boolean(ep && ep.id && isPlayable(ep)));
+      const playableList = episodes.filter((ep) => Boolean(ep && ep.id && isDirectPlayable(ep)));
       if (playableList.length === 0) {
+        // If user clicked an external-only item directly, surface its notice cleanly in the player
+        const requested = episodes[startIndex] || episodes[0];
+        if (requested && isExternalOnlyKind(classifyAudioUrl(requested.audio_url))) {
+          setQueue([requested]);
+          queueRef.current = [requested];
+          setQueueTitle(title?.trim() || null);
+          setCurrentIndex(0);
+          currentIndexRef.current = 0;
+          startPlayback(requested, false, false);
+          return;
+        }
         setError('لا توجد أعمال صوتية مباشرة قابلة للتشغيل في هذه القائمة حالياً.');
         return;
       }
@@ -772,7 +658,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   const nextTrack = useCallback(() => {
     const list = queueRef.current;
     let nextIdx = currentIndexRef.current + 1;
-    while (nextIdx < list.length && !isPlayable(list[nextIdx])) {
+    while (nextIdx < list.length && !isDirectPlayable(list[nextIdx])) {
       nextIdx += 1;
     }
     if (nextIdx >= 0 && nextIdx < list.length) {
@@ -783,12 +669,8 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   }, [startPlayback]);
 
   const prevTrack = useCallback(() => {
-    const ep = currentEpisodeRef.current;
-    const isSC = classifyAudioUrl(ep?.audio_url) === 'soundcloud';
-    if (currentTimeRef.current > 4) {
-      if (isSC && scReadyRef.current && scWidgetRef.current) {
-        scWidgetRef.current.seekTo(0);
-      } else if (audioRef.current) {
+    if (currentTimeRef.current > 4 && hasRealAudio) {
+      if (audioRef.current) {
         audioRef.current.currentTime = 0;
       }
       setCurrentTime(0);
@@ -797,7 +679,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     }
     const list = queueRef.current;
     let prevIdx = currentIndexRef.current - 1;
-    while (prevIdx >= 0 && !isPlayable(list[prevIdx])) {
+    while (prevIdx >= 0 && !isDirectPlayable(list[prevIdx])) {
       prevIdx -= 1;
     }
     if (prevIdx >= 0) {
@@ -805,7 +687,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       currentIndexRef.current = prevIdx;
       startPlayback(list[prevIdx], true);
     }
-  }, [startPlayback]);
+  }, [hasRealAudio, startPlayback]);
 
   const jumpToQueueIndex = useCallback(
     (index: number) => {
@@ -862,33 +744,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
   const togglePlay = useCallback(() => {
     const ep = currentEpisodeRef.current;
-    if (!ep || !isPlayable(ep)) return;
-
-    const kind = classifyAudioUrl(ep.audio_url);
-    if (kind === 'soundcloud') {
-      if (scReadyRef.current && scWidgetRef.current) {
-        if (isPlaying) {
-          try {
-            scWidgetRef.current.pause();
-          } catch {
-            // ignore
-          }
-          setIsPlaying(false);
-        } else {
-          setError(null);
-          setScError(null);
-          setIsLoading(true);
-          try {
-            scWidgetRef.current.play();
-          } catch {
-            startPlayback(ep, false, true);
-          }
-        }
-      } else {
-        startPlayback(ep, false, true);
-      }
-      return;
-    }
+    if (!ep || !isDirectPlayable(ep)) return;
 
     const audio = audioRef.current;
     if (!audio) return;
@@ -903,6 +759,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         audio.src = ep.audio_url;
         audio.load();
       }
+      ensureSameOriginAnalyser(ep.audio_url);
       audio
         .play()
         .then(() => {
@@ -917,59 +774,36 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
           }
         });
     }
-  }, [isPlaying, startPlayback]);
+  }, [ensureSameOriginAnalyser, isPlaying]);
 
   const pauseAudio = useCallback(() => {
     const audio = audioRef.current;
     if (audio && !audio.paused) {
       audio.pause();
     }
-    try {
-      scWidgetRef.current?.pause();
-    } catch {
-      // ignore
-    }
-    scPendingPlayRef.current = false;
     setIsPlaying(false);
     setIsLoading(false);
   }, []);
 
   const retryAudio = useCallback(() => {
     const ep = currentEpisodeRef.current;
-    if (!ep) return;
-    const kind = classifyAudioUrl(ep.audio_url);
-    if (kind === 'soundcloud') {
-      stopSoundCloud(true);
-      startPlayback(ep, false, true);
-      return;
-    }
+    if (!ep || !isDirectPlayable(ep)) return;
     const audio = audioRef.current;
     if (audio) {
       audio.removeAttribute('src');
       audio.load();
     }
     startPlayback(ep, false, true);
-  }, [startPlayback, stopSoundCloud]);
+  }, [startPlayback]);
 
   const seek = useCallback(
     (seconds: number) => {
+      if (!hasRealAudio) return;
       const maxVal = durationRef.current || currentEpisodeRef.current?.duration_seconds || seconds;
       const clamped = Math.max(0, Math.min(seconds, maxVal));
       setCurrentTime(clamped);
       currentTimeRef.current = clamped;
-      const kind = classifyAudioUrl(currentEpisodeRef.current?.audio_url);
-      if (kind === 'soundcloud') {
-        if (scReadyRef.current && scWidgetRef.current) {
-          try {
-            scWidgetRef.current.seekTo(clamped * 1000);
-          } catch {
-            // ignore
-          }
-        } else {
-          scPendingSeekRef.current = clamped;
-        }
-        syncMediaSessionPosition(maxVal, clamped);
-      } else if (audioRef.current && hasRealAudio) {
+      if (audioRef.current) {
         audioRef.current.currentTime = clamped;
         syncMediaSessionPosition(maxVal, clamped);
       }
@@ -984,22 +818,16 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     setVolumeState(clamped);
     volumeRef.current = clamped;
     if (audioRef.current) audioRef.current.volume = clamped;
-    if (scReadyRef.current && scWidgetRef.current) {
-      try {
-        scWidgetRef.current.setVolume(clamped * 100);
-      } catch {
-        // ignore
-      }
-    }
   }, []);
 
   const closePlayer = useCallback(() => {
-    stopSoundCloud(true);
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.removeAttribute('src');
       audioRef.current.load();
     }
+    setIsRealAudioReactive(false);
+    setGlobalAudioEnergy(0);
     setIsPlaying(false);
     setIsLoading(false);
     setError(null);
@@ -1016,7 +844,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     setDuration(0);
     durationRef.current = 0;
     syncMediaSessionMetadata(null);
-  }, [stopSoundCloud]);
+  }, []);
 
   // Wire Media Session API lock-screen / notification / headset action handlers
   useEffect(() => {
@@ -1032,17 +860,10 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
     safeSet('play', () => {
       const ep = currentEpisodeRef.current;
-      if (!ep || !isPlayable(ep)) return;
-      if (classifyAudioUrl(ep.audio_url) === 'soundcloud') {
-        if (scReadyRef.current && scWidgetRef.current) {
-          scWidgetRef.current.play();
-        } else {
-          startPlaybackRef.current(ep, false, true);
-        }
-        return;
-      }
+      if (!ep || !isDirectPlayable(ep)) return;
       const audio = audioRef.current;
       if (!audio) return;
+      ensureSameOriginAnalyser(ep.audio_url);
       audio
         .play()
         .then(() => {
@@ -1053,11 +874,6 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     });
     safeSet('pause', () => {
       audioRef.current?.pause();
-      try {
-        scWidgetRef.current?.pause();
-      } catch {
-        // ignore
-      }
       setIsPlaying(false);
     });
     safeSet('previoustrack', hasPrev || currentTime > 4 ? () => prevTrack() : null);
@@ -1087,7 +903,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       safeSet('seekto', null);
       safeSet('stop', null);
     };
-  }, [hasPrev, hasNext, currentTime, prevTrack, nextTrack, seek, closePlayer]);
+  }, [hasPrev, hasNext, currentTime, ensureSameOriginAnalyser, prevTrack, nextTrack, seek, closePlayer]);
 
   return (
     <AudioPlayerContext.Provider
@@ -1109,9 +925,9 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         sourceKind,
         hasRealAudio,
         hasPlayableAudio,
-        isSoundCloud,
-        soundCloudExternalUrl: scExternalUrl,
-        soundCloudError: scError,
+        isExternalOnly,
+        externalSourceUrl,
+        isRealAudioReactive,
         playEpisode,
         playQueue,
         nextTrack,
@@ -1132,42 +948,6 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       }}
     >
       {children}
-
-      {/* Single persistent official SoundCloud Widget dock (audio-only: visual=false, show_artwork=false).
-          Mounted at root provider level so route transitions and expand/collapse NEVER unmount or interrupt audio.
-          Kept visibly rendered to honor SoundCloud required attribution & branding. */}
-      {currentEpisode && isSoundCloud && scWidgetUrl && !scError && (
-        <aside
-          aria-label="مشغّل SoundCloud الرسمي"
-          className="fixed bottom-[194px] sm:bottom-[178px] md:bottom-[146px] lg:bottom-[104px] left-3 right-3 lg:left-6 lg:right-6 max-w-5xl mx-auto z-40 glass-strong rounded-2xl border border-[var(--border-hairline)] overflow-hidden shadow-lg"
-        >
-          <div className="px-3.5 py-1.5 flex items-center justify-between gap-2 bg-surface-subtle/80 hairline-b text-[11px] text-ink-secondary">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-accent min-w-0 truncate">
-              <Radio className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                المشغّل الرسمي · SoundCloud{scAuthorLabel ? ` — ${scAuthorLabel}` : ''}
-              </span>
-              {isLoading && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
-            </span>
-            <a
-              href={scExternalUrl || currentEpisode.audio_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-ink hover:text-accent shrink-0"
-            >
-              <span>فتح المصدر</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          </div>
-          <iframe
-            ref={scIframeRef}
-            title={`مشغّل SoundCloud الرسمي — ${currentEpisode.title}`}
-            src={scWidgetUrl}
-            allow="autoplay; encrypted-media"
-            className="w-full h-[112px] border-0 bg-surface block"
-          />
-        </aside>
-      )}
     </AudioPlayerContext.Provider>
   );
 }

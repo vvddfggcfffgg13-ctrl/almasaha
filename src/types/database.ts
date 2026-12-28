@@ -210,6 +210,8 @@ export interface PodcastEpisode {
   video_url?: string | null;
   /** Admin toggle: video only displays when explicitly true (default false) */
   show_video?: boolean;
+  /** Hydrated selected animated player logo id (1..8) stored inside metadata marker */
+  player_logo_id?: number | null;
 }
 
 export interface VideoItem {

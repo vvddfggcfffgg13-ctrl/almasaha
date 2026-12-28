@@ -29,6 +29,7 @@ export interface AudioWorkDraftFields {
   durationSeconds: number;
   publishedAt: string;
   isPublished: boolean;
+  playerLogoId?: number;
 }
 
 export interface PodcastDraftFields {
@@ -56,6 +57,7 @@ export interface PodcastDraftFields {
   seoKeywords: string;
   coverAlt: string;
   coverCaption: string;
+  playerLogoId?: number;
 }
 
 export interface SavedEditorDraft<T = AudioWorkDraftFields | PodcastDraftFields> {

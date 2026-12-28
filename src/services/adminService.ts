@@ -11,6 +11,7 @@ import {
   type AudioWorkType,
 } from '../lib/audioWorksConfig';
 import { hydratePodcastEpisode, serializePodcastDescription } from '../lib/podcastMeta';
+import { normalizePlayerLogoId } from '../lib/playerLogos';
 import {
   normalizeAudioMime,
   normalizeCoverMime,
@@ -1852,6 +1853,7 @@ export interface SavePodcastEpisodeInput {
   cover_image_url?: string | null;
   video_url?: string | null;
   show_video?: boolean;
+  player_logo_id?: number;
   duration_seconds?: number;
   episode_number?: number | null;
   published_at?: string;
@@ -1885,6 +1887,7 @@ export async function savePodcastEpisode(
   const serializedDescription = serializePodcastDescription(input.description ?? '', {
     video_url: input.video_url?.trim() || undefined,
     show_video: input.show_video === true,
+    player_logo_id: normalizePlayerLogoId(input.player_logo_id),
   });
   const payload = {
     show_id: input.show_id,
@@ -1993,6 +1996,7 @@ export interface SaveAudioWorkInput {
   source_url?: string;
   video_url?: string;
   show_video?: boolean;
+  player_logo_id?: number;
 }
 
 export async function ensureAudioWorksShow(): Promise<PodcastShow> {
@@ -2077,6 +2081,7 @@ export async function saveAudioWork(
     source_url: input.source_url?.trim() || undefined,
     video_url: input.video_url?.trim() || undefined,
     show_video: input.show_video === true,
+    player_logo_id: normalizePlayerLogoId(input.player_logo_id),
   });
 
   const payload = {

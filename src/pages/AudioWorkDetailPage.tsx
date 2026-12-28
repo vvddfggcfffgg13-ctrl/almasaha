@@ -33,9 +33,9 @@ import {
   audioWorkTypeLabel,
   getVisibleAudioWorkVideoUrl,
   hasPlayableAudio,
-  isSoundCloudAudioWork,
   type AudioWork,
 } from '../lib/audioWorksConfig';
+import { classifyAudioUrl } from '../lib/mediaMeta';
 import {
   formatArabicDate,
   formatDuration,
@@ -46,6 +46,8 @@ import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import { AlmasahaVideoPlayer } from '../components/media/AlmasahaVideoPlayer';
+import { AnimatedAudioLogo } from '../components/audio/AnimatedAudioLogo';
+import { AudioWaveBars } from '../components/audio/AudioWaveBars';
 
 export function AudioWorkDetailPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -173,7 +175,8 @@ export function AudioWorkDetailPage() {
   }
 
   const hasAudio = hasPlayableAudio(work);
-  const isSC = isSoundCloudAudioWork(work);
+  const sourceKind = classifyAudioUrl(work.audio_url);
+  const isExternalOnly = sourceKind === 'soundcloud' || sourceKind === 'youtube';
   const visibleVideoUrl = getVisibleAudioWorkVideoUrl(work);
   const isCurrent = currentEpisode?.id === work.id;
   const isThisPlaying = isCurrent && isPlaying;
@@ -330,164 +333,161 @@ export function AudioWorkDetailPage() {
         <div className="px-6 sm:px-8 pb-6 sm:pb-8 space-y-5">
           {hasAudio ? (
             <div className="rounded-2xl bg-surface-subtle/80 hairline p-4 sm:p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2 pb-2 hairline-b">
-                <div className="inline-flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={`inline-flex items-end gap-[2px] h-3 shrink-0 ${
-                      isThisPlaying ? 'almasaha-eq-playing' : ''
-                    }`}
-                  >
-                    <span className="almasaha-eq-bar h-[5px]" />
-                    <span className="almasaha-eq-bar h-[10px]" />
-                    <span className="almasaha-eq-bar h-[6px]" />
-                  </span>
+              <div className="flex items-center justify-between gap-2 pb-3 hairline-b">
+                <div className="inline-flex items-center gap-2.5">
+                  <AudioWaveBars isPlaying={isThisPlaying} variant="compact" />
                   <span className="text-xs font-semibold text-accent">
-                    مشغّل المساحة الصوتي{isSC ? ' · SoundCloud' : ''}
+                    مشغّل المساحة الصوتي
                   </span>
                 </div>
-                <div className="flex items-center gap-2 text-[11px] text-ink-muted">
-                  <span>{isThisPlaying ? 'يستمر أثناء التصفح' : 'تشغيل صوتي فقط'}</span>
-                  {isSC && (
+                <span className="text-[11px] text-ink-muted">
+                  {isExternalOnly
+                    ? 'مصدر خارجي'
+                    : isThisPlaying
+                    ? 'يستمر أثناء التصفح'
+                    : 'تشغيل صوتي مباشر'}
+                </span>
+              </div>
+
+              {isExternalOnly ? (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  <AnimatedAudioLogo
+                    logoId={work.player_logo_id}
+                    isPlaying={false}
+                    size="md"
+                    className="shrink-0 mx-auto sm:mx-0"
+                  />
+                  <div className="flex-1 space-y-2 text-center sm:text-right">
+                    <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
+                      يتطلب هذا المصدر مشغّله الرسمي ولا يسمح بالتشغيل المباشر داخل مشغّل المساحة المخصص. يمكنك فتحه في مصدره الأصلي للاستماع.
+                    </p>
                     <a
                       href={work.audio_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-accent font-semibold hover:underline"
+                      className="ios-tap h-10 px-4 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm"
                     >
-                      <span>فتح على SoundCloud</span>
-                      <ExternalLink className="w-3 h-3" />
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>فتح في المصدر الأصلي</span>
                     </a>
-                  )}
+                  </div>
                 </div>
-              </div>
-
-              <div className="flex items-center gap-4">
-                <button
-                  type="button"
-                  onClick={handlePrimaryPlay}
-                  aria-label={isThisPlaying ? 'إيقاف مؤقت' : 'تشغيل العمل'}
-                  className="ios-tap w-14 h-14 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shrink-0 cursor-pointer shadow-md"
-                >
-                  {isThisLoading ? (
-                    <Loader2 className="w-6 h-6 animate-spin" />
-                  ) : isThisPlaying ? (
-                    <Pause className="w-6 h-6" />
-                  ) : (
-                    <Play className="w-6 h-6 mr-0.5" />
-                  )}
-                </button>
-
-                <div className="flex-1 min-w-0 space-y-2.5">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={!isCurrent}
-                      onClick={() => skip(15)}
-                      aria-label="تقديم 15 ثانية"
-                      className="text-ink-muted hover:text-ink disabled:opacity-40 cursor-pointer p-1"
-                    >
-                      <RotateCw className="w-4 h-4" />
-                    </button>
-                    <span className="text-xs font-mono tabular-nums text-ink-muted">
-                      {formatDuration(displayTime)}
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={progressMax}
-                      value={Math.min(displayTime, progressMax)}
-                      onChange={(e) => {
-                        if (!isCurrent) {
-                          playEpisode(audioWorkToPlayerEpisode(work));
-                        } else {
-                          seek(Number(e.target.value));
-                        }
-                      }}
-                      aria-label="شريط تقدم الصوت"
-                      style={{ '--range-pct': `${progressPct}%` } as CSSProperties}
-                      className="almasaha-range flex-1"
+              ) : (
+                <div className="flex flex-col sm:flex-row items-center gap-4">
+                  <div className="flex items-center gap-3 shrink-0">
+                    <AnimatedAudioLogo
+                      logoId={work.player_logo_id}
+                      isPlaying={isThisPlaying}
+                      size="md"
                     />
-                    <span className="text-xs font-mono tabular-nums text-ink-muted">
-                      {formatDuration(displayDuration)}
-                    </span>
                     <button
                       type="button"
-                      disabled={!isCurrent}
-                      onClick={() => skip(-15)}
-                      aria-label="تأخير 15 ثانية"
-                      className="text-ink-muted hover:text-ink disabled:opacity-40 cursor-pointer p-1"
+                      onClick={handlePrimaryPlay}
+                      aria-label={isThisPlaying ? 'إيقاف مؤقت' : 'تشغيل العمل'}
+                      className="ios-tap w-14 h-14 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shrink-0 cursor-pointer shadow-md"
                     >
-                      <RotateCcw className="w-4 h-4" />
+                      {isThisLoading ? (
+                        <Loader2 className="w-6 h-6 animate-spin" />
+                      ) : isThisPlaying ? (
+                        <Pause className="w-6 h-6" />
+                      ) : (
+                        <Play className="w-6 h-6 mr-0.5" />
+                      )}
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[11px] text-ink-muted">
-                      {isThisPlaying ? 'جارٍ التشغيل الآن...' : 'اضغط تشغيل للاستماع'}
-                    </span>
+                  <div className="flex-1 w-full min-w-0 space-y-2.5">
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setVolume(volume > 0 ? 0 : 0.85)}
-                        aria-label={volume > 0 ? 'كتم الصوت' : 'إعادة الصوت'}
-                        className="text-ink-muted hover:text-ink cursor-pointer"
+                        disabled={!isCurrent}
+                        onClick={() => skip(15)}
+                        aria-label="تقديم 15 ثانية"
+                        className="text-ink-muted hover:text-ink disabled:opacity-40 cursor-pointer p-1"
                       >
-                        {volume === 0 ? (
-                          <VolumeX className="w-4 h-4" />
-                        ) : (
-                          <Volume2 className="w-4 h-4" />
-                        )}
+                        <RotateCw className="w-4 h-4" />
                       </button>
+                      <span className="text-xs font-mono tabular-nums text-ink-muted">
+                        {formatDuration(displayTime)}
+                      </span>
                       <input
                         type="range"
                         min={0}
-                        max={1}
-                        step={0.05}
-                        value={volume}
-                        onChange={(e) => setVolume(Number(e.target.value))}
-                        aria-label="مستوى الصوت"
-                        style={{ '--range-pct': `${volumePct}%` } as CSSProperties}
-                        className="almasaha-range w-20 sm:w-24"
+                        max={progressMax}
+                        value={Math.min(displayTime, progressMax)}
+                        onChange={(e) => {
+                          if (!isCurrent) {
+                            playEpisode(audioWorkToPlayerEpisode(work));
+                          } else {
+                            seek(Number(e.target.value));
+                          }
+                        }}
+                        aria-label="شريط تقدم الصوت"
+                        style={{ '--range-pct': `${progressPct}%` } as CSSProperties}
+                        className="almasaha-range flex-1"
                       />
+                      <span className="text-xs font-mono tabular-nums text-ink-muted">
+                        {formatDuration(displayDuration)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!isCurrent}
+                        onClick={() => skip(-15)}
+                        aria-label="تأخير 15 ثانية"
+                        className="text-ink-muted hover:text-ink disabled:opacity-40 cursor-pointer p-1"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[11px] text-ink-muted">
+                        {isThisPlaying ? 'جارٍ التشغيل الآن...' : 'اضغط تشغيل للاستماع'}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setVolume(volume > 0 ? 0 : 0.85)}
+                          aria-label={volume > 0 ? 'كتم الصوت' : 'إعادة الصوت'}
+                          className="text-ink-muted hover:text-ink cursor-pointer"
+                        >
+                          {volume === 0 ? (
+                            <VolumeX className="w-4 h-4" />
+                          ) : (
+                            <Volume2 className="w-4 h-4" />
+                          )}
+                        </button>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={volume}
+                          onChange={(e) => setVolume(Number(e.target.value))}
+                          aria-label="مستوى الصوت"
+                          style={{ '--range-pct': `${volumePct}%` } as CSSProperties}
+                          className="almasaha-range w-20 sm:w-24"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-
-              {isSC && (
-                <p className="text-[11px] text-ink-muted leading-relaxed">
-                  يُشغَّل هذا العمل عبر مشغّل SoundCloud الرسمي المدمج في الشريط السفلي المركزي لمجلة المساحة، مع استمرار الصوت أثناء التنقل بين الصفحات.
-                </p>
               )}
 
-              {isCurrent && audioError && (
+              {isCurrent && audioError && !isExternalOnly && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/12 text-amber-900 dark:text-amber-100 text-xs">
                   <span className="inline-flex items-center gap-1.5">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{audioError}</span>
                   </span>
-                  <div className="flex items-center gap-3">
-                    {isSC && (
-                      <a
-                        href={work.audio_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-semibold hover:underline"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>فتح المصدر الأصلي</span>
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      onClick={retryAudio}
-                      className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>إعادة المحاولة</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={retryAudio}
+                    className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>إعادة المحاولة</span>
+                  </button>
                 </div>
               )}
             </div>

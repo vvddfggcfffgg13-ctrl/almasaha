@@ -1,17 +1,23 @@
 import { classifyAudioUrl } from './mediaMeta';
+import {
+  DEFAULT_PLAYER_LOGO_ID,
+  normalizePlayerLogoId,
+  type PlayerLogoId,
+} from './playerLogos';
 import type { PodcastEpisode } from '../types/database';
 
 export interface PodcastVideoMeta {
   video_url?: string;
   show_video: boolean;
+  player_logo_id: PlayerLogoId;
 }
 
 const PODCAST_META_REGEX = /\s*<!--ALMASAHA_PODCAST_META:(\{[\s\S]*?\})-->\s*$/;
 
 /**
- * Parses optional podcast video metadata stored inside podcast_episodes.description
- * so zero Supabase SQL/schema/RLS changes are needed.
- * show_video strictly defaults to false.
+ * Parses optional podcast video & animated logo metadata stored inside
+ * podcast_episodes.description so zero Supabase SQL/schema/RLS changes are needed.
+ * show_video strictly defaults to false; player_logo_id defaults to 1.
  */
 export function parsePodcastDescription(
   rawDescription: string | null | undefined
@@ -21,7 +27,7 @@ export function parsePodcastDescription(
   if (!match) {
     return {
       cleanDescription: raw.trim(),
-      meta: { show_video: false },
+      meta: { show_video: false, player_logo_id: DEFAULT_PLAYER_LOGO_ID },
     };
   }
 
@@ -36,19 +42,20 @@ export function parsePodcastDescription(
             ? parsed.video_url.trim()
             : undefined,
         show_video: parsed.show_video === true,
+        player_logo_id: normalizePlayerLogoId(parsed.player_logo_id),
       },
     };
   } catch {
     return {
       cleanDescription,
-      meta: { show_video: false },
+      meta: { show_video: false, player_logo_id: DEFAULT_PLAYER_LOGO_ID },
     };
   }
 }
 
 export function serializePodcastDescription(
   cleanDescription: string,
-  meta: { video_url?: string | null; show_video?: boolean }
+  meta: { video_url?: string | null; show_video?: boolean; player_logo_id?: number | null }
 ): string {
   const trimmed = cleanDescription
     .trim()
@@ -57,14 +64,17 @@ export function serializePodcastDescription(
 
   const videoUrl = meta.video_url?.trim() || '';
   const showVideo = meta.show_video === true;
+  const hasExplicitLogo = meta.player_logo_id !== undefined && meta.player_logo_id !== null;
+  const logoId = normalizePlayerLogoId(meta.player_logo_id);
 
-  if (!videoUrl && !showVideo) {
+  if (!videoUrl && !showVideo && !hasExplicitLogo) {
     return trimmed;
   }
 
-  const safeMeta: Record<string, string | boolean> = {};
+  const safeMeta: Record<string, string | number | boolean> = {};
   if (videoUrl) safeMeta.video_url = videoUrl;
   if (showVideo) safeMeta.show_video = true;
+  if (hasExplicitLogo) safeMeta.player_logo_id = logoId;
 
   const marker = `<!--ALMASAHA_PODCAST_META:${JSON.stringify(safeMeta)}-->`;
   return trimmed ? `${trimmed}\n\n${marker}` : marker;
@@ -77,6 +87,7 @@ export function hydratePodcastEpisode(ep: PodcastEpisode): PodcastEpisode {
     description: cleanDescription,
     video_url: meta.video_url ?? null,
     show_video: meta.show_video === true,
+    player_logo_id: normalizePlayerLogoId(meta.player_logo_id),
   };
 }
 

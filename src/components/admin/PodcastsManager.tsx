@@ -26,6 +26,7 @@ import {
   type SavedEditorDraft,
 } from '../../lib/editorDrafts';
 import { formatArabicDate, formatDuration } from '../../lib/utils';
+import { getPlayerLogoById } from '../../lib/playerLogos';
 import { useToast } from '../../contexts/ToastContext';
 import { EmptyState } from '../ui/EmptyState';
 import { PodcastEditor } from './PodcastEditor';
@@ -513,6 +514,9 @@ export function PodcastsManager({
                             SoundCloud
                           </span>
                         )}
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent font-mono font-medium tabular-nums">
+                          شعار {getPlayerLogoById(ep.player_logo_id).code}
+                        </span>
                         <span className="text-ink-muted truncate">
                           {ep.show?.title || 'بودكاست'} · {formatArabicDate(ep.published_at)} ·{' '}
                           <span className="font-mono tabular-nums">

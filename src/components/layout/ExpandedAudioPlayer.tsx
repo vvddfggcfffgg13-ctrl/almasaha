@@ -20,11 +20,15 @@ import {
 } from 'lucide-react';
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
 import { isAudioWorkEpisode } from '../../lib/audioWorksConfig';
+import { getPlayerLogoById } from '../../lib/playerLogos';
 import { formatDuration } from '../../lib/utils';
+import { AnimatedAudioLogo } from '../audio/AnimatedAudioLogo';
+import { AudioWaveBars } from '../audio/AudioWaveBars';
 
 /**
- * Expanded ALMASAHA-branded audio-only player panel.
- * Strictly displays NO cover image and NO video/visual media inside the player.
+ * Expanded ALMASAHA-branded centralized audio player panel.
+ * Centers the work's selected programmatic animated logo and coordinated audio waves.
+ * Strictly displays NO external platform widgets, branding, or video media.
  */
 export function ExpandedAudioPlayer() {
   const {
@@ -42,8 +46,8 @@ export function ExpandedAudioPlayer() {
     duration,
     volume,
     hasPlayableAudio,
-    isSoundCloud,
-    soundCloudExternalUrl,
+    isExternalOnly,
+    externalSourceUrl,
     togglePlay,
     nextTrack,
     prevTrack,
@@ -76,10 +80,11 @@ export function ExpandedAudioPlayer() {
   const progressMax = Math.max(1, totalDuration);
   const progressPct = Math.min(100, Math.max(0, (currentTime / progressMax) * 100));
   const volumePct = Math.min(100, Math.max(0, volume * 100));
+  const activeLogo = getPlayerLogoById(currentEpisode.player_logo_id);
 
   const rawHost = currentEpisode.show?.host_name?.trim() || '';
   const rawShow = currentEpisode.show?.title?.trim() || '';
-  const kindLabel = isWork ? (rawShow || 'صوتيات') : 'بودكاست';
+  const kindLabel = isWork ? rawShow || 'صوتيات' : 'بودكاست';
   const performerLine =
     rawHost && rawHost !== rawShow && rawHost !== 'الأغاني والشعر الصوتي' ? rawHost : '';
 
@@ -88,35 +93,26 @@ export function ExpandedAudioPlayer() {
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/55 backdrop-blur-sm animate-soft-enter"
       role="dialog"
       aria-modal="true"
-      aria-label="مشغل المساحة الصوتي الموسّع"
+      aria-label="مشغّل المساحة الصوتي الموسّع"
       onClick={(e) => {
         if (e.target === e.currentTarget) setExpanded(false);
       }}
     >
-      <div className="w-full max-w-xl max-h-[90vh] flex flex-col glass-strong bg-surface border border-[var(--border-hairline)] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+      <div className="w-full max-w-xl max-h-[92vh] flex flex-col glass-strong bg-surface border border-[var(--border-hairline)] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
         {/* Top bar */}
         <header className="px-5 py-3.5 hairline-b flex items-center justify-between gap-3 shrink-0">
           <button
             type="button"
             onClick={() => setExpanded(false)}
-            aria-label="تصغير المشغل"
+            aria-label="تصغير المشغّل"
             className="ios-tap w-9 h-9 rounded-full bg-surface-subtle hover:bg-canvas hairline inline-flex items-center justify-center text-ink cursor-pointer"
           >
             <ChevronDown className="w-5 h-5" />
           </button>
 
           <div className="min-w-0 text-center">
-            <div className="inline-flex items-center gap-1.5 justify-center">
-              <span
-                aria-hidden="true"
-                className={`inline-flex items-end gap-[2px] h-3 shrink-0 ${
-                  isPlaying ? 'almasaha-eq-playing' : ''
-                }`}
-              >
-                <span className="almasaha-eq-bar h-[5px]" />
-                <span className="almasaha-eq-bar h-[10px]" />
-                <span className="almasaha-eq-bar h-[6px]" />
-              </span>
+            <div className="inline-flex items-center gap-2 justify-center">
+              <AudioWaveBars isPlaying={isPlaying} variant="compact" className="shrink-0" />
               <p className="text-[11px] font-semibold text-accent truncate">
                 {queueTitle || `مشغّل المساحة · ${kindLabel}`}
               </p>
@@ -131,36 +127,48 @@ export function ExpandedAudioPlayer() {
           <button
             type="button"
             onClick={closePlayer}
-            aria-label="إغلاق المشغل وإيقاف الصوت"
+            aria-label="إغلاق المشغّل وإيقاف الصوت"
             className="ios-tap w-9 h-9 rounded-full bg-surface-subtle hover:bg-rose-500/12 hover:text-rose-600 hairline inline-flex items-center justify-center text-ink-muted cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </header>
 
-        {/* Scrollable body — strictly audio-only */}
+        {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
-          {/* Audio Title & Attribution */}
-          <div className="text-center space-y-2.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-accent-soft text-accent text-[11px] font-semibold">
-              <span>ALMASAHA · المساحة{isSoundCloud ? ' · SoundCloud' : ''}</span>
+          {/* Animated Logo Centerpiece */}
+          <div className="flex flex-col items-center justify-center gap-4 pt-1">
+            <div className="relative p-3 rounded-[2rem] bg-surface-subtle/70 hairline">
+              <AnimatedAudioLogo
+                logoId={currentEpisode.player_logo_id}
+                isPlaying={isPlaying}
+                size="xl"
+              />
             </div>
 
-            <Link
-              to={detailPath}
-              onClick={() => setExpanded(false)}
-              className="block group"
-            >
-              <h2 className="text-xl sm:text-2xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                {currentEpisode.title}
-              </h2>
-            </Link>
+            <AudioWaveBars isPlaying={isPlaying} variant="wide" />
 
-            {performerLine && (
-              <p className="text-sm text-ink-secondary">{performerLine}</p>
-            )}
+            <div className="text-center space-y-1.5 max-w-md">
+              <p className="text-[11px] font-semibold text-accent">
+                ALMASAHA · المساحة · شعار {activeLogo.code}
+              </p>
 
-            <div className="pt-1 flex flex-wrap justify-center gap-2">
+              <Link
+                to={detailPath}
+                onClick={() => setExpanded(false)}
+                className="block group"
+              >
+                <h2 className="text-xl sm:text-2xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                  {currentEpisode.title}
+                </h2>
+              </Link>
+
+              {performerLine && (
+                <p className="text-sm text-ink-secondary">{performerLine}</p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap justify-center gap-2">
               <Link
                 to={detailPath}
                 onClick={() => setExpanded(false)}
@@ -169,15 +177,15 @@ export function ExpandedAudioPlayer() {
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>{isWork ? 'فتح صفحة العمل' : 'فتح صفحة الحلقة'}</span>
               </Link>
-              {isSoundCloud && (
+              {isExternalOnly && externalSourceUrl && (
                 <a
-                  href={soundCloudExternalUrl || currentEpisode.audio_url}
+                  href={externalSourceUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="ios-tap h-8 px-3.5 rounded-full bg-surface-subtle hover:bg-canvas hairline text-xs font-medium text-accent inline-flex items-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>فتح على SoundCloud</span>
+                  <span>فتح في المصدر الأصلي</span>
                 </a>
               )}
             </div>
@@ -304,18 +312,18 @@ export function ExpandedAudioPlayer() {
               <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/12 text-amber-800 dark:text-amber-200 text-xs">
                 <span className="inline-flex items-center gap-1.5 min-w-0">
                   <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{error}</span>
+                  <span className="leading-snug">{error}</span>
                 </span>
                 <div className="flex items-center gap-3 shrink-0">
-                  {isSoundCloud && (
+                  {isExternalOnly && externalSourceUrl && (
                     <a
-                      href={soundCloudExternalUrl || currentEpisode.audio_url}
+                      href={externalSourceUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 font-semibold hover:underline"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>فتح المصدر الأصلي</span>
+                      <span>فتح في المصدر الأصلي</span>
                     </a>
                   )}
                   {hasPlayableAudio && (
@@ -333,7 +341,7 @@ export function ExpandedAudioPlayer() {
             )}
           </div>
 
-          {/* Active Queue List (audio-only, no thumbnails) */}
+          {/* Active Queue List */}
           {queue.length > 1 && (
             <section className="space-y-2.5 pt-2 hairline-t">
               <div className="flex items-center justify-between gap-3">
@@ -353,6 +361,7 @@ export function ExpandedAudioPlayer() {
               <div className="divide-y divide-[var(--border-hairline)] rounded-2xl bg-surface-subtle/50 hairline overflow-hidden">
                 {queue.map((item, idx) => {
                   const isActive = item.id === currentEpisode.id;
+                  const itemLogo = getPlayerLogoById(item.player_logo_id);
                   const itemHost = item.show?.host_name?.trim() || '';
                   const itemShow = item.show?.title?.trim() || '';
                   const itemArtist =
@@ -391,13 +400,11 @@ export function ExpandedAudioPlayer() {
                         <p className={`text-sm truncate ${isActive ? 'font-bold text-accent' : 'font-medium text-ink'}`}>
                           {item.title}
                         </p>
-                        {(itemArtist || item.duration_seconds > 0) && (
-                          <p className="text-[11px] text-ink-muted truncate">
-                            {itemArtist}
-                            {itemArtist && item.duration_seconds > 0 ? ' · ' : ''}
-                            {item.duration_seconds > 0 ? formatDuration(item.duration_seconds) : ''}
-                          </p>
-                        )}
+                        <p className="text-[11px] text-ink-muted truncate">
+                          {itemArtist ? `${itemArtist} · ` : ''}
+                          {item.duration_seconds > 0 ? `${formatDuration(item.duration_seconds)} · ` : ''}
+                          شعار {itemLogo.code}
+                        </p>
                       </button>
 
                       <button

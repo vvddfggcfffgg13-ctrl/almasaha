@@ -28,6 +28,7 @@ import {
   type SavedEditorDraft,
 } from '../../lib/editorDrafts';
 import { formatArabicDate, formatDuration } from '../../lib/utils';
+import { getPlayerLogoById } from '../../lib/playerLogos';
 import { deleteAudioWork, setAudioWorkPublished } from '../../services/adminService';
 import { EmptyState } from '../ui/EmptyState';
 import { AudioWorkEditor } from './AudioWorkEditor';
@@ -376,6 +377,9 @@ export function AudioWorksManager({
                           <span>SoundCloud</span>
                         </span>
                       )}
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono font-medium px-2 py-0.5 rounded-full bg-accent-soft text-accent tabular-nums">
+                        شعار {getPlayerLogoById(w.player_logo_id).code}
+                      </span>
                     </div>
                     {attr && <p className="text-xs text-ink-secondary truncate">{attr}</p>}
                     <p className="text-[11px] text-ink-muted flex flex-wrap items-center gap-x-3 gap-y-0.5">

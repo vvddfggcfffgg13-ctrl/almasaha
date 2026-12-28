@@ -20,7 +20,6 @@ import {
   audioWorkTypeLabel,
   getVisibleAudioWorkVideoUrl,
   hasPlayableAudio,
-  isSoundCloudAudioWork,
   type AudioWork,
   type AudioWorkType,
 } from '../lib/audioWorksConfig';
@@ -29,6 +28,8 @@ import { formatSupabaseError } from '../lib/supabase';
 import { applyPageSeo } from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { AnimatedAudioLogo } from '../components/audio/AnimatedAudioLogo';
+import { AudioWaveBars } from '../components/audio/AudioWaveBars';
 
 export function AudioWorksPage() {
   const { currentEpisode, isPlaying, isLoading: audioLoading, playEpisode, playQueue, togglePlay } =
@@ -255,7 +256,6 @@ export function AudioWorksPage() {
             const isThisPlaying = isCurrent && isPlaying;
             const isThisLoading = isCurrent && audioLoading;
             const hasAudio = hasPlayableAudio(work);
-            const isSC = isSoundCloudAudioWork(work);
             const visibleVideoUrl = getVisibleAudioWorkVideoUrl(work);
             const attr = audioWorkAttribution(work);
 
@@ -276,7 +276,11 @@ export function AudioWorksPage() {
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-accent/15 to-surface-subtle">
-                      <Music className="w-12 h-12 text-accent/55" />
+                      <AnimatedAudioLogo
+                        logoId={work.player_logo_id}
+                        isPlaying={isThisPlaying}
+                        size="lg"
+                      />
                     </div>
                   )}
 
@@ -285,9 +289,9 @@ export function AudioWorksPage() {
                     {audioWorkTypeLabel(work.work_type)}
                   </span>
 
-                  {isSC && !visibleVideoUrl && (
-                    <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-orange-500/85 backdrop-blur-xs text-white text-[10px] font-semibold">
-                      SoundCloud
+                  {isCurrent && !visibleVideoUrl && (
+                    <span className="absolute top-3 left-3 px-2 py-1 rounded-full bg-surface/90 backdrop-blur-xs hairline inline-flex items-center">
+                      <AudioWaveBars isPlaying={isThisPlaying} variant="compact" />
                     </span>
                   )}
 

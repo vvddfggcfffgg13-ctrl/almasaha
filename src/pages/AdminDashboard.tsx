@@ -31,6 +31,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
   Trash2,
   TrendingUp,
   Upload,
@@ -109,6 +110,7 @@ import { UsersManager } from '../components/admin/UsersManager';
 import { AuditLogsTab } from '../components/admin/AuditLogsTab';
 import { PodcastsManager } from '../components/admin/PodcastsManager';
 import { AudioWorksManager } from '../components/admin/AudioWorksManager';
+import { PlayerLogosManager } from '../components/admin/PlayerLogosManager';
 import { VideosManager } from '../components/admin/VideosManager';
 import { HomepageMediaSettingsPanel } from '../components/admin/HomepageMediaSettingsPanel';
 import { DEFAULT_HOMEPAGE_MEDIA_SETTINGS } from '../lib/homepageMediaSettings';
@@ -148,6 +150,7 @@ type AdminTab =
   | 'audio-work-new'
   | 'audio-works-published'
   | 'audio-works-drafts'
+  | 'player-logos'
   | 'videos'
   | 'video-new'
   | 'videos-published'
@@ -177,6 +180,7 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'audio-work-new',
   'audio-works-published',
   'audio-works-drafts',
+  'player-logos',
   'videos',
   'video-new',
   'videos-published',
@@ -911,6 +915,13 @@ export function AdminDashboard() {
       group: 'audio-works',
       staffOnly: true,
       badge: draftAudioWorksCount > 0 ? draftAudioWorksCount : undefined,
+    },
+    {
+      id: 'player-logos',
+      label: 'شعارات المشغّل الصوتي',
+      icon: Sparkles,
+      group: 'audio-works',
+      staffOnly: true,
     },
     { id: 'podcasts', label: 'إدارة البودكاست', icon: Headphones, group: 'media-studio', staffOnly: true },
     { id: 'podcast-new', label: 'إضافة حلقة صوتية', icon: PlusCircle, group: 'media-studio', staffOnly: true },
@@ -2647,6 +2658,8 @@ export function AdminDashboard() {
                 else setTab('audio-works');
               }}
             />
+          ) : effectiveTab === 'player-logos' ? (
+            <PlayerLogosManager />
           ) : effectiveTab === 'podcasts' ||
             effectiveTab === 'podcast-new' ||
             effectiveTab === 'podcasts-published' ||

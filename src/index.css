@@ -442,16 +442,341 @@ html[data-bg-preset] body {
   background: transparent;
 }
 
-/* Minimal CSS audio indicator bars (no image, no video) */
+/* =====================================================================
+   ALMASAHA 8-LOGO PROGRAMMATIC AUDIO ANIMATION SYSTEM
+   Each logo (1–8) uses a distinct GPU-composited acoustic wave motion
+   while strictly preserving the original image colors & aspect ratio.
+   Optional real-time audio energy scales gently via --almasaha-audio-energy.
+   ===================================================================== */
+
+:root {
+  --almasaha-audio-energy: 0;
+}
+
+.almasaha-animated-logo-stage {
+  isolation: isolate;
+}
+
+.almasaha-logo-aura {
+  position: absolute;
+  inset: -12%;
+  border-radius: 9999px;
+  background: radial-gradient(circle, var(--brand-accent-soft) 0%, transparent 68%);
+  pointer-events: none;
+  opacity: 0.45;
+  transform: scale(calc(0.92 + var(--almasaha-audio-energy, 0) * 0.18));
+  transition: opacity 280ms ease, transform 180ms ease-out;
+}
+
+.almasaha-logo-aura.is-playing {
+  opacity: 0.9;
+  animation: almasahaAuraBreath 2.8s ease-in-out infinite;
+}
+
+@keyframes almasahaAuraBreath {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+.almasaha-wave-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0.22;
+  transition: opacity 280ms ease;
+}
+
+.almasaha-wave-svg.is-playing {
+  opacity: 0.72;
+}
+
+.almasaha-wave-svg.is-paused * {
+  animation-play-state: paused !important;
+}
+
+/* 1 — نبض الموجة الأفقية (Horizontal Acoustic Ripple) */
+@keyframes almasahaLogoRipple {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) skewX(0deg) scale(1);
+  }
+  25% {
+    transform: translate3d(2px, -1.5px, 0) skewX(-2.2deg) scale(1.03, 0.985);
+  }
+  50% {
+    transform: translate3d(-1.5px, 1px, 0) skewX(1.6deg) scale(0.985, 1.03);
+  }
+  75% {
+    transform: translate3d(1.5px, -0.5px, 0) skewX(-1.2deg) scale(1.02, 0.99);
+  }
+}
+.almasaha-logo-motion-1 {
+  animation: almasahaLogoRipple 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+/* 2 — تموّج الحبر الصوتي (Liquid Wave Undulation) */
+@keyframes almasahaLogoLiquid {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) skewY(0deg) skewX(0deg);
+  }
+  20% {
+    transform: translate3d(1.5px, -2px, 0) skewY(2.2deg) skewX(-1deg);
+  }
+  45% {
+    transform: translate3d(-2px, 1.5px, 0) skewY(-2deg) skewX(1.8deg);
+  }
+  70% {
+    transform: translate3d(1px, 2px, 0) skewY(1.4deg) skewX(-1.5deg);
+  }
+}
+.almasaha-logo-motion-2 {
+  animation: almasahaLogoLiquid 3.1s ease-in-out infinite;
+}
+
+/* 3 — رنين الأوتار (Resonant String Vibration) */
+@keyframes almasahaLogoStrings {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  12% {
+    transform: translate3d(1.8px, -1px, 0) scaleY(1.035);
+  }
+  24% {
+    transform: translate3d(-1.8px, 0.8px, 0) scaleY(0.975);
+  }
+  36% {
+    transform: translate3d(1.1px, -0.6px, 0) scaleY(1.02);
+  }
+  48% {
+    transform: translate3d(-0.8px, 0.4px, 0) scaleY(0.99);
+  }
+  65% {
+    transform: translate3d(0.4px, 0, 0) scaleY(1.005);
+  }
+}
+.almasaha-logo-motion-3 {
+  animation: almasahaLogoStrings 1.9s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite;
+}
+
+/* 4 — تنفّس الأفق (Horizon Breath) */
+@keyframes almasahaLogoBreath {
+  0%, 100% {
+    transform: translate3d(0, 1.5px, 0) scale(0.97);
+    opacity: 0.94;
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) scale(1.045);
+    opacity: 1;
+  }
+}
+.almasaha-logo-motion-4 {
+  animation: almasahaLogoBreath 3.6s ease-in-out infinite;
+}
+
+/* 5 — تدفّق الترددات (Frequency Drift Stream) */
+@keyframes almasahaLogoStream {
+  0%, 100% {
+    transform: translate3d(-2px, 1px, 0) rotate(-1.5deg) scale(1);
+  }
+  33% {
+    transform: translate3d(2px, -2px, 0) rotate(1.6deg) scale(1.03, 0.98);
+  }
+  66% {
+    transform: translate3d(0.5px, 1.5px, 0) rotate(-0.8deg) scale(0.98, 1.025);
+  }
+}
+.almasaha-logo-motion-5 {
+  animation: almasahaLogoStream 2.7s ease-in-out infinite;
+}
+
+/* 6 — أصداء الدائرة (Radial Echo Float) */
+@keyframes almasahaLogoEcho {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  30% {
+    transform: translate3d(-1px, -2.5px, 0) scale(1.035, 0.975);
+  }
+  60% {
+    transform: translate3d(1.5px, 1.5px, 0) scale(0.975, 1.03);
+  }
+}
+.almasaha-logo-motion-6 {
+  animation: almasahaLogoEcho 2.9s ease-in-out infinite;
+}
+
+/* 7 — توازن المقام (Maqam Cadence Swing) */
+@keyframes almasahaLogoMaqam {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) skewX(0deg);
+  }
+  20% {
+    transform: translate3d(2px, -2px, 0) rotate(2.4deg) skewX(-1.2deg);
+  }
+  40% {
+    transform: translate3d(0, 1px, 0) rotate(0.4deg) scale(0.98, 1.02);
+  }
+  65% {
+    transform: translate3d(-2px, -2.2px, 0) rotate(-2.4deg) skewX(1.2deg);
+  }
+  85% {
+    transform: translate3d(0, 0.8px, 0) rotate(-0.5deg) scale(1.02, 0.985);
+  }
+}
+.almasaha-logo-motion-7 {
+  animation: almasahaLogoMaqam 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 8 — وميض الطيف (Spectral Shimmer Wave) */
+@keyframes almasahaLogoShimmer {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1) skewX(0deg);
+    filter: brightness(1);
+  }
+  25% {
+    transform: translate3d(1.2px, -2px, 0) scale(1.03, 0.98) skewX(1.4deg);
+    filter: brightness(1.05);
+  }
+  50% {
+    transform: translate3d(-1.4px, 0.8px, 0) scale(0.985, 1.03) skewX(-1.4deg);
+    filter: brightness(0.98);
+  }
+  75% {
+    transform: translate3d(0.8px, -1.2px, 0) scale(1.02) skewX(0.8deg);
+    filter: brightness(1.04);
+  }
+}
+.almasaha-logo-motion-8 {
+  animation: almasahaLogoShimmer 2.3s ease-in-out infinite;
+}
+
+/* Pause logo transform motion cleanly whenever playback is paused */
+.almasaha-logo-motion-1.is-paused,
+.almasaha-logo-motion-2.is-paused,
+.almasaha-logo-motion-3.is-paused,
+.almasaha-logo-motion-4.is-paused,
+.almasaha-logo-motion-5.is-paused,
+.almasaha-logo-motion-6.is-paused,
+.almasaha-logo-motion-7.is-paused,
+.almasaha-logo-motion-8.is-paused {
+  animation-play-state: paused;
+}
+
+/* SVG Acoustic Wave Sub-animations */
+@keyframes almasahaSvgRingPulse {
+  0%, 100% { transform: scale(0.9); opacity: 0.25; }
+  50% { transform: scale(1.06); opacity: 0.85; }
+}
+@keyframes almasahaSvgArcWave {
+  0%, 100% { transform: translateX(0); opacity: 0.3; }
+  50% { transform: translateX(2.5px); opacity: 0.95; }
+}
+@keyframes almasahaSvgSineDrift {
+  0%, 100% { transform: translateX(-4px) scaleY(0.85); }
+  50% { transform: translateX(4px) scaleY(1.2); }
+}
+@keyframes almasahaSvgOrbitSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes almasahaSvgStringVibe {
+  0%, 100% { transform: scaleX(0.82); opacity: 0.35; }
+  50% { transform: scaleX(1.18); opacity: 0.95; }
+}
+@keyframes almasahaSvgBarDance {
+  0%, 100% { transform: scaleY(0.45); opacity: 0.4; }
+  50% { transform: scaleY(1.4); opacity: 0.95; }
+}
+@keyframes almasahaSvgDotPulse {
+  0%, 100% { transform: scale(0.65); opacity: 0.3; }
+  50% { transform: scale(1.4); opacity: 1; }
+}
+
+.almasaha-wave-svg .almasaha-svg-ring,
+.almasaha-wave-svg .almasaha-svg-echo,
+.almasaha-wave-svg .almasaha-svg-halo,
+.almasaha-wave-svg .almasaha-svg-orb,
+.almasaha-wave-svg .almasaha-svg-dot,
+.almasaha-wave-svg .almasaha-svg-string,
+.almasaha-wave-svg .almasaha-svg-sine,
+.almasaha-wave-svg .almasaha-svg-arc,
+.almasaha-wave-svg .almasaha-svg-orbit {
+  transform-origin: center;
+  transform-box: view-box;
+}
+
+.almasaha-wave-svg .almasaha-svg-bar {
+  transform-origin: center bottom;
+  transform-box: fill-box;
+}
+
+.almasaha-wave-svg.is-playing .almasaha-svg-ring.r1 { animation: almasahaSvgRingPulse 2.1s ease-in-out infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-ring.r2 { animation: almasahaSvgRingPulse 2.1s ease-in-out 0.65s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-arc.a1 { animation: almasahaSvgArcWave 1.6s ease-in-out infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-arc.a2 { animation: almasahaSvgArcWave 1.6s ease-in-out 0.5s infinite reverse; }
+.almasaha-wave-svg.is-playing .almasaha-svg-sine.s1 { animation: almasahaSvgSineDrift 2.2s ease-in-out infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-sine.s2 { animation: almasahaSvgSineDrift 2.8s ease-in-out 0.4s infinite reverse; }
+.almasaha-wave-svg.is-playing .almasaha-svg-orb { animation: almasahaSvgOrbitSpin 16s linear infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-string.st1 { animation: almasahaSvgStringVibe 0.9s ease-in-out infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-string.st2 { animation: almasahaSvgStringVibe 0.9s ease-in-out 0.2s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-string.st3 { animation: almasahaSvgStringVibe 0.9s ease-in-out 0.1s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-string.st4 { animation: almasahaSvgStringVibe 0.9s ease-in-out 0.3s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-halo.h1 { animation: almasahaSvgRingPulse 3.2s ease-in-out infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-halo.h2 { animation: almasahaSvgRingPulse 3.2s ease-in-out 1s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-bar.b1 { animation: almasahaSvgBarDance 0.85s ease-in-out infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-bar.b2 { animation: almasahaSvgBarDance 1.05s ease-in-out 0.18s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-bar.b3 { animation: almasahaSvgBarDance 0.78s ease-in-out 0.32s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-bar.b4 { animation: almasahaSvgBarDance 1.15s ease-in-out 0.12s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-bar.b5 { animation: almasahaSvgBarDance 0.95s ease-in-out 0.42s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-echo.e1 { animation: almasahaSvgRingPulse 2.3s ease-in-out infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-echo.e2 { animation: almasahaSvgRingPulse 2.3s ease-in-out 0.7s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-echo.e3 { animation: almasahaSvgRingPulse 2.3s ease-in-out 1.3s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-orbit.o1 { animation: almasahaSvgArcWave 2.4s ease-in-out infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-dot.d1 { animation: almasahaSvgDotPulse 1.5s ease-in-out 0.0s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-dot.d2 { animation: almasahaSvgDotPulse 1.5s ease-in-out 0.3s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-dot.d3 { animation: almasahaSvgDotPulse 1.5s ease-in-out 0.6s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-dot.d4 { animation: almasahaSvgDotPulse 1.5s ease-in-out 0.9s infinite; }
+.almasaha-wave-svg.is-playing .almasaha-svg-dot.d5 { animation: almasahaSvgDotPulse 1.5s ease-in-out 1.2s infinite; }
+
+/* Coordinated Audio Wave Equalizer Bars */
 @keyframes almasahaEqPulse {
   0%, 100% {
-    transform: scaleY(0.35);
+    transform: scaleY(0.28);
   }
   50% {
     transform: scaleY(1);
   }
 }
 
+.almasaha-wave-eq-bar {
+  display: inline-block;
+  transform-origin: center;
+  transform: scaleY(0.32);
+  opacity: 0.45;
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.almasaha-wave-eq.is-playing .almasaha-wave-eq-bar {
+  opacity: 0.95;
+  animation-name: almasahaEqPulse;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.almasaha-wave-eq.is-paused .almasaha-wave-eq-bar {
+  animation: none;
+  transform: scaleY(0.32);
+  opacity: 0.4;
+}
+
+/* Legacy minimal 3-bar class preserved for backwards compatibility */
 .almasaha-eq-bar {
   display: inline-block;
   width: 2.5px;
@@ -475,8 +800,20 @@ html[data-bg-preset] body {
     scroll-behavior: auto;
   }
   .animate-soft-enter,
-  .almasaha-eq-playing .almasaha-eq-bar {
-    animation: none;
+  .almasaha-eq-playing .almasaha-eq-bar,
+  .almasaha-logo-aura,
+  .almasaha-logo-motion-1,
+  .almasaha-logo-motion-2,
+  .almasaha-logo-motion-3,
+  .almasaha-logo-motion-4,
+  .almasaha-logo-motion-5,
+  .almasaha-logo-motion-6,
+  .almasaha-logo-motion-7,
+  .almasaha-logo-motion-8,
+  .almasaha-wave-svg *,
+  .almasaha-wave-eq.is-playing .almasaha-wave-eq-bar {
+    animation: none !important;
+    transform: none !important;
   }
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
