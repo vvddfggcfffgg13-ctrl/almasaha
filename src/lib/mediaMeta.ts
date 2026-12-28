@@ -1,4 +1,4 @@
-export type AudioSourceKind = 'storage' | 'direct' | 'youtube' | 'invalid';
+export type AudioSourceKind = 'storage' | 'direct' | 'youtube' | 'soundcloud' | 'invalid';
 export type VideoProviderKind = 'storage' | 'youtube' | 'vimeo' | 'direct';
 
 export interface MediaExtraMeta {
@@ -187,6 +187,54 @@ export function getYouTubeThumbnailUrl(url?: string | null): string | null {
   return id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : null;
 }
 
+export function isSoundCloudUrl(url?: string | null): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    return (
+      host === 'soundcloud.com' ||
+      host === 'on.soundcloud.com' ||
+      host === 'snd.sc' ||
+      host === 'w.soundcloud.com'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function extractSoundCloudEmbedUrl(oembedHtml?: string | null): string | null {
+  if (!oembedHtml) return null;
+  const match = oembedHtml.match(/src=["'](https:\/\/w\.soundcloud\.com\/player\/[^"']+)["']/i);
+  if (!match) return null;
+  return match[1].replace(/&amp;/g, '&');
+}
+
+export function buildSoundCloudWidgetUrl(
+  trackOrPageUrl: string,
+  options?: { color?: string; autoPlay?: boolean }
+): string {
+  const params = new URLSearchParams();
+  params.set('url', trackOrPageUrl.trim());
+  params.set('auto_play', options?.autoPlay ? 'true' : 'false');
+  params.set('visual', 'false');
+  params.set('show_artwork', 'false');
+  params.set('hide_related', 'true');
+  params.set('show_comments', 'false');
+  params.set('show_user', 'true');
+  params.set('show_reposts', 'false');
+  params.set('show_teaser', 'false');
+  params.set('buying', 'false');
+  params.set('liking', 'false');
+  params.set('sharing', 'false');
+  params.set('download', 'false');
+  if (options?.color) {
+    params.set('color', options.color.replace('#', ''));
+  }
+  return `https://w.soundcloud.com/player/?${params.toString()}`;
+}
+
 export function getVimeoEmbedUrl(url?: string | null): string | null {
   if (!url) return null;
   try {
@@ -204,6 +252,7 @@ export function classifyAudioUrl(url?: string | null): AudioSourceKind {
   const trimmed = url.trim();
   if (!trimmed) return 'invalid';
   if (isYouTubeUrl(trimmed)) return parseYouTubeVideoId(trimmed) ? 'youtube' : 'invalid';
+  if (isSoundCloudUrl(trimmed)) return 'soundcloud';
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return 'invalid';

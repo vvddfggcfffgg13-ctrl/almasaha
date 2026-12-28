@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -6,6 +6,7 @@ import {
   Info,
   Link2,
   Loader2,
+  Radio,
   Sparkles,
   Upload,
   Youtube,
@@ -13,9 +14,14 @@ import {
 import {
   getVimeoEmbedUrl,
   getYouTubeEmbedUrl,
+  isSoundCloudUrl,
   isValidHttpUrl,
   isYouTubeUrl,
 } from '../../lib/mediaMeta';
+import {
+  resolveSoundCloudTrack,
+  type SoundCloudResolvedTrack,
+} from '../../lib/soundcloud';
 import {
   fetchMediaInfoFromUrl,
   type FetchedMediaInfo,
@@ -33,8 +39,8 @@ interface UnifiedMediaSourcePanelProps {
   mediaUrl: string;
   onMediaUrlChange: (url: string) => void;
   /** Current detected/selected provider mode */
-  providerMode: 'storage' | 'direct' | 'youtube' | 'vimeo';
-  onProviderModeChange: (mode: 'storage' | 'direct' | 'youtube' | 'vimeo') => void;
+  providerMode: 'storage' | 'direct' | 'youtube' | 'vimeo' | 'soundcloud';
+  onProviderModeChange: (mode: 'storage' | 'direct' | 'youtube' | 'vimeo' | 'soundcloud') => void;
   /** Uploaded file metadata (kept across edits) */
   fileName: string;
   fileSize: number;
@@ -102,6 +108,49 @@ export function UnifiedMediaSourcePanel({
   );
   const [fetching, setFetching] = useState(false);
   const [fetchResult, setFetchResult] = useState<FetchedMediaInfo | null>(null);
+  const [scPreview, setScPreview] = useState<SoundCloudResolvedTrack | null>(null);
+  const [scLoading, setScLoading] = useState(false);
+
+  // Sync linkInput when parent restores a draft or switches records
+  useEffect(() => {
+    if (providerMode !== 'storage' && mediaUrl !== linkInput) {
+      setLinkInput(mediaUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mediaUrl, providerMode]);
+
+  const effectiveIsSoundCloud =
+    kind === 'audio' && (providerMode === 'soundcloud' || isSoundCloudUrl(mediaUrl));
+
+  // Debounced live official SoundCloud oEmbed preview
+  useEffect(() => {
+    if (!effectiveIsSoundCloud || !mediaUrl.trim()) {
+      setScPreview(null);
+      setScLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setScLoading(true);
+    const timer = window.setTimeout(() => {
+      void resolveSoundCloudTrack(mediaUrl.trim(), { color: '#2563eb' })
+        .then((res) => {
+          if (!cancelled) {
+            setScPreview(res);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setScLoading(false);
+          }
+        });
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [effectiveIsSoundCloud, mediaUrl]);
 
   const handleFetchClick = async () => {
     const candidate = (linkInput || mediaUrl).trim();
@@ -185,7 +234,7 @@ export function UnifiedMediaSourcePanel({
             <span className="block text-xs font-bold text-ink">الاستيراد من رابط</span>
             <span className="block text-[11px] text-ink-muted leading-snug mt-0.5">
               {kind === 'audio'
-                ? 'جلب البيانات من رابط مباشر أو YouTube رسمي'
+                ? 'رابط صوت مباشر أو SoundCloud أو YouTube رسمي'
                 : 'جلب البيانات من YouTube أو Vimeo أو رابط مباشر'}
             </span>
           </span>
@@ -234,6 +283,8 @@ export function UnifiedMediaSourcePanel({
                   onMediaUrlChange(val);
                   if (isYouTubeUrl(val)) {
                     onProviderModeChange('youtube');
+                  } else if (kind === 'audio' && isSoundCloudUrl(val)) {
+                    onProviderModeChange('soundcloud');
                   } else if (kind === 'video' && val.toLowerCase().includes('vimeo.com')) {
                     onProviderModeChange('vimeo');
                   } else if (val.includes('/storage/v1/object/public/')) {
@@ -266,7 +317,7 @@ export function UnifiedMediaSourcePanel({
             </div>
             <p className="text-[11px] text-ink-muted leading-relaxed">
               {kind === 'audio'
-                ? 'لا يُلزم رفع ملف إذا كان الرابط مباشراً ومرخّصاً أو رابط YouTube رسمياً. لا يتم استخراج MP3 من YouTube أو تجاوز حماية أي منصة.'
+                ? 'يدعم روابط الصوت المباشرة (MP3/M4A/WAV/OGG) وروابط SoundCloud (بما في ذلك on.soundcloud.com) وروابط YouTube الرسمية. لا يتم استخراج الصوت من أي منصة بطريقة غير مصرّح بها.'
                 : 'لا يُلزم رفع ملف فيديو إذا كان الرابط من YouTube أو Vimeo أو رابط MP4 مباشر صالح.'}
             </p>
           </div>
@@ -291,6 +342,28 @@ export function UnifiedMediaSourcePanel({
               )}
               <div className="space-y-2 min-w-0 flex-1">
                 <p>{fetchResult.message}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        fetchResult.playable
+                          ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
+                          : 'bg-rose-500/20 text-rose-800 dark:text-rose-200'
+                      }`}
+                    >
+                      {fetchResult.playable ? 'قابل للتشغيل داخل الموقع' : 'غير قابل للتشغيل المباشر'}
+                    </span>
+                    {!fetchResult.playable && isValidHttpUrl(fetchResult.url) && (
+                      <a
+                        href={fetchResult.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>فتح المصدر الأصلي</span>
+                      </a>
+                    )}
+                  </div>
                 {fetchResult.fetchedFields.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {fetchResult.fetchedFields.map((f) => (
@@ -421,7 +494,9 @@ export function UnifiedMediaSourcePanel({
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-semibold text-ink-secondary">معاينة المحتوى قبل النشر</p>
             <span className="text-[11px] text-ink-muted">
-              {providerMode === 'youtube'
+              {effectiveIsSoundCloud
+                ? 'مشغّل SoundCloud الرسمي'
+                : providerMode === 'youtube'
                 ? 'تضمين YouTube الرسمي'
                 : providerMode === 'vimeo'
                 ? 'تضمين Vimeo الرسمي'
@@ -462,6 +537,63 @@ export function UnifiedMediaSourcePanel({
               <p className="text-xs text-rose-600 dark:text-rose-300">
                 رابط Vimeo غير صالح للمعاينة.
               </p>
+            )
+          ) : effectiveIsSoundCloud ? (
+            scLoading ? (
+              <div className="p-4 rounded-2xl bg-surface-subtle hairline flex items-center gap-2.5 text-xs text-ink-muted">
+                <Loader2 className="w-4 h-4 animate-spin text-accent" />
+                <span>جارٍ التحقق من رابط SoundCloud الرسمي عبر oEmbed...</span>
+              </div>
+            ) : scPreview?.ok && scPreview.playable && scPreview.widgetUrl ? (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-900 dark:text-emerald-100">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>
+                      قابل للتشغيل عبر SoundCloud الرسمي
+                      {scPreview.authorName ? ` — ${scPreview.authorName}` : ''}
+                    </span>
+                  </span>
+                  <a
+                    href={mediaUrl.trim()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold hover:underline"
+                  >
+                    <Radio className="w-3.5 h-3.5" />
+                    <span>فتح المصدر</span>
+                  </a>
+                </div>
+                <div className="rounded-2xl overflow-hidden hairline bg-surface">
+                  <iframe
+                    src={scPreview.widgetUrl}
+                    title={scPreview.title || title || 'معاينة SoundCloud الرسمية'}
+                    allow="autoplay; encrypted-media"
+                    className="w-full h-[112px] border-0 block"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-900 dark:text-rose-100">
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                  <span>
+                    {scPreview?.error ||
+                      'تعذّر التحقق من قابلية تضمين هذا الرابط في SoundCloud.'}
+                  </span>
+                </span>
+                {isValidHttpUrl(mediaUrl.trim()) && (
+                  <a
+                    href={mediaUrl.trim()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold underline shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>فتح المصدر الأصلي</span>
+                  </a>
+                )}
+              </div>
             )
           ) : kind === 'audio' ? (
             directLooksLikeYouTube ? (

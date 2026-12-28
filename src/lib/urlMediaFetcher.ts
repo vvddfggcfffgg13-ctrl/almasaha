@@ -4,11 +4,13 @@ import {
   getVimeoEmbedUrl,
   getYouTubeEmbedUrl,
   getYouTubeThumbnailUrl,
+  isSoundCloudUrl,
   isValidHttpUrl,
   isVimeoUrl,
   isYouTubeUrl,
   parseYouTubeVideoId,
 } from './mediaMeta';
+import { resolveSoundCloudTrack } from './soundcloud';
 
 export type FetchedMediaStatus =
   | 'ok'
@@ -25,7 +27,7 @@ export interface FetchedMediaInfo {
   /** Whether the URL can be played directly or embedded legally as-is */
   playable: boolean;
   /** Suggested mode for the editor */
-  suggestedMode: 'direct' | 'youtube' | 'vimeo' | null;
+  suggestedMode: 'direct' | 'youtube' | 'vimeo' | 'soundcloud' | null;
   url: string;
   embedUrl?: string;
   title?: string;
@@ -320,30 +322,54 @@ export async function fetchMediaInfoFromUrl(
     };
   }
 
-  // 3) SoundCloud (oEmbed metadata only — clearly inform that HTML5 <audio> cannot stream it directly)
-  if (parsed.hostname.toLowerCase().includes('soundcloud.com')) {
-    const data = await fetchJsonWithTimeout(
-      `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(trimmed)}`
-    );
-    const title = typeof data?.title === 'string' && data.title.trim() ? data.title.trim() : undefined;
-    const authorName =
-      typeof data?.author_name === 'string' && data.author_name.trim()
-        ? data.author_name.trim()
-        : undefined;
-    const description =
-      typeof data?.description === 'string' && data.description.trim()
-        ? data.description.trim()
-        : undefined;
-    const thumbnailUrl =
-      typeof data?.thumbnail_url === 'string' && data.thumbnail_url.trim()
-        ? data.thumbnail_url.trim()
-        : undefined;
+  // 3) SoundCloud (supports short on.soundcloud.com links via official oEmbed + Widget API)
+  if (isSoundCloudUrl(trimmed) || parsed.hostname.toLowerCase().includes('soundcloud.com')) {
+    const resolved = await resolveSoundCloudTrack(trimmed, { skipCache: true });
 
     const fetchedFields: string[] = [];
-    if (title) fetchedFields.push('العنوان');
-    if (authorName) fetchedFields.push('المؤدي');
-    if (description) fetchedFields.push('الوصف');
-    if (thumbnailUrl) fetchedFields.push('صورة الغلاف');
+    if (resolved.title) fetchedFields.push('العنوان');
+    if (resolved.authorName) fetchedFields.push('المؤدي');
+    if (resolved.description) fetchedFields.push('الوصف');
+    if (resolved.thumbnailUrl) fetchedFields.push('صورة الغلاف');
+    if (resolved.widgetUrl) fetchedFields.push('مشغّل SoundCloud الرسمي');
+
+    if (expectedKind === 'video') {
+      return {
+        status: 'unsupported',
+        provider: 'soundcloud',
+        playable: false,
+        suggestedMode: null,
+        url: trimmed,
+        title: resolved.title,
+        authorName: resolved.authorName,
+        description: resolved.description,
+        thumbnailUrl: resolved.thumbnailUrl,
+        sourceName: 'SoundCloud',
+        sourceUrl: trimmed,
+        fetchedFields,
+        message:
+          'روابط SoundCloud مخصّصة للمحتوى الصوتي (الأغاني والشعر الصوتي والبودكاست) ولا تعمل كمصدر فيديو.',
+      };
+    }
+
+    if (resolved.ok && resolved.playable && resolved.widgetUrl) {
+      return {
+        status: 'ok',
+        provider: 'soundcloud',
+        playable: true,
+        suggestedMode: 'soundcloud',
+        url: trimmed,
+        embedUrl: resolved.widgetUrl,
+        title: resolved.title,
+        authorName: resolved.authorName,
+        description: resolved.description,
+        thumbnailUrl: resolved.thumbnailUrl,
+        sourceName: 'SoundCloud',
+        sourceUrl: trimmed,
+        fetchedFields,
+        message: `تم التحقق من رابط SoundCloud وجلب البيانات (${fetchedFields.join('، ')}). سيُشغّل عبر مشغّل SoundCloud الرسمي داخل مشغّل المساحة المركزي دون استخراج ملفات غير مصرح بها.`,
+      };
+    }
 
     return {
       status: 'unsupported',
@@ -351,17 +377,16 @@ export async function fetchMediaInfoFromUrl(
       playable: false,
       suggestedMode: null,
       url: trimmed,
-      title,
-      authorName,
-      description,
-      thumbnailUrl,
+      title: resolved.title,
+      authorName: resolved.authorName,
+      description: resolved.description,
+      thumbnailUrl: resolved.thumbnailUrl,
       sourceName: 'SoundCloud',
       sourceUrl: trimmed,
       fetchedFields,
       message:
-        fetchedFields.length > 0
-          ? `تم جلب البيانات (${fetchedFields.join('، ')}) لكن رابط صفحة SoundCloud لا يعمل كملف MP3 مباشر داخل مشغل الموقع. يمكنك حفظ البيانات ورفع ملف صوتي مرخّص من جهازك أو استخدام رابط MP3 مباشر / YouTube رسمي.`
-          : 'روابط صفحات SoundCloud لا تعمل كملف صوتي مباشر في المشغل. استخدم رابط MP3 مباشراً أو YouTube رسمياً أو ارفع ملفك الصوتي من الجهاز.',
+        resolved.error ||
+        'لا يمكن تشغيل هذا الرابط من SoundCloud خارج المنصة حالياً. تحقق من صلاحية الرابط أو افتح المصدر الأصلي.',
     };
   }
 

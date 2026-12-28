@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Edit3,
   ExternalLink,
+  FileClock,
   Headphones,
   Plus,
   Radio,
@@ -18,6 +19,12 @@ import {
 } from '../../services/adminService';
 import { formatSupabaseError } from '../../lib/supabase';
 import { classifyAudioUrl } from '../../lib/mediaMeta';
+import {
+  listEditorDrafts,
+  removeEditorDraftByKey,
+  type PodcastDraftFields,
+  type SavedEditorDraft,
+} from '../../lib/editorDrafts';
 import { formatArabicDate, formatDuration } from '../../lib/utils';
 import { useToast } from '../../contexts/ToastContext';
 import { EmptyState } from '../ui/EmptyState';
@@ -50,10 +57,13 @@ export function PodcastsManager({
   const { toast } = useToast();
   const [editingEpisode, setEditingEpisode] = useState<PodcastEpisode | null>(null);
   const [showEditor, setShowEditor] = useState(mode === 'create');
+  const [activeDraft, setActiveDraft] = useState<SavedEditorDraft<PodcastDraftFields> | null>(null);
+  const [localDrafts, setLocalDrafts] = useState<SavedEditorDraft<PodcastDraftFields>[]>([]);
   const [showShowsPanel, setShowShowsPanel] = useState(false);
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [localShows, setLocalShows] = useState<PodcastShow[]>(shows);
+  const prevModeRef = useRef<PodcastsViewMode>(mode);
 
   // Quick show editor inside Shows drawer
   const [editingShow, setEditingShow] = useState<PodcastShow | null>(null);
@@ -63,16 +73,31 @@ export function PodcastsManager({
   const [showDesc, setShowDesc] = useState('');
   const [savingShow, setSavingShow] = useState(false);
 
+  const reloadLocalDrafts = () => {
+    setLocalDrafts(
+      listEditorDrafts('podcast_episode', actorId) as SavedEditorDraft<PodcastDraftFields>[]
+    );
+  };
+
   useEffect(() => {
     setLocalShows(shows);
   }, [shows]);
 
   useEffect(() => {
+    reloadLocalDrafts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actorId, showEditor, editingEpisode?.id]);
+
+  useEffect(() => {
+    if (prevModeRef.current === mode) return;
+    prevModeRef.current = mode;
     if (mode === 'create') {
+      setActiveDraft(null);
       setEditingEpisode(null);
       setShowEditor(true);
       setShowShowsPanel(false);
     } else {
+      setActiveDraft(null);
       setShowEditor(false);
       setEditingEpisode(null);
     }
@@ -82,21 +107,25 @@ export function PodcastsManager({
     return (
       <PodcastEditor
         episode={editingEpisode}
+        initialDraft={activeDraft}
         shows={localShows}
         categories={categories}
         actorId={actorId}
         onShowCreated={(created) => {
           setLocalShows((prev) => [created, ...prev]);
         }}
-        onSaved={async () => {
+        onSaved={async (saved) => {
+          // Stay inside editor after saving — never close editor or redirect!
+          setEditingEpisode(saved);
+          setActiveDraft(null);
+          reloadLocalDrafts();
           await onRefresh();
-          setShowEditor(false);
-          setEditingEpisode(null);
-          if (mode === 'create') onModeChange('all');
         }}
         onCancel={() => {
+          setActiveDraft(null);
           setShowEditor(false);
           setEditingEpisode(null);
+          reloadLocalDrafts();
           if (mode === 'create') onModeChange('all');
         }}
       />
@@ -224,6 +253,64 @@ export function PodcastsManager({
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <span>{loadError}</span>
         </div>
+      )}
+
+      {/* Local browser saved drafts (honestly distinguished from server DB rows) */}
+      {localDrafts.length > 0 && !showShowsPanel && (
+        <section className="admin-glass-panel p-4 space-y-3 border border-amber-500/25 bg-amber-500/5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-100">
+              <FileClock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>مسودات بودكاست محفوظة محلياً في هذا المتصفح ({localDrafts.length})</span>
+            </div>
+            <span className="text-[11px] text-ink-muted">لا تُنشر تلقائياً</span>
+          </div>
+          <div className="divide-y admin-glass-divider">
+            {localDrafts.map((draft) => {
+              const target = draft.targetId ? episodes.find((e) => e.id === draft.targetId) ?? null : null;
+              return (
+                <div key={draft.key} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-ink truncate">{draft.titlePreview}</p>
+                    <p className="text-[11px] text-ink-muted">
+                      {draft.targetId ? 'مسودة تعديل لحلقة موجودة' : 'مسودة حلقة جديدة'} · محفوظ محلياً كمسودة ·{' '}
+                      {new Date(draft.updatedAt).toLocaleString('ar-IQ', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveDraft(draft);
+                        setEditingEpisode(target);
+                        setShowEditor(true);
+                      }}
+                      className="ios-tap min-h-[32px] px-3 rounded-lg bg-accent text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      استئناف التحرير
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removeEditorDraftByKey(draft.key);
+                        reloadLocalDrafts();
+                        toast('تم حذف المسودة المحلية.', 'info');
+                      }}
+                      className="ios-tap min-h-[32px] px-2.5 rounded-lg admin-glass-subtle-btn hover:text-rose-600 text-[11px] font-medium text-ink-muted cursor-pointer"
+                    >
+                      حذف المسودة
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {showShowsPanel ? (
@@ -418,6 +505,12 @@ export function PodcastsManager({
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/12 text-rose-700 dark:text-rose-300 font-medium">
                             <Youtube className="w-3 h-3" />
                             YouTube
+                          </span>
+                        )}
+                        {sourceKind === 'soundcloud' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-500/12 text-orange-700 dark:text-orange-300 font-medium">
+                            <Radio className="w-3 h-3" />
+                            SoundCloud
                           </span>
                         )}
                         <span className="text-ink-muted truncate">

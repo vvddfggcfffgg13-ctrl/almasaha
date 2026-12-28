@@ -41,7 +41,9 @@ export function ExpandedAudioPlayer() {
     currentTime,
     duration,
     volume,
-    hasRealAudio,
+    hasPlayableAudio,
+    isSoundCloud,
+    soundCloudExternalUrl,
     togglePlay,
     nextTrack,
     prevTrack,
@@ -141,7 +143,7 @@ export function ExpandedAudioPlayer() {
           {/* Audio Title & Attribution */}
           <div className="text-center space-y-2.5">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-accent-soft text-accent text-[11px] font-semibold">
-              <span>ALMASAHA · المساحة</span>
+              <span>ALMASAHA · المساحة{isSoundCloud ? ' · SoundCloud' : ''}</span>
             </div>
 
             <Link
@@ -158,7 +160,7 @@ export function ExpandedAudioPlayer() {
               <p className="text-sm text-ink-secondary">{performerLine}</p>
             )}
 
-            <div className="pt-1 flex justify-center">
+            <div className="pt-1 flex flex-wrap justify-center gap-2">
               <Link
                 to={detailPath}
                 onClick={() => setExpanded(false)}
@@ -167,6 +169,17 @@ export function ExpandedAudioPlayer() {
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>{isWork ? 'فتح صفحة العمل' : 'فتح صفحة الحلقة'}</span>
               </Link>
+              {isSoundCloud && (
+                <a
+                  href={soundCloudExternalUrl || currentEpisode.audio_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ios-tap h-8 px-3.5 rounded-full bg-surface-subtle hover:bg-canvas hairline text-xs font-medium text-accent inline-flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>فتح على SoundCloud</span>
+                </a>
+              )}
             </div>
           </div>
 
@@ -178,7 +191,7 @@ export function ExpandedAudioPlayer() {
                 min={0}
                 max={progressMax}
                 value={Math.min(currentTime, progressMax)}
-                disabled={!hasRealAudio}
+                disabled={!hasPlayableAudio}
                 onChange={(e) => seek(Number(e.target.value))}
                 aria-label="شريط تقدم الصوت"
                 style={{ '--range-pct': `${progressPct}%` } as CSSProperties}
@@ -205,7 +218,7 @@ export function ExpandedAudioPlayer() {
               <button
                 type="button"
                 onClick={() => skip(15)}
-                disabled={!hasRealAudio}
+                disabled={!hasPlayableAudio}
                 aria-label="تقديم 15 ثانية"
                 className="ios-tap w-9 h-9 rounded-full hover:bg-surface inline-flex items-center justify-center text-ink-secondary disabled:opacity-35 cursor-pointer"
               >
@@ -215,7 +228,7 @@ export function ExpandedAudioPlayer() {
               <button
                 type="button"
                 onClick={togglePlay}
-                disabled={!hasRealAudio}
+                disabled={!hasPlayableAudio}
                 aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
                 className="ios-tap w-14 h-14 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shadow-md disabled:opacity-45 cursor-pointer"
               >
@@ -231,7 +244,7 @@ export function ExpandedAudioPlayer() {
               <button
                 type="button"
                 onClick={() => skip(-15)}
-                disabled={!hasRealAudio}
+                disabled={!hasPlayableAudio}
                 aria-label="تأخير 15 ثانية"
                 className="ios-tap w-9 h-9 rounded-full hover:bg-surface inline-flex items-center justify-center text-ink-secondary disabled:opacity-35 cursor-pointer"
               >
@@ -293,16 +306,29 @@ export function ExpandedAudioPlayer() {
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{error}</span>
                 </span>
-                {hasRealAudio && (
-                  <button
-                    type="button"
-                    onClick={retryAudio}
-                    className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer shrink-0"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>إعادة المحاولة</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-3 shrink-0">
+                  {isSoundCloud && (
+                    <a
+                      href={soundCloudExternalUrl || currentEpisode.audio_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold hover:underline"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>فتح المصدر الأصلي</span>
+                    </a>
+                  )}
+                  {hasPlayableAudio && (
+                    <button
+                      type="button"
+                      onClick={retryAudio}
+                      className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>إعادة المحاولة</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>

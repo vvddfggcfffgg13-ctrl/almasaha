@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Bookmark,
   BookmarkCheck,
+  ExternalLink,
   Film,
   Headphones,
   Loader2,
@@ -22,8 +23,8 @@ import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
-import { getMediaExtraMeta, parseKeywords } from '../lib/mediaMeta';
-import { getVisiblePodcastVideoUrl, isPodcastDirectlyPlayable } from '../lib/podcastMeta';
+import { classifyAudioUrl, getMediaExtraMeta, parseKeywords } from '../lib/mediaMeta';
+import { getVisiblePodcastVideoUrl, isPodcastPlayableInAudioPlayer } from '../lib/podcastMeta';
 import {
   formatArabicDate,
   formatDuration,
@@ -146,7 +147,8 @@ export function PodcastEpisodeDetailPage() {
   }
 
   const meta = getMediaExtraMeta('episode', episode.slug || episode.id);
-  const hasDirectAudio = isPodcastDirectlyPlayable(episode);
+  const hasDirectAudio = isPodcastPlayableInAudioPlayer(episode);
+  const isSC = classifyAudioUrl(episode.audio_url) === 'soundcloud';
   const visibleVideoUrl = getVisiblePodcastVideoUrl(episode);
   const isActive = currentEpisode?.id === episode.id;
   const activeTime = isActive ? currentTime : 0;
@@ -287,12 +289,23 @@ export function PodcastEpisodeDetailPage() {
                     <span className="almasaha-eq-bar h-[6px]" />
                   </span>
                   <span className="text-xs font-semibold text-accent">
-                    مشغّل المساحة الصوتي
+                    مشغّل المساحة الصوتي{isSC ? ' · SoundCloud' : ''}
                   </span>
                 </div>
-                <span className="text-[11px] text-ink-muted">
-                  {isActive && isPlaying ? 'يستمر أثناء التصفح' : 'تشغيل صوتي فقط'}
-                </span>
+                <div className="flex items-center gap-2 text-[11px] text-ink-muted">
+                  <span>{isActive && isPlaying ? 'يستمر أثناء التصفح' : 'تشغيل صوتي فقط'}</span>
+                  {isSC && (
+                    <a
+                      href={episode.audio_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-accent font-semibold hover:underline"
+                    >
+                      <span>فتح على SoundCloud</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center gap-3">
@@ -384,20 +397,39 @@ export function PodcastEpisodeDetailPage() {
                 </div>
               </div>
 
+              {isSC && (
+                <p className="text-[11px] text-ink-muted leading-relaxed">
+                  تُشغَّل هذه الحلقة عبر مشغّل SoundCloud الرسمي المدمج في الشريط السفلي المركزي لمجلة المساحة، مع استمرار الصوت أثناء التنقل بين الصفحات.
+                </p>
+              )}
+
               {isActive && audioError && (
                 <div className="p-3 rounded-xl bg-amber-500/12 text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{audioError}</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={retryAudio}
-                    className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>إعادة المحاولة</span>
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {isSC && (
+                      <a
+                        href={episode.audio_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold hover:underline"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>فتح المصدر الأصلي</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={retryAudio}
+                      className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>إعادة المحاولة</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

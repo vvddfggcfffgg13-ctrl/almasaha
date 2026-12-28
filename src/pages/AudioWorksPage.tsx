@@ -19,7 +19,8 @@ import {
   audioWorkToPlayerEpisode,
   audioWorkTypeLabel,
   getVisibleAudioWorkVideoUrl,
-  hasDirectPlayableAudio,
+  hasPlayableAudio,
+  isSoundCloudAudioWork,
   type AudioWork,
   type AudioWorkType,
 } from '../lib/audioWorksConfig';
@@ -253,7 +254,8 @@ export function AudioWorksPage() {
             const isCurrent = currentEpisode?.id === work.id;
             const isThisPlaying = isCurrent && isPlaying;
             const isThisLoading = isCurrent && audioLoading;
-            const hasAudio = hasDirectPlayableAudio(work);
+            const hasAudio = hasPlayableAudio(work);
+            const isSC = isSoundCloudAudioWork(work);
             const visibleVideoUrl = getVisibleAudioWorkVideoUrl(work);
             const attr = audioWorkAttribution(work);
 
@@ -282,6 +284,12 @@ export function AudioWorksPage() {
                   <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-slate-950/65 backdrop-blur-xs text-white text-[11px] font-semibold">
                     {audioWorkTypeLabel(work.work_type)}
                   </span>
+
+                  {isSC && !visibleVideoUrl && (
+                    <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-orange-500/85 backdrop-blur-xs text-white text-[10px] font-semibold">
+                      SoundCloud
+                    </span>
+                  )}
 
                   {/* Separate video option ONLY when admin enabled show_video === true */}
                   {visibleVideoUrl && (

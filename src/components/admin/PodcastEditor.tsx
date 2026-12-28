@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  FileClock,
   Film,
   Headphones,
   Loader2,
@@ -16,17 +18,31 @@ import {
   savePodcastEpisode,
   savePodcastShow,
 } from '../../services/adminService';
-import { STORAGE_BUCKETS, formatSupabaseError } from '../../lib/supabase';
+import {
+  STORAGE_BUCKETS,
+  formatSupabaseError,
+  isSupabaseConfigured,
+} from '../../lib/supabase';
+import {
+  getEditorDraft,
+  hasMeaningfulDraftContent,
+  removeEditorDraft,
+  saveEditorDraft,
+  type PodcastDraftFields,
+  type SavedEditorDraft,
+} from '../../lib/editorDrafts';
 import {
   classifyAudioUrl,
   fromDatetimeLocalValue,
   getMediaExtraMeta,
+  isSoundCloudUrl,
   isValidHttpUrl,
   isYouTubeUrl,
   parseYouTubeVideoId,
   saveMediaExtraMeta,
   toDatetimeLocalValue,
 } from '../../lib/mediaMeta';
+import { resolveSoundCloudTrack } from '../../lib/soundcloud';
 import type { FetchedMediaInfo } from '../../lib/urlMediaFetcher';
 import { formatDuration, slugify } from '../../lib/utils';
 import { useToast } from '../../contexts/ToastContext';
@@ -35,10 +51,12 @@ import { UnifiedMediaSourcePanel, type UnifiedMethod } from './UnifiedMediaSourc
 import { AlmasahaVideoPlayer } from '../media/AlmasahaVideoPlayer';
 import type { Category, PodcastEpisode, PodcastShow } from '../../types/database';
 
-type AudioSourceMode = 'upload' | 'direct' | 'youtube';
+type AudioSourceMode = 'upload' | 'direct' | 'youtube' | 'soundcloud';
+type SaveStatus = 'idle' | 'saving' | 'saved_db' | 'saved_local' | 'error_local';
 
 interface PodcastEditorProps {
   episode: PodcastEpisode | null;
+  initialDraft?: SavedEditorDraft<PodcastDraftFields> | null;
   shows: PodcastShow[];
   categories: Category[];
   actorId: string;
@@ -49,6 +67,7 @@ interface PodcastEditorProps {
 
 export function PodcastEditor({
   episode,
+  initialDraft,
   shows,
   categories,
   actorId,
@@ -58,51 +77,71 @@ export function PodcastEditor({
 }: PodcastEditorProps) {
   const { toast } = useToast();
   const initialMeta = episode ? getMediaExtraMeta('episode', episode.slug || episode.id) : {};
+  const d = initialDraft?.data;
 
   const detectInitialMode = (): AudioSourceMode => {
+    if (d?.sourceMode) return d.sourceMode;
     if (!episode?.audio_url) return 'upload';
     const kind = classifyAudioUrl(episode.audio_url);
+    if (kind === 'soundcloud') return 'soundcloud';
     if (kind === 'youtube') return 'youtube';
     if (kind === 'direct') return 'direct';
     return 'upload';
   };
 
-  const [title, setTitle] = useState(episode?.title ?? '');
-  const [subtitle, setSubtitle] = useState(initialMeta.subtitle ?? '');
-  const [description, setDescription] = useState(episode?.description ?? '');
-  const [showId, setShowId] = useState(episode?.show_id ?? shows[0]?.id ?? '');
+  const initialMode = detectInitialMode();
+
+  const [currentEpisode, setCurrentEpisode] = useState<PodcastEpisode | null>(episode);
+  const [title, setTitle] = useState(d?.title ?? episode?.title ?? '');
+  const [subtitle, setSubtitle] = useState(d?.subtitle ?? initialMeta.subtitle ?? '');
+  const [description, setDescription] = useState(d?.description ?? episode?.description ?? '');
+  const [showId, setShowId] = useState(d?.showId ?? episode?.show_id ?? shows[0]?.id ?? '');
   const [episodeNumber, setEpisodeNumber] = useState(
-    episode?.episode_number ? String(episode.episode_number) : ''
+    d?.episodeNumber ?? (episode?.episode_number ? String(episode.episode_number) : '')
   );
-  const [publishedAt, setPublishedAt] = useState(toDatetimeLocalValue(episode?.published_at));
-  const [durationSeconds, setDurationSeconds] = useState(episode?.duration_seconds ?? 0);
+  const [publishedAt, setPublishedAt] = useState(
+    d?.publishedAt ?? toDatetimeLocalValue(episode?.published_at)
+  );
+  const [durationSeconds, setDurationSeconds] = useState(
+    d?.durationSeconds ?? episode?.duration_seconds ?? 0
+  );
   const [isPublished, setIsPublished] = useState(episode?.is_published ?? false);
 
-  const [coverUrl, setCoverUrl] = useState(episode?.cover_image_url ?? '');
+  const [coverUrl, setCoverUrl] = useState(d?.coverUrl ?? episode?.cover_image_url ?? '');
   const [coverFileName, setCoverFileName] = useState('');
   const [coverFileSize, setCoverFileSize] = useState(0);
   const [coverPreviewError, setCoverPreviewError] = useState(false);
-  const [videoUrl, setVideoUrl] = useState(episode?.video_url ?? '');
-  const [showVideo, setShowVideo] = useState<boolean>(episode?.show_video === true);
-
-  const [sourceMode, setSourceMode] = useState<AudioSourceMode>(detectInitialMode);
-  const [method, setMethod] = useState<UnifiedMethod>(
-    detectInitialMode() === 'upload' && episode?.audio_url ? 'upload' : 'link'
+  const [videoUrl, setVideoUrl] = useState(d?.videoUrl ?? episode?.video_url ?? '');
+  const [showVideo, setShowVideo] = useState<boolean>(
+    d ? d.showVideo === true : episode?.show_video === true
   );
-  const [audioUrl, setAudioUrl] = useState(episode?.audio_url ?? '');
-  const [audioFileName, setAudioFileName] = useState(initialMeta.source_file_name ?? '');
-  const [audioFileSize, setAudioFileSize] = useState(initialMeta.source_file_size ?? 0);
-  const [sourceName, setSourceName] = useState(initialMeta.source_name ?? '');
-  const [sourceUrl, setSourceUrl] = useState(initialMeta.source_url ?? '');
+
+  const [sourceMode, setSourceMode] = useState<AudioSourceMode>(initialMode);
+  const [method, setMethod] = useState<UnifiedMethod>(
+    d?.method ?? (initialMode === 'upload' && episode?.audio_url ? 'upload' : 'link')
+  );
+  const [audioUrl, setAudioUrl] = useState(d?.audioUrl ?? episode?.audio_url ?? '');
+  const [audioFileName, setAudioFileName] = useState(
+    d?.audioFileName ?? initialMeta.source_file_name ?? ''
+  );
+  const [audioFileSize, setAudioFileSize] = useState(
+    d?.audioFileSize ?? initialMeta.source_file_size ?? 0
+  );
+  const [sourceName, setSourceName] = useState(d?.sourceName ?? initialMeta.source_name ?? '');
+  const [sourceUrl, setSourceUrl] = useState(d?.sourceUrl ?? initialMeta.source_url ?? '');
 
   // Optional SEO & cover metadata (localStorage without altering DB schema)
   const [seoOpen, setSeoOpen] = useState(false);
-  const [slug, setSlug] = useState(episode?.slug ?? '');
-  const [seoTitle, setSeoTitle] = useState(initialMeta.seo_title ?? '');
-  const [seoDescription, setSeoDescription] = useState(initialMeta.seo_description ?? '');
-  const [seoKeywords, setSeoKeywords] = useState(initialMeta.seo_keywords ?? '');
-  const [coverAlt, setCoverAlt] = useState(initialMeta.cover_alt ?? '');
-  const [coverCaption, setCoverCaption] = useState(initialMeta.cover_caption ?? '');
+  const [slug, setSlug] = useState(d?.slug ?? episode?.slug ?? '');
+  const [seoTitle, setSeoTitle] = useState(d?.seoTitle ?? initialMeta.seo_title ?? '');
+  const [seoDescription, setSeoDescription] = useState(
+    d?.seoDescription ?? initialMeta.seo_description ?? ''
+  );
+  const [seoKeywords, setSeoKeywords] = useState(d?.seoKeywords ?? initialMeta.seo_keywords ?? '');
+  const [coverAlt, setCoverAlt] = useState(d?.coverAlt ?? initialMeta.cover_alt ?? '');
+  const [coverCaption, setCoverCaption] = useState(
+    d?.coverCaption ?? initialMeta.cover_caption ?? ''
+  );
 
   // Quick inline show creator (since podcast_episodes.show_id is required)
   const [creatingShow, setCreatingShow] = useState(shows.length === 0);
@@ -113,13 +152,151 @@ export function PodcastEditor({
   const [savingShow, setSavingShow] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>(
+    initialDraft ? 'saved_local' : episode ? 'saved_db' : 'idle'
+  );
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(initialDraft?.updatedAt ?? null);
+  const [pendingRecoveryDraft, setPendingRecoveryDraft] =
+    useState<SavedEditorDraft<PodcastDraftFields> | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
+  const hydratedRef = useRef(false);
+  const skipNextAutosaveRef = useRef(true);
+
+  const collectDraftFields = (): PodcastDraftFields => ({
+    title,
+    subtitle,
+    description,
+    showId,
+    episodeNumber,
+    publishedAt,
+    durationSeconds,
+    isPublished,
+    coverUrl,
+    videoUrl,
+    showVideo,
+    sourceMode,
+    method,
+    audioUrl,
+    audioFileName,
+    audioFileSize,
+    sourceName,
+    sourceUrl,
+    slug,
+    seoTitle,
+    seoDescription,
+    seoKeywords,
+    coverAlt,
+    coverCaption,
+  });
+
+  const applyDraftFields = (fields: PodcastDraftFields) => {
+    skipNextAutosaveRef.current = true;
+    setTitle(fields.title);
+    setSubtitle(fields.subtitle);
+    setDescription(fields.description);
+    setShowId(fields.showId);
+    setEpisodeNumber(fields.episodeNumber);
+    setPublishedAt(fields.publishedAt);
+    setDurationSeconds(fields.durationSeconds);
+    setCoverUrl(fields.coverUrl);
+    setVideoUrl(fields.videoUrl);
+    setShowVideo(fields.showVideo === true);
+    setSourceMode(fields.sourceMode);
+    setMethod(fields.method);
+    setAudioUrl(fields.audioUrl);
+    setAudioFileName(fields.audioFileName);
+    setAudioFileSize(fields.audioFileSize);
+    setSourceName(fields.sourceName);
+    setSourceUrl(fields.sourceUrl);
+    setSlug(fields.slug);
+    setSeoTitle(fields.seoTitle);
+    setSeoDescription(fields.seoDescription);
+    setSeoKeywords(fields.seoKeywords);
+    setCoverAlt(fields.coverAlt);
+    setCoverCaption(fields.coverCaption);
+  };
 
   useEffect(() => {
     if (!showId && shows.length > 0) {
       setShowId(shows[0].id);
     }
   }, [shows, showId]);
+
+  useEffect(() => {
+    if (episode && episode.id !== currentEpisode?.id) {
+      setCurrentEpisode(episode);
+    }
+    if (!initialDraft && !hydratedRef.current) {
+      hydratedRef.current = true;
+      const existing = getEditorDraft<PodcastDraftFields>(
+        'podcast_episode',
+        actorId,
+        episode?.id ?? null
+      );
+      if (existing && !existing.syncedToServer && hasMeaningfulDraftContent(existing.data)) {
+        setPendingRecoveryDraft(existing);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [episode?.id, actorId]);
+
+  // Debounced reliable local autosave so edits survive route change, refresh, and browser close
+  useEffect(() => {
+    if (skipNextAutosaveRef.current) {
+      skipNextAutosaveRef.current = false;
+      return;
+    }
+    if (pendingRecoveryDraft) return;
+
+    const fields = collectDraftFields();
+    if (!hasMeaningfulDraftContent(fields)) return;
+
+    const timer = window.setTimeout(() => {
+      const savedLocal = saveEditorDraft<PodcastDraftFields>({
+        kind: 'podcast_episode',
+        actorId,
+        targetId: currentEpisode?.id ?? null,
+        serverSnapshotAt: currentEpisode?.published_at ?? null,
+        titlePreview: fields.title || 'مسودة حلقة بودكاست',
+        data: fields,
+        syncedToServer: false,
+      });
+      if (savedLocal) {
+        setSaveStatus((prev) => (prev === 'error_local' ? 'error_local' : 'saved_local'));
+        setLastSavedAt(savedLocal.updatedAt);
+      }
+    }, 800);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    title,
+    subtitle,
+    description,
+    showId,
+    episodeNumber,
+    publishedAt,
+    durationSeconds,
+    coverUrl,
+    videoUrl,
+    showVideo,
+    sourceMode,
+    method,
+    audioUrl,
+    audioFileName,
+    audioFileSize,
+    sourceName,
+    sourceUrl,
+    slug,
+    seoTitle,
+    seoDescription,
+    seoKeywords,
+    coverAlt,
+    coverCaption,
+    actorId,
+    currentEpisode?.id,
+    pendingRecoveryDraft,
+  ]);
 
   const selectedShow = shows.find((s) => s.id === showId) ?? null;
   const directAudioKind = classifyAudioUrl(audioUrl);
@@ -182,22 +359,58 @@ export function PodcastEditor({
 
   const handleSave = async (publishState: boolean) => {
     setLastError(null);
+    const cleanTitle = title.trim();
+    const cleanAudioUrl = audioUrl.trim();
 
-    if (!title.trim()) {
-      setLastError('عنوان الحلقة مطلوب.');
+    const persistLocalOnly = (reason: string, isError = false) => {
+      const savedLocal = saveEditorDraft<PodcastDraftFields>({
+        kind: 'podcast_episode',
+        actorId,
+        targetId: currentEpisode?.id ?? null,
+        serverSnapshotAt: currentEpisode?.published_at ?? null,
+        titlePreview: cleanTitle || 'مسودة حلقة بودكاست',
+        data: collectDraftFields(),
+        syncedToServer: false,
+      });
+      if (savedLocal) {
+        setLastSavedAt(savedLocal.updatedAt);
+        setSaveStatus(isError ? 'error_local' : 'saved_local');
+        toast(reason, isError ? 'error' : 'info');
+      } else {
+        setSaveStatus('error_local');
+        setLastError('تعذّر حفظ المسودة محلياً في المتصفح.');
+      }
+    };
+
+    // Because podcast_episodes.show_id & audio_url are NOT NULL in Supabase,
+    // incomplete drafts are honestly saved locally in this browser (never faking a server save).
+    if (!publishState && (!isSupabaseConfigured || !cleanTitle || !showId || !cleanAudioUrl)) {
+      if (!isSupabaseConfigured) {
+        persistLocalOnly('تم حفظ المسودة محلياً في هذا المتصفح (قاعدة البيانات غير مرتبطة).');
+      } else {
+        persistLocalOnly(
+          'تم حفظ المسودة محلياً في هذا المتصفح. أضف العنوان والبرنامج ومصدر الصوت للحفظ في قاعدة البيانات.'
+        );
+      }
+      return;
+    }
+
+    if (!cleanTitle) {
+      setLastError('عنوان الحلقة مطلوب قبل النشر.');
       return;
     }
     if (!showId) {
       setLastError('يرجى اختيار برنامج صوتي أو إنشاء برنامج جديد أولاً.');
       return;
     }
-    const cleanAudioUrl = audioUrl.trim();
     if (!cleanAudioUrl) {
-      setLastError('يرجى لصق رابط حلقة صالح / YouTube رسمي أو رفع ملف صوتي MP3 اختيارياً.');
+      setLastError('يرجى لصق رابط حلقة صالح / SoundCloud / YouTube رسمي أو رفع ملف صوتي MP3 اختيارياً.');
       return;
     }
     const effectiveMode: AudioSourceMode = isYouTubeUrl(cleanAudioUrl)
       ? 'youtube'
+      : isSoundCloudUrl(cleanAudioUrl)
+      ? 'soundcloud'
       : sourceMode === 'upload'
       ? 'upload'
       : 'direct';
@@ -205,7 +418,7 @@ export function PodcastEditor({
       setLastError('رابط YouTube غير صالح. استخدم رابط حلقة YouTube مثل https://www.youtube.com/watch?v=... أو https://youtu.be/...');
       return;
     }
-    if (effectiveMode !== 'youtube' && directAudioKind === 'invalid') {
+    if (effectiveMode !== 'youtube' && effectiveMode !== 'soundcloud' && directAudioKind === 'invalid') {
       setLastError('رابط الملف الصوتي غير صالح. يرجى التأكد من أن الرابط يبدأ بـ https:// أو http://');
       return;
     }
@@ -223,13 +436,27 @@ export function PodcastEditor({
     }
 
     setSaving(true);
+    setSaveStatus('saving');
     try {
-      const finalSlug = slugify(slug.trim() || title.trim());
+      // Verify SoundCloud embeddability before publishing
+      if (effectiveMode === 'soundcloud' && publishState) {
+        const scCheck = await resolveSoundCloudTrack(cleanAudioUrl);
+        if (!scCheck.ok || !scCheck.playable) {
+          const msg =
+            scCheck.error ||
+            'لا يمكن نشر هذا الرابط لأن SoundCloud يمنع تضمينه الخارجي. يمكنك حفظه كمسودة محلية.';
+          setLastError(msg);
+          persistLocalOnly('التعديلات محفوظة محلياً كمسودة — تعذّر التحقق من تشغيل رابط SoundCloud للنشر.', true);
+          return;
+        }
+      }
+
+      const finalSlug = slugify(slug.trim() || cleanTitle);
       const saved = await savePodcastEpisode(
         {
-          id: episode?.id,
+          id: currentEpisode?.id,
           show_id: showId,
-          title,
+          title: cleanTitle,
           slug: finalSlug,
           description,
           audio_url: cleanAudioUrl,
@@ -257,17 +484,31 @@ export function PodcastEditor({
         source_url: sourceUrl.trim() || undefined,
       });
 
+      // Clear local unsynced draft after confirmed DB save
+      removeEditorDraft('podcast_episode', actorId, null);
+      removeEditorDraft('podcast_episode', actorId, currentEpisode?.id ?? null);
+      removeEditorDraft('podcast_episode', actorId, saved.id);
+
+      skipNextAutosaveRef.current = true;
+      setCurrentEpisode(saved);
+      setSourceMode(effectiveMode);
       setSlug(saved.slug);
       setIsPublished(saved.is_published);
+      setSaveStatus('saved_db');
+      setLastSavedAt(new Date().toISOString());
+      setPendingRecoveryDraft(null);
+
       toast(
-        publishState ? 'تم حفظ الحلقة ونشرها بنجاح.' : 'تم حفظ الحلقة كمسودة بنجاح.',
+        publishState
+          ? 'تم الحفظ في قاعدة البيانات ونشر الحلقة بنجاح.'
+          : 'تم حفظ المسودة في قاعدة البيانات بنجاح.',
         'success'
       );
       onSaved(saved);
     } catch (err) {
-      const msg = formatSupabaseError(err, 'تعذّر حفظ الحلقة الصوتية.');
+      const msg = formatSupabaseError(err, 'تعذّر الحفظ على الخادم — التعديلات محفوظة محلياً كمسودة.');
       setLastError(msg);
-      toast(msg, 'error');
+      persistLocalOnly('تعذّر الحفظ على الخادم — تم حفظ تعديلاتك محلياً في المتصفح.', true);
     } finally {
       setSaving(false);
     }
@@ -281,15 +522,50 @@ export function PodcastEditor({
           <button
             type="button"
             onClick={onCancel}
-            className="ios-tap w-9 h-9 rounded-xl admin-glass-subtle-btn inline-flex items-center justify-center shrink-0 cursor-pointer"
-            aria-label="العودة"
+            className="ios-tap min-h-[38px] px-3 rounded-xl admin-glass-subtle-btn inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer"
+            aria-label="العودة إلى القائمة"
           >
             <ArrowRight className="w-4 h-4" />
+            <span className="hidden sm:inline">العودة إلى القائمة</span>
           </button>
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold text-accent">
-              {episode ? 'تعديل حلقة صوتية' : 'إضافة حلقة صوتية جديدة'}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-[11px] font-semibold text-accent">
+                {currentEpisode ? 'تعديل حلقة صوتية' : 'إضافة حلقة صوتية جديدة'}
+              </p>
+              {saveStatus !== 'idle' && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                    saveStatus === 'saving'
+                      ? 'bg-accent-soft text-accent'
+                      : saveStatus === 'saved_db'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : saveStatus === 'saved_local'
+                      ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                      : 'bg-rose-500/15 text-rose-700 dark:text-rose-200'
+                  }`}
+                >
+                  {saveStatus === 'saving' && <Loader2 className="w-3 h-3 animate-spin" />}
+                  {saveStatus === 'saved_db' && <CheckCircle2 className="w-3 h-3" />}
+                  {saveStatus === 'saved_local' && <FileClock className="w-3 h-3" />}
+                  {saveStatus === 'error_local' && <AlertCircle className="w-3 h-3" />}
+                  <span>
+                    {saveStatus === 'saving'
+                      ? 'جارٍ الحفظ...'
+                      : saveStatus === 'saved_db'
+                      ? 'تم الحفظ في قاعدة البيانات'
+                      : saveStatus === 'saved_local'
+                      ? 'محفوظ محلياً كمسودة (في هذا المتصفح)'
+                      : 'تعذّر الحفظ على الخادم — محفوظ محلياً'}
+                  </span>
+                  {lastSavedAt && saveStatus !== 'saving' && (
+                    <span className="font-mono opacity-80">
+                      · {new Date(lastSavedAt).toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
             <h2 className="text-lg sm:text-xl font-bold text-ink truncate">
               {title.trim() || 'حلقة بودكاست بدون عنوان'}
             </h2>
@@ -297,9 +573,9 @@ export function PodcastEditor({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {episode?.slug && (
+          {currentEpisode?.slug && (
             <a
-              href={`/podcast/${episode.slug}${!isPublished ? '?preview=1' : ''}`}
+              href={`/podcast/${currentEpisode.slug}${!isPublished ? '?preview=1' : ''}`}
               target="_blank"
               rel="noopener noreferrer"
               className="ios-tap min-h-[38px] px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5"
@@ -315,7 +591,7 @@ export function PodcastEditor({
             className="ios-tap min-h-[38px] px-4 rounded-xl admin-glass-subtle-btn text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>حفظ كمسودة</span>
+            <span>حفظ المسودة</span>
           </button>
           <button
             type="button"
@@ -324,10 +600,58 @@ export function PodcastEditor({
             className="ios-tap min-h-[38px] px-4 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Headphones className="w-3.5 h-3.5" />}
-            <span>{isPublished ? 'حفظ التعديلات (منشورة)' : 'نشر الحلقة'}</span>
+            <span>{isPublished ? 'حفظ التعديلات' : 'نشر الحلقة'}</span>
           </button>
         </div>
       </div>
+
+      {/* Recovery banner when a local draft exists for this existing server record */}
+      {pendingRecoveryDraft && (
+        <div className="rounded-2xl bg-amber-500/12 border border-amber-500/30 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-100">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <FileClock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <div className="space-y-0.5">
+              <p className="font-bold">توجد مسودة محلية غير مزامنة لهذه الحلقة في هذا المتصفح</p>
+              <p className="text-[11px] opacity-85">
+                آخر حفظ محلي:{' '}
+                {new Date(pendingRecoveryDraft.updatedAt).toLocaleString('ar-IQ', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  day: 'numeric',
+                  month: 'short',
+                })}
+                {' '}— لن يتم استبدال نسخة قاعدة البيانات تلقائياً.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                applyDraftFields(pendingRecoveryDraft.data);
+                setSaveStatus('saved_local');
+                setLastSavedAt(pendingRecoveryDraft.updatedAt);
+                setPendingRecoveryDraft(null);
+                toast('تمت استعادة النسخة المحلية داخل المحرر.', 'success');
+              }}
+              className="ios-tap min-h-[34px] px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
+            >
+              استعادة النسخة المحلية
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                removeEditorDraft('podcast_episode', actorId, currentEpisode?.id ?? null);
+                setPendingRecoveryDraft(null);
+                toast('تم الاحتفاظ بنسخة قاعدة البيانات وتجاهل المسودة المحلية.', 'info');
+              }}
+              className="ios-tap min-h-[34px] px-3 rounded-lg bg-surface hairline text-ink font-medium cursor-pointer"
+            >
+              تجاهل والاحتفاظ بنسخة الخادم
+            </button>
+          </div>
+        </div>
+      )}
 
       {lastError && (
         <div className="p-3.5 rounded-2xl bg-rose-500/12 border border-rose-500/25 flex items-start gap-2 text-xs text-rose-700 dark:text-rose-200">
@@ -414,6 +738,7 @@ export function PodcastEditor({
               onProviderModeChange={(next) => {
                 if (next === 'storage') setSourceMode('upload');
                 else if (next === 'youtube') setSourceMode('youtube');
+                else if (next === 'soundcloud') setSourceMode('soundcloud');
                 else setSourceMode('direct');
               }}
               fileName={audioFileName}
@@ -424,8 +749,8 @@ export function PodcastEditor({
               accept="audio/mpeg,audio/mp3,audio/mp4,audio/x-m4a,audio/wav,audio/ogg,.mp3,.m4a,.wav,.ogg"
               uploadLabel="رفع ملف صوتي إلى حاوية podcast-audio"
               uploadHint="يُفضّل صيغة MP3 (وتدعم الحاوية أيضاً M4A، WAV، OGG، MP4) بحد أقصى 100 MB (اختياري)."
-              linkLabel="رابط الحلقة (رابط MP3 مباشر أو YouTube رسمي)"
-              linkPlaceholder="https://www.youtube.com/watch?v=... أو https://cdn.example.com/ep.mp3"
+              linkLabel="رابط الحلقة (MP3 مباشر أو SoundCloud أو YouTube رسمي)"
+              linkPlaceholder="https://on.soundcloud.com/... أو https://cdn.example.com/ep.mp3 أو YouTube"
               sourceName={sourceName}
               onSourceNameChange={setSourceName}
               sourceUrl={sourceUrl}
@@ -470,7 +795,7 @@ export function PodcastEditor({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-surface-subtle/75 hairline">
-              <span className="text-xs font-bold text-ink">تشغيل عرض الفيديو</span>
+              <span className="text-xs font-bold text-ink">عرض الفيديو للزوار</span>
               <div className="grid grid-cols-2 gap-1.5 w-36">
                 <button
                   type="button"

@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Edit3,
   ExternalLink,
+  FileClock,
   Music,
   Plus,
+  Radio,
   Search,
   Trash2,
   Youtube,
@@ -15,9 +17,16 @@ import {
   AUDIO_WORK_CATEGORIES,
   audioWorkAttribution,
   audioWorkTypeLabel,
+  isSoundCloudAudioWork,
   type AudioWork,
   type AudioWorkType,
 } from '../../lib/audioWorksConfig';
+import {
+  listEditorDrafts,
+  removeEditorDraftByKey,
+  type AudioWorkDraftFields,
+  type SavedEditorDraft,
+} from '../../lib/editorDrafts';
 import { formatArabicDate, formatDuration } from '../../lib/utils';
 import { deleteAudioWork, setAudioWorkPublished } from '../../services/adminService';
 import { EmptyState } from '../ui/EmptyState';
@@ -46,16 +55,34 @@ export function AudioWorksManager({
 
   const [editingWork, setEditingWork] = useState<AudioWork | null>(null);
   const [creating, setCreating] = useState(mode === 'create');
+  const [activeDraft, setActiveDraft] = useState<SavedEditorDraft<AudioWorkDraftFields> | null>(null);
+  const [localDrafts, setLocalDrafts] = useState<SavedEditorDraft<AudioWorkDraftFields>[]>([]);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | AudioWorkType>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<AudioWork | null>(null);
+  const prevModeRef = useRef<AudioWorksManagerMode>(mode);
+
+  const reloadLocalDrafts = () => {
+    setLocalDrafts(
+      listEditorDrafts('audio_work', actorId) as SavedEditorDraft<AudioWorkDraftFields>[]
+    );
+  };
 
   useEffect(() => {
+    reloadLocalDrafts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actorId, creating, editingWork?.id]);
+
+  useEffect(() => {
+    if (prevModeRef.current === mode) return;
+    prevModeRef.current = mode;
     if (mode === 'create') {
+      setActiveDraft(null);
       setEditingWork(null);
       setCreating(true);
     } else {
+      setActiveDraft(null);
       setCreating(false);
       setEditingWork(null);
     }
@@ -113,17 +140,22 @@ export function AudioWorksManager({
     return (
       <AudioWorkEditor
         work={editingWork}
+        initialDraft={activeDraft}
         actorId={actorId}
         onCancel={() => {
+          setActiveDraft(null);
           setCreating(false);
           setEditingWork(null);
+          reloadLocalDrafts();
           if (mode === 'create') onModeChange('all');
         }}
-        onSaved={async () => {
-          await onRefresh();
+        onSaved={async (saved) => {
+          // Stay inside editor after saving — never close editor or redirect!
+          setEditingWork(saved);
           setCreating(false);
-          setEditingWork(null);
-          onModeChange('all');
+          setActiveDraft(null);
+          reloadLocalDrafts();
+          await onRefresh();
         }}
       />
     );
@@ -157,6 +189,66 @@ export function AudioWorksManager({
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{loadError}</span>
         </div>
+      )}
+
+      {/* Local browser saved drafts (honestly distinguished from server DB rows) */}
+      {localDrafts.length > 0 && (
+        <section className="ios-card p-4 space-y-3 border border-amber-500/25 bg-amber-500/5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-100">
+              <FileClock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>مسودات محفوظة محلياً في هذا المتصفح ({localDrafts.length})</span>
+            </div>
+            <span className="text-[11px] text-ink-muted">لا تُنشر تلقائياً</span>
+          </div>
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {localDrafts.map((draft) => {
+              const target = draft.targetId ? works.find((w) => w.id === draft.targetId) ?? null : null;
+              return (
+                <div key={draft.key} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-ink truncate">
+                      {draft.titlePreview}
+                    </p>
+                    <p className="text-[11px] text-ink-muted">
+                      {draft.targetId ? 'مسودة تعديل لعمل موجود' : 'مسودة عمل جديد'} · محفوظ محلياً كمسودة ·{' '}
+                      {new Date(draft.updatedAt).toLocaleString('ar-IQ', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveDraft(draft);
+                        setEditingWork(target);
+                        setCreating(!target);
+                      }}
+                      className="ios-tap min-h-[32px] px-3 rounded-full bg-accent text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      استئناف التحرير
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removeEditorDraftByKey(draft.key);
+                        reloadLocalDrafts();
+                        toast('تم حذف المسودة المحلية.', 'info');
+                      }}
+                      className="ios-tap min-h-[32px] px-2.5 rounded-full bg-surface-subtle hover:text-rose-600 text-[11px] font-medium text-ink-muted cursor-pointer"
+                    >
+                      حذف المسودة
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Status tabs & Search */}
@@ -276,6 +368,12 @@ export function AudioWorksManager({
                         <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400">
                           <Youtube className="w-3 h-3" />
                           <span>YouTube</span>
+                        </span>
+                      )}
+                      {isSoundCloudAudioWork(w) && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-orange-500/12 text-orange-700 dark:text-orange-300">
+                          <Radio className="w-3 h-3" />
+                          <span>SoundCloud</span>
                         </span>
                       )}
                     </div>

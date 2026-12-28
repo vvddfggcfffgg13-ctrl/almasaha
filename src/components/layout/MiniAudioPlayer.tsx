@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  ExternalLink,
   Loader2,
   Maximize2,
   Pause,
@@ -35,7 +36,9 @@ export function MiniAudioPlayer() {
     currentTime,
     duration,
     volume,
-    hasRealAudio,
+    hasPlayableAudio,
+    isSoundCloud,
+    soundCloudExternalUrl,
     togglePlay,
     nextTrack,
     prevTrack,
@@ -86,7 +89,7 @@ export function MiniAudioPlayer() {
         <button
           type="button"
           onClick={togglePlay}
-          disabled={!hasRealAudio}
+          disabled={!hasPlayableAudio}
           aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
           className="ios-tap w-10 h-10 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45 shadow-sm"
         >
@@ -126,7 +129,7 @@ export function MiniAudioPlayer() {
               <span className="almasaha-eq-bar h-[6px]" />
             </span>
             <span className="text-[10px] font-semibold text-accent truncate">
-              المساحة · {kindLabel}
+              المساحة · {kindLabel}{isSoundCloud ? ' · SoundCloud' : ''}
             </span>
           </div>
           <p className="text-sm font-semibold text-ink truncate group-hover:text-accent transition-colors leading-tight">
@@ -144,7 +147,7 @@ export function MiniAudioPlayer() {
           <button
             type="button"
             onClick={() => skip(15)}
-            disabled={!hasRealAudio}
+            disabled={!hasPlayableAudio}
             aria-label="تقديم 15 ثانية"
             className="text-ink-muted hover:text-ink cursor-pointer disabled:opacity-40"
           >
@@ -158,7 +161,7 @@ export function MiniAudioPlayer() {
             min={0}
             max={progressMax}
             value={Math.min(currentTime, progressMax)}
-            disabled={!hasRealAudio}
+            disabled={!hasPlayableAudio}
             onChange={(e) => seek(Number(e.target.value))}
             aria-label="شريط تقدم الصوت"
             style={{ '--range-pct': `${progressPct}%` } as CSSProperties}
@@ -170,7 +173,7 @@ export function MiniAudioPlayer() {
           <button
             type="button"
             onClick={() => skip(-15)}
-            disabled={!hasRealAudio}
+            disabled={!hasPlayableAudio}
             aria-label="تأخير 15 ثانية"
             className="text-ink-muted hover:text-ink cursor-pointer disabled:opacity-40"
           >
@@ -227,7 +230,7 @@ export function MiniAudioPlayer() {
       </div>
 
       {/* Compact mobile seek bar */}
-      {hasRealAudio && (
+      {hasPlayableAudio && (
         <div className="flex md:hidden items-center gap-2">
           {queue.length > 1 && (
             <button
@@ -276,20 +279,33 @@ export function MiniAudioPlayer() {
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{error}</span>
           </span>
-          {hasRealAudio ? (
-            <button
-              type="button"
-              onClick={retryAudio}
-              className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer shrink-0"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>إعادة المحاولة</span>
-            </button>
-          ) : (
-            <Link to={detailPath} className="font-semibold hover:underline shrink-0">
-              {isWork ? 'فتح العمل الصوتي' : 'فتح الحلقة'}
-            </Link>
-          )}
+          <div className="flex items-center gap-3 shrink-0">
+            {isSoundCloud && (
+              <a
+                href={soundCloudExternalUrl || currentEpisode.audio_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold hover:underline"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>فتح المصدر الأصلي</span>
+              </a>
+            )}
+            {hasPlayableAudio ? (
+              <button
+                type="button"
+                onClick={retryAudio}
+                className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>إعادة المحاولة</span>
+              </button>
+            ) : (
+              <Link to={detailPath} className="font-semibold hover:underline">
+                {isWork ? 'فتح العمل الصوتي' : 'فتح الحلقة'}
+              </Link>
+            )}
+          </div>
         </div>
       )}
     </aside>

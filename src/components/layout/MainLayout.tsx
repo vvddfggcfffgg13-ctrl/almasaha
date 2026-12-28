@@ -13,7 +13,7 @@ import { MiniAudioPlayer } from './MiniAudioPlayer';
 import { ExpandedAudioPlayer } from './ExpandedAudioPlayer';
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
-  const { currentEpisode } = useAudioPlayer();
+  const { currentEpisode, isSoundCloud, soundCloudError } = useAudioPlayer();
   const { pathname } = useLocation();
   const isAdminRoute = pathname.startsWith('/admin');
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
@@ -43,7 +43,11 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
 
       <div
         className={`flex-1 flex flex-col ${
-          currentEpisode ? 'pb-36 lg:pb-20' : 'pb-20 lg:pb-0'
+          currentEpisode
+            ? isSoundCloud && !soundCloudError
+              ? 'pb-80 lg:pb-64'
+              : 'pb-36 lg:pb-20'
+            : 'pb-20 lg:pb-0'
         }`}
       >
         {!isSupabaseConfigured && (

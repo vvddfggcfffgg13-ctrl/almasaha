@@ -159,7 +159,8 @@ export function parseAudioWorkDescription(
     const validKind: AudioSourceKind =
       parsed.source_kind === 'storage' ||
       parsed.source_kind === 'direct' ||
-      parsed.source_kind === 'youtube'
+      parsed.source_kind === 'youtube' ||
+      parsed.source_kind === 'soundcloud'
         ? parsed.source_kind
         : fallback.source_kind;
 
@@ -292,6 +293,23 @@ export function hasDirectPlayableAudio(
 ): boolean {
   const kind = classifyAudioUrl(work.audio_url);
   return kind === 'storage' || kind === 'direct';
+}
+
+export function isSoundCloudAudioWork(
+  work: Pick<AudioWork, 'audio_url' | 'source_kind'>
+): boolean {
+  return work.source_kind === 'soundcloud' || classifyAudioUrl(work.audio_url) === 'soundcloud';
+}
+
+/**
+ * Returns true if the audio work can be played directly inside the centralized ALMASAHA audio player
+ * (uploaded storage file, direct audio URL, or official embeddable SoundCloud track).
+ */
+export function hasPlayableAudio(
+  work: Pick<AudioWork, 'audio_url' | 'source_kind'>
+): boolean {
+  const kind = classifyAudioUrl(work.audio_url);
+  return kind === 'storage' || kind === 'direct' || kind === 'soundcloud';
 }
 
 export function audioWorkAttribution(work: Pick<AudioWork, 'poet_name' | 'performer_name'>): string {

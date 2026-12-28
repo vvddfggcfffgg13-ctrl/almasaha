@@ -6,6 +6,7 @@ import {
   Bookmark,
   BookmarkCheck,
   Calendar,
+  ExternalLink,
   Film,
   Loader2,
   Mic2,
@@ -31,7 +32,8 @@ import {
   audioWorkToPlayerEpisode,
   audioWorkTypeLabel,
   getVisibleAudioWorkVideoUrl,
-  hasDirectPlayableAudio,
+  hasPlayableAudio,
+  isSoundCloudAudioWork,
   type AudioWork,
 } from '../lib/audioWorksConfig';
 import {
@@ -170,7 +172,8 @@ export function AudioWorkDetailPage() {
     );
   }
 
-  const hasAudio = hasDirectPlayableAudio(work);
+  const hasAudio = hasPlayableAudio(work);
+  const isSC = isSoundCloudAudioWork(work);
   const visibleVideoUrl = getVisibleAudioWorkVideoUrl(work);
   const isCurrent = currentEpisode?.id === work.id;
   const isThisPlaying = isCurrent && isPlaying;
@@ -340,12 +343,23 @@ export function AudioWorkDetailPage() {
                     <span className="almasaha-eq-bar h-[6px]" />
                   </span>
                   <span className="text-xs font-semibold text-accent">
-                    مشغّل المساحة الصوتي
+                    مشغّل المساحة الصوتي{isSC ? ' · SoundCloud' : ''}
                   </span>
                 </div>
-                <span className="text-[11px] text-ink-muted">
-                  {isThisPlaying ? 'يستمر أثناء التصفح' : 'تشغيل صوتي فقط'}
-                </span>
+                <div className="flex items-center gap-2 text-[11px] text-ink-muted">
+                  <span>{isThisPlaying ? 'يستمر أثناء التصفح' : 'تشغيل صوتي فقط'}</span>
+                  {isSC && (
+                    <a
+                      href={work.audio_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-accent font-semibold hover:underline"
+                    >
+                      <span>فتح على SoundCloud</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center gap-4">
@@ -441,20 +455,39 @@ export function AudioWorkDetailPage() {
                 </div>
               </div>
 
+              {isSC && (
+                <p className="text-[11px] text-ink-muted leading-relaxed">
+                  يُشغَّل هذا العمل عبر مشغّل SoundCloud الرسمي المدمج في الشريط السفلي المركزي لمجلة المساحة، مع استمرار الصوت أثناء التنقل بين الصفحات.
+                </p>
+              )}
+
               {isCurrent && audioError && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/12 text-amber-900 dark:text-amber-100 text-xs">
                   <span className="inline-flex items-center gap-1.5">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{audioError}</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={retryAudio}
-                    className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>إعادة المحاولة</span>
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {isSC && (
+                      <a
+                        href={work.audio_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold hover:underline"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>فتح المصدر الأصلي</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={retryAudio}
+                      className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>إعادة المحاولة</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -564,7 +597,7 @@ export function AudioWorkDetailPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (!hasDirectPlayableAudio(item)) {
+                      if (!hasPlayableAudio(item)) {
                         navigate(`/audio/${item.slug}`);
                       } else if (isRelCurrent) {
                         togglePlay();

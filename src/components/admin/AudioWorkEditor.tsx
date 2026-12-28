@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  CheckCircle2,
   ExternalLink,
+  FileClock,
   Film,
   Loader2,
   Music,
@@ -10,7 +12,11 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
-import { formatSupabaseError, STORAGE_BUCKETS } from '../../lib/supabase';
+import {
+  formatSupabaseError,
+  isSupabaseConfigured,
+  STORAGE_BUCKETS,
+} from '../../lib/supabase';
 import {
   AUDIO_WORK_CATEGORIES,
   AUDIO_WORKS_STORAGE_FOLDER,
@@ -19,14 +25,24 @@ import {
   type AudioWorkType,
 } from '../../lib/audioWorksConfig';
 import {
+  getEditorDraft,
+  hasMeaningfulDraftContent,
+  removeEditorDraft,
+  saveEditorDraft,
+  type AudioWorkDraftFields,
+  type SavedEditorDraft,
+} from '../../lib/editorDrafts';
+import {
   classifyAudioUrl,
   fromDatetimeLocalValue,
   getYouTubeEmbedUrl,
+  isSoundCloudUrl,
   isValidHttpUrl,
   isYouTubeUrl,
   toDatetimeLocalValue,
   type AudioSourceKind,
 } from '../../lib/mediaMeta';
+import { resolveSoundCloudTrack } from '../../lib/soundcloud';
 import type { FetchedMediaInfo } from '../../lib/urlMediaFetcher';
 import { formatDuration, slugify } from '../../lib/utils';
 import {
@@ -38,86 +54,214 @@ import { MediaUploadField } from './MediaUploadField';
 import { UnifiedMediaSourcePanel, type UnifiedMethod } from './UnifiedMediaSourcePanel';
 import { AlmasahaVideoPlayer } from '../media/AlmasahaVideoPlayer';
 
+type SaveStatus = 'idle' | 'saving' | 'saved_db' | 'saved_local' | 'error_local';
+
 interface AudioWorkEditorProps {
   work?: AudioWork | null;
+  initialDraft?: SavedEditorDraft<AudioWorkDraftFields> | null;
   actorId: string;
   onSaved: (saved: AudioWork) => void;
   onCancel: () => void;
 }
 
-export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkEditorProps) {
+export function AudioWorkEditor({
+  work,
+  initialDraft,
+  actorId,
+  onSaved,
+  onCancel,
+}: AudioWorkEditorProps) {
   const { toast } = useToast();
 
   const detectInitialKind = (target?: AudioWork | null): AudioSourceKind => {
+    if (target?.audio_url && isSoundCloudUrl(target.audio_url)) return 'soundcloud';
     if (target?.source_kind) return target.source_kind;
     const detected = classifyAudioUrl(target?.audio_url);
     return detected === 'invalid' ? 'storage' : detected;
   };
 
-  const initialKind = detectInitialKind(work);
+  const d = initialDraft?.data;
+  const initialKind: AudioSourceKind = d?.sourceKind ?? detectInitialKind(work);
 
-  const [title, setTitle] = useState(work?.title ?? '');
-  const [slug, setSlug] = useState(work?.slug ?? '');
-  const [workType, setWorkType] = useState<AudioWorkType>(work?.work_type ?? 'audio_poems');
-  const [poetName, setPoetName] = useState(work?.poet_name ?? '');
-  const [performerName, setPerformerName] = useState(work?.performer_name ?? '');
-  const [composerName, setComposerName] = useState(work?.composer_name ?? '');
-  const [guestName, setGuestName] = useState(work?.guest_name ?? '');
-  const [productionYear, setProductionYear] = useState(work?.production_year ?? '');
-  const [lyrics, setLyrics] = useState(work?.lyrics ?? '');
-  const [description, setDescription] = useState(work?.description ?? '');
-  const [coverUrl, setCoverUrl] = useState(work?.cover_image_url ?? '');
-  const [videoUrl, setVideoUrl] = useState(work?.video_url ?? '');
-  const [showVideo, setShowVideo] = useState<boolean>(work?.show_video === true);
-  const [audioUrl, setAudioUrl] = useState(work?.audio_url ?? '');
+  const [currentWork, setCurrentWork] = useState<AudioWork | null>(work ?? null);
+  const [title, setTitle] = useState(d?.title ?? work?.title ?? '');
+  const [slug, setSlug] = useState(d?.slug ?? work?.slug ?? '');
+  const [workType, setWorkType] = useState<AudioWorkType>(
+    d?.workType ?? work?.work_type ?? 'audio_poems'
+  );
+  const [poetName, setPoetName] = useState(d?.poetName ?? work?.poet_name ?? '');
+  const [performerName, setPerformerName] = useState(d?.performerName ?? work?.performer_name ?? '');
+  const [composerName, setComposerName] = useState(d?.composerName ?? work?.composer_name ?? '');
+  const [guestName, setGuestName] = useState(d?.guestName ?? work?.guest_name ?? '');
+  const [productionYear, setProductionYear] = useState(
+    d?.productionYear ?? work?.production_year ?? ''
+  );
+  const [lyrics, setLyrics] = useState(d?.lyrics ?? work?.lyrics ?? '');
+  const [description, setDescription] = useState(d?.description ?? work?.description ?? '');
+  const [coverUrl, setCoverUrl] = useState(d?.coverUrl ?? work?.cover_image_url ?? '');
+  const [videoUrl, setVideoUrl] = useState(d?.videoUrl ?? work?.video_url ?? '');
+  const [showVideo, setShowVideo] = useState<boolean>(
+    d ? d.showVideo === true : work?.show_video === true
+  );
+  const [audioUrl, setAudioUrl] = useState(d?.audioUrl ?? work?.audio_url ?? '');
   const [sourceKind, setSourceKind] = useState<AudioSourceKind>(initialKind);
   const [method, setMethod] = useState<UnifiedMethod>(
-    initialKind === 'storage' && work?.audio_url ? 'upload' : 'link'
+    d?.method ?? (initialKind === 'storage' && work?.audio_url ? 'upload' : 'link')
   );
-  const [audioFileName, setAudioFileName] = useState(work?.source_file_name ?? '');
-  const [audioFileSize, setAudioFileSize] = useState(work?.source_file_size ?? 0);
-  const [sourceName, setSourceName] = useState(work?.source_name ?? '');
-  const [sourceUrl, setSourceUrl] = useState(work?.source_url ?? '');
-  const [durationSeconds, setDurationSeconds] = useState<number>(work?.duration_seconds ?? 0);
+  const [audioFileName, setAudioFileName] = useState(d?.audioFileName ?? work?.source_file_name ?? '');
+  const [audioFileSize, setAudioFileSize] = useState(d?.audioFileSize ?? work?.source_file_size ?? 0);
+  const [sourceName, setSourceName] = useState(d?.sourceName ?? work?.source_name ?? '');
+  const [sourceUrl, setSourceUrl] = useState(d?.sourceUrl ?? work?.source_url ?? '');
+  const [durationSeconds, setDurationSeconds] = useState<number>(
+    d?.durationSeconds ?? work?.duration_seconds ?? 0
+  );
   const [publishedAt, setPublishedAt] = useState<string>(
-    toDatetimeLocalValue(work?.published_at ?? new Date().toISOString())
+    d?.publishedAt ?? toDatetimeLocalValue(work?.published_at ?? new Date().toISOString())
   );
   const [isPublished, setIsPublished] = useState<boolean>(work?.is_published ?? false);
   const [saving, setSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>(
+    initialDraft ? 'saved_local' : work ? 'saved_db' : 'idle'
+  );
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(initialDraft?.updatedAt ?? null);
+  const [pendingRecoveryDraft, setPendingRecoveryDraft] =
+    useState<SavedEditorDraft<AudioWorkDraftFields> | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
   const [showSlugEdit, setShowSlugEdit] = useState(false);
   const [coverPreviewError, setCoverPreviewError] = useState(false);
+  const hydratedRef = useRef(false);
+  const skipNextAutosaveRef = useRef(true);
 
   const selectedCategory = getAudioWorkCategory(workType);
 
+  const collectDraftFields = (): AudioWorkDraftFields => ({
+    title,
+    slug,
+    workType,
+    poetName,
+    performerName,
+    composerName,
+    guestName,
+    productionYear,
+    lyrics,
+    description,
+    coverUrl,
+    videoUrl,
+    showVideo,
+    audioUrl,
+    sourceKind,
+    method,
+    audioFileName,
+    audioFileSize,
+    sourceName,
+    sourceUrl,
+    durationSeconds,
+    publishedAt,
+    isPublished,
+  });
+
+  const applyDraftFields = (fields: AudioWorkDraftFields) => {
+    skipNextAutosaveRef.current = true;
+    setTitle(fields.title);
+    setSlug(fields.slug);
+    setWorkType(fields.workType);
+    setPoetName(fields.poetName);
+    setPerformerName(fields.performerName);
+    setComposerName(fields.composerName);
+    setGuestName(fields.guestName);
+    setProductionYear(fields.productionYear);
+    setLyrics(fields.lyrics);
+    setDescription(fields.description);
+    setCoverUrl(fields.coverUrl);
+    setVideoUrl(fields.videoUrl);
+    setShowVideo(fields.showVideo === true);
+    setAudioUrl(fields.audioUrl);
+    setSourceKind(fields.sourceKind);
+    setMethod(fields.method);
+    setAudioFileName(fields.audioFileName);
+    setAudioFileSize(fields.audioFileSize);
+    setSourceName(fields.sourceName);
+    setSourceUrl(fields.sourceUrl);
+    setDurationSeconds(fields.durationSeconds);
+    setPublishedAt(fields.publishedAt);
+  };
+
+  // Detect unsynced local draft when opening an existing server item without explicitly resuming
   useEffect(() => {
-    const nextKind = detectInitialKind(work);
-    setTitle(work?.title ?? '');
-    setSlug(work?.slug ?? '');
-    setWorkType(work?.work_type ?? 'audio_poems');
-    setPoetName(work?.poet_name ?? '');
-    setPerformerName(work?.performer_name ?? '');
-    setComposerName(work?.composer_name ?? '');
-    setGuestName(work?.guest_name ?? '');
-    setProductionYear(work?.production_year ?? '');
-    setLyrics(work?.lyrics ?? '');
-    setDescription(work?.description ?? '');
-    setCoverUrl(work?.cover_image_url ?? '');
-    setVideoUrl(work?.video_url ?? '');
-    setShowVideo(work?.show_video === true);
-    setAudioUrl(work?.audio_url ?? '');
-    setSourceKind(nextKind);
-    setMethod(nextKind === 'storage' && work?.audio_url ? 'upload' : 'link');
-    setAudioFileName(work?.source_file_name ?? '');
-    setAudioFileSize(work?.source_file_size ?? 0);
-    setSourceName(work?.source_name ?? '');
-    setSourceUrl(work?.source_url ?? '');
-    setDurationSeconds(work?.duration_seconds ?? 0);
-    setPublishedAt(toDatetimeLocalValue(work?.published_at ?? new Date().toISOString()));
-    setIsPublished(work?.is_published ?? false);
-    setLastError(null);
-    setShowSlugEdit(false);
-  }, [work?.id]);
+    if (work && work.id !== currentWork?.id) {
+      setCurrentWork(work);
+    }
+    if (!initialDraft && !hydratedRef.current) {
+      hydratedRef.current = true;
+      const existing = getEditorDraft<AudioWorkDraftFields>(
+        'audio_work',
+        actorId,
+        work?.id ?? null
+      );
+      if (existing && !existing.syncedToServer && hasMeaningfulDraftContent(existing.data)) {
+        setPendingRecoveryDraft(existing);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [work?.id, actorId]);
+
+  // Debounced reliable local autosave so edits are never lost on navigation, refresh, or closing browser
+  useEffect(() => {
+    if (skipNextAutosaveRef.current) {
+      skipNextAutosaveRef.current = false;
+      return;
+    }
+    // Do not silently overwrite a pending recovery prompt before user chooses
+    if (pendingRecoveryDraft) return;
+
+    const fields = collectDraftFields();
+    if (!hasMeaningfulDraftContent(fields)) return;
+
+    const timer = window.setTimeout(() => {
+      const savedLocal = saveEditorDraft<AudioWorkDraftFields>({
+        kind: 'audio_work',
+        actorId,
+        targetId: currentWork?.id ?? null,
+        serverSnapshotAt: currentWork?.published_at ?? null,
+        titlePreview: fields.title || fields.performerName || 'مسودة عمل صوتي',
+        data: fields,
+        syncedToServer: false,
+      });
+      if (savedLocal) {
+        setSaveStatus((prev) => (prev === 'error_local' ? 'error_local' : 'saved_local'));
+        setLastSavedAt(savedLocal.updatedAt);
+      }
+    }, 800);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    title,
+    slug,
+    workType,
+    poetName,
+    performerName,
+    composerName,
+    guestName,
+    productionYear,
+    lyrics,
+    description,
+    coverUrl,
+    videoUrl,
+    showVideo,
+    audioUrl,
+    sourceKind,
+    method,
+    audioFileName,
+    audioFileSize,
+    sourceName,
+    sourceUrl,
+    durationSeconds,
+    publishedAt,
+    actorId,
+    currentWork?.id,
+    pendingRecoveryDraft,
+  ]);
 
   const handleFetchedMetadata = (info: FetchedMediaInfo) => {
     if (info.title && !title.trim()) {
@@ -166,14 +310,44 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
     const cleanAudio = audioUrl.trim();
     const targetPublished = publishTarget !== undefined ? publishTarget : isPublished;
 
+    const persistLocalOnly = (reason: string, isError = false) => {
+      const savedLocal = saveEditorDraft<AudioWorkDraftFields>({
+        kind: 'audio_work',
+        actorId,
+        targetId: currentWork?.id ?? null,
+        serverSnapshotAt: currentWork?.published_at ?? null,
+        titlePreview: cleanTitle || performerName.trim() || 'مسودة عمل صوتي',
+        data: collectDraftFields(),
+        syncedToServer: false,
+      });
+      if (savedLocal) {
+        setLastSavedAt(savedLocal.updatedAt);
+        setSaveStatus(isError ? 'error_local' : 'saved_local');
+        toast(reason, isError ? 'error' : 'info');
+      } else {
+        setSaveStatus('error_local');
+        setLastError('تعذّر حفظ المسودة محلياً في المتصفح (قد تكون مساحة التخزين ممتلئة).');
+      }
+    };
+
+    // Saving a draft works reliably even if incomplete or offline/unconfigured (honestly marked as local draft)
+    if (!targetPublished && (!isSupabaseConfigured || !cleanTitle || !cleanAudio)) {
+      if (!isSupabaseConfigured) {
+        persistLocalOnly('تم حفظ المسودة محلياً في هذا المتصفح (قاعدة البيانات غير مرتبطة).');
+      } else {
+        persistLocalOnly('تم حفظ المسودة محلياً في هذا المتصفح. أضف العنوان ومصدر الصوت للحفظ في قاعدة البيانات.');
+      }
+      return;
+    }
+
     if (!cleanTitle) {
-      const msg = 'يرجى إدخال عنوان العمل الصوتي.';
+      const msg = 'يرجى إدخال عنوان العمل الصوتي قبل النشر.';
       setLastError(msg);
       toast(msg, 'error');
       return;
     }
     if (!cleanAudio) {
-      const msg = 'يرجى لصق رابط صوتي صالح / YouTube رسمي أو رفع ملف MP3 اختيارياً.';
+      const msg = 'يرجى لصق رابط صوتي صالح / SoundCloud / YouTube رسمي أو رفع ملف MP3 اختيارياً.';
       setLastError(msg);
       toast(msg, 'error');
       return;
@@ -181,6 +355,8 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
 
     const effectiveKind: AudioSourceKind = isYouTubeUrl(cleanAudio)
       ? 'youtube'
+      : isSoundCloudUrl(cleanAudio)
+      ? 'soundcloud'
       : sourceKind === 'storage'
       ? 'storage'
       : 'direct';
@@ -215,10 +391,24 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
     }
 
     setSaving(true);
+    setSaveStatus('saving');
     try {
+      // Verify SoundCloud embeddability before publishing so broken tracks are never pushed live
+      if (effectiveKind === 'soundcloud' && targetPublished) {
+        const scCheck = await resolveSoundCloudTrack(cleanAudio);
+        if (!scCheck.ok || !scCheck.playable) {
+          const msg =
+            scCheck.error ||
+            'لا يمكن نشر هذا الرابط لأن SoundCloud يمنع تضمينه الخارجي. يمكنك حفظه كمسودة محلية أو استخدام رابط آخر.';
+          setLastError(msg);
+          persistLocalOnly('التعديلات محفوظة محلياً كمسودة — تعذّر التحقق من تشغيل رابط SoundCloud للنشر.', true);
+          return;
+        }
+      }
+
       const saved = await saveAudioWork(
         {
-          id: work?.id,
+          id: currentWork?.id,
           title: cleanTitle,
           slug: slug.trim() || slugify(cleanTitle),
           description: description.trim(),
@@ -245,18 +435,31 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
         actorId
       );
 
+      // Clear local draft entries after confirmed DB save
+      removeEditorDraft('audio_work', actorId, null);
+      removeEditorDraft('audio_work', actorId, currentWork?.id ?? null);
+      removeEditorDraft('audio_work', actorId, saved.id);
+
+      skipNextAutosaveRef.current = true;
+      setCurrentWork(saved);
       setSourceKind(saved.source_kind);
       setIsPublished(saved.is_published);
       setSlug(saved.slug);
+      setSaveStatus('saved_db');
+      setLastSavedAt(new Date().toISOString());
+      setPendingRecoveryDraft(null);
+
       toast(
-        saved.is_published ? 'تم حفظ ونشر العمل الصوتي.' : 'تم حفظ العمل كمسودة مع الاحتفاظ بالملفات.',
+        saved.is_published
+          ? 'تم الحفظ في قاعدة البيانات ونشر العمل الصوتي.'
+          : 'تم حفظ المسودة في قاعدة البيانات.',
         'success'
       );
       onSaved(saved);
     } catch (err) {
-      const msg = formatSupabaseError(err, 'فشل حفظ العمل الصوتي. بياناتك محفوظة في النموذج.');
+      const msg = formatSupabaseError(err, 'تعذّر الحفظ على الخادم — التعديلات محفوظة محلياً كمسودة.');
       setLastError(msg);
-      toast(msg, 'error');
+      persistLocalOnly('تعذّر الحفظ على الخادم — تم حفظ تعديلاتك محلياً في المتصفح.', true);
     } finally {
       setSaving(false);
     }
@@ -270,25 +473,58 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
           <button
             type="button"
             onClick={onCancel}
-            className="ios-tap w-9 h-9 rounded-full bg-surface-subtle hover:bg-surface hairline inline-flex items-center justify-center text-ink-secondary hover:text-ink cursor-pointer shrink-0"
-            aria-label="العودة إلى قائمة الأعمال"
+            className="ios-tap min-h-[38px] px-3 rounded-full bg-surface-subtle hover:bg-surface hairline inline-flex items-center gap-1.5 text-xs font-semibold text-ink-secondary hover:text-ink cursor-pointer shrink-0"
+            aria-label="العودة إلى القائمة"
           >
             <ArrowRight className="w-4 h-4" />
+            <span className="hidden sm:inline">العودة إلى القائمة</span>
           </button>
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-ink truncate">
-              {work ? `تعديل: ${work.title}` : 'إضافة عمل إلى الأغاني والشعر الصوتي'}
+              {currentWork ? `تعديل: ${currentWork.title}` : 'إضافة عمل إلى الأغاني والشعر الصوتي'}
             </h2>
-            <p className="text-xs text-ink-muted">
-              {isPublished ? 'الحالة الحالية: منشور' : 'الحالة الحالية: مسودة'} · استيراد من رابط أو رفع من الجهاز اختيارياً
-            </p>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted mt-0.5">
+              <span>{isPublished ? 'الحالة: منشور' : 'الحالة: مسودة'}</span>
+              {saveStatus !== 'idle' && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                    saveStatus === 'saving'
+                      ? 'bg-accent-soft text-accent'
+                      : saveStatus === 'saved_db'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : saveStatus === 'saved_local'
+                      ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                      : 'bg-rose-500/15 text-rose-700 dark:text-rose-200'
+                  }`}
+                >
+                  {saveStatus === 'saving' && <Loader2 className="w-3 h-3 animate-spin" />}
+                  {saveStatus === 'saved_db' && <CheckCircle2 className="w-3 h-3" />}
+                  {saveStatus === 'saved_local' && <FileClock className="w-3 h-3" />}
+                  {saveStatus === 'error_local' && <AlertCircle className="w-3 h-3" />}
+                  <span>
+                    {saveStatus === 'saving'
+                      ? 'جارٍ الحفظ...'
+                      : saveStatus === 'saved_db'
+                      ? 'تم الحفظ في قاعدة البيانات'
+                      : saveStatus === 'saved_local'
+                      ? 'محفوظ محلياً كمسودة (في هذا المتصفح)'
+                      : 'تعذّر الحفظ على الخادم — محفوظ محلياً'}
+                  </span>
+                  {lastSavedAt && saveStatus !== 'saving' && (
+                    <span className="font-mono opacity-80">
+                      · {new Date(lastSavedAt).toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {work?.slug && (
+          {currentWork?.slug && (
             <a
-              href={`/audio/${work.slug}${!isPublished ? '?preview=1' : ''}`}
+              href={`/audio/${currentWork.slug}${!isPublished ? '?preview=1' : ''}`}
               target="_blank"
               rel="noreferrer"
               className="ios-tap min-h-[38px] px-3.5 rounded-full bg-surface-subtle hover:bg-surface hairline text-xs font-medium text-ink inline-flex items-center gap-1.5"
@@ -304,7 +540,7 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
             className="ios-tap min-h-[38px] px-4 rounded-full bg-surface-subtle hover:bg-surface hairline text-xs font-semibold text-ink inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>حفظ كمسودة</span>
+            <span>حفظ المسودة</span>
           </button>
           <button
             type="button"
@@ -317,6 +553,54 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
           </button>
         </div>
       </div>
+
+      {/* Recovery banner when a local draft exists for this existing server record */}
+      {pendingRecoveryDraft && (
+        <div className="rounded-2xl bg-amber-500/12 border border-amber-500/30 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-100">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <FileClock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <div className="space-y-0.5">
+              <p className="font-bold">توجد مسودة محلية غير مزامنة لهذا العمل في هذا المتصفح</p>
+              <p className="text-[11px] opacity-85">
+                آخر حفظ محلي:{' '}
+                {new Date(pendingRecoveryDraft.updatedAt).toLocaleString('ar-IQ', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  day: 'numeric',
+                  month: 'short',
+                })}
+                {' '}— لن يتم استبدال نسخة قاعدة البيانات تلقائياً.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                applyDraftFields(pendingRecoveryDraft.data);
+                setSaveStatus('saved_local');
+                setLastSavedAt(pendingRecoveryDraft.updatedAt);
+                setPendingRecoveryDraft(null);
+                toast('تمت استعادة النسخة المحلية داخل المحرر.', 'success');
+              }}
+              className="ios-tap min-h-[34px] px-3.5 rounded-full bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
+            >
+              استعادة النسخة المحلية
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                removeEditorDraft('audio_work', actorId, currentWork?.id ?? null);
+                setPendingRecoveryDraft(null);
+                toast('تم الاحتفاظ بنسخة قاعدة البيانات وتجاهل المسودة المحلية.', 'info');
+              }}
+              className="ios-tap min-h-[34px] px-3 rounded-full bg-surface hairline text-ink font-medium cursor-pointer"
+            >
+              تجاهل والاحتفاظ بنسخة الخادم
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Inline error banner — never closes modal/editor */}
       {lastError && (
@@ -368,8 +652,8 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
               accept=".mp3,.m4a,.mp4,.wav,.ogg,audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/x-m4a"
               uploadLabel="اختيار ورفع ملف صوتي (MP3)"
               uploadHint="يدعم MP3، M4A، WAV، OGG حتى 100 MB (اختياري)."
-              linkLabel="رابط العمل الصوتي (رابط MP3 مباشر أو YouTube رسمي)"
-              linkPlaceholder="https://www.youtube.com/watch?v=... أو https://example.com/poem.mp3"
+              linkLabel="رابط العمل الصوتي (MP3 مباشر أو SoundCloud أو YouTube رسمي)"
+              linkPlaceholder="https://on.soundcloud.com/... أو https://example.com/poem.mp3 أو YouTube"
               sourceName={sourceName}
               onSourceNameChange={setSourceName}
               sourceUrl={sourceUrl}
@@ -407,7 +691,7 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-surface-subtle/75 hairline">
-              <span className="text-xs font-bold text-ink">تشغيل عرض الفيديو</span>
+              <span className="text-xs font-bold text-ink">عرض الفيديو للزوار</span>
               <div className="grid grid-cols-2 gap-1.5 w-36">
                 <button
                   type="button"
@@ -448,7 +732,7 @@ export function AudioWorkEditor({ work, actorId, onSaved, onCancel }: AudioWorkE
                 className="w-full min-h-[40px] px-3.5 rounded-xl bg-canvas hairline text-xs text-ink text-right outline-none focus:border-accent"
               />
               <p className="text-[11px] text-ink-muted leading-relaxed">
-                عند ترك «تشغيل عرض الفيديو» على «لا» لن يظهر أي فيديو أو نافذة تضمين للزوار حتى لو أُضيف الرابط.
+                عند ترك «عرض الفيديو للزوار» على «لا» لن يظهر أي فيديو أو نافذة تضمين للزوار حتى لو أُضيف الرابط.
               </p>
             </div>
 

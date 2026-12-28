@@ -19,11 +19,16 @@ import {
   audioWorkToPlayerEpisode,
   audioWorkTypeLabel,
   getVisibleAudioWorkVideoUrl,
-  hasDirectPlayableAudio,
+  hasPlayableAudio,
+  isSoundCloudAudioWork,
   type AudioWork,
   type AudioWorkType,
 } from '../../lib/audioWorksConfig';
-import { getVisiblePodcastVideoUrl } from '../../lib/podcastMeta';
+import { classifyAudioUrl } from '../../lib/mediaMeta';
+import {
+  getVisiblePodcastVideoUrl,
+  isPodcastPlayableInAudioPlayer,
+} from '../../lib/podcastMeta';
 import { isPlayableInGlobalPlayer } from '../../lib/mediaPlaylists';
 import { formatArabicDate, formatDuration, formatNumber } from '../../lib/utils';
 import { EditorialImage } from '../ui/EditorialImage';
@@ -75,7 +80,7 @@ export function HomeAudioWorksSection({ works, featuredId }: HomeAudioWorksSecti
     .filter(isPlayableInGlobalPlayer);
 
   const handlePlayWork = (work: AudioWork) => {
-    if (!hasDirectPlayableAudio(work)) {
+    if (!hasPlayableAudio(work)) {
       navigate(`/audio/${work.slug}`);
       return;
     }
@@ -226,7 +231,8 @@ export function HomeAudioWorksSection({ works, featuredId }: HomeAudioWorksSecti
           const isThisPlaying = isCurrent && isPlaying;
           const isThisLoading = isCurrent && isLoading;
           const attr = audioWorkAttribution(work);
-          const hasAudio = hasDirectPlayableAudio(work);
+          const hasAudio = hasPlayableAudio(work);
+          const isSC = isSoundCloudAudioWork(work);
           const visibleVideoUrl = getVisibleAudioWorkVideoUrl(work);
 
           return (
@@ -252,6 +258,12 @@ export function HomeAudioWorksSection({ works, featuredId }: HomeAudioWorksSecti
                 <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-slate-950/65 backdrop-blur-xs text-white text-[10px] font-semibold">
                   {audioWorkTypeLabel(work.work_type)}
                 </span>
+
+                {isSC && !visibleVideoUrl && (
+                  <span className="absolute top-3 left-3 px-2 py-0.5 rounded-full bg-orange-500/85 backdrop-blur-xs text-white text-[10px] font-semibold">
+                    SoundCloud
+                  </span>
+                )}
 
                 {visibleVideoUrl && (
                   <Link
@@ -340,7 +352,7 @@ export function HomePodcastsSection({ episodes, featuredId }: HomePodcastsSectio
       : episodes.slice(0, 4);
 
   const handlePlay = (ep: PodcastEpisode) => {
-    if (!isPlayableInGlobalPlayer(ep)) {
+    if (!isPodcastPlayableInAudioPlayer(ep)) {
       navigate(`/podcast/${ep.slug}`);
       return;
     }
@@ -490,6 +502,7 @@ export function HomePodcastsSection({ episodes, featuredId }: HomePodcastsSectio
           const isCurrent = currentEpisode?.id === ep.id;
           const isThisPlaying = isCurrent && isPlaying;
           const isThisLoading = isCurrent && isLoading;
+          const isSC = classifyAudioUrl(ep.audio_url) === 'soundcloud';
           const visibleVideoUrl = getVisiblePodcastVideoUrl(ep);
           const cover = ep.cover_image_url || ep.show?.cover_image_url || null;
 
@@ -523,9 +536,14 @@ export function HomePodcastsSection({ episodes, featuredId }: HomePodcastsSectio
               </button>
 
               <div className="min-w-0 flex-1 space-y-1.5">
-                <p className="text-[11px] text-ink-muted truncate">
+                <p className="text-[11px] text-ink-muted truncate flex items-center gap-1.5">
                   {ep.show?.title && <span className="text-accent font-semibold">{ep.show.title}</span>}
-                  {ep.show?.host_name && ` · ${ep.show.host_name}`}
+                  {ep.show?.host_name && <span>· {ep.show.host_name}</span>}
+                  {isSC && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 text-[10px] font-semibold shrink-0">
+                      SoundCloud
+                    </span>
+                  )}
                 </p>
                 <Link
                   to={`/podcast/${ep.slug}`}

@@ -98,3 +98,8 @@ export function isPodcastDirectlyPlayable(ep: Pick<PodcastEpisode, 'audio_url'>)
   const kind = classifyAudioUrl(ep.audio_url);
   return kind === 'storage' || kind === 'direct';
 }
+
+export function isPodcastPlayableInAudioPlayer(ep: Pick<PodcastEpisode, 'audio_url'>): boolean {
+  const kind = classifyAudioUrl(ep.audio_url);
+  return kind === 'storage' || kind === 'direct' || kind === 'soundcloud';
+}
