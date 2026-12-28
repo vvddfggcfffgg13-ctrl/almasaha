@@ -3,6 +3,14 @@ import { isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase
 import { EDITORIAL_CATEGORIES } from '../lib/editorialCategories';
 import { estimateReadingTime, slugify } from '../lib/utils';
 import { hydrateArticles } from './contentService';
+import {
+  normalizeAudioMime,
+  normalizeCoverMime,
+  normalizeVideoMime,
+  validateAudioFile,
+  validateCoverImageFile,
+  validateVideoFile,
+} from '../lib/mediaMeta';
 import type {
   AppRole,
   Article,
@@ -17,6 +25,8 @@ import type {
   EditorialReview,
   MediaAsset,
   NewsletterSubscriber,
+  PodcastEpisode,
+  PodcastShow,
   Profile,
   ReportItem,
   ReportStatus,
@@ -25,6 +35,7 @@ import type {
   SubmissionEmailLog,
   SubmissionEmailStatus,
   SubmissionStatus,
+  VideoItem,
   VolunteerRoleStatus,
 } from '../types/database';
 
@@ -1498,3 +1509,548 @@ export async function fetchAuditLogs(): Promise<AuditLog[]> {
   if (error) throw error;
   return (data ?? []) as AuditLog[];
 }
+
+/* ========================= رفع الملفات مع شريط تقدم وتحقق فعلي ========================= */
+
+export function extractStoragePathFromPublicUrl(url: string | null | undefined, bucket: string): string | null {
+  if (!url) return null;
+  const marker = `/storage/v1/object/public/${bucket}/`;
+  const idx = url.indexOf(marker);
+  if (idx === -1) return null;
+  const raw = url.slice(idx + marker.length).split('?')[0].split('#')[0];
+  try {
+    return decodeURIComponent(raw) || null;
+  } catch {
+    return raw || null;
+  }
+}
+
+function validateBucketFileAndMime(bucket: string, file: File): string {
+  if (bucket === 'podcast-audio') {
+    const err = validateAudioFile(file);
+    if (err) throw new Error(err);
+    return normalizeAudioMime(file);
+  }
+  if (bucket === 'videos') {
+    const err = validateVideoFile(file);
+    if (err) throw new Error(err);
+    return normalizeVideoMime(file);
+  }
+  if (bucket === 'podcast-covers' || bucket === 'video-covers') {
+    const err = validateCoverImageFile(file);
+    if (err) throw new Error(err);
+    return normalizeCoverMime(file);
+  }
+  const maxBytes = ALLOWED_SIZE_LIMITS[bucket] ?? 10 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    throw new Error(`حجم الملف يتجاوز الحد المسموح (${Math.round(maxBytes / (1024 * 1024))}MB).`);
+  }
+  return normalizeCoverMime(file);
+}
+
+async function verifyUploadedPublicUrl(publicUrl: string): Promise<boolean> {
+  try {
+    const res = await fetch(publicUrl, { method: 'HEAD', cache: 'no-store' });
+    if (res.ok) return true;
+    // Some CDNs block HEAD; verify via tiny ranged GET
+    const getRes = await fetch(publicUrl, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-0' },
+      cache: 'no-store',
+    });
+    return getRes.ok || getRes.status === 206;
+  } catch {
+    return false;
+  }
+}
+
+export async function uploadMediaFileWithProgress(
+  bucket: string,
+  file: File,
+  actorId: string,
+  folder = 'general',
+  altText = '',
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<MediaAsset> {
+  const client = requireSupabase();
+  const mime = validateBucketFileAndMime(bucket, file);
+
+  const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+  const safePath = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+
+  const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim();
+  const { data: sessionData } = await client.auth.getSession();
+  const accessToken = sessionData.session?.access_token;
+
+  onProgress?.(2);
+
+  let uploadedViaXhr = false;
+  if (supabaseUrl && supabaseAnonKey && accessToken && typeof XMLHttpRequest !== 'undefined') {
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const encodedPath = safePath
+        .split('/')
+        .map((seg) => encodeURIComponent(seg))
+        .join('/');
+      const endpoint = `${supabaseUrl}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedPath}`;
+
+      const handleAbort = () => {
+        xhr.abort();
+      };
+      if (signal) {
+        if (signal.aborted) {
+          reject(new Error('تم إلغاء عملية الرفع.'));
+          return;
+        }
+        signal.addEventListener('abort', handleAbort, { once: true });
+      }
+
+      xhr.open('POST', endpoint, true);
+      xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+      xhr.setRequestHeader('apikey', supabaseAnonKey);
+      xhr.setRequestHeader('Content-Type', mime);
+      xhr.setRequestHeader('x-upsert', 'false');
+      xhr.setRequestHeader('Cache-Control', '3600');
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total > 0) {
+          const pct = Math.min(96, Math.max(5, Math.round((e.loaded / e.total) * 96)));
+          onProgress?.(pct);
+        }
+      };
+
+      xhr.onload = () => {
+        signal?.removeEventListener('abort', handleAbort);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          uploadedViaXhr = true;
+          resolve();
+        } else {
+          let detail = `رمز الاستجابة ${xhr.status}`;
+          try {
+            const parsed = JSON.parse(xhr.responseText || '{}') as {
+              message?: string;
+              error?: string;
+            };
+            detail = parsed.message || parsed.error || detail;
+          } catch {
+            // keep default detail
+          }
+          reject(new Error(`تعذّر رفع الملف إلى التخزين (${bucket}): ${detail}`));
+        }
+      };
+
+      xhr.onerror = () => {
+        signal?.removeEventListener('abort', handleAbort);
+        reject(new Error('انقطع الاتصال أثناء رفع الملف. تحقق من الشبكة ثم أعد المحاولة.'));
+      };
+
+      xhr.onabort = () => {
+        signal?.removeEventListener('abort', handleAbort);
+        reject(new Error('تم إلغاء عملية الرفع.'));
+      };
+
+      xhr.send(file);
+    });
+  }
+
+  if (!uploadedViaXhr) {
+    const { error: uploadError } = await client.storage.from(bucket).upload(safePath, file, {
+      contentType: mime,
+      cacheControl: '3600',
+      upsert: false,
+    });
+    if (uploadError) {
+      throw new Error(`تعذّر رفع الملف إلى الحاوية (${bucket}): ${uploadError.message}`);
+    }
+    onProgress?.(92);
+  }
+
+  const { data: urlData } = client.storage.from(bucket).getPublicUrl(safePath);
+  const publicUrl = urlData.publicUrl;
+
+  // Verify the file is actually reachable in storage before claiming success
+  const verified = await verifyUploadedPublicUrl(publicUrl);
+  if (!verified) {
+    const folderPart = safePath.includes('/') ? safePath.slice(0, safePath.lastIndexOf('/')) : '';
+    const filePart = safePath.includes('/') ? safePath.slice(safePath.lastIndexOf('/') + 1) : safePath;
+    const { data: listRows, error: listErr } = await client.storage
+      .from(bucket)
+      .list(folderPart, { limit: 100, search: filePart });
+    const existsInBucket = !listErr && Array.isArray(listRows) && listRows.some((r) => r.name === filePart);
+    if (!existsInBucket) {
+      throw new Error(
+        `تم إرسال الملف لكن تعذّر التحقق من وجوده الفعلي داخل الحاوية (${bucket}). تحقق من إعدادات التخزين أو أعد المحاولة.`
+      );
+    }
+  }
+
+  onProgress?.(100);
+
+  const { data: mediaRow, error: dbError } = await client
+    .from('media')
+    .insert({
+      uploaded_by: actorId,
+      bucket,
+      storage_path: safePath,
+      public_url: publicUrl,
+      file_name: file.name,
+      mime_type: mime,
+      size_bytes: file.size,
+      alt_text: altText,
+      folder,
+    })
+    .select('*')
+    .single();
+
+  if (dbError) {
+    return {
+      id: safePath,
+      uploaded_by: actorId,
+      bucket,
+      storage_path: safePath,
+      public_url: publicUrl,
+      file_name: file.name,
+      mime_type: mime,
+      size_bytes: file.size,
+      alt_text: altText,
+      folder,
+      created_at: new Date().toISOString(),
+    };
+  }
+
+  return mediaRow as MediaAsset;
+}
+
+export async function deleteStorageObjectByPath(
+  bucket: string,
+  storagePath: string,
+  actorId: string
+): Promise<void> {
+  const client = requireSupabase();
+  const { error: storageErr } = await client.storage.from(bucket).remove([storagePath]);
+  if (storageErr) {
+    throw new Error(`تعذّر حذف الملف من التخزين: ${storageErr.message}`);
+  }
+  // Best-effort metadata cleanup
+  await client.from('media').delete().eq('bucket', bucket).eq('storage_path', storagePath);
+  await logAuditAction(actorId, 'delete_media', 'media', storagePath, { bucket });
+}
+
+/* ========================= إدارة البرامج والحلقات الصوتية (البودكاست) ========================= */
+
+export interface SavePodcastShowInput {
+  id?: string;
+  title: string;
+  slug?: string;
+  description?: string;
+  host_name: string;
+  cover_image_url?: string | null;
+  category_id?: string | null;
+  is_active?: boolean;
+}
+
+export async function fetchAdminPodcastShows(): Promise<PodcastShow[]> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('podcast_shows')
+    .select('*')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as PodcastShow[];
+}
+
+export async function savePodcastShow(
+  input: SavePodcastShowInput,
+  actorId: string
+): Promise<PodcastShow> {
+  const client = requireSupabase();
+  const cleanTitle = input.title.trim();
+  const cleanHost = input.host_name.trim();
+  if (!cleanTitle) throw new Error('عنوان البرنامج الصوتي مطلوب.');
+  if (!cleanHost) throw new Error('اسم مقدم البرنامج مطلوب.');
+
+  const baseSlug = slugify(input.slug?.trim() || cleanTitle);
+  const payload = {
+    title: cleanTitle,
+    slug: baseSlug,
+    description: (input.description ?? '').trim(),
+    host_name: cleanHost,
+    cover_image_url: input.cover_image_url || null,
+    category_id: input.category_id || null,
+    is_active: input.is_active ?? true,
+  };
+
+  let row: PodcastShow;
+  if (input.id) {
+    const { data, error } = await client
+      .from('podcast_shows')
+      .update(payload)
+      .eq('id', input.id)
+      .select('*')
+      .single();
+    if (error) throw error;
+    row = data as PodcastShow;
+  } else {
+    const { data, error } = await client
+      .from('podcast_shows')
+      .insert(payload)
+      .select('*')
+      .single();
+    if (error) {
+      if (error.code === '23505') {
+        const retryPayload = { ...payload, slug: `${baseSlug}-${Date.now().toString(36).slice(-4)}` };
+        const { data: retryData, error: retryErr } = await client
+          .from('podcast_shows')
+          .insert(retryPayload)
+          .select('*')
+          .single();
+        if (retryErr) throw retryErr;
+        row = retryData as PodcastShow;
+      } else {
+        throw error;
+      }
+    } else {
+      row = data as PodcastShow;
+    }
+  }
+
+  await logAuditAction(actorId, 'save_podcast_show', 'podcast_shows', row.id, {
+    title: row.title,
+  });
+  return row;
+}
+
+export async function deletePodcastShow(showId: string, actorId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('podcast_shows').delete().eq('id', showId);
+  if (error) throw error;
+  await logAuditAction(actorId, 'delete_podcast_show', 'podcast_shows', showId);
+}
+
+export interface SavePodcastEpisodeInput {
+  id?: string;
+  show_id: string;
+  title: string;
+  slug?: string;
+  description?: string;
+  audio_url: string;
+  cover_image_url?: string | null;
+  duration_seconds?: number;
+  episode_number?: number | null;
+  published_at?: string;
+  is_published: boolean;
+}
+
+export async function fetchAdminPodcastEpisodes(): Promise<PodcastEpisode[]> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('podcast_episodes')
+    .select('*, show:podcast_shows(*)')
+    .order('published_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as PodcastEpisode[];
+}
+
+export async function savePodcastEpisode(
+  input: SavePodcastEpisodeInput,
+  actorId: string
+): Promise<PodcastEpisode> {
+  const client = requireSupabase();
+  const cleanTitle = input.title.trim();
+  const cleanAudioUrl = input.audio_url.trim();
+  if (!cleanTitle) throw new Error('عنوان الحلقة مطلوب.');
+  if (!input.show_id) throw new Error('يرجى اختيار برنامج بودكاست أو إنشاء برنامج أولاً.');
+  if (!cleanAudioUrl) throw new Error('يرجى رفع ملف صوتي أو إدخال رابط صوتي / YouTube صالح.');
+
+  const baseSlug = slugify(input.slug?.trim() || cleanTitle);
+  const payload = {
+    show_id: input.show_id,
+    title: cleanTitle,
+    slug: baseSlug,
+    description: (input.description ?? '').trim(),
+    audio_url: cleanAudioUrl,
+    cover_image_url: input.cover_image_url || null,
+    duration_seconds: Math.max(0, Math.round(Number(input.duration_seconds) || 0)),
+    episode_number:
+      input.episode_number !== undefined && input.episode_number !== null && Number.isFinite(input.episode_number)
+        ? Math.max(1, Math.round(input.episode_number))
+        : null,
+    published_at: input.published_at || new Date().toISOString(),
+    is_published: Boolean(input.is_published),
+  };
+
+  let row: PodcastEpisode;
+  if (input.id) {
+    const { data, error } = await client
+      .from('podcast_episodes')
+      .update(payload)
+      .eq('id', input.id)
+      .select('*, show:podcast_shows(*)')
+      .single();
+    if (error) throw error;
+    row = data as PodcastEpisode;
+  } else {
+    const { data, error } = await client
+      .from('podcast_episodes')
+      .insert(payload)
+      .select('*, show:podcast_shows(*)')
+      .single();
+    if (error) {
+      if (error.code === '23505') {
+        const retryPayload = { ...payload, slug: `${baseSlug}-${Date.now().toString(36).slice(-4)}` };
+        const { data: retryData, error: retryErr } = await client
+          .from('podcast_episodes')
+          .insert(retryPayload)
+          .select('*, show:podcast_shows(*)')
+          .single();
+        if (retryErr) throw retryErr;
+        row = retryData as PodcastEpisode;
+      } else {
+        throw error;
+      }
+    } else {
+      row = data as PodcastEpisode;
+    }
+  }
+
+  await logAuditAction(actorId, 'save_podcast_episode', 'podcast_episodes', row.id, {
+    title: row.title,
+    is_published: row.is_published,
+  });
+  return row;
+}
+
+export async function setPodcastEpisodePublished(
+  id: string,
+  isPublished: boolean,
+  actorId: string
+): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('podcast_episodes')
+    .update({ is_published: isPublished })
+    .eq('id', id);
+  if (error) throw error;
+  await logAuditAction(actorId, 'toggle_podcast_episode', 'podcast_episodes', id, {
+    is_published: isPublished,
+  });
+}
+
+export async function deletePodcastEpisode(id: string, actorId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('podcast_episodes').delete().eq('id', id);
+  if (error) throw error;
+  await logAuditAction(actorId, 'delete_podcast_episode', 'podcast_episodes', id);
+}
+
+/* ========================= إدارة المرئيات والفيديو ========================= */
+
+export interface SaveVideoInput {
+  id?: string;
+  title: string;
+  slug?: string;
+  description?: string;
+  cover_image_url?: string | null;
+  video_url: string;
+  embed_provider: 'storage' | 'youtube' | 'vimeo' | 'direct';
+  category_id?: string | null;
+  duration_seconds?: number;
+  published_at?: string;
+  is_published: boolean;
+}
+
+export async function fetchAdminVideos(): Promise<VideoItem[]> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('videos')
+    .select('*, category:categories(*)')
+    .order('published_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as VideoItem[];
+}
+
+export async function saveVideo(input: SaveVideoInput, actorId: string): Promise<VideoItem> {
+  const client = requireSupabase();
+  const cleanTitle = input.title.trim();
+  const cleanUrl = input.video_url.trim();
+  if (!cleanTitle) throw new Error('عنوان الفيديو مطلوب.');
+  if (!cleanUrl) throw new Error('يرجى رفع ملف فيديو أو إدخال رابط فيديو / تضمين صالح.');
+
+  const baseSlug = slugify(input.slug?.trim() || cleanTitle);
+  const payload = {
+    title: cleanTitle,
+    slug: baseSlug,
+    description: (input.description ?? '').trim(),
+    cover_image_url: input.cover_image_url || null,
+    video_url: cleanUrl,
+    embed_provider: input.embed_provider,
+    category_id: input.category_id || null,
+    duration_seconds: Math.max(0, Math.round(Number(input.duration_seconds) || 0)),
+    published_at: input.published_at || new Date().toISOString(),
+    is_published: Boolean(input.is_published),
+  };
+
+  let row: VideoItem;
+  if (input.id) {
+    const { data, error } = await client
+      .from('videos')
+      .update(payload)
+      .eq('id', input.id)
+      .select('*, category:categories(*)')
+      .single();
+    if (error) throw error;
+    row = data as VideoItem;
+  } else {
+    const { data, error } = await client
+      .from('videos')
+      .insert(payload)
+      .select('*, category:categories(*)')
+      .single();
+    if (error) {
+      if (error.code === '23505') {
+        const retryPayload = { ...payload, slug: `${baseSlug}-${Date.now().toString(36).slice(-4)}` };
+        const { data: retryData, error: retryErr } = await client
+          .from('videos')
+          .insert(retryPayload)
+          .select('*, category:categories(*)')
+          .single();
+        if (retryErr) throw retryErr;
+        row = retryData as VideoItem;
+      } else {
+        throw error;
+      }
+    } else {
+      row = data as VideoItem;
+    }
+  }
+
+  await logAuditAction(actorId, 'save_video', 'videos', row.id, {
+    title: row.title,
+    embed_provider: row.embed_provider,
+    is_published: row.is_published,
+  });
+  return row;
+}
+
+export async function setVideoPublished(
+  id: string,
+  isPublished: boolean,
+  actorId: string
+): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('videos').update({ is_published: isPublished }).eq('id', id);
+  if (error) throw error;
+  await logAuditAction(actorId, 'toggle_video', 'videos', id, {
+    is_published: isPublished,
+  });
+}
+
+export async function deleteVideo(id: string, actorId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('videos').delete().eq('id', id);
+  if (error) throw error;
+  await logAuditAction(actorId, 'delete_video', 'videos', id);
+}
+

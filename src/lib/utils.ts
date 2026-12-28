@@ -217,6 +217,14 @@ export function auditActionLabel(action: string): string {
     update_author: 'تحديث ملف كاتب',
     delete_author: 'حذف ملف كاتب',
     delete_media: 'حذف وسائط',
+    save_podcast_show: 'حفظ برنامج بودكاست',
+    delete_podcast_show: 'حذف برنامج بودكاست',
+    save_podcast_episode: 'حفظ حلقة بودكاست',
+    delete_podcast_episode: 'حذف حلقة بودكاست',
+    toggle_podcast_episode: 'تغيير حالة نشر حلقة بودكاست',
+    save_video: 'حفظ مادة مرئية',
+    delete_video: 'حذف مادة مرئية',
+    toggle_video: 'تغيير حالة نشر مادة مرئية',
     update_site_settings: 'تحديث إعدادات الموقع',
   };
   return map[action] || action;

@@ -412,11 +412,28 @@ export async function fetchPodcastEpisodes(showId?: string): Promise<PodcastEpis
   return (data ?? []) as PodcastEpisode[];
 }
 
+export async function fetchPodcastEpisodeBySlug(
+  slug: string,
+  options?: { allowUnpublished?: boolean }
+): Promise<PodcastEpisode | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  let q = supabase
+    .from('podcast_episodes')
+    .select('*, show:podcast_shows(*)')
+    .eq('slug', slug);
+  if (!options?.allowUnpublished) {
+    q = q.eq('is_published', true);
+  }
+  const { data, error } = await q.maybeSingle();
+  if (error) throw error;
+  return (data as PodcastEpisode) ?? null;
+}
+
 export async function fetchVideos(categorySlug?: string): Promise<VideoItem[]> {
   if (!isSupabaseConfigured || !supabase) return [];
   let q = supabase
     .from('videos')
-    .select('*')
+    .select('*, category:categories(*)')
     .eq('is_published', true)
     .order('published_at', { ascending: false });
 
@@ -435,13 +452,19 @@ export async function fetchVideos(categorySlug?: string): Promise<VideoItem[]> {
   return (data ?? []) as VideoItem[];
 }
 
-export async function fetchVideoBySlug(slug: string): Promise<VideoItem | null> {
+export async function fetchVideoBySlug(
+  slug: string,
+  options?: { allowUnpublished?: boolean }
+): Promise<VideoItem | null> {
   if (!isSupabaseConfigured || !supabase) return null;
-  const { data, error } = await supabase
+  let q = supabase
     .from('videos')
-    .select('*')
-    .eq('slug', slug)
-    .maybeSingle();
+    .select('*, category:categories(*)')
+    .eq('slug', slug);
+  if (!options?.allowUnpublished) {
+    q = q.eq('is_published', true);
+  }
+  const { data, error } = await q.maybeSingle();
   if (error) throw error;
   return (data as VideoItem) ?? null;
 }

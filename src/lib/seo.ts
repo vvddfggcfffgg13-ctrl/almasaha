@@ -142,6 +142,7 @@ export function updateSiteJsonLd(description?: string): void {
 export interface PageSeoOptions {
   title: string;
   description?: string | null;
+  keywords?: string[] | null;
   path?: string;
   type?: 'website' | 'article' | 'profile';
   image?: string | null;
@@ -171,6 +172,12 @@ export function applyPageSeo(options: PageSeoOptions): void {
   document.title = fullTitle;
 
   upsertMeta('name', 'description', desc);
+  const keywordsList = (options.keywords ?? []).map((k) => k.trim()).filter(Boolean);
+  if (keywordsList.length > 0) {
+    upsertMeta('name', 'keywords', keywordsList.join(', '));
+  } else {
+    removeMeta('name', 'keywords');
+  }
   upsertMeta('name', 'robots', robotsValue);
   upsertLink('canonical', canonicalUrl);
   upsertLink('alternate', canonicalUrl, 'ar');

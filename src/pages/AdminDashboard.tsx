@@ -16,13 +16,16 @@ import {
   Feather,
   FileEdit,
   FileText,
+  Film,
   FolderKanban,
+  Headphones,
   History,
   LayoutDashboard,
   Mail,
   Menu,
   MessageSquare,
   Plus,
+  PlusCircle,
   RefreshCw,
   Search,
   Settings,
@@ -32,6 +35,7 @@ import {
   Upload,
   UserCheck,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -50,9 +54,12 @@ import {
   ensureCoreCategories,
   fetchAdminArticles,
   fetchAdminComments,
+  fetchAdminPodcastEpisodes,
+  fetchAdminPodcastShows,
   fetchAdminReports,
   fetchAdminSubmissions,
   fetchAdminUsers,
+  fetchAdminVideos,
   fetchArchiveEmailSetting,
   fetchAuditLogs,
   fetchDashboardStats,
@@ -98,6 +105,8 @@ import { SubmissionsManager } from '../components/admin/SubmissionsManager';
 import { EmailLogsTab } from '../components/admin/EmailLogsTab';
 import { UsersManager } from '../components/admin/UsersManager';
 import { AuditLogsTab } from '../components/admin/AuditLogsTab';
+import { PodcastsManager } from '../components/admin/PodcastsManager';
+import { VideosManager } from '../components/admin/VideosManager';
 import { EmptyState } from '../components/ui/EmptyState';
 import type {
   AppRole,
@@ -109,11 +118,14 @@ import type {
   CommentItem,
   MediaAsset,
   NewsletterSubscriber,
+  PodcastEpisode,
+  PodcastShow,
   Profile,
   ReportItem,
   SiteSettingsMap,
   Submission,
   SubmissionEmailLog,
+  VideoItem,
 } from '../types/database';
 
 type AdminTab =
@@ -122,6 +134,14 @@ type AdminTab =
   | 'poems'
   | 'reviews'
   | 'drafts'
+  | 'podcasts'
+  | 'podcast-new'
+  | 'podcasts-published'
+  | 'podcasts-drafts'
+  | 'videos'
+  | 'video-new'
+  | 'videos-published'
+  | 'videos-drafts'
   | 'categories'
   | 'authors'
   | 'editorial-board'
@@ -139,6 +159,14 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'poems',
   'reviews',
   'drafts',
+  'podcasts',
+  'podcast-new',
+  'podcasts-published',
+  'podcasts-drafts',
+  'videos',
+  'video-new',
+  'videos-published',
+  'videos-drafts',
   'categories',
   'authors',
   'editorial-board',
@@ -287,6 +315,9 @@ export function AdminDashboard() {
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [media, setMedia] = useState<MediaAsset[]>([]);
+  const [podcastShows, setPodcastShows] = useState<PodcastShow[]>([]);
+  const [podcastEpisodes, setPodcastEpisodes] = useState<PodcastEpisode[]>([]);
+  const [adminVideos, setAdminVideos] = useState<VideoItem[]>([]);
   const [subscribers, setSubscribers] = useState<NewsletterSubscriber[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [settings, setSettings] = useState<SiteSettingsMap | null>(null);
@@ -333,6 +364,19 @@ export function AdminDashboard() {
 
     if (coreResults[2].status === 'fulfilled') setArticles(coreResults[2].value);
     else errors.articles = extractMsg(coreResults[2].reason, 'تعذّر تحميل المقالات.');
+
+    if (isEditorOrHigher(role)) {
+      const avResults = await Promise.allSettled([
+        fetchAdminPodcastShows(),
+        fetchAdminPodcastEpisodes(),
+        fetchAdminVideos(),
+      ]);
+      if (avResults[0].status === 'fulfilled') setPodcastShows(avResults[0].value);
+      if (avResults[1].status === 'fulfilled') setPodcastEpisodes(avResults[1].value);
+      else errors.podcasts = extractMsg(avResults[1].reason, 'تعذّر تحميل حلقات البودكاست.');
+      if (avResults[2].status === 'fulfilled') setAdminVideos(avResults[2].value);
+      else errors.videos = extractMsg(avResults[2].reason, 'تعذّر تحميل المرئيات.');
+    }
 
     if (isAdminOrFounder(role)) {
       const adminResults = await Promise.allSettled([
@@ -785,7 +829,12 @@ export function AdminDashboard() {
       ? submissions.filter((s) => s.status === 'pending' || s.status === 'under_review').length
       : stats?.submissionsPendingCount ?? 0;
 
-  type NavGroupId = 'editorial' | 'structure' | 'members' | 'system';
+  const publishedPodcastsCount = podcastEpisodes.filter((e) => e.is_published).length;
+  const draftPodcastsCount = podcastEpisodes.filter((e) => !e.is_published).length;
+  const publishedVideosCount = adminVideos.filter((v) => v.is_published).length;
+  const draftVideosCount = adminVideos.filter((v) => !v.is_published).length;
+
+  type NavGroupId = 'editorial' | 'media-studio' | 'structure' | 'members' | 'system';
 
   const tabs: Array<{
     id: AdminTab;
@@ -793,6 +842,7 @@ export function AdminDashboard() {
     icon: typeof LayoutDashboard;
     group: NavGroupId;
     adminOnly?: boolean;
+    staffOnly?: boolean;
     badge?: number;
   }> = [
     { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard, group: 'editorial' },
@@ -811,6 +861,42 @@ export function AdminDashboard() {
       icon: FileEdit,
       group: 'editorial',
       badge: totalDrafts > 0 ? totalDrafts : undefined,
+    },
+    { id: 'podcasts', label: 'إدارة البودكاست', icon: Headphones, group: 'media-studio', staffOnly: true },
+    { id: 'podcast-new', label: 'إضافة حلقة صوتية', icon: PlusCircle, group: 'media-studio', staffOnly: true },
+    {
+      id: 'podcasts-published',
+      label: 'الحلقات المنشورة',
+      icon: Headphones,
+      group: 'media-studio',
+      staffOnly: true,
+      badge: publishedPodcastsCount > 0 ? publishedPodcastsCount : undefined,
+    },
+    {
+      id: 'podcasts-drafts',
+      label: 'مسودات البودكاست',
+      icon: FileEdit,
+      group: 'media-studio',
+      staffOnly: true,
+      badge: draftPodcastsCount > 0 ? draftPodcastsCount : undefined,
+    },
+    { id: 'videos', label: 'إدارة المرئيات', icon: Video, group: 'media-studio', staffOnly: true },
+    { id: 'video-new', label: 'إضافة فيديو', icon: PlusCircle, group: 'media-studio', staffOnly: true },
+    {
+      id: 'videos-published',
+      label: 'الفيديوهات المنشورة',
+      icon: Film,
+      group: 'media-studio',
+      staffOnly: true,
+      badge: publishedVideosCount > 0 ? publishedVideosCount : undefined,
+    },
+    {
+      id: 'videos-drafts',
+      label: 'مسودات المرئيات',
+      icon: FileEdit,
+      group: 'media-studio',
+      staffOnly: true,
+      badge: draftVideosCount > 0 ? draftVideosCount : undefined,
     },
     { id: 'categories', label: 'الأقسام', icon: FolderKanban, group: 'structure', adminOnly: true },
     { id: 'authors', label: 'الكتّاب', icon: Users, group: 'structure', adminOnly: true },
@@ -833,12 +919,17 @@ export function AdminDashboard() {
 
   const navGroups: Array<{ id: NavGroupId; label: string }> = [
     { id: 'editorial', label: 'التحرير والمحتوى' },
+    { id: 'media-studio', label: 'البودكاست والمرئيات' },
     { id: 'structure', label: 'البنية والكتّاب' },
     { id: 'members', label: 'الأعضاء والطلبات' },
     { id: 'system', label: 'التفاعل والنظام' },
   ];
 
-  const visibleTabs = tabs.filter((t) => !t.adminOnly || isAdminOrFounder(role));
+  const visibleTabs = tabs.filter(
+    (t) =>
+      (!t.adminOnly || isAdminOrFounder(role)) &&
+      (!t.staffOnly || isEditorOrHigher(role))
+  );
   const effectiveTab: AdminTab = visibleTabs.some((t) => t.id === tab) ? tab : 'overview';
   const activeTabMeta = visibleTabs.find((t) => t.id === effectiveTab);
   const userNameById = new Map(
@@ -1293,7 +1384,7 @@ export function AdminDashboard() {
           <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-6">
             <nav
               aria-label="أقسام لوحة التحرير والإدارة"
-              className="admin-glass-sidebar p-3"
+              className="admin-glass-sidebar p-3 max-h-[calc(100vh-3rem)] overflow-y-auto overscroll-contain"
             >
               {renderSidebarGroups()}
             </nav>
@@ -2480,6 +2571,59 @@ export function AdminDashboard() {
                 </div>
               </section>
             </div>
+          ) : effectiveTab === 'podcasts' ||
+            effectiveTab === 'podcast-new' ||
+            effectiveTab === 'podcasts-published' ||
+            effectiveTab === 'podcasts-drafts' ? (
+            <PodcastsManager
+              mode={
+                effectiveTab === 'podcast-new'
+                  ? 'create'
+                  : effectiveTab === 'podcasts-published'
+                  ? 'published'
+                  : effectiveTab === 'podcasts-drafts'
+                  ? 'drafts'
+                  : 'all'
+              }
+              shows={podcastShows}
+              episodes={podcastEpisodes}
+              categories={categories}
+              actorId={user.id}
+              loadError={sectionErrors.podcasts}
+              onRefresh={loadData}
+              onModeChange={(nextMode) => {
+                if (nextMode === 'published') setTab('podcasts-published');
+                else if (nextMode === 'drafts') setTab('podcasts-drafts');
+                else if (nextMode === 'create') setTab('podcast-new');
+                else setTab('podcasts');
+              }}
+            />
+          ) : effectiveTab === 'videos' ||
+            effectiveTab === 'video-new' ||
+            effectiveTab === 'videos-published' ||
+            effectiveTab === 'videos-drafts' ? (
+            <VideosManager
+              mode={
+                effectiveTab === 'video-new'
+                  ? 'create'
+                  : effectiveTab === 'videos-published'
+                  ? 'published'
+                  : effectiveTab === 'videos-drafts'
+                  ? 'drafts'
+                  : 'all'
+              }
+              videos={adminVideos}
+              categories={categories}
+              actorId={user.id}
+              loadError={sectionErrors.videos}
+              onRefresh={loadData}
+              onModeChange={(nextMode) => {
+                if (nextMode === 'published') setTab('videos-published');
+                else if (nextMode === 'drafts') setTab('videos-drafts');
+                else if (nextMode === 'create') setTab('video-new');
+                else setTab('videos');
+              }}
+            />
           ) : effectiveTab === 'media' ? (
             /* 9. مكتبة الوسائط */
             <div className="space-y-5">
