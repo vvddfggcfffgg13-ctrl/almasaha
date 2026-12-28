@@ -8,17 +8,15 @@ import {
   Film,
   Loader2,
   Save,
-  Sparkles,
+  ShieldAlert,
 } from 'lucide-react';
 import { saveVideo } from '../../services/adminService';
 import { STORAGE_BUCKETS, formatSupabaseError } from '../../lib/supabase';
 import {
   detectVideoProvider,
-  extractMediaDurationFromUrl,
   fromDatetimeLocalValue,
   getMediaExtraMeta,
   getVimeoEmbedUrl,
-  getYouTubeEmbedUrl,
   getYouTubeThumbnailUrl,
   isValidHttpUrl,
   parseYouTubeVideoId,
@@ -26,9 +24,11 @@ import {
   toDatetimeLocalValue,
   type VideoProviderKind,
 } from '../../lib/mediaMeta';
+import type { FetchedMediaInfo } from '../../lib/urlMediaFetcher';
 import { formatDuration, slugify } from '../../lib/utils';
 import { useToast } from '../../contexts/ToastContext';
 import { MediaUploadField } from './MediaUploadField';
+import { UnifiedMediaSourcePanel, type UnifiedMethod } from './UnifiedMediaSourcePanel';
 import type { Category, VideoItem } from '../../types/database';
 
 interface VideoEditorProps {
@@ -56,12 +56,17 @@ export function VideoEditor({
   const [durationSeconds, setDurationSeconds] = useState(video?.duration_seconds ?? 0);
   const [isPublished, setIsPublished] = useState(video?.is_published ?? false);
 
-  const [provider, setProvider] = useState<VideoProviderKind>(
-    video?.embed_provider ?? (video?.video_url ? detectVideoProvider(video.video_url) : 'youtube')
+  const initialProvider: VideoProviderKind =
+    video?.embed_provider ?? (video?.video_url ? detectVideoProvider(video.video_url) : 'youtube');
+  const [provider, setProvider] = useState<VideoProviderKind>(initialProvider);
+  const [method, setMethod] = useState<UnifiedMethod>(
+    initialProvider === 'storage' && video?.video_url ? 'upload' : 'link'
   );
   const [videoUrl, setVideoUrl] = useState(video?.video_url ?? '');
   const [videoFileName, setVideoFileName] = useState(initialMeta.source_file_name ?? '');
   const [videoFileSize, setVideoFileSize] = useState(initialMeta.source_file_size ?? 0);
+  const [sourceName, setSourceName] = useState(initialMeta.source_name ?? '');
+  const [sourceUrl, setSourceUrl] = useState(initialMeta.source_url ?? '');
 
   const [coverUrl, setCoverUrl] = useState(video?.cover_image_url ?? '');
   const [coverFileName, setCoverFileName] = useState('');
@@ -75,34 +80,30 @@ export function VideoEditor({
   const [coverAlt, setCoverAlt] = useState(initialMeta.cover_alt ?? '');
   const [coverCaption, setCoverCaption] = useState(initialMeta.cover_caption ?? '');
 
-  const [detectingDuration, setDetectingDuration] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
 
-  const youtubeEmbed = provider === 'youtube' ? getYouTubeEmbedUrl(videoUrl) : null;
-  const vimeoEmbed = provider === 'vimeo' ? getVimeoEmbedUrl(videoUrl) : null;
   const ytThumb = provider === 'youtube' ? getYouTubeThumbnailUrl(videoUrl) : null;
 
-  const handleUseYouTubeThumbnail = () => {
-    if (ytThumb) {
-      setCoverUrl(ytThumb);
-      toast('تم تعيين الصورة المصغرة من YouTube.', 'success');
+  const handleFetchedMetadata = (info: FetchedMediaInfo) => {
+    if (info.title && !title.trim()) {
+      setTitle(info.title);
     }
-  };
-
-  const handleDetectDuration = async () => {
-    if (!videoUrl.trim() || provider === 'youtube' || provider === 'vimeo') return;
-    setDetectingDuration(true);
-    try {
-      const dur = await extractMediaDurationFromUrl(videoUrl.trim(), 'video');
-      if (dur && dur > 0) {
-        setDurationSeconds(dur);
-        toast(`تم استخراج مدة الفيديو: ${formatDuration(dur)}`, 'success');
-      } else {
-        toast('تعذّر استخراج المدة تلقائياً. يمكنك إدخالها يدوياً بالثواني.', 'info');
-      }
-    } finally {
-      setDetectingDuration(false);
+    if (info.description && !description.trim()) {
+      setDescription(info.description);
+    }
+    if (info.thumbnailUrl && !coverUrl.trim()) {
+      setCoverUrl(info.thumbnailUrl);
+    }
+    if (info.durationSeconds && info.durationSeconds > 0) {
+      setDurationSeconds(info.durationSeconds);
+    }
+    if (info.status === 'ok') {
+      toast('تم جلب بيانات الفيديو بنجاح.', 'success');
+    } else if (info.status === 'partial') {
+      toast('تم جلب جزء من البيانات — أكمل الحقول المتبقية يدوياً.', 'info');
+    } else {
+      toast(info.message, 'error');
     }
   };
 
@@ -158,6 +159,8 @@ export function VideoEditor({
         cover_caption: coverCaption.trim() || undefined,
         source_file_name: videoFileName || undefined,
         source_file_size: videoFileSize || undefined,
+        source_name: sourceName.trim() || undefined,
+        source_url: sourceUrl.trim() || undefined,
       });
 
       setSlug(saved.slug);
@@ -270,168 +273,69 @@ export function VideoEditor({
             </div>
           </section>
 
-          {/* Source selector */}
+          {/* Unified Two-Method Video Source */}
           <section className="admin-glass-panel p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
               <h3 className="text-sm font-bold text-ink">مصدر الفيديو</h3>
-              <div className="inline-flex flex-wrap p-1 rounded-xl bg-surface-subtle gap-1">
-                {(
-                  [
-                    { id: 'youtube', label: 'YouTube رسمي' },
-                    { id: 'vimeo', label: 'Vimeo' },
-                    { id: 'storage', label: 'رفع من الجهاز' },
-                    { id: 'direct', label: 'رابط مباشر' },
-                  ] as const
-                ).map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => setProvider(mode.id)}
-                    className={`ios-tap px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
-                      provider === mode.id
-                        ? 'bg-surface text-accent shadow-xs'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
+              <p className="text-xs text-ink-muted mt-0.5">
+                ألصق رابط YouTube أو Vimeo أو رابط فيديو مباشر لجلب البيانات والتضمين الرسمي، أو ارفع ملف فيديو من جهازك اختيارياً.
+              </p>
             </div>
 
-            {provider === 'storage' && (
-              <MediaUploadField
-                kind="video"
-                bucket={STORAGE_BUCKETS.videos}
-                folder="uploads"
-                actorId={actorId}
-                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
-                label="رفع ملف فيديو إلى حاوية videos"
-                hint="الصيغ المدعومة: MP4، WebM، MOV — بحد أقصى 200 MB."
-                currentUrl={videoUrl.includes('/videos/') ? videoUrl : ''}
-                fileName={videoFileName}
-                fileSize={videoFileSize}
-                onUploaded={({ asset, publicUrl, durationSeconds: dur }) => {
-                  setVideoUrl(publicUrl);
-                  setVideoFileName(asset.file_name);
-                  setVideoFileSize(asset.size_bytes);
-                  if (dur && dur > 0) setDurationSeconds(dur);
-                  toast(
-                    dur
-                      ? `تم رفع الفيديو والتحقق منه (${formatDuration(dur)}).`
-                      : 'تم رفع الفيديو والتحقق من وجوده في التخزين.',
-                    'success'
-                  );
-                }}
-                onRemove={() => {
-                  setVideoUrl('');
-                  setVideoFileName('');
-                  setVideoFileSize(0);
-                }}
-              />
-            )}
+            <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-3 flex items-start gap-2.5 text-[11px] leading-relaxed text-amber-900 dark:text-amber-100">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <span>
+                يُعرض فيديو المصادر الخارجية الداعمة عبر التضمين الرسمي دون تنزيله أو نسخه. تأكد من صلاحية النشر والمصدر.
+              </span>
+            </div>
 
-            {(provider === 'youtube' || provider === 'vimeo') && (
-              <div className="space-y-2.5">
-                <label className="block text-xs font-medium text-ink-secondary">
-                  {provider === 'youtube'
-                    ? 'رابط فيديو YouTube الرسمي'
-                    : 'رابط فيديو Vimeo'}
-                </label>
-                <input
-                  type="url"
-                  dir="ltr"
-                  value={videoUrl}
-                  onChange={(e) => setVideoUrl(e.target.value)}
-                  placeholder={
-                    provider === 'youtube'
-                      ? 'https://www.youtube.com/watch?v=...'
-                      : 'https://vimeo.com/123456789'
-                  }
-                  className="w-full h-10 px-4 rounded-xl bg-surface hairline text-xs text-ink"
-                />
-                {provider === 'youtube' && ytThumb && !coverUrl && (
-                  <button
-                    type="button"
-                    onClick={handleUseYouTubeThumbnail}
-                    className="ios-tap text-xs font-semibold text-accent inline-flex items-center gap-1.5 hover:underline cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>استخدام الصورة المصغرة الرسمية من YouTube</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {provider === 'direct' && (
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-ink-secondary">
-                  رابط مباشر لملف فيديو (MP4 / WebM)
-                </label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="url"
-                    dir="ltr"
-                    value={videoUrl}
-                    onChange={(e) => setVideoUrl(e.target.value)}
-                    placeholder="https://cdn.example.com/videos/feature.mp4"
-                    className="flex-1 h-10 px-4 rounded-xl bg-surface hairline text-xs text-ink"
-                  />
-                  <button
-                    type="button"
-                    disabled={detectingDuration || !videoUrl.trim()}
-                    onClick={handleDetectDuration}
-                    className="ios-tap h-10 px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0"
-                  >
-                    {detectingDuration ? 'جارٍ القراءة...' : 'استخراج المدة'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Live responsive preview */}
-            {videoUrl.trim() && (
-              <div className="pt-3 border-t admin-glass-divider space-y-2">
-                <p className="text-xs font-semibold text-ink-secondary">معاينة الفيديو</p>
-                <div className="rounded-xl overflow-hidden bg-black aspect-video">
-                  {provider === 'youtube' && youtubeEmbed ? (
-                    <iframe
-                      src={youtubeEmbed}
-                      title={title || 'معاينة YouTube'}
-                      className="w-full h-full"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                    />
-                  ) : provider === 'vimeo' && vimeoEmbed ? (
-                    <iframe
-                      src={vimeoEmbed}
-                      title={title || 'معاينة Vimeo'}
-                      className="w-full h-full"
-                      allow="autoplay; fullscreen; picture-in-picture"
-                      allowFullScreen
-                    />
-                  ) : (provider === 'storage' || provider === 'direct') && isValidHttpUrl(videoUrl) ? (
-                    <video
-                      controls
-                      preload="metadata"
-                      poster={coverUrl || undefined}
-                      src={videoUrl}
-                      onLoadedMetadata={(e) => {
-                        const d = e.currentTarget.duration;
-                        if (Number.isFinite(d) && d > 0 && durationSeconds === 0) {
-                          setDurationSeconds(Math.round(d));
-                        }
-                      }}
-                      className="w-full h-full"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center p-4 text-xs text-white/75 text-center">
-                      أدخل رابطاً صالحاً لعرض المعاينة
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
+            <UnifiedMediaSourcePanel
+              kind="video"
+              method={method}
+              onMethodChange={setMethod}
+              mediaUrl={videoUrl}
+              onMediaUrlChange={setVideoUrl}
+              providerMode={provider}
+              onProviderModeChange={setProvider}
+              fileName={videoFileName}
+              fileSize={videoFileSize}
+              bucket={STORAGE_BUCKETS.videos}
+              folder="uploads"
+              actorId={actorId}
+              accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+              uploadLabel="رفع ملف فيديو إلى حاوية videos"
+              uploadHint="الصيغ المدعومة: MP4، WebM، MOV — بحد أقصى 200 MB (اختياري)."
+              linkLabel="رابط الفيديو (YouTube رسمي، Vimeo، أو رابط MP4/WebM مباشر)"
+              linkPlaceholder="https://www.youtube.com/watch?v=... أو https://vimeo.com/..."
+              sourceName={sourceName}
+              onSourceNameChange={setSourceName}
+              sourceUrl={sourceUrl}
+              onSourceUrlChange={setSourceUrl}
+              title={title}
+              coverUrl={coverUrl || ytThumb || ''}
+              onDurationDetected={(dur) => {
+                if (dur > 0 && durationSeconds === 0) setDurationSeconds(dur);
+              }}
+              onFetched={handleFetchedMetadata}
+              onUploaded={({ asset, publicUrl, durationSeconds: dur }) => {
+                setVideoUrl(publicUrl);
+                setVideoFileName(asset.file_name);
+                setVideoFileSize(asset.size_bytes);
+                if (dur && dur > 0) setDurationSeconds(dur);
+                toast(
+                  dur
+                    ? `تم رفع الفيديو والتحقق منه (${formatDuration(dur)}).`
+                    : 'تم رفع الفيديو والتحقق من وجوده في التخزين.',
+                  'success'
+                );
+              }}
+              onRemoveUploaded={() => {
+                setVideoUrl('');
+                setVideoFileName('');
+                setVideoFileSize(0);
+              }}
+              onError={(msg) => setLastError(msg)}
+            />
           </section>
 
           {/* Optional SEO */}

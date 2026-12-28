@@ -15,6 +15,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  Music,
   PenLine,
   Scale,
   ScrollText,
@@ -215,6 +216,10 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
             <NavLink to="/iraqi-poetry" onClick={onClose} className={linkClass}>
               <ScrollText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
               <span>الشعر الشعبي العراقي</span>
+            </NavLink>
+            <NavLink to="/audio" onClick={onClose} className={linkClass}>
+              <Music className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>الأغاني والشعر الصوتي</span>
             </NavLink>
             <NavLink to="/podcasts" onClick={onClose} className={linkClass}>
               <Headphones className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />

@@ -1,0 +1,491 @@
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  AlertCircle,
+  ArrowRight,
+  Loader2,
+  Mic2,
+  Music,
+  Pause,
+  PenTool,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  RotateCw,
+  Share2,
+  Volume2,
+  VolumeX,
+  Youtube,
+} from 'lucide-react';
+import { fetchAudioWorkBySlug, fetchAudioWorks } from '../services/contentService';
+import { useAudioPlayer } from '../contexts/AudioPlayerContext';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import {
+  audioWorkAttribution,
+  audioWorkToPlayerEpisode,
+  audioWorkTypeLabel,
+  type AudioWork,
+} from '../lib/audioWorksConfig';
+import { classifyAudioUrl, getYouTubeEmbedUrl } from '../lib/mediaMeta';
+import {
+  formatArabicDate,
+  formatDuration,
+  isEditorOrHigher,
+  shareContent,
+} from '../lib/utils';
+import { applyPageSeo } from '../lib/seo';
+import { EditorialImage } from '../components/ui/EditorialImage';
+import { EmptyState } from '../components/ui/EmptyState';
+
+export function AudioWorkDetailPage() {
+  const { slug } = useParams<{ slug: string }>();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const isPreviewRequested = searchParams.get('preview') === '1';
+  const { role } = useAuth();
+  const { toast } = useToast();
+  const {
+    currentEpisode,
+    isPlaying,
+    isLoading: audioLoading,
+    error: audioError,
+    currentTime,
+    duration,
+    volume,
+    playEpisode,
+    togglePlay,
+    retryAudio,
+    seek,
+    skip,
+    setVolume,
+    closePlayer,
+  } = useAudioPlayer();
+
+  const [work, setWork] = useState<AudioWork | null>(null);
+  const [related, setRelated] = useState<AudioWork[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const canPreviewDraft = isPreviewRequested && isEditorOrHigher(role);
+
+  useEffect(() => {
+    if (!slug) return;
+    setLoading(true);
+    fetchAudioWorkBySlug(slug, { allowUnpublished: canPreviewDraft })
+      .then((item) => {
+        setWork(item);
+        if (item) {
+          const attr = audioWorkAttribution(item);
+          applyPageSeo({
+            title: `${item.title} | الأغاني والشعر الصوتي`,
+            description:
+              item.description ||
+              `استمع إلى «${item.title}»${attr ? ` — ${attr}` : ''} في قسم الأغاني والشعر الصوتي بمجلة المساحة.`,
+            path: `/audio/${item.slug}`,
+            image: item.cover_image_url,
+            noindex: !item.is_published,
+          });
+
+          // If this work is a YouTube embed, pause any active HTML5 track so two sounds never overlap
+          if (item.source_kind === 'youtube' || classifyAudioUrl(item.audio_url) === 'youtube') {
+            closePlayer();
+          }
+
+          fetchAudioWorks(item.work_type)
+            .then((sameType) => {
+              const filtered = sameType.filter((r) => r.id !== item.id);
+              if (filtered.length >= 3) {
+                setRelated(filtered.slice(0, 4));
+              } else {
+                fetchAudioWorks()
+                  .then((all) => setRelated(all.filter((r) => r.id !== item.id).slice(0, 4)))
+                  .catch(() => setRelated(filtered));
+              }
+            })
+            .catch(() => setRelated([]));
+        } else {
+          applyPageSeo({
+            title: 'العمل الصوتي غير موجود',
+            path: `/audio/${slug}`,
+            noindex: true,
+          });
+        }
+      })
+      .catch(() => setWork(null))
+      .finally(() => setLoading(false));
+  }, [slug, canPreviewDraft, closePlayer]);
+
+  const handleShare = async () => {
+    if (!work) return;
+    try {
+      const res = await shareContent(work.title, work.description || '', `/audio/${work.slug}`);
+      toast(res === 'copied' ? 'تم نسخ رابط العمل الصوتي.' : 'تمت مشاركة العمل الصوتي.', 'success');
+    } catch {
+      toast('تعذّر نسخ الرابط.', 'error');
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div className="ios-card p-8 flex items-center justify-center gap-3 text-sm text-ink-muted">
+          <Loader2 className="w-5 h-5 animate-spin text-accent" />
+          <span>جارٍ تحميل العمل الصوتي...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!work) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <EmptyState
+          icon={<Music className="w-8 h-8" />}
+          title="العمل الصوتي غير موجود"
+          description="ربما لم يُنشر هذا العمل بعد أو أن الرابط غير صحيح."
+          actionLabel="العودة إلى الأغاني والشعر الصوتي"
+          actionTo="/audio"
+        />
+      </div>
+    );
+  }
+
+  const isYouTube = work.source_kind === 'youtube' || classifyAudioUrl(work.audio_url) === 'youtube';
+  const youtubeEmbed = isYouTube ? getYouTubeEmbedUrl(work.audio_url) : null;
+  const isCurrent = currentEpisode?.id === work.id;
+  const isThisPlaying = isCurrent && isPlaying;
+  const isThisLoading = isCurrent && audioLoading;
+  const displayTime = isCurrent ? currentTime : 0;
+  const displayDuration = (isCurrent ? duration : 0) || work.duration_seconds || 0;
+  const progressMax = Math.max(1, displayDuration);
+
+  const handlePrimaryPlay = () => {
+    if (isCurrent) {
+      togglePlay();
+    } else {
+      playEpisode(audioWorkToPlayerEpisode(work));
+    }
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
+      {/* Back breadcrumb */}
+      <div className="flex items-center justify-between gap-3">
+        <Link
+          to="/audio"
+          className="ios-tap inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-ink-secondary hover:text-accent transition-colors"
+        >
+          <ArrowRight className="w-4 h-4" />
+          <span>الأغاني والشعر الصوتي</span>
+        </Link>
+
+        <button
+          type="button"
+          onClick={handleShare}
+          className="ios-tap min-h-[36px] px-3.5 rounded-full bg-surface-subtle hover:bg-surface hairline text-xs font-semibold text-ink inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <Share2 className="w-3.5 h-3.5" />
+          <span>مشاركة العمل</span>
+        </button>
+      </div>
+
+      {/* Draft preview banner */}
+      {!work.is_published && (
+        <div className="rounded-2xl bg-amber-500/12 border border-amber-500/30 p-3.5 flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-100">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>وضع معاينة المسودة — هذا العمل غير ظاهر للزوار حالياً.</span>
+        </div>
+      )}
+
+      {/* Main Card */}
+      <article className="ios-card overflow-hidden">
+        <div className="p-6 sm:p-8 flex flex-col sm:flex-row gap-6 items-start">
+          {/* Cover */}
+          <div className="w-full sm:w-52 aspect-square rounded-2xl overflow-hidden bg-surface-subtle hairline shrink-0">
+            {work.cover_image_url ? (
+              <EditorialImage
+                src={work.cover_image_url}
+                alt={work.title}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-accent/15 to-surface-subtle">
+                <Music className="w-14 h-14 text-accent/55" />
+              </div>
+            )}
+          </div>
+
+          {/* Info */}
+          <div className="flex-1 min-w-0 space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-3 py-1 rounded-full bg-accent-soft text-accent text-xs font-semibold">
+                {audioWorkTypeLabel(work.work_type)}
+              </span>
+              {isYouTube && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold">
+                  <Youtube className="w-3.5 h-3.5" />
+                  <span>YouTube</span>
+                </span>
+              )}
+            </div>
+
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink leading-snug">
+              {work.title}
+            </h1>
+
+            <div className="space-y-1.5 text-sm text-ink-secondary">
+              {work.poet_name && (
+                <p className="inline-flex items-center gap-2 ml-4">
+                  <PenTool className="w-4 h-4 text-accent shrink-0" />
+                  <span>
+                    الشاعر: <strong className="text-ink font-semibold">{work.poet_name}</strong>
+                  </span>
+                </p>
+              )}
+              {work.performer_name && (
+                <p className="inline-flex items-center gap-2">
+                  <Mic2 className="w-4 h-4 text-accent shrink-0" />
+                  <span>
+                    المؤدي: <strong className="text-ink font-semibold">{work.performer_name}</strong>
+                  </span>
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs text-ink-muted">
+              <span>تاريخ النشر: {formatArabicDate(work.published_at)}</span>
+              {work.duration_seconds > 0 && (
+                <span className="font-mono tabular-nums">
+                  المدة: {formatDuration(work.duration_seconds)}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Player Section */}
+        <div className="px-6 sm:px-8 pb-6 sm:pb-8">
+          {isYouTube ? (
+            youtubeEmbed ? (
+              <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black hairline">
+                <iframe
+                  src={youtubeEmbed}
+                  title={work.title}
+                  className="w-full h-full"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              </div>
+            ) : (
+              <div className="p-4 rounded-2xl bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm">
+                رابط YouTube غير صالح للتشغيل.
+              </div>
+            )
+          ) : (
+            <div className="rounded-2xl bg-surface-subtle/80 hairline p-4 sm:p-5 space-y-4">
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={handlePrimaryPlay}
+                  aria-label={isThisPlaying ? 'إيقاف مؤقت' : 'تشغيل العمل'}
+                  className="ios-tap w-14 h-14 rounded-full bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center shrink-0 cursor-pointer shadow-md"
+                >
+                  {isThisLoading ? (
+                    <Loader2 className="w-6 h-6 animate-spin" />
+                  ) : isThisPlaying ? (
+                    <Pause className="w-6 h-6" />
+                  ) : (
+                    <Play className="w-6 h-6 mr-0.5" />
+                  )}
+                </button>
+
+                <div className="flex-1 min-w-0 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!isCurrent}
+                      onClick={() => skip(15)}
+                      aria-label="تقديم 15 ثانية"
+                      className="text-ink-muted hover:text-ink disabled:opacity-40 cursor-pointer p-1"
+                    >
+                      <RotateCw className="w-4 h-4" />
+                    </button>
+                    <span className="text-xs font-mono tabular-nums text-ink-muted">
+                      {formatDuration(displayTime)}
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={progressMax}
+                      value={Math.min(displayTime, progressMax)}
+                      onChange={(e) => {
+                        if (!isCurrent) {
+                          playEpisode(audioWorkToPlayerEpisode(work));
+                        } else {
+                          seek(Number(e.target.value));
+                        }
+                      }}
+                      aria-label="شريط تقدم الصوت"
+                      className="flex-1 accent-[var(--brand-accent)] cursor-pointer"
+                    />
+                    <span className="text-xs font-mono tabular-nums text-ink-muted">
+                      {formatDuration(displayDuration)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!isCurrent}
+                      onClick={() => skip(-15)}
+                      aria-label="تأخير 15 ثانية"
+                      className="text-ink-muted hover:text-ink disabled:opacity-40 cursor-pointer p-1"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[11px] text-ink-muted">
+                      {isThisPlaying ? 'يتم التشغيل الآن...' : 'اضغط تشغيل للاستماع'}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setVolume(volume > 0 ? 0 : 0.85)}
+                        aria-label={volume > 0 ? 'كتم الصوت' : 'إعادة الصوت'}
+                        className="text-ink-muted hover:text-ink cursor-pointer"
+                      >
+                        {volume === 0 ? (
+                          <VolumeX className="w-4 h-4" />
+                        ) : (
+                          <Volume2 className="w-4 h-4" />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={volume}
+                        onChange={(e) => setVolume(Number(e.target.value))}
+                        aria-label="مستوى الصوت"
+                        className="w-20 sm:w-24 accent-[var(--brand-accent)] cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {isCurrent && audioError && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/12 text-amber-900 dark:text-amber-100 text-xs">
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{audioError}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={retryAudio}
+                    className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>إعادة المحاولة</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Description & Source Attribution */}
+        {(work.description || work.source_name || work.source_url) && (
+          <div className="px-6 sm:px-8 pb-8 pt-4 hairline-t space-y-4">
+            {work.description && (
+              <div className="space-y-2">
+                <h2 className="text-sm font-bold text-ink">عن العمل</h2>
+                <p className="text-sm sm:text-base text-ink-secondary leading-relaxed whitespace-pre-line">
+                  {work.description}
+                </p>
+              </div>
+            )}
+            {(work.source_name || work.source_url) && (
+              <div className="pt-3 hairline-t flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                <span>المصدر:</span>
+                {work.source_url ? (
+                  <a
+                    href={work.source_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-accent hover:underline"
+                  >
+                    {work.source_name || work.source_url}
+                  </a>
+                ) : (
+                  <span className="font-semibold text-ink">{work.source_name}</span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </article>
+
+      {/* Related Works */}
+      {related.length > 0 && (
+        <section className="space-y-4">
+          <h2 className="text-lg font-bold text-ink">أعمال ذات صلة</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {related.map((item) => {
+              const attr = audioWorkAttribution(item);
+              const isRelCurrent = currentEpisode?.id === item.id;
+              const isRelPlaying = isRelCurrent && isPlaying;
+              return (
+                <div
+                  key={item.id}
+                  className="ios-card p-3.5 flex items-center gap-3 hover:shadow-md transition-shadow"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (item.source_kind === 'youtube') {
+                        navigate(`/audio/${item.slug}`);
+                      } else if (isRelCurrent) {
+                        togglePlay();
+                      } else {
+                        playEpisode(audioWorkToPlayerEpisode(item));
+                      }
+                    }}
+                    aria-label={isRelPlaying ? `إيقاف ${item.title}` : `تشغيل ${item.title}`}
+                    className="ios-tap w-12 h-12 rounded-xl overflow-hidden bg-surface-subtle hairline relative shrink-0 cursor-pointer flex items-center justify-center group"
+                  >
+                    {item.cover_image_url ? (
+                      <img
+                        src={item.cover_image_url}
+                        alt={item.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Music className="w-5 h-5 text-accent/60" />
+                    )}
+                    <span className="absolute inset-0 bg-slate-950/40 flex items-center justify-center text-white opacity-90 group-hover:opacity-100">
+                      {isRelPlaying ? (
+                        <Pause className="w-4 h-4" />
+                      ) : (
+                        <Play className="w-4 h-4 mr-0.5" />
+                      )}
+                    </span>
+                  </button>
+
+                  <Link to={`/audio/${item.slug}`} className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-sm font-bold text-ink truncate hover:text-accent transition-colors">
+                      {item.title}
+                    </p>
+                    <p className="text-xs text-ink-muted truncate">
+                      {attr || audioWorkTypeLabel(item.work_type)}
+                    </p>
+                  </Link>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

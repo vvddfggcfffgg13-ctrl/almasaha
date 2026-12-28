@@ -4,12 +4,20 @@ import { EDITORIAL_CATEGORIES } from '../lib/editorialCategories';
 import { estimateReadingTime, slugify } from '../lib/utils';
 import { hydrateArticles } from './contentService';
 import {
+  AUDIO_WORKS_SHOW_SLUG,
+  episodeToAudioWork,
+  serializeAudioWorkDescription,
+  type AudioWork,
+  type AudioWorkType,
+} from '../lib/audioWorksConfig';
+import {
   normalizeAudioMime,
   normalizeCoverMime,
   normalizeVideoMime,
   validateAudioFile,
   validateCoverImageFile,
   validateVideoFile,
+  type AudioSourceKind,
 } from '../lib/mediaMeta';
 import type {
   AppRole,
@@ -1756,6 +1764,7 @@ export async function fetchAdminPodcastShows(): Promise<PodcastShow[]> {
   const { data, error } = await client
     .from('podcast_shows')
     .select('*')
+    .neq('slug', AUDIO_WORKS_SHOW_SLUG)
     .order('created_at', { ascending: false });
   if (error) throw error;
   return (data ?? []) as PodcastShow[];
@@ -1850,7 +1859,9 @@ export async function fetchAdminPodcastEpisodes(): Promise<PodcastEpisode[]> {
     .select('*, show:podcast_shows(*)')
     .order('published_at', { ascending: false });
   if (error) throw error;
-  return (data ?? []) as PodcastEpisode[];
+  return ((data ?? []) as PodcastEpisode[]).filter(
+    (ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG
+  );
 }
 
 export async function savePodcastEpisode(
@@ -1943,6 +1954,184 @@ export async function deletePodcastEpisode(id: string, actorId: string): Promise
   const { error } = await client.from('podcast_episodes').delete().eq('id', id);
   if (error) throw error;
   await logAuditAction(actorId, 'delete_podcast_episode', 'podcast_episodes', id);
+}
+
+/* ========================= إدارة الأغاني والشعر الصوتي ========================= */
+
+export interface SaveAudioWorkInput {
+  id?: string;
+  title: string;
+  slug?: string;
+  description?: string;
+  audio_url: string;
+  cover_image_url?: string | null;
+  duration_seconds?: number;
+  published_at?: string;
+  is_published: boolean;
+  work_type: AudioWorkType;
+  poet_name?: string;
+  performer_name?: string;
+  source_kind: AudioSourceKind;
+  source_file_name?: string;
+  source_file_size?: number;
+  source_name?: string;
+  source_url?: string;
+}
+
+export async function ensureAudioWorksShow(): Promise<PodcastShow> {
+  const client = requireSupabase();
+  const { data: existing, error: findErr } = await client
+    .from('podcast_shows')
+    .select('*')
+    .eq('slug', AUDIO_WORKS_SHOW_SLUG)
+    .maybeSingle();
+  if (findErr) throw findErr;
+  if (existing) return existing as PodcastShow;
+
+  const { data: created, error: insertErr } = await client
+    .from('podcast_shows')
+    .insert({
+      slug: AUDIO_WORKS_SHOW_SLUG,
+      title: 'الأغاني والشعر الصوتي',
+      description: 'مكتبة مستقلة للأغاني والقصائد الصوتية والإلقاء الشعري في مجلة المساحة.',
+      host_name: 'مجلة المساحة',
+      is_active: true,
+    })
+    .select('*')
+    .single();
+  if (insertErr) {
+    if (insertErr.code === '23505') {
+      const { data: retry, error: retryErr } = await client
+        .from('podcast_shows')
+        .select('*')
+        .eq('slug', AUDIO_WORKS_SHOW_SLUG)
+        .single();
+      if (retryErr) throw retryErr;
+      return retry as PodcastShow;
+    }
+    throw insertErr;
+  }
+  return created as PodcastShow;
+}
+
+export async function fetchAdminAudioWorks(): Promise<AudioWork[]> {
+  const client = requireSupabase();
+  const { data: showRow, error: showErr } = await client
+    .from('podcast_shows')
+    .select('id')
+    .eq('slug', AUDIO_WORKS_SHOW_SLUG)
+    .maybeSingle();
+  if (showErr) throw showErr;
+  if (!showRow?.id) return [];
+
+  const { data, error } = await client
+    .from('podcast_episodes')
+    .select('*, show:podcast_shows(*)')
+    .eq('show_id', showRow.id)
+    .order('published_at', { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as PodcastEpisode[]).map(episodeToAudioWork);
+}
+
+export async function saveAudioWork(
+  input: SaveAudioWorkInput,
+  actorId: string
+): Promise<AudioWork> {
+  const client = requireSupabase();
+  const cleanTitle = input.title.trim();
+  const cleanAudioUrl = input.audio_url.trim();
+  if (!cleanTitle) throw new Error('عنوان العمل الصوتي مطلوب.');
+  if (!cleanAudioUrl) throw new Error('يرجى رفع ملف صوتي أو إدخال رابط صوتي / YouTube صالح.');
+
+  const show = await ensureAudioWorksShow();
+  const baseSlug = slugify(input.slug?.trim() || cleanTitle);
+  const serializedDescription = serializeAudioWorkDescription(input.description ?? '', {
+    work_type: input.work_type,
+    poet_name: (input.poet_name ?? '').trim(),
+    performer_name: (input.performer_name ?? '').trim(),
+    source_kind: input.source_kind,
+    source_file_name: input.source_file_name,
+    source_file_size: input.source_file_size,
+    source_name: input.source_name?.trim() || undefined,
+    source_url: input.source_url?.trim() || undefined,
+  });
+
+  const payload = {
+    show_id: show.id,
+    title: cleanTitle,
+    slug: baseSlug,
+    description: serializedDescription,
+    audio_url: cleanAudioUrl,
+    cover_image_url: input.cover_image_url || null,
+    duration_seconds: Math.max(0, Math.round(Number(input.duration_seconds) || 0)),
+    episode_number: null,
+    published_at: input.published_at || new Date().toISOString(),
+    is_published: Boolean(input.is_published),
+  };
+
+  let row: PodcastEpisode;
+  if (input.id) {
+    const { data, error } = await client
+      .from('podcast_episodes')
+      .update(payload)
+      .eq('id', input.id)
+      .select('*, show:podcast_shows(*)')
+      .single();
+    if (error) throw error;
+    row = data as PodcastEpisode;
+  } else {
+    const { data, error } = await client
+      .from('podcast_episodes')
+      .insert(payload)
+      .select('*, show:podcast_shows(*)')
+      .single();
+    if (error) {
+      if (error.code === '23505') {
+        const retryPayload = { ...payload, slug: `${baseSlug}-${Date.now().toString(36).slice(-4)}` };
+        const { data: retryData, error: retryErr } = await client
+          .from('podcast_episodes')
+          .insert(retryPayload)
+          .select('*, show:podcast_shows(*)')
+          .single();
+        if (retryErr) throw retryErr;
+        row = retryData as PodcastEpisode;
+      } else {
+        throw error;
+      }
+    } else {
+      row = data as PodcastEpisode;
+    }
+  }
+
+  await logAuditAction(actorId, 'save_audio_work', 'podcast_episodes', row.id, {
+    title: row.title,
+    work_type: input.work_type,
+    is_published: row.is_published,
+  });
+  return episodeToAudioWork(row);
+}
+
+export async function setAudioWorkPublished(
+  id: string,
+  isPublished: boolean,
+  actorId: string
+): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('podcast_episodes')
+    .update({ is_published: isPublished })
+    .eq('id', id);
+  if (error) throw error;
+  await logAuditAction(actorId, 'toggle_audio_work', 'podcast_episodes', id, {
+    is_published: isPublished,
+  });
+}
+
+export async function deleteAudioWork(id: string, actorId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('podcast_episodes').delete().eq('id', id);
+  if (error) throw error;
+  await logAuditAction(actorId, 'delete_audio_work', 'podcast_episodes', id);
 }
 
 /* ========================= إدارة المرئيات والفيديو ========================= */

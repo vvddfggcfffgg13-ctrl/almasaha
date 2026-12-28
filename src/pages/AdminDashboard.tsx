@@ -24,6 +24,7 @@ import {
   Mail,
   Menu,
   MessageSquare,
+  Music,
   Plus,
   PlusCircle,
   RefreshCw,
@@ -53,6 +54,7 @@ import {
   deleteMediaAsset,
   ensureCoreCategories,
   fetchAdminArticles,
+  fetchAdminAudioWorks,
   fetchAdminComments,
   fetchAdminPodcastEpisodes,
   fetchAdminPodcastShows,
@@ -106,8 +108,10 @@ import { EmailLogsTab } from '../components/admin/EmailLogsTab';
 import { UsersManager } from '../components/admin/UsersManager';
 import { AuditLogsTab } from '../components/admin/AuditLogsTab';
 import { PodcastsManager } from '../components/admin/PodcastsManager';
+import { AudioWorksManager } from '../components/admin/AudioWorksManager';
 import { VideosManager } from '../components/admin/VideosManager';
 import { EmptyState } from '../components/ui/EmptyState';
+import type { AudioWork } from '../lib/audioWorksConfig';
 import type {
   AppRole,
   Article,
@@ -138,6 +142,10 @@ type AdminTab =
   | 'podcast-new'
   | 'podcasts-published'
   | 'podcasts-drafts'
+  | 'audio-works'
+  | 'audio-work-new'
+  | 'audio-works-published'
+  | 'audio-works-drafts'
   | 'videos'
   | 'video-new'
   | 'videos-published'
@@ -163,6 +171,10 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'podcast-new',
   'podcasts-published',
   'podcasts-drafts',
+  'audio-works',
+  'audio-work-new',
+  'audio-works-published',
+  'audio-works-drafts',
   'videos',
   'video-new',
   'videos-published',
@@ -317,6 +329,7 @@ export function AdminDashboard() {
   const [media, setMedia] = useState<MediaAsset[]>([]);
   const [podcastShows, setPodcastShows] = useState<PodcastShow[]>([]);
   const [podcastEpisodes, setPodcastEpisodes] = useState<PodcastEpisode[]>([]);
+  const [audioWorks, setAudioWorks] = useState<AudioWork[]>([]);
   const [adminVideos, setAdminVideos] = useState<VideoItem[]>([]);
   const [subscribers, setSubscribers] = useState<NewsletterSubscriber[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -370,12 +383,15 @@ export function AdminDashboard() {
         fetchAdminPodcastShows(),
         fetchAdminPodcastEpisodes(),
         fetchAdminVideos(),
+        fetchAdminAudioWorks(),
       ]);
       if (avResults[0].status === 'fulfilled') setPodcastShows(avResults[0].value);
       if (avResults[1].status === 'fulfilled') setPodcastEpisodes(avResults[1].value);
       else errors.podcasts = extractMsg(avResults[1].reason, 'تعذّر تحميل حلقات البودكاست.');
       if (avResults[2].status === 'fulfilled') setAdminVideos(avResults[2].value);
       else errors.videos = extractMsg(avResults[2].reason, 'تعذّر تحميل المرئيات.');
+      if (avResults[3].status === 'fulfilled') setAudioWorks(avResults[3].value);
+      else errors['audio-works'] = extractMsg(avResults[3].reason, 'تعذّر تحميل الأغاني والشعر الصوتي.');
     }
 
     if (isAdminOrFounder(role)) {
@@ -832,9 +848,11 @@ export function AdminDashboard() {
   const publishedPodcastsCount = podcastEpisodes.filter((e) => e.is_published).length;
   const draftPodcastsCount = podcastEpisodes.filter((e) => !e.is_published).length;
   const publishedVideosCount = adminVideos.filter((v) => v.is_published).length;
+  const publishedAudioWorksCount = audioWorks.filter((w) => w.is_published).length;
+  const draftAudioWorksCount = audioWorks.filter((w) => !w.is_published).length;
   const draftVideosCount = adminVideos.filter((v) => !v.is_published).length;
 
-  type NavGroupId = 'editorial' | 'media-studio' | 'structure' | 'members' | 'system';
+  type NavGroupId = 'editorial' | 'audio-works' | 'media-studio' | 'structure' | 'members' | 'system';
 
   const tabs: Array<{
     id: AdminTab;
@@ -861,6 +879,36 @@ export function AdminDashboard() {
       icon: FileEdit,
       group: 'editorial',
       badge: totalDrafts > 0 ? totalDrafts : undefined,
+    },
+    {
+      id: 'audio-works',
+      label: 'إدارة الأغاني والشعر',
+      icon: Music,
+      group: 'audio-works',
+      staffOnly: true,
+    },
+    {
+      id: 'audio-work-new',
+      label: 'إضافة عمل صوتي',
+      icon: PlusCircle,
+      group: 'audio-works',
+      staffOnly: true,
+    },
+    {
+      id: 'audio-works-published',
+      label: 'الأعمال المنشورة',
+      icon: Music,
+      group: 'audio-works',
+      staffOnly: true,
+      badge: publishedAudioWorksCount > 0 ? publishedAudioWorksCount : undefined,
+    },
+    {
+      id: 'audio-works-drafts',
+      label: 'مسودات الصوتيات',
+      icon: FileEdit,
+      group: 'audio-works',
+      staffOnly: true,
+      badge: draftAudioWorksCount > 0 ? draftAudioWorksCount : undefined,
     },
     { id: 'podcasts', label: 'إدارة البودكاست', icon: Headphones, group: 'media-studio', staffOnly: true },
     { id: 'podcast-new', label: 'إضافة حلقة صوتية', icon: PlusCircle, group: 'media-studio', staffOnly: true },
@@ -919,6 +967,7 @@ export function AdminDashboard() {
 
   const navGroups: Array<{ id: NavGroupId; label: string }> = [
     { id: 'editorial', label: 'التحرير والمحتوى' },
+    { id: 'audio-works', label: 'الأغاني والشعر الصوتي' },
     { id: 'media-studio', label: 'البودكاست والمرئيات' },
     { id: 'structure', label: 'البنية والكتّاب' },
     { id: 'members', label: 'الأعضاء والطلبات' },
@@ -2571,6 +2620,31 @@ export function AdminDashboard() {
                 </div>
               </section>
             </div>
+          ) : effectiveTab === 'audio-works' ||
+            effectiveTab === 'audio-work-new' ||
+            effectiveTab === 'audio-works-published' ||
+            effectiveTab === 'audio-works-drafts' ? (
+            <AudioWorksManager
+              mode={
+                effectiveTab === 'audio-work-new'
+                  ? 'create'
+                  : effectiveTab === 'audio-works-published'
+                  ? 'published'
+                  : effectiveTab === 'audio-works-drafts'
+                  ? 'drafts'
+                  : 'all'
+              }
+              works={audioWorks}
+              actorId={user.id}
+              loadError={sectionErrors['audio-works']}
+              onRefresh={loadData}
+              onModeChange={(nextMode) => {
+                if (nextMode === 'published') setTab('audio-works-published');
+                else if (nextMode === 'drafts') setTab('audio-works-drafts');
+                else if (nextMode === 'create') setTab('audio-work-new');
+                else setTab('audio-works');
+              }}
+            />
           ) : effectiveTab === 'podcasts' ||
             effectiveTab === 'podcast-new' ||
             effectiveTab === 'podcasts-published' ||

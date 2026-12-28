@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
+import { isAudioWorkEpisode } from '../../lib/audioWorksConfig';
 import { formatDuration } from '../../lib/utils';
 
 export function MiniAudioPlayer() {
@@ -35,10 +36,12 @@ export function MiniAudioPlayer() {
   if (!currentEpisode) return null;
 
   const progressMax = Math.max(1, duration || currentEpisode.duration_seconds || 1);
+  const isWork = isAudioWorkEpisode(currentEpisode);
+  const detailPath = isWork ? `/audio/${currentEpisode.slug}` : `/podcast/${currentEpisode.slug}`;
 
   return (
     <aside
-      aria-label="مشغل البودكاست"
+      aria-label={isWork ? 'مشغل الأغاني والشعر الصوتي' : 'مشغل البودكاست'}
       className="fixed bottom-[72px] lg:bottom-4 left-3 right-3 lg:left-6 lg:right-6 max-w-5xl mx-auto z-40 glass-strong rounded-2xl px-3.5 sm:px-4 py-2.5 space-y-2"
     >
       <div className="flex items-center gap-3">
@@ -67,14 +70,14 @@ export function MiniAudioPlayer() {
         )}
 
         <Link
-          to={`/podcast/${currentEpisode.slug}`}
+          to={detailPath}
           className="min-w-0 flex-1 group"
         >
           <p className="text-sm font-semibold text-ink truncate group-hover:text-accent transition-colors">
             {currentEpisode.title}
           </p>
           <p className="text-xs text-ink-muted truncate">
-            {currentEpisode.show?.title || 'بودكاست المساحة'}
+            {currentEpisode.show?.title || (isWork ? 'الأغاني والشعر الصوتي' : 'بودكاست المساحة')}
             {currentEpisode.show?.host_name ? ` · ${currentEpisode.show.host_name}` : ''}
           </p>
         </Link>
@@ -201,10 +204,10 @@ export function MiniAudioPlayer() {
             </button>
           ) : (
             <Link
-              to={`/podcast/${currentEpisode.slug}`}
+              to={detailPath}
               className="font-semibold hover:underline shrink-0"
             >
-              فتح الحلقة
+              {isWork ? 'فتح العمل الصوتي' : 'فتح الحلقة'}
             </Link>
           )}
         </div>

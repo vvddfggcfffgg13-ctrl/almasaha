@@ -147,7 +147,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       }
       setIsPlaying(false);
       setIsLoading(false);
-      setError('هذه الحلقة مرفقة برابط YouTube؛ افتح صفحة تفاصيل الحلقة لتشغيلها عبر المشغل الرسمي.');
+      setError('هذا العمل مرفق برابط YouTube؛ افتح صفحته المستقلة لتشغيله عبر المشغل الرسمي.');
       return;
     }
 
@@ -159,7 +159,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       }
       setIsPlaying(false);
       setIsLoading(false);
-      setError('لا يوجد ملف صوتي مباشر صالح لهذه الحلقة.');
+      setError('لا يوجد ملف صوتي مباشر صالح لهذا العمل.');
       return;
     }
 

@@ -14,6 +14,8 @@ export interface MediaExtraMeta {
   storage_path?: string;
   cover_storage_bucket?: string;
   cover_storage_path?: string;
+  source_name?: string;
+  source_url?: string;
 }
 
 const META_STORAGE_KEY = 'almasaha-media-extra-meta-v1';

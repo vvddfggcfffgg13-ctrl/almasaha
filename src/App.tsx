@@ -16,6 +16,8 @@ import { AuthorsPage } from './pages/AuthorsPage';
 import { AuthorProfilePage } from './pages/AuthorProfilePage';
 import { PodcastsPage } from './pages/PodcastsPage';
 import { PodcastEpisodeDetailPage } from './pages/PodcastEpisodeDetailPage';
+import { AudioWorksPage } from './pages/AudioWorksPage';
+import { AudioWorkDetailPage } from './pages/AudioWorkDetailPage';
 import { VideosPage } from './pages/VideosPage';
 import { VideoDetailPage } from './pages/VideoDetailPage';
 import { SearchPage } from './pages/SearchPage';
@@ -50,6 +52,8 @@ export default function App() {
                     <Route path="/author/:slug" element={<AuthorProfilePage />} />
                     <Route path="/podcasts" element={<PodcastsPage />} />
                     <Route path="/podcast/:slug" element={<PodcastEpisodeDetailPage />} />
+                    <Route path="/audio" element={<AudioWorksPage />} />
+                    <Route path="/audio/:slug" element={<AudioWorkDetailPage />} />
                     <Route path="/videos" element={<VideosPage />} />
                     <Route path="/video/:slug" element={<VideoDetailPage />} />
                     <Route path="/search" element={<SearchPage />} />

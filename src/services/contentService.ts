@@ -1,4 +1,10 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  AUDIO_WORKS_SHOW_SLUG,
+  episodeToAudioWork,
+  type AudioWork,
+  type AudioWorkType,
+} from '../lib/audioWorksConfig';
 import type {
   Article,
   ArticleBlock,
@@ -394,6 +400,7 @@ export async function fetchPodcastShows(): Promise<PodcastShow[]> {
     .from('podcast_shows')
     .select('*')
     .eq('is_active', true)
+    .neq('slug', AUDIO_WORKS_SHOW_SLUG)
     .order('created_at', { ascending: false });
   if (error) throw error;
   return (data ?? []) as PodcastShow[];
@@ -409,7 +416,9 @@ export async function fetchPodcastEpisodes(showId?: string): Promise<PodcastEpis
   if (showId) q = q.eq('show_id', showId);
   const { data, error } = await q;
   if (error) throw error;
-  return (data ?? []) as PodcastEpisode[];
+  return ((data ?? []) as PodcastEpisode[]).filter(
+    (ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG
+  );
 }
 
 export async function fetchPodcastEpisodeBySlug(
@@ -426,7 +435,50 @@ export async function fetchPodcastEpisodeBySlug(
   }
   const { data, error } = await q.maybeSingle();
   if (error) throw error;
-  return (data as PodcastEpisode) ?? null;
+  const ep = (data as PodcastEpisode) ?? null;
+  if (!ep || ep.show?.slug === AUDIO_WORKS_SHOW_SLUG) return null;
+  return ep;
+}
+
+export async function fetchAudioWorks(workType?: AudioWorkType): Promise<AudioWork[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const { data: showRow, error: showErr } = await supabase
+    .from('podcast_shows')
+    .select('id')
+    .eq('slug', AUDIO_WORKS_SHOW_SLUG)
+    .maybeSingle();
+  if (showErr) throw showErr;
+  if (!showRow?.id) return [];
+
+  const { data, error } = await supabase
+    .from('podcast_episodes')
+    .select('*, show:podcast_shows(*)')
+    .eq('show_id', showRow.id)
+    .eq('is_published', true)
+    .order('published_at', { ascending: false });
+  if (error) throw error;
+
+  const works = ((data ?? []) as PodcastEpisode[]).map(episodeToAudioWork);
+  return workType ? works.filter((w) => w.work_type === workType) : works;
+}
+
+export async function fetchAudioWorkBySlug(
+  slug: string,
+  options?: { allowUnpublished?: boolean }
+): Promise<AudioWork | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  let q = supabase
+    .from('podcast_episodes')
+    .select('*, show:podcast_shows(*)')
+    .eq('slug', slug);
+  if (!options?.allowUnpublished) {
+    q = q.eq('is_published', true);
+  }
+  const { data, error } = await q.maybeSingle();
+  if (error) throw error;
+  const ep = (data as PodcastEpisode) ?? null;
+  if (!ep || ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG) return null;
+  return episodeToAudioWork(ep);
 }
 
 export async function fetchVideos(categorySlug?: string): Promise<VideoItem[]> {
@@ -549,7 +601,9 @@ export async function searchAll(query: string, categorySlug?: string): Promise<S
         : [],
     episodes:
       episodesRes.status === 'fulfilled' && !episodesRes.value.error
-        ? ((episodesRes.value.data ?? []) as PodcastEpisode[])
+        ? ((episodesRes.value.data ?? []) as PodcastEpisode[]).filter(
+            (ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG
+          )
         : [],
     videos:
       videosRes.status === 'fulfilled' && !videosRes.value.error

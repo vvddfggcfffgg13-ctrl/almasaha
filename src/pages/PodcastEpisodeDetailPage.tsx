@@ -402,6 +402,24 @@ export function PodcastEpisodeDetailPage() {
             </div>
           </div>
         )}
+
+        {(meta.source_name || meta.source_url) && (
+          <div className="pt-4 hairline-t flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+            <span>المصدر:</span>
+            {meta.source_url ? (
+              <a
+                href={meta.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-accent hover:underline"
+              >
+                {meta.source_name || meta.source_url}
+              </a>
+            ) : (
+              <span className="font-semibold text-ink">{meta.source_name}</span>
+            )}
+          </div>
+        )}
       </article>
 
       {/* Related episodes */}

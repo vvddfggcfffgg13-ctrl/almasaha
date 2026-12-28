@@ -9,7 +9,7 @@ import {
   Loader2,
   Plus,
   Save,
-  Youtube,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   savePodcastEpisode,
@@ -18,18 +18,18 @@ import {
 import { STORAGE_BUCKETS, formatSupabaseError } from '../../lib/supabase';
 import {
   classifyAudioUrl,
-  extractMediaDurationFromUrl,
   fromDatetimeLocalValue,
   getMediaExtraMeta,
-  getYouTubeEmbedUrl,
   isYouTubeUrl,
   parseYouTubeVideoId,
   saveMediaExtraMeta,
   toDatetimeLocalValue,
 } from '../../lib/mediaMeta';
+import type { FetchedMediaInfo } from '../../lib/urlMediaFetcher';
 import { formatDuration, slugify } from '../../lib/utils';
 import { useToast } from '../../contexts/ToastContext';
 import { MediaUploadField } from './MediaUploadField';
+import { UnifiedMediaSourcePanel, type UnifiedMethod } from './UnifiedMediaSourcePanel';
 import type { Category, PodcastEpisode, PodcastShow } from '../../types/database';
 
 type AudioSourceMode = 'upload' | 'direct' | 'youtube';
@@ -80,10 +80,14 @@ export function PodcastEditor({
   const [coverFileSize, setCoverFileSize] = useState(0);
 
   const [sourceMode, setSourceMode] = useState<AudioSourceMode>(detectInitialMode);
+  const [method, setMethod] = useState<UnifiedMethod>(
+    detectInitialMode() === 'upload' && episode?.audio_url ? 'upload' : 'link'
+  );
   const [audioUrl, setAudioUrl] = useState(episode?.audio_url ?? '');
   const [audioFileName, setAudioFileName] = useState(initialMeta.source_file_name ?? '');
   const [audioFileSize, setAudioFileSize] = useState(initialMeta.source_file_size ?? 0);
-  const [detectingDuration, setDetectingDuration] = useState(false);
+  const [sourceName, setSourceName] = useState(initialMeta.source_name ?? '');
+  const [sourceUrl, setSourceUrl] = useState(initialMeta.source_url ?? '');
 
   // Optional SEO & cover metadata (localStorage without altering DB schema)
   const [seoOpen, setSeoOpen] = useState(false);
@@ -112,10 +116,7 @@ export function PodcastEditor({
   }, [shows, showId]);
 
   const selectedShow = shows.find((s) => s.id === showId) ?? null;
-  const youtubeEmbed = sourceMode === 'youtube' ? getYouTubeEmbedUrl(audioUrl) : null;
   const directAudioKind = classifyAudioUrl(audioUrl);
-  const isDirectLooksLikeYoutube =
-    sourceMode === 'direct' && isYouTubeUrl(audioUrl);
 
   const handleCreateShow = async () => {
     if (!newShowTitle.trim() || !newShowHost.trim()) {
@@ -148,19 +149,28 @@ export function PodcastEditor({
     }
   };
 
-  const handleDetectDirectDuration = async () => {
-    if (!audioUrl.trim() || isYouTubeUrl(audioUrl)) return;
-    setDetectingDuration(true);
-    try {
-      const dur = await extractMediaDurationFromUrl(audioUrl.trim(), 'audio');
-      if (dur && dur > 0) {
-        setDurationSeconds(dur);
-        toast(`تم استخراج مدة الحلقة تلقائياً: ${formatDuration(dur)}`, 'success');
-      } else {
-        toast('تعذّر استخراج المدة تلقائياً من هذا الرابط. يمكنك إدخالها يدوياً بالثواني.', 'info');
-      }
-    } finally {
-      setDetectingDuration(false);
+  const handleFetchedMetadata = (info: FetchedMediaInfo) => {
+    if (info.title && !title.trim()) {
+      setTitle(info.title);
+    }
+    if (info.description && !description.trim()) {
+      setDescription(info.description);
+    }
+    if (info.thumbnailUrl && !coverUrl.trim()) {
+      setCoverUrl(info.thumbnailUrl);
+    }
+    if (info.durationSeconds && info.durationSeconds > 0) {
+      setDurationSeconds(info.durationSeconds);
+    }
+    if (info.authorName && creatingShow && !newShowHost.trim()) {
+      setNewShowHost(info.authorName);
+    }
+    if (info.status === 'ok') {
+      toast('تم جلب بيانات الحلقة بنجاح.', 'success');
+    } else if (info.status === 'partial') {
+      toast('تم جلب جزء من البيانات — أكمل الحقول المتبقية يدوياً.', 'info');
+    } else {
+      toast(info.message, 'error');
     }
   };
 
@@ -177,20 +187,19 @@ export function PodcastEditor({
     }
     const cleanAudioUrl = audioUrl.trim();
     if (!cleanAudioUrl) {
-      setLastError('يرجى رفع ملف صوتي MP3 أو إدخال رابط صوتي / YouTube صالح.');
+      setLastError('يرجى لصق رابط حلقة صالح / YouTube رسمي أو رفع ملف صوتي MP3 اختيارياً.');
       return;
     }
-    if (sourceMode === 'direct' && isYouTubeUrl(cleanAudioUrl)) {
-      setLastError(
-        'رابط صفحة YouTube لا يُعامل كملف MP3 مباشر. اختر وضع «تضمين YouTube الرسمي» لإضافته بطريقة قانونية.'
-      );
-      return;
-    }
-    if (sourceMode === 'youtube' && !parseYouTubeVideoId(cleanAudioUrl)) {
+    const effectiveMode: AudioSourceMode = isYouTubeUrl(cleanAudioUrl)
+      ? 'youtube'
+      : sourceMode === 'upload'
+      ? 'upload'
+      : 'direct';
+    if (effectiveMode === 'youtube' && !parseYouTubeVideoId(cleanAudioUrl)) {
       setLastError('رابط YouTube غير صالح. استخدم رابط حلقة YouTube مثل https://www.youtube.com/watch?v=... أو https://youtu.be/...');
       return;
     }
-    if (sourceMode !== 'youtube' && directAudioKind === 'invalid') {
+    if (effectiveMode !== 'youtube' && directAudioKind === 'invalid') {
       setLastError('رابط الملف الصوتي غير صالح. يرجى التأكد من أن الرابط يبدأ بـ https:// أو http://');
       return;
     }
@@ -224,6 +233,8 @@ export function PodcastEditor({
         cover_caption: coverCaption.trim() || undefined,
         source_file_name: audioFileName || undefined,
         source_file_size: audioFileSize || undefined,
+        source_name: sourceName.trim() || undefined,
+        source_url: sourceUrl.trim() || undefined,
       });
 
       setSlug(saved.slug);
@@ -357,169 +368,73 @@ export function PodcastEditor({
             </div>
           </section>
 
-          {/* Audio source & uploader */}
+          {/* Unified Two-Method Audio Source */}
           <section className="admin-glass-panel p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
               <h3 className="text-sm font-bold text-ink">مصدر الصوت والحلقة</h3>
-              <div className="inline-flex p-1 rounded-xl bg-surface-subtle gap-1">
-                {(
-                  [
-                    { id: 'upload', label: 'رفع MP3 من الجهاز' },
-                    { id: 'direct', label: 'رابط صوت مباشر' },
-                    { id: 'youtube', label: 'تضمين YouTube' },
-                  ] as const
-                ).map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => setSourceMode(mode.id)}
-                    className={`ios-tap px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
-                      sourceMode === mode.id
-                        ? 'bg-surface text-accent shadow-xs'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
+              <p className="text-xs text-ink-muted mt-0.5">
+                ألصق رابطاً لجلب البيانات المتاحة وتضمينه أو تشغيله مباشرة، أو ارفع ملف MP3 من جهازك اختيارياً.
+              </p>
             </div>
 
-            {sourceMode === 'upload' && (
-              <MediaUploadField
-                kind="audio"
-                bucket={STORAGE_BUCKETS.podcastAudio}
-                folder="episodes"
-                actorId={actorId}
-                accept="audio/mpeg,audio/mp3,audio/mp4,audio/x-m4a,audio/wav,audio/ogg,.mp3,.m4a,.wav,.ogg"
-                label="رفع ملف صوتي إلى حاوية podcast-audio"
-                hint="يُفضّل صيغة MP3 (وتدعم الحاوية أيضاً M4A، WAV، OGG، MP4) بحد أقصى 100 MB."
-                currentUrl={directAudioKind === 'storage' || directAudioKind === 'direct' ? audioUrl : ''}
-                fileName={audioFileName}
-                fileSize={audioFileSize}
-                onUploaded={({ asset, publicUrl, durationSeconds: dur }) => {
-                  setAudioUrl(publicUrl);
-                  setAudioFileName(asset.file_name);
-                  setAudioFileSize(asset.size_bytes);
-                  if (dur && dur > 0) setDurationSeconds(dur);
-                  toast(
-                    dur
-                      ? `تم رفع الملف والتحقق منه واستخراج المدة (${formatDuration(dur)}).`
-                      : 'تم رفع الملف الصوتي والتحقق من وجوده في التخزين.',
-                    'success'
-                  );
-                }}
-                onRemove={() => {
-                  setAudioUrl('');
-                  setAudioFileName('');
-                  setAudioFileSize(0);
-                }}
-              />
-            )}
+            <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-3 flex items-start gap-2.5 text-[11px] leading-relaxed text-amber-900 dark:text-amber-100">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <span>
+                استخدم فقط الحلقات التي تملك حقوقها أو إذن نشرها. روابط YouTube تُعرض بالتضمين الرسمي دون استخراج MP3.
+              </span>
+            </div>
 
-            {sourceMode === 'direct' && (
-              <div className="space-y-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-ink-secondary">
-                    رابط مباشر لملف صوتي (MP3 / M4A / OGG)
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="url"
-                      dir="ltr"
-                      value={audioUrl}
-                      onChange={(e) => setAudioUrl(e.target.value)}
-                      placeholder="https://cdn.example.com/episodes/ep-01.mp3"
-                      className="flex-1 h-10 px-4 rounded-xl bg-surface hairline text-xs text-ink focus:outline-none focus:ring-2 focus:ring-accent/40"
-                    />
-                    <button
-                      type="button"
-                      disabled={detectingDuration || !audioUrl.trim() || isDirectLooksLikeYoutube}
-                      onClick={handleDetectDirectDuration}
-                      className="ios-tap h-10 px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0"
-                    >
-                      {detectingDuration ? 'جارٍ القراءة...' : 'استخراج المدة'}
-                    </button>
-                  </div>
-                </div>
-
-                {isDirectLooksLikeYoutube && (
-                  <div className="p-3 rounded-xl bg-amber-500/12 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
-                    <Youtube className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div className="space-y-1.5">
-                      <p className="leading-relaxed">
-                        هذا رابط صفحة YouTube وليس ملف MP3 مباشراً. لا يمكن تمريره لمشغل الصوت المباشر، ولكن يمكنك تضمينه رسمياً وقانونياً.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setSourceMode('youtube')}
-                        className="font-semibold text-accent hover:underline cursor-pointer"
-                      >
-                        تحويل إلى وضع تضمين YouTube الرسمي
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {sourceMode === 'youtube' && (
-              <div className="space-y-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-ink-secondary">
-                    رابط حلقة YouTube (تضمين رسمي قانوني)
-                  </label>
-                  <input
-                    type="url"
-                    dir="ltr"
-                    value={audioUrl}
-                    onChange={(e) => setAudioUrl(e.target.value)}
-                    placeholder="https://www.youtube.com/watch?v=..."
-                    className="w-full h-10 px-4 rounded-xl bg-surface hairline text-xs text-ink focus:outline-none focus:ring-2 focus:ring-accent/40"
-                  />
-                </div>
-                <p className="text-[11px] text-ink-muted leading-relaxed">
-                  يُعرض رابط YouTube عبر المشغل الرسمي (`youtube-nocookie.com`) داخل صفحة تفاصيل الحلقة فقط دون تنزيل أو تجاوز حماية المحتوى. تأكد أن المادة مملوكة للمجلة أو مسموح بتضمينها.
-                </p>
-              </div>
-            )}
-
-            {/* Live audio / YouTube preview before publishing */}
-            {audioUrl.trim() && (
-              <div className="pt-3 border-t admin-glass-divider space-y-2">
-                <p className="text-xs font-semibold text-ink-secondary">معاينة قبل النشر</p>
-                {sourceMode === 'youtube' ? (
-                  youtubeEmbed ? (
-                    <div className="rounded-xl overflow-hidden bg-black aspect-video">
-                      <iframe
-                        src={youtubeEmbed}
-                        title={title || 'معاينة حلقة YouTube'}
-                        className="w-full h-full"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                      />
-                    </div>
-                  ) : (
-                    <p className="text-xs text-amber-700 dark:text-amber-300">
-                      أدخل رابط YouTube صالح لعرض المعاينة.
-                    </p>
-                  )
-                ) : !isDirectLooksLikeYoutube && directAudioKind !== 'invalid' ? (
-                  <audio
-                    controls
-                    preload="metadata"
-                    src={audioUrl}
-                    onLoadedMetadata={(e) => {
-                      const d = e.currentTarget.duration;
-                      if (Number.isFinite(d) && d > 0 && durationSeconds === 0) {
-                        setDurationSeconds(Math.round(d));
-                      }
-                    }}
-                    className="w-full"
-                  />
-                ) : null}
-              </div>
-            )}
+            <UnifiedMediaSourcePanel
+              kind="audio"
+              method={method}
+              onMethodChange={setMethod}
+              mediaUrl={audioUrl}
+              onMediaUrlChange={setAudioUrl}
+              providerMode={sourceMode === 'upload' ? 'storage' : sourceMode}
+              onProviderModeChange={(next) => {
+                if (next === 'storage') setSourceMode('upload');
+                else if (next === 'youtube') setSourceMode('youtube');
+                else setSourceMode('direct');
+              }}
+              fileName={audioFileName}
+              fileSize={audioFileSize}
+              bucket={STORAGE_BUCKETS.podcastAudio}
+              folder="episodes"
+              actorId={actorId}
+              accept="audio/mpeg,audio/mp3,audio/mp4,audio/x-m4a,audio/wav,audio/ogg,.mp3,.m4a,.wav,.ogg"
+              uploadLabel="رفع ملف صوتي إلى حاوية podcast-audio"
+              uploadHint="يُفضّل صيغة MP3 (وتدعم الحاوية أيضاً M4A، WAV، OGG، MP4) بحد أقصى 100 MB (اختياري)."
+              linkLabel="رابط الحلقة (رابط MP3 مباشر أو YouTube رسمي)"
+              linkPlaceholder="https://www.youtube.com/watch?v=... أو https://cdn.example.com/ep.mp3"
+              sourceName={sourceName}
+              onSourceNameChange={setSourceName}
+              sourceUrl={sourceUrl}
+              onSourceUrlChange={setSourceUrl}
+              title={title}
+              coverUrl={coverUrl}
+              onDurationDetected={(dur) => {
+                if (dur > 0 && durationSeconds === 0) setDurationSeconds(dur);
+              }}
+              onFetched={handleFetchedMetadata}
+              onUploaded={({ asset, publicUrl, durationSeconds: dur }) => {
+                setAudioUrl(publicUrl);
+                setAudioFileName(asset.file_name);
+                setAudioFileSize(asset.size_bytes);
+                if (dur && dur > 0) setDurationSeconds(dur);
+                toast(
+                  dur
+                    ? `تم رفع الملف والتحقق منه واستخراج المدة (${formatDuration(dur)}).`
+                    : 'تم رفع الملف الصوتي والتحقق من وجوده في التخزين.',
+                  'success'
+                );
+              }}
+              onRemoveUploaded={() => {
+                setAudioUrl('');
+                setAudioFileName('');
+                setAudioFileSize(0);
+              }}
+              onError={(msg) => setLastError(msg)}
+            />
           </section>
 
           {/* Optional SEO section */}
