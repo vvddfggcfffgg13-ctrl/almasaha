@@ -1,5 +1,11 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
+  dedupeFetch,
+  invalidateCachePrefix,
+  peekCached,
+  setCached,
+} from '../lib/dataCache';
+import {
   AUDIO_WORKS_SHOW_SLUG,
   episodeToAudioWork,
   type AudioWork,
@@ -21,6 +27,216 @@ import type {
   SiteSettingsMap,
   VideoItem,
 } from '../types/database';
+
+const SETTINGS_TTL_MS = 5 * 60_000;
+const CATALOG_TTL_MS = 2 * 60_000;
+const LIST_TTL_MS = 60_000;
+const DETAIL_TTL_MS = 60_000;
+const SEARCH_TTL_MS = 30_000;
+
+const SITE_SETTINGS_KEY = 'pub:site_settings';
+const CATEGORY_COUNTS_KEY = 'pub:cat_counts';
+const PODCAST_SHOWS_KEY = 'pub:podcast_shows';
+const AUDIO_WORKS_SHOW_ID_KEY = 'pub:audio_works_show_id';
+
+function categoriesKey(includeInactive = false): string {
+  return `pub:categories:${includeInactive ? 'all' : 'active'}`;
+}
+
+export interface FetchArticlesOptions {
+  categorySlug?: string;
+  authorSlug?: string;
+  kind?: ContentKind;
+  featuredOnly?: boolean;
+  editorsPickOnly?: boolean;
+  sortBy?: 'latest' | 'popular';
+  limit?: number;
+  offset?: number;
+  includeBody?: boolean;
+  excludeId?: string;
+  forceRefresh?: boolean;
+}
+
+function articlesCacheKey(options?: FetchArticlesOptions): string {
+  const normalized = {
+    c: options?.categorySlug ?? '',
+    a: options?.authorSlug ?? '',
+    k: options?.kind ?? '',
+    f: Boolean(options?.featuredOnly),
+    e: Boolean(options?.editorsPickOnly),
+    s: options?.sortBy ?? 'latest',
+    l: options?.limit ?? 0,
+    o: options?.offset ?? 0,
+    b: options?.includeBody === false ? 0 : 1,
+    x: options?.excludeId ?? '',
+  };
+  return `pub:articles:${JSON.stringify(normalized)}`;
+}
+
+function shouldPersistArticlesQuery(options?: FetchArticlesOptions): boolean {
+  if (!options) return false;
+  if (options.offset && options.offset > 0) return false;
+  if (options.excludeId) return false;
+  if (options.includeBody !== false) return false;
+  return (options.limit ?? 0) > 0 && (options.limit ?? 0) <= 60;
+}
+
+function articleSlugKey(slug: string): string {
+  return `pub:article:${slug}`;
+}
+
+export interface FetchAuthorsOptions {
+  poetsOnly?: boolean;
+  editorialBoardOnly?: boolean;
+  featuredOnly?: boolean;
+  includeCounts?: boolean;
+  forceRefresh?: boolean;
+}
+
+function authorsCacheKey(options?: FetchAuthorsOptions): string {
+  return `pub:authors:${JSON.stringify({
+    p: Boolean(options?.poetsOnly),
+    eb: Boolean(options?.editorialBoardOnly),
+    f: Boolean(options?.featuredOnly),
+    c: options?.includeCounts === false ? 0 : 1,
+  })}`;
+}
+
+function authorSlugKey(slug: string): string {
+  return `pub:author:${slug}`;
+}
+
+function podcastEpisodesCacheKey(
+  showId?: string,
+  options?: { limit?: number; offset?: number }
+): string {
+  return `pub:podcast_episodes:${JSON.stringify({
+    s: showId ?? '',
+    l: options?.limit ?? 0,
+    o: options?.offset ?? 0,
+  })}`;
+}
+
+function podcastEpisodeSlugKey(slug: string): string {
+  return `pub:podcast_ep:${slug}`;
+}
+
+function audioWorksCacheKey(
+  workType?: AudioWorkType,
+  options?: { limit?: number; offset?: number }
+): string {
+  return `pub:audio_works:${JSON.stringify({
+    t: workType ?? '',
+    l: options?.limit ?? 0,
+    o: options?.offset ?? 0,
+  })}`;
+}
+
+function audioWorkSlugKey(slug: string): string {
+  return `pub:audio_work:${slug}`;
+}
+
+function videosCacheKey(
+  categorySlug?: string,
+  options?: { limit?: number; offset?: number }
+): string {
+  return `pub:videos:${JSON.stringify({
+    c: categorySlug ?? '',
+    l: options?.limit ?? 0,
+    o: options?.offset ?? 0,
+  })}`;
+}
+
+function videoSlugKey(slug: string): string {
+  return `pub:video:${slug}`;
+}
+
+/**
+ * Clears all public catalog/content caches so edits made in AdminDashboard
+ * reflect immediately across the site without a full page reload.
+ */
+export function invalidatePublicContentCache(): void {
+  invalidateCachePrefix('pub:');
+}
+
+export function peekSiteSettings(): SiteSettingsMap | undefined {
+  return peekCached<SiteSettingsMap>(SITE_SETTINGS_KEY, true);
+}
+
+export function peekCategories(includeInactive = false): Category[] | undefined {
+  return peekCached<Category[]>(categoriesKey(includeInactive), !includeInactive);
+}
+
+export function peekCategoryArticleCounts(): Record<string, number> | undefined {
+  return peekCached<Record<string, number>>(CATEGORY_COUNTS_KEY, true);
+}
+
+export function peekArticles(options?: FetchArticlesOptions): Article[] | undefined {
+  return peekCached<Article[]>(articlesCacheKey(options), shouldPersistArticlesQuery(options));
+}
+
+export function peekArticleBySlug(slug: string): Article | undefined {
+  if (!slug) return undefined;
+  return peekCached<Article>(articleSlugKey(slug), false);
+}
+
+export function peekAuthors(options?: FetchAuthorsOptions): Author[] | undefined {
+  return peekCached<Author[]>(authorsCacheKey(options), true);
+}
+
+export function peekAuthorBySlug(slug: string): Author | undefined {
+  if (!slug) return undefined;
+  return peekCached<Author>(authorSlugKey(slug), false);
+}
+
+export function peekPodcastShows(): PodcastShow[] | undefined {
+  return peekCached<PodcastShow[]>(PODCAST_SHOWS_KEY, true);
+}
+
+export function peekPodcastEpisodes(
+  showId?: string,
+  options?: { limit?: number; offset?: number }
+): PodcastEpisode[] | undefined {
+  return peekCached<PodcastEpisode[]>(
+    podcastEpisodesCacheKey(showId, options),
+    !showId && !(options?.offset && options.offset > 0)
+  );
+}
+
+export function peekPodcastEpisodeBySlug(slug: string): PodcastEpisode | undefined {
+  if (!slug) return undefined;
+  return peekCached<PodcastEpisode>(podcastEpisodeSlugKey(slug), false);
+}
+
+export function peekAudioWorks(
+  workType?: AudioWorkType,
+  options?: { limit?: number; offset?: number }
+): AudioWork[] | undefined {
+  return peekCached<AudioWork[]>(
+    audioWorksCacheKey(workType, options),
+    !(options?.offset && options.offset > 0)
+  );
+}
+
+export function peekAudioWorkBySlug(slug: string): AudioWork | undefined {
+  if (!slug) return undefined;
+  return peekCached<AudioWork>(audioWorkSlugKey(slug), false);
+}
+
+export function peekVideos(
+  categorySlug?: string,
+  options?: { limit?: number; offset?: number }
+): VideoItem[] | undefined {
+  return peekCached<VideoItem[]>(
+    videosCacheKey(categorySlug, options),
+    !(options?.offset && options.offset > 0)
+  );
+}
+
+export function peekVideoBySlug(slug: string): VideoItem | undefined {
+  if (!slug) return undefined;
+  return peekCached<VideoItem>(videoSlugKey(slug), false);
+}
 
 export const OFFICIAL_CONTACT_EMAIL = 'fdm42143@gmail.com';
 
@@ -78,76 +294,105 @@ function getEditorialOrder(author: Author): number {
   return Number.isFinite(num) ? num : 9999;
 }
 
-export async function fetchSiteSettings(): Promise<SiteSettingsMap> {
+export async function fetchSiteSettings(options?: {
+  forceRefresh?: boolean;
+}): Promise<SiteSettingsMap> {
   if (!isSupabaseConfigured || !supabase) return DEFAULT_SITE_SETTINGS;
-  const { data, error } = await supabase.from('site_settings').select('key, value');
-  if (error) throw error;
-  if (!data || data.length === 0) return DEFAULT_SITE_SETTINGS;
-  const map: Record<string, unknown> = {};
-  for (const row of data) {
-    map[row.key] = row.value;
-  }
-  const mergedGeneral = { ...DEFAULT_SITE_SETTINGS.general, ...(map.general as object) };
-  if (!mergedGeneral.contact_email || !mergedGeneral.contact_email.trim()) {
-    mergedGeneral.contact_email = OFFICIAL_CONTACT_EMAIL;
-  }
-  return {
-    general: mergedGeneral,
-    social: { ...DEFAULT_SITE_SETTINGS.social, ...(map.social as object) },
-    seo: { ...DEFAULT_SITE_SETTINGS.seo, ...(map.seo as object) },
-    pages: { ...DEFAULT_SITE_SETTINGS.pages, ...(map.pages as object) },
-    homepage_media: normalizeHomepageMediaSettings(map.homepage_media),
-  };
+  const client = supabase;
+  return dedupeFetch(
+    SITE_SETTINGS_KEY,
+    async () => {
+      const { data, error } = await client.from('site_settings').select('key, value');
+      if (error) throw error;
+      if (!data || data.length === 0) return DEFAULT_SITE_SETTINGS;
+      const map: Record<string, unknown> = {};
+      for (const row of data) {
+        map[row.key] = row.value;
+      }
+      const mergedGeneral = { ...DEFAULT_SITE_SETTINGS.general, ...(map.general as object) };
+      if (!mergedGeneral.contact_email || !mergedGeneral.contact_email.trim()) {
+        mergedGeneral.contact_email = OFFICIAL_CONTACT_EMAIL;
+      }
+      return {
+        general: mergedGeneral,
+        social: { ...DEFAULT_SITE_SETTINGS.social, ...(map.social as object) },
+        seo: { ...DEFAULT_SITE_SETTINGS.seo, ...(map.seo as object) },
+        pages: { ...DEFAULT_SITE_SETTINGS.pages, ...(map.pages as object) },
+        homepage_media: normalizeHomepageMediaSettings(map.homepage_media),
+      };
+    },
+    { maxAgeMs: SETTINGS_TTL_MS, persist: true, forceRefresh: options?.forceRefresh }
+  );
 }
 
-export async function fetchCategories(includeInactive = false): Promise<Category[]> {
+export async function fetchCategories(
+  includeInactive = false,
+  options?: { forceRefresh?: boolean }
+): Promise<Category[]> {
   if (!isSupabaseConfigured || !supabase) return [];
-  let q = supabase
-    .from('categories')
-    .select('*')
-    .order('display_order', { ascending: true })
-    .order('name_ar', { ascending: true });
-  if (!includeInactive) q = q.eq('is_active', true);
-  const { data, error } = await q;
-  if (error) throw error;
-  return (data ?? []) as Category[];
+  const client = supabase;
+  return dedupeFetch(
+    categoriesKey(includeInactive),
+    async () => {
+      let q = client
+        .from('categories')
+        .select('*')
+        .order('display_order', { ascending: true })
+        .order('name_ar', { ascending: true });
+      if (!includeInactive) q = q.eq('is_active', true);
+      const { data, error } = await q;
+      if (error) throw error;
+      return (data ?? []) as Category[];
+    },
+    { maxAgeMs: CATALOG_TTL_MS, persist: !includeInactive, forceRefresh: options?.forceRefresh }
+  );
 }
 
-export function isArticlePubliclyVisible(article: Pick<Article, 'status' | 'is_visible' | 'scheduled_at'>): boolean {
+export function isArticlePubliclyVisible(
+  article: Pick<Article, 'status' | 'is_visible' | 'scheduled_at'>
+): boolean {
   if (article.status !== 'published' || !article.is_visible) return false;
   if (!article.scheduled_at) return true;
   const scheduledMs = new Date(article.scheduled_at).getTime();
   return Number.isNaN(scheduledMs) || scheduledMs <= Date.now();
 }
 
-export async function fetchCategoryArticleCounts(): Promise<Record<string, number>> {
+export async function fetchCategoryArticleCounts(options?: {
+  forceRefresh?: boolean;
+}): Promise<Record<string, number>> {
   if (!isSupabaseConfigured || !supabase) return {};
-  const { data, error } = await supabase
-    .from('articles')
-    .select('category_id, status, is_visible, scheduled_at')
-    .eq('status', 'published')
-    .eq('is_visible', true);
-  if (error || !data) return {};
-  const counts: Record<string, number> = {};
-  for (const row of data) {
-    if (
-      !isArticlePubliclyVisible({
-        status: row.status as Article['status'],
-        is_visible: Boolean(row.is_visible),
-        scheduled_at: (row.scheduled_at as string | null) ?? null,
-      })
-    ) {
-      continue;
-    }
-    const cid = row.category_id as string | null;
-    if (cid) counts[cid] = (counts[cid] ?? 0) + 1;
-  }
-  return counts;
+  const client = supabase;
+  return dedupeFetch(
+    CATEGORY_COUNTS_KEY,
+    async () => {
+      const { data, error } = await client
+        .from('articles')
+        .select('category_id, status, is_visible, scheduled_at')
+        .eq('status', 'published')
+        .eq('is_visible', true);
+      if (error) throw error;
+      const counts: Record<string, number> = {};
+      for (const row of data ?? []) {
+        if (
+          !isArticlePubliclyVisible({
+            status: row.status as Article['status'],
+            is_visible: Boolean(row.is_visible),
+            scheduled_at: (row.scheduled_at as string | null) ?? null,
+          })
+        ) {
+          continue;
+        }
+        const cid = row.category_id as string | null;
+        if (cid) counts[cid] = (counts[cid] ?? 0) + 1;
+      }
+      return counts;
+    },
+    { maxAgeMs: CATALOG_TTL_MS, persist: true, forceRefresh: options?.forceRefresh }
+  ).catch(() => ({}));
 }
 
 /**
- * تحميل المقالات مع ربط المؤلف والقسم بأسلوب آمن وموثوق:
- * يستخدم Join عند توفره، ويتعامل بمرونة مع حالة عدم وجود علاقات دون إخفاء الخطأ الحقيقي.
+ * تحميل المقالات مع ربط المؤلف والقسم بالاعتماد على الكاش المحلي أولاً لتقليص الاستعلامات المتتالية.
  */
 export async function hydrateArticles(rawRows: Article[]): Promise<Article[]> {
   if (!isSupabaseConfigured || !supabase || rawRows.length === 0) return rawRows;
@@ -156,22 +401,43 @@ export async function hydrateArticles(rawRows: Article[]): Promise<Article[]> {
   );
   if (!needsHydration) return rawRows;
 
-  const authorIds = Array.from(new Set(rawRows.map((r) => r.author_id).filter(Boolean) as string[]));
-  const categoryIds = Array.from(new Set(rawRows.map((r) => r.category_id).filter(Boolean) as string[]));
-
-  const [authRes, catRes] = await Promise.all([
-    authorIds.length > 0
-      ? supabase.from('authors').select('*').in('id', authorIds)
-      : Promise.resolve({ data: [] as Author[] }),
-    categoryIds.length > 0
-      ? supabase.from('categories').select('*').in('id', categoryIds)
-      : Promise.resolve({ data: [] as Category[] }),
-  ]);
-
   const authMap = new Map<string, Author>();
-  for (const a of (authRes.data ?? []) as Author[]) authMap.set(a.id, a);
+  const cachedAuthors =
+    peekAuthors({ includeCounts: false }) ?? peekAuthors({ includeCounts: true }) ?? [];
+  for (const a of cachedAuthors) authMap.set(a.id, a);
+
   const catMap = new Map<string, Category>();
-  for (const c of (catRes.data ?? []) as Category[]) catMap.set(c.id, c);
+  const cachedCats = peekCategories(true) ?? peekCategories(false) ?? [];
+  for (const c of cachedCats) catMap.set(c.id, c);
+
+  const missingAuthorIds = Array.from(
+    new Set(
+      rawRows
+        .map((r) => (r.author ? null : r.author_id))
+        .filter((id): id is string => Boolean(id) && !authMap.has(id as string))
+    )
+  );
+  const missingCategoryIds = Array.from(
+    new Set(
+      rawRows
+        .map((r) => (r.category ? null : r.category_id))
+        .filter((id): id is string => Boolean(id) && !catMap.has(id as string))
+    )
+  );
+
+  if (missingAuthorIds.length > 0 || missingCategoryIds.length > 0) {
+    const [authRes, catRes] = await Promise.all([
+      missingAuthorIds.length > 0
+        ? supabase.from('authors').select('*').in('id', missingAuthorIds)
+        : Promise.resolve({ data: [] as Author[] }),
+      missingCategoryIds.length > 0
+        ? supabase.from('categories').select('*').in('id', missingCategoryIds)
+        : Promise.resolve({ data: [] as Category[] }),
+    ]);
+
+    for (const a of (authRes.data ?? []) as Author[]) authMap.set(a.id, a);
+    for (const c of (catRes.data ?? []) as Category[]) catMap.set(c.id, c);
+  }
 
   return rawRows.map((row) => ({
     ...row,
@@ -180,126 +446,140 @@ export async function hydrateArticles(rawRows: Article[]): Promise<Article[]> {
   }));
 }
 
-export async function fetchArticles(options?: {
-  categorySlug?: string;
-  authorSlug?: string;
-  kind?: ContentKind;
-  featuredOnly?: boolean;
-  editorsPickOnly?: boolean;
-  sortBy?: 'latest' | 'popular';
-  limit?: number;
-  excludeId?: string;
-}): Promise<Article[]> {
+const ARTICLE_SUMMARY_COLUMNS =
+  'id,slug,title,subtitle,excerpt,cover_image_url,author_id,category_id,kind,poetry_type,status,is_featured,is_editors_pick,is_visible,reading_time_minutes,published_at,scheduled_at,views_count,created_at';
+
+export async function fetchArticles(options?: FetchArticlesOptions): Promise<Article[]> {
   if (!isSupabaseConfigured || !supabase) return [];
+  const client = supabase;
 
-  let q = supabase
-    .from('articles')
-    .select('*')
-    .eq('status', 'published')
-    .eq('is_visible', true);
+  const cacheKey = articlesCacheKey(options);
+  const persist = shouldPersistArticlesQuery(options);
 
-  if (options?.kind) q = q.eq('kind', options.kind);
-  if (options?.featuredOnly) q = q.eq('is_featured', true);
-  if (options?.editorsPickOnly) q = q.eq('is_editors_pick', true);
-  if (options?.excludeId) q = q.neq('id', options.excludeId);
+  return dedupeFetch(
+    cacheKey,
+    async () => {
+      const columns = options?.includeBody === false ? ARTICLE_SUMMARY_COLUMNS : '*';
+      let q = client
+        .from('articles')
+        .select(columns)
+        .eq('status', 'published')
+        .eq('is_visible', true);
 
-  if (options?.categorySlug) {
-    const { data: cat, error: catErr } = await supabase
-      .from('categories')
-      .select('id')
-      .eq('slug', options.categorySlug)
-      .maybeSingle();
-    if (catErr) throw catErr;
-    if (!cat) return [];
-    q = q.eq('category_id', cat.id);
-  }
+      if (options?.kind) q = q.eq('kind', options.kind);
+      if (options?.featuredOnly) q = q.eq('is_featured', true);
+      if (options?.editorsPickOnly) q = q.eq('is_editors_pick', true);
+      if (options?.excludeId) q = q.neq('id', options.excludeId);
 
-  if (options?.authorSlug) {
-    const { data: authRow, error: authErr } = await supabase
-      .from('authors')
-      .select('id')
-      .eq('slug', options.authorSlug)
-      .maybeSingle();
-    if (authErr) throw authErr;
-    if (!authRow) return [];
-    q = q.eq('author_id', authRow.id);
-  }
+      if (options?.categorySlug) {
+        const categories = await fetchCategories(true);
+        const cat = categories.find((c) => c.slug === options.categorySlug);
+        if (!cat) return [];
+        q = q.eq('category_id', cat.id);
+      }
 
-  if (options?.sortBy === 'popular') {
-    q = q.order('views_count', { ascending: false });
-  } else {
-    q = q.order('published_at', { ascending: false, nullsFirst: false });
-  }
+      if (options?.authorSlug) {
+        const authors = await fetchAuthors({ includeCounts: false });
+        const authRow = authors.find((a) => a.slug === options.authorSlug);
+        if (!authRow) return [];
+        q = q.eq('author_id', authRow.id);
+      }
 
-  if (options?.limit) q = q.limit(options.limit);
+      if (options?.sortBy === 'popular') {
+        q = q.order('views_count', { ascending: false });
+      } else {
+        q = q.order('published_at', { ascending: false, nullsFirst: false });
+      }
 
-  const { data, error } = await q;
-  if (error) throw error;
-  const articles = (data ?? []) as Article[];
+      if (typeof options?.offset === 'number' && options.offset >= 0 && options?.limit) {
+        q = q.range(options.offset, options.offset + options.limit - 1);
+      } else if (options?.limit) {
+        q = q.limit(options.limit);
+      }
 
-  // Filter out scheduled future posts safely on client side if scheduled_at is set in future
-  const now = Date.now();
-  const visible = articles.filter((a) => {
-    if (!a.scheduled_at) return true;
-    const t = new Date(a.scheduled_at).getTime();
-    return Number.isNaN(t) || t <= now;
-  });
+      const { data, error } = await q;
+      if (error) throw error;
+      const articles = (data ?? []) as unknown as Article[];
 
-  return hydrateArticles(visible);
+      // Filter out scheduled future posts safely on client side if scheduled_at is set in future
+      const now = Date.now();
+      const visible = articles.filter((a) => {
+        if (!a.scheduled_at) return true;
+        const t = new Date(a.scheduled_at).getTime();
+        return Number.isNaN(t) || t <= now;
+      });
+
+      return hydrateArticles(visible);
+    },
+    { maxAgeMs: LIST_TTL_MS, persist, forceRefresh: options?.forceRefresh }
+  );
 }
 
 export async function fetchArticleBySlug(
   slug: string,
-  options?: { allowUnpublishedOrScheduled?: boolean }
+  options?: { allowUnpublishedOrScheduled?: boolean; forceRefresh?: boolean }
 ): Promise<Article | null> {
   if (!isSupabaseConfigured || !supabase) return null;
+  const client = supabase;
 
-  const { data, error } = await supabase
-    .from('articles')
-    .select('*')
-    .eq('slug', slug)
-    .maybeSingle();
+  const loader = async (): Promise<Article | null> => {
+    const { data, error } = await client
+      .from('articles')
+      .select('*')
+      .eq('slug', slug)
+      .maybeSingle();
 
-  if (error) throw error;
-  if (!data) return null;
+    if (error) throw error;
+    if (!data) return null;
 
-  const rawArticle = data as Article;
-  if (!options?.allowUnpublishedOrScheduled && !isArticlePubliclyVisible(rawArticle)) {
-    return null;
+    const rawArticle = data as Article;
+    if (!options?.allowUnpublishedOrScheduled && !isArticlePubliclyVisible(rawArticle)) {
+      return null;
+    }
+
+    const hydratedList = await hydrateArticles([rawArticle]);
+    const hydrated = hydratedList[0];
+
+    const [blocksRes, tagsRes] = await Promise.allSettled([
+      client
+        .from('article_blocks')
+        .select('*')
+        .eq('article_id', data.id)
+        .order('block_order', { ascending: true }),
+      client
+        .from('article_tags')
+        .select('tag:tags(*)')
+        .eq('article_id', data.id),
+    ]);
+
+    const blocks =
+      blocksRes.status === 'fulfilled' && !blocksRes.value.error
+        ? ((blocksRes.value.data ?? []) as ArticleBlock[])
+        : [];
+
+    const tags =
+      tagsRes.status === 'fulfilled' && !tagsRes.value.error
+        ? (tagsRes.value.data ?? [])
+            .map((r) => (r as unknown as { tag: { id: string; slug: string; name: string } }).tag)
+            .filter(Boolean)
+        : [];
+
+    return {
+      ...hydrated,
+      blocks,
+      tags,
+    };
+  };
+
+  if (options?.allowUnpublishedOrScheduled) {
+    return loader();
   }
 
-  const hydratedList = await hydrateArticles([rawArticle]);
-  const hydrated = hydratedList[0];
-
-  const [blocksRes, tagsRes] = await Promise.allSettled([
-    supabase
-      .from('article_blocks')
-      .select('*')
-      .eq('article_id', data.id)
-      .order('block_order', { ascending: true }),
-    supabase
-      .from('article_tags')
-      .select('tag:tags(*)')
-      .eq('article_id', data.id),
-  ]);
-
-  const blocks =
-    blocksRes.status === 'fulfilled' && !blocksRes.value.error
-      ? ((blocksRes.value.data ?? []) as ArticleBlock[])
-      : [];
-
-  const tags =
-    tagsRes.status === 'fulfilled' && !tagsRes.value.error
-      ? (tagsRes.value.data ?? [])
-          .map((r) => (r as unknown as { tag: { id: string; slug: string; name: string } }).tag)
-          .filter(Boolean)
-      : [];
-
-  return {
-    ...hydrated,
-    blocks,
-    tags,
-  };
+  return dedupeFetch(articleSlugKey(slug), loader, {
+    maxAgeMs: DETAIL_TTL_MS,
+    persist: false,
+    forceRefresh: options?.forceRefresh,
+  });
 }
 
 export async function fetchArticleBlocks(articleId: string): Promise<ArticleBlock[]> {
@@ -331,201 +611,341 @@ export async function recordArticleView(articleId: string): Promise<void> {
 /**
  * تحميل الكتّاب وهيئة التحرير باستعلامين فقط لحساب المتابعين والمقالات (بدون N+1)
  */
-export async function fetchAuthors(options?: {
-  poetsOnly?: boolean;
-  editorialBoardOnly?: boolean;
-  featuredOnly?: boolean;
-}): Promise<Author[]> {
+export async function fetchAuthors(options?: FetchAuthorsOptions): Promise<Author[]> {
   if (!isSupabaseConfigured || !supabase) return [];
+  const client = supabase;
 
-  let q = supabase.from('authors').select('*').order('display_name', { ascending: true });
-  if (options?.poetsOnly) q = q.eq('is_poet', true);
-  if (options?.editorialBoardOnly) q = q.eq('is_editorial_board', true);
-  if (options?.featuredOnly) q = q.eq('is_featured', true);
+  return dedupeFetch(
+    authorsCacheKey(options),
+    async () => {
+      let q = client.from('authors').select('*').order('display_name', { ascending: true });
+      if (options?.poetsOnly) q = q.eq('is_poet', true);
+      if (options?.editorialBoardOnly) q = q.eq('is_editorial_board', true);
+      if (options?.featuredOnly) q = q.eq('is_featured', true);
 
-  const { data, error } = await q;
-  if (error) throw error;
-  const authors = (data ?? []) as Author[];
-  if (authors.length === 0) return [];
+      const { data, error } = await q;
+      if (error) throw error;
+      const authors = (data ?? []) as Author[];
+      if (authors.length === 0) return [];
 
-  const ids = authors.map((a) => a.id);
-  const [followsRes, artsRes] = await Promise.allSettled([
-    supabase.from('author_follows').select('author_id').in('author_id', ids),
-    supabase.from('articles').select('author_id').in('author_id', ids).eq('status', 'published'),
-  ]);
+      if (options?.includeCounts === false) {
+        if (options?.editorialBoardOnly) {
+          authors.sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
+        }
+        return authors;
+      }
 
-  const followerCounts = new Map<string, number>();
-  if (followsRes.status === 'fulfilled' && !followsRes.value.error) {
-    for (const row of followsRes.value.data ?? []) {
-      const id = row.author_id as string;
-      followerCounts.set(id, (followerCounts.get(id) ?? 0) + 1);
-    }
-  }
+      const ids = authors.map((a) => a.id);
+      const [followsRes, artsRes] = await Promise.allSettled([
+        client.from('author_follows').select('author_id').in('author_id', ids),
+        client.from('articles').select('author_id').in('author_id', ids).eq('status', 'published'),
+      ]);
 
-  const articleCounts = new Map<string, number>();
-  if (artsRes.status === 'fulfilled' && !artsRes.value.error) {
-    for (const row of artsRes.value.data ?? []) {
-      const id = row.author_id as string;
-      if (id) articleCounts.set(id, (articleCounts.get(id) ?? 0) + 1);
-    }
-  }
+      const followerCounts = new Map<string, number>();
+      if (followsRes.status === 'fulfilled' && !followsRes.value.error) {
+        for (const row of followsRes.value.data ?? []) {
+          const id = row.author_id as string;
+          followerCounts.set(id, (followerCounts.get(id) ?? 0) + 1);
+        }
+      }
 
-  const enriched = authors.map((author) => ({
-    ...author,
-    followers_count: followerCounts.get(author.id) ?? 0,
-    articles_count: articleCounts.get(author.id) ?? 0,
-  }));
+      const articleCounts = new Map<string, number>();
+      if (artsRes.status === 'fulfilled' && !artsRes.value.error) {
+        for (const row of artsRes.value.data ?? []) {
+          const id = row.author_id as string;
+          if (id) articleCounts.set(id, (articleCounts.get(id) ?? 0) + 1);
+        }
+      }
 
-  if (options?.editorialBoardOnly) {
-    enriched.sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
-  }
+      const enriched = authors.map((author) => ({
+        ...author,
+        followers_count: followerCounts.get(author.id) ?? 0,
+        articles_count: articleCounts.get(author.id) ?? 0,
+      }));
 
-  return enriched;
+      if (options?.editorialBoardOnly) {
+        enriched.sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
+      }
+
+      return enriched;
+    },
+    { maxAgeMs: CATALOG_TTL_MS, persist: true, forceRefresh: options?.forceRefresh }
+  );
 }
 
-export async function fetchAuthorBySlug(slug: string): Promise<Author | null> {
+export async function fetchAuthorBySlug(
+  slug: string,
+  options?: { forceRefresh?: boolean }
+): Promise<Author | null> {
   if (!isSupabaseConfigured || !supabase) return null;
-  const { data, error } = await supabase
-    .from('authors')
-    .select('*')
-    .eq('slug', slug)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) return null;
+  const client = supabase;
+  return dedupeFetch(
+    authorSlugKey(slug),
+    async () => {
+      const { data, error } = await client
+        .from('authors')
+        .select('*')
+        .eq('slug', slug)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) return null;
 
-  const { count: followers } = await supabase
-    .from('author_follows')
-    .select('id', { count: 'exact', head: true })
-    .eq('author_id', data.id);
+      const { count: followers } = await client
+        .from('author_follows')
+        .select('id', { count: 'exact', head: true })
+        .eq('author_id', data.id);
 
-  return { ...(data as Author), followers_count: followers ?? 0 };
+      return { ...(data as Author), followers_count: followers ?? 0 };
+    },
+    { maxAgeMs: DETAIL_TTL_MS, persist: false, forceRefresh: options?.forceRefresh }
+  );
 }
 
-export async function fetchPodcastShows(): Promise<PodcastShow[]> {
+export async function fetchPodcastShows(options?: {
+  forceRefresh?: boolean;
+}): Promise<PodcastShow[]> {
   if (!isSupabaseConfigured || !supabase) return [];
-  const { data, error } = await supabase
-    .from('podcast_shows')
-    .select('*')
-    .eq('is_active', true)
-    .neq('slug', AUDIO_WORKS_SHOW_SLUG)
-    .order('created_at', { ascending: false });
-  if (error) throw error;
-  return (data ?? []) as PodcastShow[];
+  const client = supabase;
+  return dedupeFetch(
+    PODCAST_SHOWS_KEY,
+    async () => {
+      const { data, error } = await client
+        .from('podcast_shows')
+        .select('*')
+        .eq('is_active', true)
+        .neq('slug', AUDIO_WORKS_SHOW_SLUG)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as PodcastShow[];
+    },
+    { maxAgeMs: CATALOG_TTL_MS, persist: true, forceRefresh: options?.forceRefresh }
+  );
 }
 
-export async function fetchPodcastEpisodes(showId?: string): Promise<PodcastEpisode[]> {
+export async function fetchPodcastEpisodes(
+  showId?: string,
+  options?: { limit?: number; offset?: number; forceRefresh?: boolean }
+): Promise<PodcastEpisode[]> {
   if (!isSupabaseConfigured || !supabase) return [];
-  let q = supabase
-    .from('podcast_episodes')
-    .select('*, show:podcast_shows(*)')
-    .eq('is_published', true)
-    .order('published_at', { ascending: false });
-  if (showId) q = q.eq('show_id', showId);
-  const { data, error } = await q;
-  if (error) throw error;
-  return ((data ?? []) as PodcastEpisode[])
-    .filter((ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG)
-    .map(hydratePodcastEpisode);
+  const client = supabase;
+  const persist = !showId && !(options?.offset && options.offset > 0);
+  return dedupeFetch(
+    podcastEpisodesCacheKey(showId, options),
+    async () => {
+      let q = client
+        .from('podcast_episodes')
+        .select('*, show:podcast_shows(*)')
+        .eq('is_published', true)
+        .order('published_at', { ascending: false });
+      if (showId) q = q.eq('show_id', showId);
+      if (typeof options?.offset === 'number' && options.offset >= 0 && options?.limit) {
+        q = q.range(options.offset, options.offset + options.limit - 1);
+      } else if (options?.limit) {
+        q = q.limit(options.limit);
+      }
+      const { data, error } = await q;
+      if (error) throw error;
+      return ((data ?? []) as PodcastEpisode[])
+        .filter((ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG)
+        .map(hydratePodcastEpisode);
+    },
+    { maxAgeMs: LIST_TTL_MS, persist, forceRefresh: options?.forceRefresh }
+  );
 }
 
 export async function fetchPodcastEpisodeBySlug(
   slug: string,
-  options?: { allowUnpublished?: boolean }
+  options?: { allowUnpublished?: boolean; forceRefresh?: boolean }
 ): Promise<PodcastEpisode | null> {
   if (!isSupabaseConfigured || !supabase) return null;
-  let q = supabase
-    .from('podcast_episodes')
-    .select('*, show:podcast_shows(*)')
-    .eq('slug', slug);
-  if (!options?.allowUnpublished) {
-    q = q.eq('is_published', true);
+  const client = supabase;
+
+  const loader = async (): Promise<PodcastEpisode | null> => {
+    let q = client
+      .from('podcast_episodes')
+      .select('*, show:podcast_shows(*)')
+      .eq('slug', slug);
+    if (!options?.allowUnpublished) {
+      q = q.eq('is_published', true);
+    }
+    const { data, error } = await q.maybeSingle();
+    if (error) throw error;
+    const ep = (data as PodcastEpisode) ?? null;
+    if (!ep || ep.show?.slug === AUDIO_WORKS_SHOW_SLUG) return null;
+    return hydratePodcastEpisode(ep);
+  };
+
+  if (options?.allowUnpublished) {
+    return loader();
   }
-  const { data, error } = await q.maybeSingle();
-  if (error) throw error;
-  const ep = (data as PodcastEpisode) ?? null;
-  if (!ep || ep.show?.slug === AUDIO_WORKS_SHOW_SLUG) return null;
-  return hydratePodcastEpisode(ep);
+
+  return dedupeFetch(podcastEpisodeSlugKey(slug), loader, {
+    maxAgeMs: DETAIL_TTL_MS,
+    persist: false,
+    forceRefresh: options?.forceRefresh,
+  });
 }
 
-export async function fetchAudioWorks(workType?: AudioWorkType): Promise<AudioWork[]> {
+async function resolveAudioWorksShowId(forceRefresh = false): Promise<string | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  const client = supabase;
+  return dedupeFetch(
+    AUDIO_WORKS_SHOW_ID_KEY,
+    async () => {
+      const { data: showRow, error: showErr } = await client
+        .from('podcast_shows')
+        .select('id')
+        .eq('slug', AUDIO_WORKS_SHOW_SLUG)
+        .maybeSingle();
+      if (showErr) throw showErr;
+      return showRow?.id ? String(showRow.id) : null;
+    },
+    { maxAgeMs: SETTINGS_TTL_MS, persist: true, forceRefresh }
+  );
+}
+
+export async function fetchAudioWorks(
+  workType?: AudioWorkType,
+  options?: { limit?: number; offset?: number; forceRefresh?: boolean }
+): Promise<AudioWork[]> {
   if (!isSupabaseConfigured || !supabase) return [];
-  const { data: showRow, error: showErr } = await supabase
-    .from('podcast_shows')
-    .select('id')
-    .eq('slug', AUDIO_WORKS_SHOW_SLUG)
-    .maybeSingle();
-  if (showErr) throw showErr;
-  if (!showRow?.id) return [];
+  const client = supabase;
+  const persist = !(options?.offset && options.offset > 0);
+  return dedupeFetch(
+    audioWorksCacheKey(workType, options),
+    async () => {
+      const showId = await resolveAudioWorksShowId(options?.forceRefresh);
+      if (!showId) return [];
 
-  const { data, error } = await supabase
-    .from('podcast_episodes')
-    .select('*, show:podcast_shows(*)')
-    .eq('show_id', showRow.id)
-    .eq('is_published', true)
-    .order('published_at', { ascending: false });
-  if (error) throw error;
+      let q = client
+        .from('podcast_episodes')
+        .select('*, show:podcast_shows(*)')
+        .eq('show_id', showId)
+        .eq('is_published', true)
+        .order('published_at', { ascending: false });
 
-  const works = ((data ?? []) as PodcastEpisode[]).map(episodeToAudioWork);
-  return workType ? works.filter((w) => w.work_type === workType) : works;
+      if (!workType) {
+        if (typeof options?.offset === 'number' && options.offset >= 0 && options?.limit) {
+          q = q.range(options.offset, options.offset + options.limit - 1);
+        } else if (options?.limit) {
+          q = q.limit(options.limit);
+        }
+      }
+
+      const { data, error } = await q;
+      if (error) throw error;
+
+      const works = ((data ?? []) as PodcastEpisode[]).map(episodeToAudioWork);
+      const filtered = workType ? works.filter((w) => w.work_type === workType) : works;
+      if (workType && options?.limit) {
+        const start = options.offset ?? 0;
+        return filtered.slice(start, start + options.limit);
+      }
+      return filtered;
+    },
+    { maxAgeMs: LIST_TTL_MS, persist, forceRefresh: options?.forceRefresh }
+  );
 }
 
 export async function fetchAudioWorkBySlug(
   slug: string,
-  options?: { allowUnpublished?: boolean }
+  options?: { allowUnpublished?: boolean; forceRefresh?: boolean }
 ): Promise<AudioWork | null> {
   if (!isSupabaseConfigured || !supabase) return null;
-  let q = supabase
-    .from('podcast_episodes')
-    .select('*, show:podcast_shows(*)')
-    .eq('slug', slug);
-  if (!options?.allowUnpublished) {
-    q = q.eq('is_published', true);
+  const client = supabase;
+
+  const loader = async (): Promise<AudioWork | null> => {
+    let q = client
+      .from('podcast_episodes')
+      .select('*, show:podcast_shows(*)')
+      .eq('slug', slug);
+    if (!options?.allowUnpublished) {
+      q = q.eq('is_published', true);
+    }
+    const { data, error } = await q.maybeSingle();
+    if (error) throw error;
+    const ep = (data as PodcastEpisode) ?? null;
+    if (!ep || ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG) return null;
+    return episodeToAudioWork(ep);
+  };
+
+  if (options?.allowUnpublished) {
+    return loader();
   }
-  const { data, error } = await q.maybeSingle();
-  if (error) throw error;
-  const ep = (data as PodcastEpisode) ?? null;
-  if (!ep || ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG) return null;
-  return episodeToAudioWork(ep);
+
+  return dedupeFetch(audioWorkSlugKey(slug), loader, {
+    maxAgeMs: DETAIL_TTL_MS,
+    persist: false,
+    forceRefresh: options?.forceRefresh,
+  });
 }
 
-export async function fetchVideos(categorySlug?: string): Promise<VideoItem[]> {
+export async function fetchVideos(
+  categorySlug?: string,
+  options?: { limit?: number; offset?: number; forceRefresh?: boolean }
+): Promise<VideoItem[]> {
   if (!isSupabaseConfigured || !supabase) return [];
-  let q = supabase
-    .from('videos')
-    .select('*, category:categories(*)')
-    .eq('is_published', true)
-    .order('published_at', { ascending: false });
+  const client = supabase;
+  const persist = !(options?.offset && options.offset > 0);
+  return dedupeFetch(
+    videosCacheKey(categorySlug, options),
+    async () => {
+      let q = client
+        .from('videos')
+        .select('*, category:categories(*)')
+        .eq('is_published', true)
+        .order('published_at', { ascending: false });
 
-  if (categorySlug) {
-    const { data: cat } = await supabase
-      .from('categories')
-      .select('id')
-      .eq('slug', categorySlug)
-      .maybeSingle();
-    if (!cat) return [];
-    q = q.eq('category_id', cat.id);
-  }
+      if (categorySlug) {
+        const categories = await fetchCategories(true);
+        const cat = categories.find((c) => c.slug === categorySlug);
+        if (!cat) return [];
+        q = q.eq('category_id', cat.id);
+      }
 
-  const { data, error } = await q;
-  if (error) throw error;
-  return (data ?? []) as VideoItem[];
+      if (typeof options?.offset === 'number' && options.offset >= 0 && options?.limit) {
+        q = q.range(options.offset, options.offset + options.limit - 1);
+      } else if (options?.limit) {
+        q = q.limit(options.limit);
+      }
+
+      const { data, error } = await q;
+      if (error) throw error;
+      return (data ?? []) as VideoItem[];
+    },
+    { maxAgeMs: LIST_TTL_MS, persist, forceRefresh: options?.forceRefresh }
+  );
 }
 
 export async function fetchVideoBySlug(
   slug: string,
-  options?: { allowUnpublished?: boolean }
+  options?: { allowUnpublished?: boolean; forceRefresh?: boolean }
 ): Promise<VideoItem | null> {
   if (!isSupabaseConfigured || !supabase) return null;
-  let q = supabase
-    .from('videos')
-    .select('*, category:categories(*)')
-    .eq('slug', slug);
-  if (!options?.allowUnpublished) {
-    q = q.eq('is_published', true);
+  const client = supabase;
+
+  const loader = async (): Promise<VideoItem | null> => {
+    let q = client
+      .from('videos')
+      .select('*, category:categories(*)')
+      .eq('slug', slug);
+    if (!options?.allowUnpublished) {
+      q = q.eq('is_published', true);
+    }
+    const { data, error } = await q.maybeSingle();
+    if (error) throw error;
+    return (data as VideoItem) ?? null;
+  };
+
+  if (options?.allowUnpublished) {
+    return loader();
   }
-  const { data, error } = await q.maybeSingle();
-  if (error) throw error;
-  return (data as VideoItem) ?? null;
+
+  return dedupeFetch(videoSlugKey(slug), loader, {
+    maxAgeMs: DETAIL_TTL_MS,
+    persist: false,
+    forceRefresh: options?.forceRefresh,
+  });
 }
 
 export interface SearchResults {
@@ -537,7 +957,16 @@ export interface SearchResults {
   videos: VideoItem[];
 }
 
-export async function searchAll(query: string, categorySlug?: string): Promise<SearchResults> {
+export function peekSearchAll(query: string, categorySlug?: string): SearchResults | undefined {
+  const key = `pub:search:${query.trim().toLowerCase()}|${categorySlug ?? ''}`;
+  return peekCached<SearchResults>(key, false);
+}
+
+export async function searchAll(
+  query: string,
+  categorySlug?: string,
+  options?: { forceRefresh?: boolean }
+): Promise<SearchResults> {
   const empty: SearchResults = {
     articles: [],
     poems: [],
@@ -547,74 +976,87 @@ export async function searchAll(query: string, categorySlug?: string): Promise<S
     videos: [],
   };
   if (!isSupabaseConfigured || !supabase) return empty;
+  const client = supabase;
 
   const q = query.trim();
-  const pattern = q ? `%${q}%` : '%';
+  const key = `pub:search:${q.toLowerCase()}|${categorySlug ?? ''}`;
 
-  const [articlesRes, authorsRes, categoriesRes, episodesRes, videosRes] =
-    await Promise.allSettled([
-      supabase
-        .from('articles')
-        .select('*')
-        .eq('status', 'published')
-        .eq('is_visible', true)
-        .or(`title.ilike.${pattern},subtitle.ilike.${pattern},excerpt.ilike.${pattern},body_text.ilike.${pattern},poetry_type.ilike.${pattern}`)
-        .order('published_at', { ascending: false, nullsFirst: false })
-        .limit(40),
-      supabase
-        .from('authors')
-        .select('*')
-        .or(`display_name.ilike.${pattern},bio.ilike.${pattern},title.ilike.${pattern}`)
-        .limit(20),
-      supabase
-        .from('categories')
-        .select('*')
-        .eq('is_active', true)
-        .or(`name_ar.ilike.${pattern},description.ilike.${pattern}`)
-        .limit(20),
-      supabase
-        .from('podcast_episodes')
-        .select('*, show:podcast_shows(*)')
-        .eq('is_published', true)
-        .or(`title.ilike.${pattern},description.ilike.${pattern}`)
-        .limit(20),
-      supabase
-        .from('videos')
-        .select('*')
-        .eq('is_published', true)
-        .or(`title.ilike.${pattern},description.ilike.${pattern}`)
-        .limit(20),
-    ]);
+  return dedupeFetch(
+    key,
+    async () => {
+      const pattern = q ? `%${q}%` : '%';
 
-  const rawArts =
-    articlesRes.status === 'fulfilled' && !articlesRes.value.error
-      ? ((articlesRes.value.data ?? []) as Article[]).filter(isArticlePubliclyVisible)
-      : [];
-  let arts = await hydrateArticles(rawArts);
-  if (categorySlug) {
-    arts = arts.filter((a) => a.category?.slug === categorySlug);
-  }
+      const [articlesRes, authorsRes, categoriesRes, episodesRes, videosRes] =
+        await Promise.allSettled([
+          client
+            .from('articles')
+            .select(ARTICLE_SUMMARY_COLUMNS)
+            .eq('status', 'published')
+            .eq('is_visible', true)
+            .or(
+              `title.ilike.${pattern},subtitle.ilike.${pattern},excerpt.ilike.${pattern},body_text.ilike.${pattern},poetry_type.ilike.${pattern}`
+            )
+            .order('published_at', { ascending: false, nullsFirst: false })
+            .limit(40),
+          client
+            .from('authors')
+            .select('*')
+            .or(`display_name.ilike.${pattern},bio.ilike.${pattern},title.ilike.${pattern}`)
+            .limit(20),
+          client
+            .from('categories')
+            .select('*')
+            .eq('is_active', true)
+            .or(`name_ar.ilike.${pattern},description.ilike.${pattern}`)
+            .limit(20),
+          client
+            .from('podcast_episodes')
+            .select('*, show:podcast_shows(*)')
+            .eq('is_published', true)
+            .or(`title.ilike.${pattern},description.ilike.${pattern}`)
+            .limit(20),
+          client
+            .from('videos')
+            .select('*')
+            .eq('is_published', true)
+            .or(`title.ilike.${pattern},description.ilike.${pattern}`)
+            .limit(20),
+        ]);
 
-  return {
-    articles: arts.filter((a) => a.kind !== 'poem'),
-    poems: arts.filter((a) => a.kind === 'poem'),
-    authors:
-      authorsRes.status === 'fulfilled' && !authorsRes.value.error
-        ? ((authorsRes.value.data ?? []) as Author[])
-        : [],
-    categories:
-      categoriesRes.status === 'fulfilled' && !categoriesRes.value.error
-        ? ((categoriesRes.value.data ?? []) as Category[])
-        : [],
-    episodes:
-      episodesRes.status === 'fulfilled' && !episodesRes.value.error
-        ? ((episodesRes.value.data ?? []) as PodcastEpisode[]).filter(
-            (ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG
-          )
-        : [],
-    videos:
-      videosRes.status === 'fulfilled' && !videosRes.value.error
-        ? ((videosRes.value.data ?? []) as VideoItem[])
-        : [],
-  };
+      const rawArts =
+        articlesRes.status === 'fulfilled' && !articlesRes.value.error
+          ? ((articlesRes.value.data ?? []) as unknown as Article[]).filter(isArticlePubliclyVisible)
+          : [];
+      let arts = await hydrateArticles(rawArts);
+      if (categorySlug) {
+        arts = arts.filter((a) => a.category?.slug === categorySlug);
+      }
+
+      const results: SearchResults = {
+        articles: arts.filter((a) => a.kind !== 'poem'),
+        poems: arts.filter((a) => a.kind === 'poem'),
+        authors:
+          authorsRes.status === 'fulfilled' && !authorsRes.value.error
+            ? ((authorsRes.value.data ?? []) as Author[])
+            : [],
+        categories:
+          categoriesRes.status === 'fulfilled' && !categoriesRes.value.error
+            ? ((categoriesRes.value.data ?? []) as Category[])
+            : [],
+        episodes:
+          episodesRes.status === 'fulfilled' && !episodesRes.value.error
+            ? ((episodesRes.value.data ?? []) as PodcastEpisode[]).filter(
+                (ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG
+              )
+            : [],
+        videos:
+          videosRes.status === 'fulfilled' && !videosRes.value.error
+            ? ((videosRes.value.data ?? []) as VideoItem[])
+            : [],
+      };
+      setCached(key, results, { maxAgeMs: SEARCH_TTL_MS, persist: false });
+      return results;
+    },
+    { maxAgeMs: SEARCH_TTL_MS, persist: false, forceRefresh: options?.forceRefresh }
+  );
 }

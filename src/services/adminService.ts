@@ -2,7 +2,12 @@ import { normalizeEmailInput } from '../contexts/AuthContext';
 import { isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
 import { EDITORIAL_CATEGORIES } from '../lib/editorialCategories';
 import { estimateReadingTime, slugify } from '../lib/utils';
-import { hydrateArticles } from './contentService';
+import { invalidateCachePrefix } from '../lib/dataCache';
+import { hydrateArticles, invalidatePublicContentCache } from './contentService';
+
+export function invalidateAdminCache(): void {
+  invalidateCachePrefix('priv:admin:');
+}
 import {
   AUDIO_WORKS_SHOW_SLUG,
   episodeToAudioWork,
@@ -328,6 +333,8 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
     { title: saved.title, status: saved.status }
   );
 
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   return saved;
 }
 
@@ -343,6 +350,8 @@ export async function updateArticleStatus(
   }
   const { error } = await client.from('articles').update(patch).eq('id', article.id);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'change_article_status', 'articles', article.id, { status });
 }
 
@@ -350,6 +359,8 @@ export async function deleteArticle(articleId: string, actorId: string): Promise
   const client = requireSupabase();
   const { error } = await client.from('articles').delete().eq('id', articleId);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'delete_article', 'articles', articleId);
 }
 
@@ -394,6 +405,8 @@ export async function saveCategory(
       throw error;
     }
   }
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'save_category', 'categories', input.id, { name: input.name_ar });
 }
 
@@ -412,6 +425,8 @@ export async function deleteCategory(categoryId: string, actorId: string): Promi
   await client.from('articles').update({ category_id: null }).eq('category_id', categoryId);
   const { error } = await client.from('categories').delete().eq('id', categoryId);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'delete_category', 'categories', categoryId);
 }
 
@@ -450,6 +465,8 @@ export async function ensureCoreCategories(actorId: string): Promise<{ added: nu
   }
 
   if (added > 0) {
+    invalidatePublicContentCache();
+    invalidateAdminCache();
     await logAuditAction(actorId, 'ensure_core_categories', 'categories', undefined, { added, skipped });
   }
   return { added, skipped };
@@ -553,6 +570,7 @@ export async function updateUserRole(
     throw new Error('لم ينعكس الدور الجديد في جدول user_roles بعد الحفظ. تحقّق من حالة قاعدة البيانات وسياسات الحماية.');
   }
 
+  invalidateAdminCache();
   return {
     userId: targetUserId,
     fromRole: (payload.from_role ?? currentTargetRole ?? 'reader') as AppRole,
@@ -568,6 +586,7 @@ export async function updateUserRestriction(
   const client = requireSupabase();
   const { error } = await client.from('profiles').update(patch).eq('id', targetUserId);
   if (error) throw error;
+  invalidateAdminCache();
   await logAuditAction(actorId, 'update_user_restriction', 'profiles', targetUserId, patch);
 }
 
@@ -607,6 +626,7 @@ export async function moderateComment(
   const client = requireSupabase();
   const { error } = await client.from('comments').update(patch).eq('id', commentId);
   if (error) throw error;
+  invalidateAdminCache();
   await logAuditAction(actorId, 'moderate_comment', 'comments', commentId, patch);
 }
 
@@ -614,6 +634,7 @@ export async function deleteAdminComment(commentId: string, actorId: string): Pr
   const client = requireSupabase();
   const { error } = await client.from('comments').delete().eq('id', commentId);
   if (error) throw error;
+  invalidateAdminCache();
   await logAuditAction(actorId, 'delete_comment', 'comments', commentId);
 }
 
@@ -639,6 +660,7 @@ export async function resolveReport(
     .update({ status, admin_note: adminNote, resolved_by: actorId })
     .eq('id', reportId);
   if (error) throw error;
+  invalidateAdminCache();
   await logAuditAction(actorId, 'resolve_report', 'comment_reports', reportId, { status });
 }
 
@@ -865,6 +887,7 @@ export async function reviewSubmission(
     });
   }
 
+  invalidateAdminCache();
   return { statusChanged, emailResult };
 }
 
@@ -879,6 +902,7 @@ export async function updateSubmissionVolunteerStatus(
     .update({ volunteer_role_status: volunteerRoleStatus })
     .eq('id', submissionId);
   if (error) throw error;
+  invalidateAdminCache();
   await logAuditAction(actorId, 'update_volunteer_status', 'submissions', submissionId, {
     volunteer_role_status: volunteerRoleStatus,
   });
@@ -1042,6 +1066,7 @@ export async function grantEditorRoleForSubmission(
     // Role is already verified in user_roles; non-blocking audit log
   }
 
+  invalidateAdminCache();
   return {
     granted: true,
     alreadyHadHigherOrEqual: false,
@@ -1174,6 +1199,8 @@ export async function grantWriterFromSubmission(
   const authorCreated =
     !options?.previousLinkedAuthorId || options.previousLinkedAuthorId !== returnedAuthorId;
 
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   return {
     account_found: true,
     user_id: linkedUserId,
@@ -1200,6 +1227,7 @@ export async function rollbackSubmissionStatus(
     })
     .eq('id', submission.id);
   if (error) throw error;
+  invalidateAdminCache();
   try {
     await logAuditAction(actorId, 'submission_status_changed', 'submissions', submission.id, {
       reason: 'rollback_after_grant_writer_failure',
@@ -1302,6 +1330,8 @@ export async function saveAuthor(
   await logAuditAction(actorId, input.id ? 'update_author' : 'create_author', 'authors', saved.id, {
     name: saved.display_name,
   });
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   return saved;
 }
 
@@ -1310,6 +1340,8 @@ export async function deleteAuthor(authorId: string, actorId: string): Promise<v
   await client.from('articles').update({ author_id: null }).eq('author_id', authorId);
   const { error } = await client.from('authors').delete().eq('id', authorId);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'delete_author', 'authors', authorId);
 }
 
@@ -1484,6 +1516,7 @@ export async function deleteMediaAsset(asset: MediaAsset, actorId: string): Prom
   }
   const { error } = await client.from('media').delete().eq('id', asset.id);
   if (error) throw error;
+  invalidateAdminCache();
   await logAuditAction(actorId, 'delete_media', 'media', asset.id, { file: asset.file_name });
 }
 
@@ -1509,6 +1542,8 @@ export async function updateSiteSettings(
     .from('site_settings')
     .upsert({ key, value, updated_by: actorId }, { onConflict: 'key' });
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'update_site_settings', 'site_settings', key);
 }
 
@@ -1833,6 +1868,8 @@ export async function savePodcastShow(
   await logAuditAction(actorId, 'save_podcast_show', 'podcast_shows', row.id, {
     title: row.title,
   });
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   return row;
 }
 
@@ -1840,6 +1877,8 @@ export async function deletePodcastShow(showId: string, actorId: string): Promis
   const client = requireSupabase();
   const { error } = await client.from('podcast_shows').delete().eq('id', showId);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'delete_podcast_show', 'podcast_shows', showId);
 }
 
@@ -1948,6 +1987,8 @@ export async function savePodcastEpisode(
     is_published: row.is_published,
     show_video: input.show_video === true,
   });
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   return hydratePodcastEpisode(row);
 }
 
@@ -1962,6 +2003,8 @@ export async function setPodcastEpisodePublished(
     .update({ is_published: isPublished })
     .eq('id', id);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'toggle_podcast_episode', 'podcast_episodes', id, {
     is_published: isPublished,
   });
@@ -1971,6 +2014,8 @@ export async function deletePodcastEpisode(id: string, actorId: string): Promise
   const client = requireSupabase();
   const { error } = await client.from('podcast_episodes').delete().eq('id', id);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'delete_podcast_episode', 'podcast_episodes', id);
 }
 
@@ -2144,6 +2189,8 @@ export async function saveAudioWork(
     work_type: input.work_type,
     is_published: row.is_published,
   });
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   return episodeToAudioWork(row);
 }
 
@@ -2158,6 +2205,8 @@ export async function setAudioWorkPublished(
     .update({ is_published: isPublished })
     .eq('id', id);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'toggle_audio_work', 'podcast_episodes', id, {
     is_published: isPublished,
   });
@@ -2167,6 +2216,8 @@ export async function deleteAudioWork(id: string, actorId: string): Promise<void
   const client = requireSupabase();
   const { error } = await client.from('podcast_episodes').delete().eq('id', id);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'delete_audio_work', 'podcast_episodes', id);
 }
 
@@ -2256,6 +2307,8 @@ export async function saveVideo(input: SaveVideoInput, actorId: string): Promise
     embed_provider: row.embed_provider,
     is_published: row.is_published,
   });
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   return row;
 }
 
@@ -2267,6 +2320,8 @@ export async function setVideoPublished(
   const client = requireSupabase();
   const { error } = await client.from('videos').update({ is_published: isPublished }).eq('id', id);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'toggle_video', 'videos', id, {
     is_published: isPublished,
   });
@@ -2276,6 +2331,8 @@ export async function deleteVideo(id: string, actorId: string): Promise<void> {
   const client = requireSupabase();
   const { error } = await client.from('videos').delete().eq('id', id);
   if (error) throw error;
+  invalidatePublicContentCache();
+  invalidateAdminCache();
   await logAuditAction(actorId, 'delete_video', 'videos', id);
 }
 

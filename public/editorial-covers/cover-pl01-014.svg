@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمطلع «الأزرية» للشيخ كاظم الأزري (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="88%" y2="86%">
+      <stop offset="0%" stop-color="#2d2116"/>
+      <stop offset="100%" stop-color="#563924"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="58%" cy="30%" r="62%">
+      <stop offset="0%" stop-color="#f0cc96" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#2d2116" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1282.4" cy="263.2" r="2.0" fill="#deb064" opacity="0.58"/><circle cx="904.1" cy="448.8" r="2.9" fill="#deb064" opacity="0.21"/><circle cx="1363.6" cy="333.8" r="2.5" fill="#deb064" opacity="0.67"/><circle cx="639.7" cy="169.3" r="1.0" fill="#deb064" opacity="0.67"/><circle cx="835.2" cy="113.4" r="2.9" fill="#deb064" opacity="0.73"/><circle cx="793.5" cy="98.6" r="1.0" fill="#be8a6d" opacity="0.71"/><circle cx="784.0" cy="383.1" r="1.4" fill="#deb064" opacity="0.44"/><circle cx="1395.0" cy="363.2" r="1.1" fill="#deb064" opacity="0.44"/><circle cx="657.9" cy="287.7" r="1.3" fill="#deb064" opacity="0.26"/><circle cx="1116.5" cy="180.9" r="2.8" fill="#deb064" opacity="0.26"/><circle cx="1314.8" cy="278.2" r="1.9" fill="#deb064" opacity="0.47"/><circle cx="1232.3" cy="187.0" r="2.8" fill="#deb064" opacity="0.35"/><circle cx="1273.9" cy="249.6" r="1.5" fill="#be8a6d" opacity="0.67"/><circle cx="589.2" cy="366.4" r="1.1" fill="#deb064" opacity="0.54"/><circle cx="831.9" cy="445.6" r="2.9" fill="#be8a6d" opacity="0.28"/><circle cx="1181.8" cy="116.3" r="2.5" fill="#deb064" opacity="0.28"/><circle cx="813.6" cy="345.0" r="1.0" fill="#be8a6d" opacity="0.65"/><circle cx="991.0" cy="106.5" r="1.0" fill="#deb064" opacity="0.25"/><circle cx="570.6" cy="412.5" r="2.6" fill="#be8a6d" opacity="0.26"/><circle cx="1233.7" cy="115.1" r="1.6" fill="#deb064" opacity="0.68"/><circle cx="952.7" cy="301.5" r="2.9" fill="#be8a6d" opacity="0.53"/>
+        <circle cx="780" cy="357" r="220" fill="#f0cc96" opacity="0.14"/>
+        <circle cx="780" cy="357" r="115" fill="#deb064" opacity="0.18"/>
+        <circle cx="780" cy="357" r="110" fill="none" stroke="#deb064" stroke-width="1.3" opacity="0.32"/><circle cx="780" cy="357" r="178" fill="none" stroke="#be8a6d" stroke-width="1.3" opacity="0.26"/><circle cx="780" cy="357" r="246" fill="none" stroke="#deb064" stroke-width="1.3" opacity="0.20"/>
+        <line x1="780" y1="74" x2="780" y2="255" stroke="#deb064" stroke-width="2" opacity="0.62"/>
+        <polygon points="780,255 838,315 822,425 780,465 738,425 722,315" fill="#3f2a1a" fill-opacity="0.72" stroke="#deb064" stroke-width="2.5"/>
+        <polygon points="780,285 808,339 798,405 780,429 762,405 752,339" fill="#f0cc96" opacity="0.45"/>
+        <circle cx="780" cy="363" r="18" fill="#f0cc96" opacity="0.82"/>
+        <path d="M540 725 L1020 725" stroke="#deb064" stroke-width="1.4" opacity="0.32"/>
+        <path d="M0 680 Q780 610 1600 695 L1600 900 L0 900 Z" fill="#1a120b" opacity="0.78"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#deb064" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#deb064" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

@@ -5,6 +5,7 @@ import {
   fetchArticleBySlug,
   fetchArticles,
   isArticlePubliclyVisible,
+  peekArticleBySlug,
   recordArticleView,
 } from '../services/contentService';
 import {
@@ -32,10 +33,11 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
 import { RichInlineText } from '../components/articles/RichInlineText';
 import { stripInlineLinkSyntax } from '../lib/articleLinks';
-import { getPoemDisplaySubtitle, isIraqiPopularPoem, resolvePoemPoetName } from '../lib/poetryConfig';
+import { getPoemDisplaySubtitle, resolvePoemPoetName } from '../lib/poetryConfig';
 import { PoemView } from '../components/articles/PoemView';
 import { PoemCover } from '../components/articles/PoemCover';
 import { CommentsSection } from '../components/articles/CommentsSection';
+import { EditorialCard, EditorialSectionHeader } from '../components/editorial/EditorialCard';
 import type { Article, ReactionSummary, ReactionType } from '../types/database';
 
 export function ArticlePage() {
@@ -43,9 +45,11 @@ export function ArticlePage() {
   const { user, role } = useAuth();
   const { toast } = useToast();
 
-  const [article, setArticle] = useState<Article | null>(null);
+  const cachedArticle = slug ? peekArticleBySlug(slug) : undefined;
+  const [article, setArticle] = useState<Article | null>(() => cachedArticle ?? null);
   const [related, setRelated] = useState<Article[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !cachedArticle);
+  const [reactionsLoaded, setReactionsLoaded] = useState(false);
   const [reactions, setReactions] = useState<ReactionSummary>({
     counts: { like: 0, inspiring: 0, surprising: 0, disagree: 0 },
     total: 0,
@@ -66,12 +70,25 @@ export function ArticlePage() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  const canPreview = isEditorOrHigher(role);
+
   useEffect(() => {
     if (!slug) return;
-    setLoading(true);
-    const canPreview = isEditorOrHigher(role);
+    let active = true;
+    const cached = peekArticleBySlug(slug);
+    if (cached && !canPreview) {
+      setArticle(cached);
+      setLoading(false);
+    } else if (!cached) {
+      setArticle(null);
+      setRelated([]);
+      setReactionsLoaded(false);
+      setLoading(true);
+    }
+
     fetchArticleBySlug(slug, { allowUnpublishedOrScheduled: canPreview })
-      .then(async (art) => {
+      .then((art) => {
+        if (!active) return;
         setArticle(art);
         if (art) {
           const isPublic = isArticlePubliclyVisible(art);
@@ -100,18 +117,16 @@ export function ArticlePage() {
           if (isPublic) {
             recordArticleView(art.id);
           }
-          const [relRes, rxRes, bmRes] = await Promise.allSettled([
-            fetchArticles({
-              categorySlug: art.category?.slug,
-              excludeId: art.id,
-              limit: 3,
-            }),
-            fetchReactions(art.id, user?.id),
-            isArticleBookmarked(art.id, user?.id),
-          ]);
-          if (relRes.status === 'fulfilled') setRelated(relRes.value);
-          if (rxRes.status === 'fulfilled') setReactions(rxRes.value);
-          if (bmRes.status === 'fulfilled') setBookmarked(bmRes.value);
+          fetchArticles({
+            categorySlug: art.category?.slug,
+            excludeId: art.id,
+            limit: 3,
+            includeBody: false,
+          })
+            .then((rel) => {
+              if (active) setRelated(rel);
+            })
+            .catch(() => {});
         } else {
           applyPageSeo({
             title: 'المادة غير موجودة',
@@ -121,8 +136,32 @@ export function ArticlePage() {
           });
         }
       })
-      .finally(() => setLoading(false));
-  }, [slug, user?.id, role]);
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [slug, canPreview]);
+
+  useEffect(() => {
+    if (!article?.id) return;
+    let active = true;
+    Promise.allSettled([
+      fetchReactions(article.id, user?.id),
+      isArticleBookmarked(article.id, user?.id),
+    ]).then(([rxRes, bmRes]) => {
+      if (!active) return;
+      if (rxRes.status === 'fulfilled') {
+        setReactions(rxRes.value);
+        setReactionsLoaded(true);
+      }
+      if (bmRes.status === 'fulfilled') setBookmarked(bmRes.value);
+    });
+    return () => {
+      active = false;
+    };
+  }, [article?.id, user?.id]);
 
   const handleReaction = async (type: ReactionType) => {
     if (!article) return;
@@ -259,8 +298,21 @@ export function ArticlePage() {
 
   if (loading) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center text-sm text-ink-muted">
-        جارٍ فتح المادة...
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12 space-y-8 animate-pulse" aria-busy="true">
+        <div className="space-y-4 flex flex-col items-center">
+          <div className="h-3.5 w-40 rounded bg-surface-subtle" />
+          <div className="h-10 w-4/5 rounded bg-surface-subtle" />
+          <div className="h-5 w-2/3 rounded bg-surface-subtle" />
+          <div className="h-4 w-48 rounded bg-surface-subtle" />
+        </div>
+        <div className="aspect-[16/10] w-full rounded-2xl bg-surface-subtle" />
+        <div className="max-w-2xl mx-auto space-y-3">
+          <div className="h-4 w-full rounded bg-surface-subtle" />
+          <div className="h-4 w-11/12 rounded bg-surface-subtle" />
+          <div className="h-4 w-4/5 rounded bg-surface-subtle" />
+          <div className="h-4 w-full rounded bg-surface-subtle" />
+          <div className="h-4 w-3/4 rounded bg-surface-subtle" />
+        </div>
       </div>
     );
   }
@@ -279,59 +331,88 @@ export function ArticlePage() {
   }
 
   const isPoem = article.kind === 'poem';
+  const isFeature = article.kind === 'dossier' || article.kind === 'investigation';
   const resolvedPoetName = isPoem ? resolvePoemPoetName(article) : article.author?.display_name;
   const headerSubtitle = isPoem ? getPoemDisplaySubtitle(article) : article.subtitle;
 
   return (
     <article className="animate-soft-enter">
-      {/* Thin Reading Progress Bar aligned with desktop sidebar & top bar */}
-      <div className="fixed top-14 right-0 lg:right-64 left-0 h-[3px] z-30 bg-transparent pointer-events-none">
+      {/* Thin Reading Progress Bar spanning full viewport below header */}
+      <div className="fixed top-14 lg:top-16 inset-x-0 h-[2.5px] z-30 bg-transparent pointer-events-none">
         <div
           className="h-full bg-accent transition-[width] duration-150"
           style={{ width: `${readProgress}%` }}
         />
       </div>
 
-      {/* Article Header */}
-      <header className="max-w-4xl mx-auto px-4 sm:px-6 pt-12 pb-8 text-center space-y-5">
+      {/* Article Header — Differentiated by content kind */}
+      <header
+        className={`${
+          isFeature ? 'max-w-5xl' : 'max-w-4xl'
+        } mx-auto px-4 sm:px-6 pt-10 sm:pt-14 pb-8 text-center space-y-5`}
+      >
         <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-ink-muted">
           {article.category && (
-            <Link to={isPoem ? '/poetry' : `/category/${article.category.slug}`} className="text-accent hover:underline font-medium">
+            <Link
+              to={isPoem ? '/poetry' : `/category/${article.category.slug}`}
+              className="editorial-kicker hover:underline"
+            >
               {article.category.name_ar}
             </Link>
           )}
           <span aria-hidden="true">·</span>
-          <span>{isPoem ? article.poetry_type || 'قصيدة' : kindLabel(article.kind)}</span>
+          <span className={isFeature ? 'font-semibold text-ink-secondary' : ''}>
+            {isPoem ? article.poetry_type || 'قصيدة' : kindLabel(article.kind)}
+          </span>
           <span aria-hidden="true">·</span>
           <span>{formatArabicDate(article.published_at)}</span>
           <span aria-hidden="true">·</span>
-          <span>{article.reading_time_minutes} دقائق قراءة</span>
+          <span className="tabular-nums">{article.reading_time_minutes} دقائق قراءة</span>
         </div>
 
-        <h1 className="font-display text-3xl sm:text-5xl font-bold text-ink leading-[1.28]">
+        <h1
+          className={`font-bold text-ink leading-[1.26] ${
+            isPoem
+              ? 'font-poetry text-3xl sm:text-5xl lg:text-[3.4rem]'
+              : isFeature
+              ? 'font-display text-3xl sm:text-5xl lg:text-[3.2rem] tracking-tight'
+              : 'font-display text-3xl sm:text-5xl leading-[1.28]'
+          }`}
+        >
           {article.title}
         </h1>
 
         {headerSubtitle && (
-          <p className="text-base sm:text-lg text-ink-secondary leading-[1.8] max-w-2xl mx-auto">
+          <p className="text-base sm:text-lg text-ink-secondary leading-[1.85] max-w-2xl mx-auto">
             {headerSubtitle}
           </p>
         )}
 
-        <div className="pt-3 flex flex-wrap items-center justify-center gap-5 text-xs text-ink-muted">
+        <div className="pt-3 flex flex-wrap items-center justify-center gap-4 text-xs text-ink-muted">
           {article.author ? (
             <Link to={`/author/${article.author.slug}`} className="flex items-center gap-2 text-ink hover:text-accent transition-colors">
-              <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm">
-                {(resolvedPoetName || article.author.display_name).slice(0, 1)}
+              <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm overflow-hidden">
+                {article.author.avatar_url ? (
+                  <img
+                    src={article.author.avatar_url}
+                    alt={article.author.display_name}
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  (resolvedPoetName || article.author.display_name).slice(0, 1)
+                )}
               </span>
-              <span className="font-medium">{resolvedPoetName || article.author.display_name}</span>
+              <span className="font-semibold">{resolvedPoetName || article.author.display_name}</span>
             </Link>
           ) : resolvedPoetName ? (
             <span className="flex items-center gap-2 text-ink">
               <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm">
                 {resolvedPoetName.slice(0, 1)}
               </span>
-              <span className="font-medium">{resolvedPoetName}</span>
+              <span className="font-semibold">{resolvedPoetName}</span>
             </span>
           ) : null}
           {resolvedPoetName && <span aria-hidden="true">·</span>}
@@ -339,9 +420,9 @@ export function ArticlePage() {
         </div>
       </header>
 
-      {/* Cover Image (Literary cover for poems; untouched EditorialImage for articles) */}
+      {/* Cover Image (Literary cover for poems; wide 16:9 for features; 16:10 for essays) */}
       {isPoem ? (
-        <figure className="max-w-5xl mx-auto px-4 sm:px-6 mb-12 space-y-2.5">
+        <figure className="max-w-4xl mx-auto px-4 sm:px-6 mb-10 sm:mb-12 space-y-2.5">
           <PoemCover
             title={article.title}
             poetName={resolvedPoetName}
@@ -361,11 +442,11 @@ export function ArticlePage() {
         </figure>
       ) : (
         article.cover_image_url && (
-          <figure className="max-w-5xl mx-auto px-4 sm:px-6 mb-12 space-y-2.5">
+          <figure className={`${isFeature ? 'max-w-6xl' : 'max-w-5xl'} mx-auto px-4 sm:px-6 mb-10 sm:mb-12 space-y-2.5`}>
             <EditorialImage
               src={article.cover_image_url}
               alt={article.title}
-              aspectClass="aspect-[16/10]"
+              aspectClass={isFeature ? 'aspect-[16/9]' : 'aspect-[16/10]'}
               className="rounded-2xl shadow-sm"
               categorySlug={article.category?.slug}
               categoryName={article.category?.name_ar}
@@ -381,9 +462,9 @@ export function ArticlePage() {
       )}
 
       {/* Body Content */}
-      <div className="reading-container mx-auto px-4 sm:px-6 space-y-10">
+      <div className={`${isPoem ? 'max-w-4xl' : 'reading-container'} mx-auto px-4 sm:px-6 space-y-10`}>
         {isPoem ? (
-          <div className="ios-card-lg p-6 sm:p-10">
+          <div className="poem-sheet p-6 sm:p-10 lg:p-14">
             <PoemView
               title={article.title}
               body={article.body_text || article.excerpt || ''}
@@ -433,9 +514,11 @@ export function ArticlePage() {
                     }`}
                   >
                     <span>{label}</span>
-                    <span className="font-mono tabular-nums opacity-80">
-                      {reactions.counts[key]}
-                    </span>
+                    {reactionsLoaded && (
+                      <span className="font-mono tabular-nums opacity-80">
+                        {reactions.counts[key]}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -534,7 +617,14 @@ export function ArticlePage() {
           >
             <div className="w-14 h-14 rounded-full bg-surface-subtle hairline flex items-center justify-center font-bold text-2xl text-ink shrink-0 overflow-hidden">
               {article.author.avatar_url ? (
-                <img src={article.author.avatar_url} alt={article.author.display_name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                <img
+                  src={article.author.avatar_url}
+                  alt={article.author.display_name}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
               ) : (
                 article.author.display_name.slice(0, 1)
               )}
@@ -553,42 +643,14 @@ export function ArticlePage() {
 
       {/* Related Articles */}
       {related.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 mt-12 hairline-t">
-          <h2 className="text-2xl font-bold text-ink mb-6">مواد مرتبطة</h2>
-          <div className="grid md:grid-cols-3 gap-5">
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 mt-12 hairline-t space-y-6">
+          <EditorialSectionHeader
+            kicker="قراءات متصلة"
+            title="مواد مرتبطة"
+          />
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
             {related.map((art) => (
-              <Link key={art.id} to={`/article/${art.slug}`} className="ios-tap ios-card p-3.5 group space-y-3">
-                {art.kind === 'poem' ? (
-                  <PoemCover
-                    title={art.title}
-                    poetName={resolvePoemPoetName(art)}
-                    coverUrl={art.cover_image_url}
-                    poetryType={art.poetry_type}
-                    categorySlug={art.category?.slug}
-                    isIraqi={isIraqiPopularPoem(art)}
-                    variant="card"
-                    aspectClass="aspect-[4/3]"
-                    showExcerpt={false}
-                    showTextOnPhoto={false}
-                    className="rounded-xl"
-                  />
-                ) : (
-                  <EditorialImage
-                    src={art.cover_image_url}
-                    alt={art.title}
-                    aspectClass="aspect-[4/3]"
-                    className="rounded-xl"
-                    categorySlug={art.category?.slug}
-                    categoryName={art.category?.name_ar}
-                  />
-                )}
-                <div className="px-1 space-y-1.5 pb-1">
-                  <p className="text-xs text-ink-muted">{art.category?.name_ar} · {art.reading_time_minutes} د</p>
-                  <h3 className="text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                    {art.title}
-                  </h3>
-                </div>
-              </Link>
+              <EditorialCard key={art.id} article={art} />
             ))}
           </div>
         </section>

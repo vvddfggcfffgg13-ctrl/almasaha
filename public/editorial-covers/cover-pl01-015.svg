@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لقصيدة «رسالة الشوق البصرية» لابن معتوق الموسوي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="89%" y2="82%">
+      <stop offset="0%" stop-color="#211521"/>
+      <stop offset="100%" stop-color="#37324f"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="31%" cy="50%" r="62%">
+      <stop offset="0%" stop-color="#ead1a4" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#211521" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="171.3" cy="451.6" r="2.3" fill="#8ea7c8" opacity="0.23"/><circle cx="1151.0" cy="206.6" r="2.3" fill="#ceb47a" opacity="0.60"/><circle cx="524.6" cy="215.0" r="2.6" fill="#8ea7c8" opacity="0.24"/><circle cx="1276.7" cy="290.6" r="2.1" fill="#ceb47a" opacity="0.59"/><circle cx="1075.0" cy="390.9" r="2.5" fill="#ceb47a" opacity="0.59"/><circle cx="383.8" cy="358.2" r="2.8" fill="#ceb47a" opacity="0.21"/><circle cx="1455.0" cy="277.1" r="2.0" fill="#ceb47a" opacity="0.47"/><circle cx="833.1" cy="351.8" r="2.3" fill="#8ea7c8" opacity="0.60"/><circle cx="537.6" cy="410.7" r="2.3" fill="#ceb47a" opacity="0.29"/><circle cx="1356.2" cy="279.3" r="2.2" fill="#8ea7c8" opacity="0.39"/><circle cx="1318.4" cy="356.5" r="1.4" fill="#ceb47a" opacity="0.30"/><circle cx="1282.2" cy="437.5" r="2.5" fill="#8ea7c8" opacity="0.52"/><circle cx="1189.7" cy="411.8" r="1.1" fill="#ceb47a" opacity="0.22"/><circle cx="991.4" cy="192.5" r="2.3" fill="#8ea7c8" opacity="0.52"/><circle cx="1384.8" cy="390.1" r="2.9" fill="#ceb47a" opacity="0.52"/><circle cx="1318.4" cy="329.1" r="2.7" fill="#ceb47a" opacity="0.64"/><circle cx="716.0" cy="357.2" r="2.3" fill="#8ea7c8" opacity="0.27"/><circle cx="839.2" cy="159.6" r="2.7" fill="#ceb47a" opacity="0.54"/><circle cx="995.6" cy="449.5" r="1.1" fill="#8ea7c8" opacity="0.44"/><circle cx="1136.4" cy="378.3" r="1.5" fill="#ceb47a" opacity="0.25"/><circle cx="855.9" cy="294.7" r="2.1" fill="#ceb47a" opacity="0.28"/><circle cx="907.6" cy="380.8" r="1.3" fill="#8ea7c8" opacity="0.63"/>
+        <circle cx="567" cy="341" r="185" fill="#ead1a4" opacity="0.14"/>
+        <circle cx="567" cy="341" r="123" fill="none" stroke="#ceb47a" stroke-width="1.5" opacity="0.4"/>
+        <path d="M613 760 Q596.9 520 567 311" fill="none" stroke="#ceb47a" stroke-width="11" stroke-linecap="round" opacity="0.42"/>
+        <path d="M613 760 Q596.9 520 567 311" fill="none" stroke="#130e16" stroke-width="4" opacity="0.6"/>
+        <path d="M567 311 Q441.1 218.2 338.0 330.7" fill="none" stroke="#ceb47a" stroke-width="2.6" stroke-linecap="round" opacity="0.58"/><path d="M567 311 Q480.7 186.7 410.1 309.2" fill="none" stroke="#8ea7c8" stroke-width="2.6" stroke-linecap="round" opacity="0.58"/><path d="M567 311 Q506.2 154.8 456.4 287.4" fill="none" stroke="#ceb47a" stroke-width="2.6" stroke-linecap="round" opacity="0.58"/><path d="M567 311 Q528.6 100.7 497.1 250.5" fill="none" stroke="#8ea7c8" stroke-width="2.6" stroke-linecap="round" opacity="0.58"/><path d="M567 311 Q567.0 72.3 567.0 231.1" fill="none" stroke="#ceb47a" stroke-width="2.6" stroke-linecap="round" opacity="0.58"/><path d="M567 311 Q598.2 135.9 623.8 274.5" fill="none" stroke="#8ea7c8" stroke-width="2.6" stroke-linecap="round" opacity="0.58"/><path d="M567 311 Q645.8 115.1 710.3 260.3" fill="none" stroke="#ceb47a" stroke-width="2.6" stroke-linecap="round" opacity="0.58"/><path d="M567 311 Q661.9 176.5 739.5 302.2" fill="none" stroke="#8ea7c8" stroke-width="2.6" stroke-linecap="round" opacity="0.58"/><path d="M567 311 Q662.5 235.3 740.7 342.3" fill="none" stroke="#ceb47a" stroke-width="2.6" stroke-linecap="round" opacity="0.58"/>
+        <path d="M0 700 Q400 650 800 695 T1600 675 L1600 900 L0 900 Z" fill="#130e16" opacity="0.86"/>
+        <path d="M0 755 Q420 720 860 755 T1600 740 L1600 900 L0 900 Z" fill="#0e0912" opacity="0.95"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#ceb47a" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#ceb47a" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

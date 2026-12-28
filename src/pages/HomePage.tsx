@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, BookOpen, PenLine, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowLeft, BookOpen, Loader2, PenLine, RefreshCw } from 'lucide-react';
 import {
   fetchArticles,
   fetchAudioWorks,
@@ -9,6 +9,13 @@ import {
   fetchCategoryArticleCounts,
   fetchPodcastEpisodes,
   fetchVideos,
+  peekArticles,
+  peekAudioWorks,
+  peekAuthors,
+  peekCategories,
+  peekCategoryArticleCounts,
+  peekPodcastEpisodes,
+  peekVideos,
 } from '../services/contentService';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -31,8 +38,11 @@ import {
   FOUNDER_PROFILE_PATH,
   FOUNDER_ROLE,
 } from '../lib/seo';
-import { EditorialImage } from '../components/ui/EditorialImage';
-import { PoemCover } from '../components/articles/PoemCover';
+import {
+  EditorialCard,
+  EditorialCardCover,
+  EditorialSectionHeader,
+} from '../components/editorial/EditorialCard';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
 import { HomePageSkeleton } from '../components/ui/Skeleton';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -56,54 +66,19 @@ function getEditorialOrder(author: Author): number {
   return Number.isFinite(n) ? n : 9999;
 }
 
-function ContentCardCover({
-  article,
-  aspectClass,
-  className = '',
-  priority = false,
-}: {
-  article: Article;
-  aspectClass: string;
-  className?: string;
-  priority?: boolean;
-}) {
-  if (article.kind === 'poem') {
-    return (
-      <PoemCover
-        title={article.title}
-        poetName={resolvePoemPoetName(article)}
-        coverUrl={article.cover_image_url}
-        poetryType={article.poetry_type}
-        categorySlug={article.category?.slug}
-        isIraqi={isIraqiPopularPoem(article)}
-        variant="card"
-        aspectClass={aspectClass}
-        showExcerpt={false}
-        showTextOnPhoto={false}
-        priority={priority}
-        className={className}
-      />
-    );
-  }
-  return (
-    <EditorialImage
-      src={article.cover_image_url}
-      alt={article.title}
-      aspectClass={aspectClass}
-      className={className}
-      categorySlug={article.category?.slug}
-      categoryName={article.category?.name_ar}
-      priority={priority}
-    />
-  );
-}
+const INITIAL_ARTICLES_FETCH = 24;
+const ARTICLES_PAGE_SIZE = 12;
+const INITIAL_LATEST_VISIBLE = 6;
+const MEDIA_INITIAL_LIMIT = 12;
 
-function TopicShelf({
+const TopicShelf = memo(function TopicShelf({
+  kicker,
   title,
   subtitle,
   items,
   to,
 }: {
+  kicker?: string;
   title: string;
   subtitle: string;
   items: Article[];
@@ -111,105 +86,168 @@ function TopicShelf({
 }) {
   if (items.length === 0) return null;
   return (
-    <section className="space-y-5">
-      <div className="flex items-end justify-between gap-4">
-        <div className="space-y-0.5">
-          <h2 className="text-xl sm:text-2xl font-bold text-ink">{title}</h2>
-          <p className="text-xs text-ink-muted">{subtitle}</p>
-        </div>
-        <Link to={to} className="text-xs font-medium text-accent inline-flex items-center gap-1 shrink-0">
-          <span>المزيد</span>
-          <ArrowLeft className="w-3.5 h-3.5" />
-        </Link>
-      </div>
-      <div className="grid md:grid-cols-3 gap-5">
+    <section className="home-section-cv space-y-5">
+      <EditorialSectionHeader
+        kicker={kicker}
+        title={title}
+        subtitle={subtitle}
+        to={to}
+        linkLabel="المزيد"
+      />
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
         {items.slice(0, 3).map((art) => (
-          <Link
-            key={art.id}
-            to={`/article/${art.slug}`}
-            className="ios-tap group ios-card overflow-hidden flex flex-col"
-          >
-            <ContentCardCover
-              article={art}
-              aspectClass="aspect-[4/3]"
-            />
-            <div className="p-5 flex-1 flex flex-col space-y-2">
-              <p className="text-xs text-ink-muted">
-                <span className="text-accent font-medium">{art.category?.name_ar || kindLabel(art.kind)}</span>
-                {' · '}
-                {art.reading_time_minutes} د
-              </p>
-              <h3 className="text-base sm:text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                {art.title}
-              </h3>
-              {art.excerpt && (
-                <p className="text-sm text-ink-muted leading-relaxed line-clamp-2 flex-1">
-                  {art.excerpt}
-                </p>
-              )}
-              <p className="text-xs text-ink-muted pt-2 hairline-t">
-                {art.author?.display_name || 'هيئة التحرير'} · {formatArabicDate(art.published_at)}
-              </p>
-            </div>
-          </Link>
+          <EditorialCard key={art.id} article={art} />
         ))}
       </div>
     </section>
   );
-}
+});
 
 export function HomePage() {
   const { settings } = useSiteSettings();
   const { role } = useAuth();
   const isStaff = canAccessAdmin(role);
 
-  const [loading, setLoading] = useState(true);
-  const [issues, setIssues] = useState<LoadIssue[]>([]);
-  const [articles, setArticles] = useState<Article[]>([]);
-  const [audioWorks, setAudioWorks] = useState<AudioWork[]>([]);
-  const [podcastEpisodes, setPodcastEpisodes] = useState<PodcastEpisode[]>([]);
-  const [videos, setVideos] = useState<VideoItem[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [catCounts, setCatCounts] = useState<Record<string, number>>({});
-  const [authors, setAuthors] = useState<Author[]>([]);
+  const initialHomeArticlesQuery = useMemo(
+    () => ({
+      sortBy: 'latest' as const,
+      limit: INITIAL_ARTICLES_FETCH,
+      offset: 0,
+      includeBody: false,
+    }),
+    []
+  );
 
-  const loadHome = useCallback(() => {
-    setLoading(true);
-    if (!isSupabaseConfigured) {
-      setIssues([]);
-      setLoading(false);
+  const [articles, setArticles] = useState<Article[]>(
+    () => peekArticles(initialHomeArticlesQuery) ?? []
+  );
+  const [audioWorks, setAudioWorks] = useState<AudioWork[]>(
+    () => peekAudioWorks(undefined, { limit: MEDIA_INITIAL_LIMIT }) ?? []
+  );
+  const [podcastEpisodes, setPodcastEpisodes] = useState<PodcastEpisode[]>(
+    () => peekPodcastEpisodes(undefined, { limit: MEDIA_INITIAL_LIMIT }) ?? []
+  );
+  const [videos, setVideos] = useState<VideoItem[]>(
+    () => peekVideos(undefined, { limit: MEDIA_INITIAL_LIMIT }) ?? []
+  );
+  const [categories, setCategories] = useState<Category[]>(() => peekCategories() ?? []);
+  const [catCounts, setCatCounts] = useState<Record<string, number>>(
+    () => peekCategoryArticleCounts() ?? {}
+  );
+  const [authors, setAuthors] = useState<Author[]>(
+    () => peekAuthors({ includeCounts: false }) ?? []
+  );
+
+  const hasInitialSnapshot = useMemo(() => {
+    return (
+      peekArticles(initialHomeArticlesQuery) !== undefined ||
+      peekCategories() !== undefined ||
+      peekAudioWorks(undefined, { limit: MEDIA_INITIAL_LIMIT }) !== undefined ||
+      peekPodcastEpisodes(undefined, { limit: MEDIA_INITIAL_LIMIT }) !== undefined ||
+      peekVideos(undefined, { limit: MEDIA_INITIAL_LIMIT }) !== undefined
+    );
+  }, [initialHomeArticlesQuery]);
+
+  const [loading, setLoading] = useState(() => isSupabaseConfigured && !hasInitialSnapshot);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMoreRemote, setHasMoreRemote] = useState(() => {
+    const cached = peekArticles(initialHomeArticlesQuery);
+    return Boolean(cached && cached.length >= INITIAL_ARTICLES_FETCH);
+  });
+  const [visibleLatestCount, setVisibleLatestCount] = useState(INITIAL_LATEST_VISIBLE);
+  const [issues, setIssues] = useState<LoadIssue[]>([]);
+
+  const loadHome = useCallback(
+    (forceRefresh = false) => {
+      if (!isSupabaseConfigured) {
+        setIssues([]);
+        setLoading(false);
+        return;
+      }
+
+      const hasVisibleData =
+        articles.length > 0 ||
+        audioWorks.length > 0 ||
+        podcastEpisodes.length > 0 ||
+        videos.length > 0 ||
+        peekArticles(initialHomeArticlesQuery) !== undefined;
+
+      if (!hasVisibleData) {
+        setLoading(true);
+      }
+
+      Promise.allSettled([
+        fetchArticles({ ...initialHomeArticlesQuery, forceRefresh }),
+        fetchCategories(false, { forceRefresh }),
+        fetchAuthors({ includeCounts: false, forceRefresh }),
+        fetchCategoryArticleCounts({ forceRefresh }),
+        fetchAudioWorks(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }),
+        fetchPodcastEpisodes(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }),
+        fetchVideos(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }),
+      ])
+        .then(([artsRes, catsRes, authsRes, countsRes, audioRes, podRes, vidRes]) => {
+          const nextIssues: LoadIssue[] = [];
+          if (artsRes.status === 'fulfilled') {
+            setArticles(artsRes.value);
+            setHasMoreRemote(artsRes.value.length >= INITIAL_ARTICLES_FETCH);
+          } else {
+            nextIssues.push({ section: 'المقالات', detail: formatSupabaseError(artsRes.reason) });
+          }
+
+          if (catsRes.status === 'fulfilled') setCategories(catsRes.value);
+          else nextIssues.push({ section: 'الأقسام', detail: formatSupabaseError(catsRes.reason) });
+
+          if (authsRes.status === 'fulfilled') setAuthors(authsRes.value);
+          else nextIssues.push({ section: 'الكتّاب', detail: formatSupabaseError(authsRes.reason) });
+
+          if (countsRes.status === 'fulfilled') setCatCounts(countsRes.value);
+          if (audioRes.status === 'fulfilled') setAudioWorks(audioRes.value);
+          if (podRes.status === 'fulfilled') setPodcastEpisodes(podRes.value);
+          if (vidRes.status === 'fulfilled') setVideos(vidRes.value);
+          setIssues(nextIssues);
+        })
+        .finally(() => setLoading(false));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [initialHomeArticlesQuery]
+  );
+
+  const handleLoadMoreArticles = useCallback(async () => {
+    const nextVisible = visibleLatestCount + 6;
+    const totalNonLead = Math.max(0, articles.length - 1);
+    if (nextVisible <= totalNonLead || !hasMoreRemote) {
+      setVisibleLatestCount(nextVisible);
       return;
     }
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const more = await fetchArticles({
+        sortBy: 'latest',
+        limit: ARTICLES_PAGE_SIZE,
+        offset: articles.length,
+        includeBody: false,
+      });
+      setArticles((prev) => {
+        const seen = new Set(prev.map((a) => a.id));
+        const unique = more.filter((a) => !seen.has(a.id));
+        return unique.length > 0 ? [...prev, ...unique] : prev;
+      });
+      setHasMoreRemote(more.length >= ARTICLES_PAGE_SIZE);
+      setVisibleLatestCount(nextVisible);
+    } catch {
+      // Keep current grid intact if pagination request fails transiently
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [articles.length, hasMoreRemote, loadingMore, visibleLatestCount]);
 
-    Promise.allSettled([
-      fetchArticles({ sortBy: 'latest', limit: 48 }),
-      fetchCategories(),
-      fetchAuthors(),
-      fetchCategoryArticleCounts(),
-      fetchAudioWorks(),
-      fetchPodcastEpisodes(),
-      fetchVideos(),
-    ])
-      .then(([artsRes, catsRes, authsRes, countsRes, audioRes, podRes, vidRes]) => {
-        const nextIssues: LoadIssue[] = [];
-        if (artsRes.status === 'fulfilled') setArticles(artsRes.value);
-        else nextIssues.push({ section: 'المقالات', detail: formatSupabaseError(artsRes.reason) });
+  // Fetch homepage data once on mount (never re-fetch when site SEO settings hydrate)
+  useEffect(() => {
+    loadHome(false);
+  }, [loadHome]);
 
-        if (catsRes.status === 'fulfilled') setCategories(catsRes.value);
-        else nextIssues.push({ section: 'الأقسام', detail: formatSupabaseError(catsRes.reason) });
-
-        if (authsRes.status === 'fulfilled') setAuthors(authsRes.value);
-        else nextIssues.push({ section: 'الكتّاب', detail: formatSupabaseError(authsRes.reason) });
-
-        if (countsRes.status === 'fulfilled') setCatCounts(countsRes.value);
-        if (audioRes.status === 'fulfilled') setAudioWorks(audioRes.value);
-        if (podRes.status === 'fulfilled') setPodcastEpisodes(podRes.value);
-        if (vidRes.status === 'fulfilled') setVideos(vidRes.value);
-        setIssues(nextIssues);
-      })
-      .finally(() => setLoading(false));
-  }, []);
-
+  // Apply SEO metadata reactively without triggering DB requests
   useEffect(() => {
     const homeTitle =
       settings.seo.default_title && settings.seo.default_title !== 'المساحة | مجلة ثقافية وفكرية وأدبية معاصرة'
@@ -229,8 +267,7 @@ export function HomePage() {
       siteJsonLdDescription: homeDesc,
       jsonLd: null,
     });
-    loadHome();
-  }, [loadHome, settings.seo.default_title, settings.seo.default_description]);
+  }, [settings.seo.default_title, settings.seo.default_description]);
 
   const board = useMemo(
     () =>
@@ -259,12 +296,30 @@ export function HomePage() {
     };
   }, [articles]);
 
+  const homeConfig = useMemo(
+    () => normalizeHomepageMediaSettings(settings.homepage_media),
+    [settings.homepage_media]
+  );
+  const lead = useMemo(
+    () => articles.find((a) => a.is_featured) ?? articles[0],
+    [articles]
+  );
+  const featured = useMemo(
+    () => articles.filter((a) => a.is_editors_pick && a.id !== lead?.id).slice(0, 3),
+    [articles, lead?.id]
+  );
+  const allLatest = useMemo(
+    () => articles.filter((a) => a.id !== lead?.id),
+    [articles, lead?.id]
+  );
+  const latest = useMemo(
+    () => allLatest.slice(0, visibleLatestCount),
+    [allLatest, visibleLatestCount]
+  );
+  const canLoadMoreLatest = visibleLatestCount < allLatest.length || hasMoreRemote;
+
   if (loading) return <HomePageSkeleton />;
 
-  const homeConfig = normalizeHomepageMediaSettings(settings.homepage_media);
-  const lead = articles.find((a) => a.is_featured) ?? articles[0];
-  const featured = articles.filter((a) => a.is_editors_pick && a.id !== lead?.id).slice(0, 3);
-  const latest = articles.filter((a) => a.id !== lead?.id).slice(0, 6);
   const displayCategories = categories.length > 0 ? categories : null;
   const hasAnyMedia =
     (homeConfig.showAudioWorks && audioWorks.length > 0) ||
@@ -310,30 +365,30 @@ export function HomePage() {
       return (
         <section
           key="poetry"
-          className="ios-card-lg p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5 border border-amber-700/15 bg-gradient-to-l from-amber-500/8 via-transparent to-transparent"
+          className="home-section-cv ios-card-lg p-6 sm:p-8 lg:p-10 flex flex-col sm:flex-row sm:items-center justify-between gap-5 hairline"
         >
-          <div className="space-y-1.5 max-w-2xl">
-            <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+          <div className="space-y-2 max-w-2xl">
+            <p className="editorial-kicker text-amber-800 dark:text-amber-300">
               مسار أدبي مستقل
             </p>
-            <h2 className="text-xl sm:text-2xl font-bold text-ink">
+            <h2 className="text-xl sm:text-2xl font-bold text-ink leading-snug">
               ديوان الشعر الشعبي العراقي
             </h2>
-            <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
+            <p className="text-xs sm:text-sm text-ink-secondary leading-[1.85]">
               مساحة مخصّصة للقصيدة العراقية الشعبية بلهجتها وحروفها الأصيلة (گ، چ، ژ)، مستقلة تماماً عن قسم الشعر الفصيح مع إمكانية إرسال القصائد للمراجعة التحريرية.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <Link
               to="/iraqi-poetry"
-              className="ios-tap inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-amber-700 text-white dark:bg-amber-500 dark:text-black text-xs sm:text-sm font-semibold"
+              className="ios-tap inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-amber-700 text-white dark:bg-amber-500 dark:text-black text-xs sm:text-sm font-semibold whitespace-nowrap"
             >
               <span>تصفّح الديوان</span>
               <ArrowLeft className="w-3.5 h-3.5" />
             </Link>
             <Link
               to="/submit-poem?track=iraqi"
-              className="ios-tap inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-surface border border-divider text-xs sm:text-sm font-medium text-ink hover:border-accent/40 hover:text-accent"
+              className="ios-tap inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-surface hairline text-xs sm:text-sm font-medium text-ink hover:border-accent/40 hover:text-accent whitespace-nowrap"
             >
               <span>قدّم قصيدة</span>
             </Link>
@@ -345,44 +400,53 @@ export function HomePage() {
     // key === 'articles'
     if (articles.length === 0) return null;
     return (
-      <div key="articles" className="space-y-12">
-        {/* Lead Editorial Card */}
+      <div key="articles" className="space-y-10 sm:space-y-12">
+        {/* Balanced Lead Editorial Card (compact cover proportion, never full-screen) */}
         {lead && (
           <section>
             <Link
               to={`/article/${lead.slug}`}
-              className="ios-tap group block ios-card-lg overflow-hidden"
+              className="ios-tap group block editorial-lead-card ios-card-lg overflow-hidden"
             >
-              <div className="grid lg:grid-cols-12 items-stretch">
-                <div className="lg:col-span-7">
-                  <ContentCardCover
+              <div className="grid sm:grid-cols-12 items-stretch">
+                <div className="sm:col-span-6 lg:col-span-5">
+                  <EditorialCardCover
                     article={lead}
-                    aspectClass="aspect-[16/10]"
+                    aspectClass="aspect-[16/10] sm:aspect-[4/3]"
                     className="h-full"
+                    poemVariant="card"
                     priority
                   />
                 </div>
-                <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-center space-y-4">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                    <span className="font-semibold text-accent">
+                <div className="sm:col-span-6 lg:col-span-7 p-5 sm:p-7 lg:p-10 flex flex-col justify-center space-y-3 sm:space-y-4">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-ink-muted">
+                    <span className="editorial-kicker">
                       {lead.category?.name_ar || 'المقال الافتتاحي'}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{kindLabel(lead.kind)}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{lead.reading_time_minutes} د قراءة</span>
+                    <span className="tabular-nums">{lead.reading_time_minutes} د قراءة</span>
                   </div>
-                  <h2 className="text-2xl sm:text-3xl font-bold text-ink leading-[1.35] group-hover:text-accent transition-colors">
+                  <h2
+                    className={`text-xl sm:text-2xl lg:text-[1.95rem] font-bold text-ink leading-[1.32] group-hover:text-accent transition-colors line-clamp-3 ${
+                      lead.kind === 'poem' ? 'font-poetry' : ''
+                    }`}
+                  >
                     {lead.title}
                   </h2>
                   {(lead.subtitle || lead.excerpt) && (
-                    <p className="text-sm sm:text-base text-ink-muted leading-relaxed line-clamp-3">
+                    <p className="text-xs sm:text-sm lg:text-[15px] text-ink-secondary leading-[1.85] line-clamp-2 sm:line-clamp-3">
                       {lead.subtitle || lead.excerpt}
                     </p>
                   )}
-                  <div className="pt-2 text-xs text-ink-muted">
-                    <span className="font-medium text-ink">{lead.author?.display_name || 'هيئة التحرير'}</span>
-                    {' · '}
+                  <div className="pt-3 hairline-t text-[11px] sm:text-xs text-ink-muted flex items-center gap-2">
+                    <span className="font-semibold text-ink">
+                      {lead.kind === 'poem'
+                        ? resolvePoemPoetName(lead) || lead.author?.display_name || 'مجلة المساحة'
+                        : lead.author?.display_name || 'هيئة التحرير'}
+                    </span>
+                    <span aria-hidden="true">·</span>
                     <span>{formatArabicDate(lead.published_at)}</span>
                   </div>
                 </div>
@@ -391,94 +455,57 @@ export function HomePage() {
           </section>
         )}
 
-        {/* Editors' Picks */}
+        {/* Editors' Picks — Responsive Grid (2 mobile/tablet, 3 desktop) */}
         {featured.length > 0 && (
           <section className="space-y-5">
-            <div className="flex items-center justify-between gap-4">
-              <h2 className="text-xl sm:text-2xl font-bold text-ink">اختيارات هيئة التحرير</h2>
-              <Link to="/search" className="text-xs font-medium text-accent inline-flex items-center gap-1">
-                <span>عرض الكل</span>
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-            <div className="grid md:grid-cols-3 gap-6">
+            <EditorialSectionHeader
+              kicker="مختارات"
+              title="اختيارات هيئة التحرير"
+              to="/search"
+              linkLabel="عرض الكل"
+            />
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
               {featured.map((art) => (
-                <Link
-                  key={art.id}
-                  to={`/article/${art.slug}`}
-                  className="ios-tap group ios-card overflow-hidden flex flex-col"
-                >
-                  <ContentCardCover
-                    article={art}
-                    aspectClass="aspect-[4/3]"
-                  />
-                  <div className="p-5 flex-1 flex flex-col space-y-2.5">
-                    <p className="text-xs text-ink-muted">
-                      <span className="text-accent font-medium">{art.category?.name_ar || 'مقال'}</span>
-                      {' · '}
-                      {art.reading_time_minutes} د
-                    </p>
-                    <h3 className="text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                      {art.title}
-                    </h3>
-                    <p className="text-sm text-ink-muted leading-relaxed line-clamp-2 flex-1">
-                      {art.excerpt}
-                    </p>
-                    <p className="text-xs text-ink-muted pt-2 hairline-t">
-                      {art.author?.display_name || 'هيئة التحرير'} · {formatArabicDate(art.published_at)}
-                    </p>
-                  </div>
-                </Link>
+                <EditorialCard key={art.id} article={art} />
               ))}
             </div>
           </section>
         )}
 
-        {/* Latest Articles */}
+        {/* Latest Articles — Responsive Grid (2 mobile/tablet, 3 desktop, newest first) */}
         {latest.length > 0 && (
           <section className="space-y-5">
-            <div className="flex items-center justify-between gap-4">
-              <h2 className="text-xl sm:text-2xl font-bold text-ink">أحدث المقالات والمواد</h2>
-              <Link to="/search" className="text-xs font-medium text-accent inline-flex items-center gap-1">
-                <span>الأرشيف والبحث</span>
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-            <div className="ios-card-lg divide-y divide-[var(--border-hairline)] overflow-hidden">
+            <EditorialSectionHeader
+              kicker="الأحدث"
+              title="أحدث المقالات والمواد"
+              subtitle="مرتبة من الأحدث إلى الأقدم"
+              to="/search"
+              linkLabel="الأرشيف والبحث"
+            />
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
               {latest.map((art) => (
-                <Link
-                  key={art.id}
-                  to={`/article/${art.slug}`}
-                  className="ios-tap group p-5 sm:p-6 grid sm:grid-cols-12 gap-5 items-center hover:bg-surface-subtle/40 transition-colors"
-                >
-                  <div className="sm:col-span-8 space-y-2 order-2 sm:order-1">
-                    <p className="text-xs text-ink-muted">
-                      <span className="text-accent font-medium">{art.category?.name_ar || 'عام'}</span>
-                      {' · '}
-                      {kindLabel(art.kind)}
-                      {' · '}
-                      {formatArabicDate(art.published_at)}
-                    </p>
-                    <h3 className="text-lg sm:text-xl font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                      {art.title}
-                    </h3>
-                    <p className="text-sm text-ink-muted line-clamp-2 leading-relaxed">
-                      {art.excerpt}
-                    </p>
-                    <p className="text-xs text-ink-muted">
-                      {art.author?.display_name || 'هيئة التحرير'} · {art.reading_time_minutes} د قراءة
-                    </p>
-                  </div>
-                  <div className="sm:col-span-4 order-1 sm:order-2">
-                    <ContentCardCover
-                      article={art}
-                      aspectClass="aspect-[4/3]"
-                      className="rounded-xl"
-                    />
-                  </div>
-                </Link>
+                <EditorialCard key={art.id} article={art} />
               ))}
             </div>
+            {canLoadMoreLatest && (
+              <div className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={handleLoadMoreArticles}
+                  disabled={loadingMore}
+                  className="ios-tap inline-flex items-center gap-2 h-10 px-6 rounded-full bg-surface hairline text-xs sm:text-sm font-semibold text-ink hover:text-accent hover:border-accent/40 disabled:opacity-60 cursor-pointer"
+                >
+                  {loadingMore ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>جاري التحميل...</span>
+                    </>
+                  ) : (
+                    <span>عرض المزيد من المنشورات</span>
+                  )}
+                </button>
+              </div>
+            )}
           </section>
         )}
 
@@ -524,30 +551,30 @@ export function HomePage() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-12 animate-soft-enter">
-      {/* iOS Masthead Header */}
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-xs font-medium text-accent">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-12 sm:space-y-14 animate-soft-enter">
+      {/* Editorial Masthead Header */}
+      <header className="pb-6 editorial-rule-subtle flex flex-col sm:flex-row sm:items-end justify-between gap-5">
+        <div className="space-y-1.5 max-w-2xl">
+          <p className="editorial-kicker">
             {settings.general.identity || 'عراقية المنشأ · عربية الأفق · عالمية الاهتمامات'}
           </p>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-ink">
+          <h1 className="text-3xl sm:text-4xl lg:text-[2.6rem] font-bold tracking-tight text-ink leading-[1.2]">
             مجلة {settings.general.site_name || 'المساحة'}
           </h1>
-          <p className="text-sm text-ink-muted max-w-2xl">
+          <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
             {settings.general.tagline || 'مجلة ثقافية فكرية معاصرة'}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
           <Link
             to="/categories"
-            className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-surface hairline text-xs font-medium text-ink hover:text-accent"
+            className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-surface hairline text-xs font-medium text-ink hover:text-accent whitespace-nowrap"
           >
             <span>تصفّح الأقسام</span>
           </Link>
           <Link
             to="/join"
-            className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-accent-soft text-xs font-semibold text-accent hover:opacity-90"
+            className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-accent-soft text-xs font-semibold text-accent hover:opacity-90 whitespace-nowrap"
           >
             <PenLine className="w-3.5 h-3.5" />
             <span>انضم إلينا</span>
@@ -568,7 +595,7 @@ export function HomePage() {
             </div>
             <button
               type="button"
-              onClick={loadHome}
+              onClick={() => loadHome(true)}
               className="ios-tap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface hairline text-xs font-medium text-ink cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -647,23 +674,20 @@ export function HomePage() {
       )}
 
       {/* All Editorial Categories Showcase */}
-      <section className="space-y-5">
-        <div className="flex items-end justify-between gap-4">
-          <div className="space-y-0.5">
-            <h2 className="text-xl sm:text-2xl font-bold text-ink">أقسام المجلة</h2>
-            <p className="text-xs text-ink-muted">
-              {displayCategories
-                ? `${displayCategories.length} قسماً تحريرياً تغطي الفكر والأدب والثقافة والمجتمع`
-                : `الهيكل التحريري المعتمد لمجلة المساحة (${EDITORIAL_CATEGORIES.length} قسماً)`}
-            </p>
-          </div>
-          <Link to="/categories" className="text-xs font-medium text-accent inline-flex items-center gap-1 shrink-0">
-            <span>جميع الأقسام</span>
-            <ArrowLeft className="w-3.5 h-3.5" />
-          </Link>
-        </div>
+      <section className="home-section-cv space-y-5">
+        <EditorialSectionHeader
+          kicker="الهيكل التحريري"
+          title="أقسام المجلة"
+          subtitle={
+            displayCategories
+              ? `${displayCategories.length} قسماً تحريرياً تغطي الفكر والأدب والثقافة والمجتمع`
+              : `الهيكل التحريري المعتمد لمجلة المساحة (${EDITORIAL_CATEGORIES.length} قسماً)`
+          }
+          to="/categories"
+          linkLabel="جميع الأقسام"
+        />
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
           {(displayCategories ?? EDITORIAL_CATEGORIES.map((c) => ({ ...c, id: c.slug, is_active: true }))).map(
             (cat) => {
               const visual = getCategoryVisual(cat.slug);
@@ -672,26 +696,26 @@ export function HomePage() {
                 <Link
                   key={cat.id}
                   to={getCategoryRoute(cat.slug)}
-                  className={`ios-tap ios-card p-5 bg-gradient-to-bl ${visual.gradientClass} flex items-start gap-3.5 group`}
+                  className={`ios-tap ios-card p-3 sm:p-5 bg-gradient-to-bl ${visual.gradientClass} flex items-start gap-2.5 sm:gap-3.5 group`}
                 >
                   <div
-                    className={`w-10 h-10 rounded-xl ${visual.tintBgClass} ${visual.accentTextClass} flex items-center justify-center shrink-0`}
+                    className={`w-8 h-8 sm:w-10 sm:h-10 rounded-xl ${visual.tintBgClass} ${visual.accentTextClass} flex items-center justify-center shrink-0`}
                   >
-                    <CategoryIcon name={visual.icon} className="w-5 h-5" />
+                    <CategoryIcon name={visual.icon} className="w-4 h-4 sm:w-5 sm:h-5" />
                   </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-bold text-sm sm:text-base text-ink truncate group-hover:text-accent transition-colors">
+                  <div className="min-w-0 flex-1 space-y-0.5 sm:space-y-1">
+                    <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+                      <h3 className="font-bold text-xs sm:text-base text-ink truncate group-hover:text-accent transition-colors">
                         {cat.name_ar}
                       </h3>
                       {displayCategories && count > 0 && (
-                        <span className="text-[11px] font-medium tabular-nums text-ink-muted shrink-0">
+                        <span className="text-[10px] sm:text-[11px] font-medium tabular-nums text-ink-muted shrink-0">
                           {formatNumber(count)}
                         </span>
                       )}
                     </div>
                     {cat.description && (
-                      <p className="text-xs text-ink-muted line-clamp-2 leading-relaxed">
+                      <p className="hidden sm:block text-xs text-ink-muted line-clamp-2 leading-relaxed">
                         {cat.description}
                       </p>
                     )}
@@ -715,26 +739,27 @@ export function HomePage() {
 
       {/* Editorial Board */}
       {board.length > 0 && (
-        <section className="space-y-5">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-xl sm:text-2xl font-bold text-ink">هيئة التحرير</h2>
-            <Link to="/editorial-board" className="text-xs font-medium text-accent inline-flex items-center gap-1">
-              <span>عرض الهيئة</span>
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <section className="home-section-cv space-y-5">
+          <EditorialSectionHeader
+            kicker="التحرير"
+            title="هيئة التحرير"
+            to="/editorial-board"
+            linkLabel="عرض الهيئة"
+          />
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
             {board.slice(0, 6).map((member) => (
               <Link
                 key={member.id}
                 to={`/author/${member.slug}`}
-                className="ios-tap ios-card p-5 flex items-center gap-4 group"
+                className="ios-tap ios-card p-3 sm:p-5 flex items-center gap-2.5 sm:gap-4 group"
               >
-                <div className="w-14 h-14 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-lg font-bold text-ink shrink-0">
+                <div className="w-10 h-10 sm:w-14 sm:h-14 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-sm sm:text-lg font-bold text-ink shrink-0">
                   {member.avatar_url ? (
                     <img
                       src={member.avatar_url}
                       alt={member.display_name}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
@@ -743,12 +768,12 @@ export function HomePage() {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-semibold text-sm text-ink group-hover:text-accent truncate">
+                  <h3 className="font-semibold text-xs sm:text-sm text-ink group-hover:text-accent truncate">
                     {member.display_name}
                   </h3>
-                  <p className="text-xs text-accent mt-0.5 truncate">{member.title}</p>
+                  <p className="text-[10px] sm:text-xs text-accent mt-0.5 truncate">{member.title}</p>
                   {member.bio && (
-                    <p className="text-xs text-ink-muted line-clamp-1 mt-1">{member.bio}</p>
+                    <p className="hidden sm:block text-xs text-ink-muted line-clamp-1 mt-1">{member.bio}</p>
                   )}
                 </div>
               </Link>
@@ -759,33 +784,39 @@ export function HomePage() {
 
       {/* Writers */}
       {authors.length > 0 && (
-        <section className="space-y-5">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-xl sm:text-2xl font-bold text-ink">كتّاب المجلة</h2>
-            <Link to="/authors" className="text-xs font-medium text-accent inline-flex items-center gap-1">
-              <span>جميع الكتّاب</span>
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-          <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2">
+        <section className="home-section-cv space-y-5">
+          <EditorialSectionHeader
+            kicker="الأقلام"
+            title="كتّاب المجلة"
+            to="/authors"
+            linkLabel="جميع الكتّاب"
+          />
+          <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
             {authors.slice(0, 10).map((a) => (
               <Link
                 key={a.id}
                 to={`/author/${a.slug}`}
-                className="ios-tap ios-card p-4 min-w-[200px] max-w-[220px] shrink-0 flex items-center gap-3 group"
+                className="ios-tap ios-card p-3 sm:p-4 min-w-[180px] sm:min-w-[200px] max-w-[220px] shrink-0 flex items-center gap-2.5 sm:gap-3 group"
               >
-                <div className="w-11 h-11 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-sm font-bold text-ink shrink-0">
+                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-sm font-bold text-ink shrink-0">
                   {a.avatar_url ? (
-                    <img src={a.avatar_url} alt={a.display_name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                    <img
+                      src={a.avatar_url}
+                      alt={a.display_name}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     a.display_name.slice(0, 1)
                   )}
                 </div>
                 <div className="min-w-0">
-                  <p className="font-semibold text-sm text-ink truncate group-hover:text-accent">
+                  <p className="font-semibold text-xs sm:text-sm text-ink truncate group-hover:text-accent">
                     {a.display_name}
                   </p>
-                  <p className="text-xs text-ink-muted truncate">{a.title}</p>
+                  <p className="text-[11px] sm:text-xs text-ink-muted truncate">{a.title}</p>
                 </div>
               </Link>
             ))}
@@ -795,7 +826,7 @@ export function HomePage() {
 
       {/* Newsletter Card */}
       {settings.general.newsletter_enabled !== false && (
-        <section className="ios-card-lg p-7 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <section className="home-section-cv ios-card-lg p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-1.5 max-w-lg">
             <p className="text-xs font-semibold text-accent">النشرة الأسبوعية</p>
             <h2 className="text-xl sm:text-2xl font-bold text-ink">

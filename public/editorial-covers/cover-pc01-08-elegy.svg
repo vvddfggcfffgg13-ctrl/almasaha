@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة مرثية امرأة لا قيمة لها: نافذة مضاءة خافتة وسط زقاق بغدادي مظلل">
+  <defs>
+    <linearGradient id="bg_cover_pc01_08_elegy_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#231d21"/>
+      <stop offset="100%" stop-color="#443740"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_08_elegy_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#dec6a3" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#231d21" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_08_elegy_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_08_elegy_svg)"/>
+  
+      <rect x="330" y="90" width="320" height="810" fill="#171215" opacity="0.72"/>
+      <rect x="950" y="90" width="320" height="810" fill="#171215" opacity="0.72"/>
+      <rect x="705" y="290" width="190" height="270" rx="95" fill="#dec6a3" opacity="0.18" stroke="#dec6a3" stroke-width="2" stroke-opacity="0.5"/>
+      <line x1="800" y1="290" x2="800" y2="560" stroke="#231d21" stroke-width="6"/>
+      <line x1="705" y1="435" x2="895" y2="435" stroke="#231d21" stroke-width="6"/>
+      <circle cx="800" cy="415" r="24" fill="#dec6a3" opacity="0.68"/>
+      <polygon points="650,900 720,660 880,660 950,900" fill="#dec6a3" opacity="0.08"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#dec6a3" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

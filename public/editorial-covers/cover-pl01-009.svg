@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة «في الإباء والأنفة» لحيدر الحلي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="96%" y2="86%">
+      <stop offset="0%" stop-color="#231e17"/>
+      <stop offset="100%" stop-color="#4a3532"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="63%" cy="30%" r="62%">
+      <stop offset="0%" stop-color="#f0d2a0" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#231e17" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="640.5" cy="441.6" r="1.5" fill="#deb27a" opacity="0.21"/><circle cx="960.0" cy="129.0" r="0.9" fill="#deb27a" opacity="0.52"/><circle cx="1255.9" cy="169.6" r="1.9" fill="#c394a1" opacity="0.32"/><circle cx="1167.4" cy="121.9" r="0.9" fill="#deb27a" opacity="0.53"/><circle cx="1371.5" cy="301.1" r="2.1" fill="#c394a1" opacity="0.34"/><circle cx="1088.7" cy="362.9" r="2.1" fill="#c394a1" opacity="0.51"/><circle cx="970.1" cy="434.5" r="2.4" fill="#c394a1" opacity="0.58"/><circle cx="615.2" cy="190.3" r="1.7" fill="#deb27a" opacity="0.24"/><circle cx="1289.4" cy="456.9" r="2.7" fill="#deb27a" opacity="0.44"/><circle cx="764.1" cy="432.0" r="1.9" fill="#deb27a" opacity="0.29"/><circle cx="486.7" cy="348.7" r="2.6" fill="#deb27a" opacity="0.55"/><circle cx="672.3" cy="308.1" r="2.9" fill="#deb27a" opacity="0.20"/><circle cx="1395.4" cy="444.3" r="1.7" fill="#deb27a" opacity="0.69"/><circle cx="298.8" cy="448.1" r="1.8" fill="#c394a1" opacity="0.61"/><circle cx="582.7" cy="177.9" r="1.0" fill="#deb27a" opacity="0.58"/><circle cx="776.3" cy="104.4" r="1.5" fill="#deb27a" opacity="0.24"/><circle cx="572.3" cy="226.2" r="2.2" fill="#deb27a" opacity="0.37"/><circle cx="773.5" cy="359.9" r="0.9" fill="#deb27a" opacity="0.67"/><circle cx="776.4" cy="396.2" r="2.8" fill="#c394a1" opacity="0.74"/><circle cx="309.9" cy="249.9" r="1.6" fill="#c394a1" opacity="0.40"/><circle cx="302.6" cy="167.4" r="1.0" fill="#deb27a" opacity="0.57"/><circle cx="870.6" cy="177.1" r="2.5" fill="#deb27a" opacity="0.46"/>
+        <circle cx="844" cy="258" r="144" fill="#f0d2a0" opacity="0.16"/>
+        <circle cx="844" cy="258" r="78" fill="none" stroke="#deb27a" stroke-width="1.6" opacity="0.52"/>
+        <polygon points="0,780 559,400 919,780" fill="#352722" opacity="0.72"/>
+        <polygon points="424,820 844,278 1264,820" fill="#15110f" opacity="0.88" stroke="#deb27a" stroke-opacity="0.25" stroke-width="1.5"/>
+        <polygon points="765,780 1125,411 1600,780" fill="#352722" opacity="0.75"/>
+        <polygon points="844,278 759,398 844,373 914,393" fill="#f0d2a0" opacity="0.18"/>
+        <path d="M0 715 Q480 655 880 710 T1600 680 L1600 900 L0 900 Z" fill="#100c0b" opacity="0.94"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#deb27a" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#deb27a" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

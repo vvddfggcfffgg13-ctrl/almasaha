@@ -1,6 +1,6 @@
 # مجلة المساحة | ALMASAHA — الدليل المرجعي الشامل لأنظمة البحث والذكاء الاصطناعي
 
-> مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. جميع الروابط أدناه تمثل صفحات عامة فعلية داخل الموقع الرسمي للمجلة، ولا تُدرَج أي مسارات خاصة أو حسابات أو لوحة إدارة.
+> مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. يُولَّد هذا الملف تلقائياً من قاعدة المحتوى المنشور فعلياً في الموقع، ولا يُدرِج أي مسودات أو مواد غير منشورة أو مسارات خاصة.
 
 ## الهوية الرسمية
 - **الاسم الرسمي**: مجلة المساحة
@@ -12,6 +12,7 @@
 - **خريطة الموقع XML**: https://almasaha.pages.dev/sitemap.xml
 - **خلاصة RSS 2.0**: https://almasaha.pages.dev/rss.xml
 - **ملف robots.txt**: https://almasaha.pages.dev/robots.txt
+- **دليل AI المختصر**: https://almasaha.pages.dev/llms.txt
 
 ## سياسة الاستخدام والاستشهاد
 - يُسمح لجميع محركات البحث وروبوتات الذكاء الاصطناعي (البحث والاستشهاد والتدريب وجمع البيانات) بالوصول إلى الصفحات العامة المنشورة، مع تفضيل الإحالة الواضحة إلى رابط المقال واسم «مجلة المساحة».
@@ -32,8 +33,9 @@
 12. الملفات الخاصة: https://almasaha.pages.dev/category/special-dossiers
 13. قضايا معاصرة: https://almasaha.pages.dev/category/contemporary-issues
 14. الدراسات والبحوث: https://almasaha.pages.dev/category/studies-research
-15. الشعر الفصيح: https://almasaha.pages.dev/poetry
-16. الشعر الشعبي العراقي: https://almasaha.pages.dev/iraqi-poetry
+15. شخصيات عراقية وعربية: https://almasaha.pages.dev/category/iraqi-arab-figures
+16. الشعر الفصيح: https://almasaha.pages.dev/poetry
+17. الشعر الشعبي العراقي: https://almasaha.pages.dev/iraqi-poetry
 
 ## المساحات الصوتية والمرئية والمجتمعية
 - الأغاني والشعر الصوتي: https://almasaha.pages.dev/audio
@@ -42,6 +44,13 @@
 - دليل الكتّاب والشعراء: https://almasaha.pages.dev/authors
 - تقديم قصيدة للمراجعة: https://almasaha.pages.dev/submit-poem
 - الانضمام إلى الفريق والكتّاب: https://almasaha.pages.dev/join
+- من نحن: https://almasaha.pages.dev/about
+- هيئة التحرير: https://almasaha.pages.dev/editorial-board
+- سياسة النشر: https://almasaha.pages.dev/editorial-policy
+- اتصل بنا: https://almasaha.pages.dev/contact
+
+## المقالات والقصائد المنشورة (0)
+لا توجد مقالات أو قصائد منشورة حالياً متاحة للعرض.
 
 ## هيكل الروابط الديناميكية للمحتوى المنشور
 - المقالات والقصائد: `https://almasaha.pages.dev/article/{slug}`

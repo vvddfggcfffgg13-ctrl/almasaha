@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة يا قوم لا تتكلموا: بوق هندسي صامت وخطوط متوازية ساخرة">
+  <defs>
+    <linearGradient id="bg_cover_pc01_12_ya_qawm_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2d241b"/>
+      <stop offset="100%" stop-color="#54412e"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_12_ya_qawm_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#e3b868" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#2d241b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_12_ya_qawm_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_12_ya_qawm_svg)"/>
+  
+      <polygon points="460,450 960,260 960,640" fill="none" stroke="#e3b868" stroke-width="3" opacity="0.72"/>
+      <polygon points="460,450 710,355 710,545" fill="#e3b868" opacity="0.22"/>
+      <line x1="990" y1="260" x2="990" y2="640" stroke="#e3b868" stroke-width="6" opacity="0.75"/>
+      <line x1="1060" y1="310" x2="1180" y2="590" stroke="#c29c78" stroke-width="3" opacity="0.55"/>
+      <line x1="1180" y1="310" x2="1060" y2="590" stroke="#c29c78" stroke-width="3" opacity="0.55"/>
+      <rect x="280" y="720" width="1040" height="3" fill="#e3b868" opacity="0.3"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e3b868" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

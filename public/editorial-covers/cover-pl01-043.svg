@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لحكم معلقة زهير بن أبي سلمى (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="76%" y2="95%">
+      <stop offset="0%" stop-color="#141b13"/>
+      <stop offset="100%" stop-color="#273c2f"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="46%" cy="43%" r="62%">
+      <stop offset="0%" stop-color="#e5c68a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#141b13" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="869.1" cy="328.9" r="1.9" fill="#cca560" opacity="0.43"/><circle cx="258.1" cy="390.0" r="2.6" fill="#cca560" opacity="0.32"/><circle cx="1064.9" cy="307.1" r="2.3" fill="#cca560" opacity="0.41"/><circle cx="1255.6" cy="290.3" r="2.3" fill="#8aab8d" opacity="0.61"/><circle cx="1010.5" cy="455.9" r="1.0" fill="#cca560" opacity="0.49"/><circle cx="679.4" cy="295.1" r="2.5" fill="#cca560" opacity="0.44"/><circle cx="1219.1" cy="360.7" r="3.0" fill="#cca560" opacity="0.30"/><circle cx="385.5" cy="264.7" r="2.6" fill="#cca560" opacity="0.24"/><circle cx="493.0" cy="455.0" r="1.0" fill="#cca560" opacity="0.25"/><circle cx="603.6" cy="164.3" r="1.5" fill="#cca560" opacity="0.43"/><circle cx="1344.8" cy="372.0" r="1.4" fill="#cca560" opacity="0.54"/><circle cx="181.9" cy="313.9" r="1.6" fill="#cca560" opacity="0.71"/><circle cx="564.3" cy="404.7" r="1.1" fill="#cca560" opacity="0.58"/><circle cx="616.5" cy="330.3" r="1.0" fill="#8aab8d" opacity="0.53"/><circle cx="1395.2" cy="164.1" r="2.1" fill="#8aab8d" opacity="0.36"/><circle cx="480.8" cy="114.6" r="2.8" fill="#cca560" opacity="0.48"/><circle cx="272.3" cy="227.8" r="2.0" fill="#cca560" opacity="0.42"/><circle cx="371.0" cy="354.1" r="2.3" fill="#cca560" opacity="0.34"/><circle cx="639.8" cy="218.5" r="1.0" fill="#8aab8d" opacity="0.45"/><circle cx="1285.2" cy="401.1" r="1.0" fill="#cca560" opacity="0.41"/><circle cx="329.4" cy="450.2" r="1.4" fill="#cca560" opacity="0.24"/>
+        <circle cx="821" cy="445" r="232" fill="#e5c68a" opacity="0.09"/>
+        <rect x="611" y="234" width="420" height="495" rx="18" fill="#1b2b20" fill-opacity="0.7" stroke="#cca560" stroke-width="2.2" opacity="0.82"/>
+        <rect x="635" y="258" width="372" height="447" rx="10" fill="none" stroke="#8aab8d" stroke-width="1.3" opacity="0.48"/>
+        <rect x="583" y="214" width="476" height="36" rx="18" fill="#cca560" fill-opacity="0.28" stroke="#cca560" stroke-width="1.8"/>
+        <rect x="583" y="712" width="476" height="36" rx="18" fill="#cca560" fill-opacity="0.28" stroke="#cca560" stroke-width="1.8"/>
+        <line x1="677" y1="329" x2="965" y2="329" stroke="#cca560" stroke-width="2.2" opacity="0.58"/><line x1="709" y1="371" x2="933" y2="371" stroke="#cca560" stroke-width="1.3" opacity="0.34"/><line x1="693" y1="413" x2="949" y2="413" stroke="#cca560" stroke-width="1.3" opacity="0.34"/><line x1="704" y1="455" x2="938" y2="455" stroke="#cca560" stroke-width="1.3" opacity="0.34"/><line x1="691" y1="497" x2="951" y2="497" stroke="#cca560" stroke-width="1.3" opacity="0.34"/><line x1="713" y1="539" x2="929" y2="539" stroke="#cca560" stroke-width="1.3" opacity="0.34"/><line x1="690" y1="581" x2="952" y2="581" stroke="#cca560" stroke-width="1.3" opacity="0.34"/><line x1="761" y1="623" x2="881" y2="623" stroke="#cca560" stroke-width="1.3" opacity="0.34"/>
+        <circle cx="821" cy="286" r="14" fill="none" stroke="#e5c68a" stroke-width="1.8" opacity="0.65"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#cca560" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#cca560" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

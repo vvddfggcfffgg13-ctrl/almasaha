@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة لعبد الجليل الطبطبائي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="98%" y2="86%">
+      <stop offset="0%" stop-color="#0d1f26"/>
+      <stop offset="100%" stop-color="#1e4857"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="40%" cy="48%" r="62%">
+      <stop offset="0%" stop-color="#edd39d" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0d1f26" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="953.1" cy="211.9" r="2.9" fill="#8cb2c2" opacity="0.67"/><circle cx="286.3" cy="124.7" r="1.2" fill="#dfbd74" opacity="0.40"/><circle cx="306.6" cy="424.8" r="2.9" fill="#dfbd74" opacity="0.36"/><circle cx="811.2" cy="399.9" r="1.2" fill="#dfbd74" opacity="0.30"/><circle cx="1288.3" cy="436.8" r="1.2" fill="#dfbd74" opacity="0.60"/><circle cx="708.1" cy="118.3" r="1.1" fill="#dfbd74" opacity="0.38"/><circle cx="203.1" cy="154.6" r="2.4" fill="#dfbd74" opacity="0.49"/><circle cx="858.5" cy="394.7" r="1.1" fill="#8cb2c2" opacity="0.56"/><circle cx="187.2" cy="268.1" r="2.8" fill="#8cb2c2" opacity="0.53"/><circle cx="1224.2" cy="102.6" r="2.3" fill="#8cb2c2" opacity="0.62"/><circle cx="839.5" cy="433.3" r="1.0" fill="#dfbd74" opacity="0.28"/><circle cx="237.7" cy="454.5" r="2.0" fill="#8cb2c2" opacity="0.68"/><circle cx="506.1" cy="131.0" r="2.2" fill="#8cb2c2" opacity="0.25"/><circle cx="1341.4" cy="175.6" r="1.6" fill="#dfbd74" opacity="0.39"/><circle cx="1025.6" cy="370.7" r="1.6" fill="#dfbd74" opacity="0.74"/><circle cx="1212.3" cy="193.7" r="1.4" fill="#dfbd74" opacity="0.49"/><circle cx="775.3" cy="418.9" r="1.4" fill="#dfbd74" opacity="0.37"/><circle cx="136.8" cy="213.3" r="0.9" fill="#8cb2c2" opacity="0.33"/><circle cx="1199.1" cy="133.5" r="2.4" fill="#8cb2c2" opacity="0.54"/><circle cx="958.4" cy="170.4" r="1.1" fill="#8cb2c2" opacity="0.28"/><circle cx="282.4" cy="455.4" r="2.9" fill="#dfbd74" opacity="0.26"/><circle cx="1297.5" cy="138.2" r="2.5" fill="#8cb2c2" opacity="0.41"/><circle cx="727.4" cy="105.8" r="2.8" fill="#8cb2c2" opacity="0.31"/>
+        <circle cx="802" cy="258" r="135" fill="#edd39d" opacity="0.18"/>
+        <path d="M770 190.5 A83.7 83.7 0 1 0 857 318.75 A67.5 67.5 0 1 1 770 190.5 Z" fill="#edd39d" opacity="0.65"/>
+        <path d="M658 563 L658 410 L753 537 Z" fill="#dfbd74" opacity="0.3" stroke="#dfbd74" stroke-width="1.6"/>
+        <path d="M610 559 Q693 587 778 557 Z" fill="#081318" opacity="0.85" stroke="#8cb2c2" stroke-width="1.4"/>
+        <path d="M0 545 Q200 527 400 545 T800 545 T1200 545 T1600 545 L1600 900 L0 900 Z" fill="#13323e" opacity="0.36"/><path d="M0 589 Q200 563 400 589 T800 589 T1200 589 T1600 589 L1600 900 L0 900 Z" fill="#081318" opacity="0.46"/><path d="M0 633 Q200 599 400 633 T800 633 T1200 633 T1600 633 L1600 900 L0 900 Z" fill="#13323e" opacity="0.56"/><path d="M0 677 Q200 659 400 677 T800 677 T1200 677 T1600 677 L1600 900 L0 900 Z" fill="#081318" opacity="0.66"/><path d="M0 721 Q200 695 400 721 T800 721 T1200 721 T1600 721 L1600 900 L0 900 Z" fill="#13323e" opacity="0.76"/><path d="M0 765 Q200 731 400 765 T800 765 T1200 765 T1600 765 L1600 900 L0 900 Z" fill="#081318" opacity="0.86"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#dfbd74" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#dfbd74" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

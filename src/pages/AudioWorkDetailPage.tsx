@@ -21,7 +21,11 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { fetchAudioWorkBySlug, fetchAudioWorks } from '../services/contentService';
+import {
+  fetchAudioWorkBySlug,
+  fetchAudioWorks,
+  peekAudioWorkBySlug,
+} from '../services/contentService';
 import { fetchUserPodcastState, toggleSaveEpisode } from '../services/interactionService';
 import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -49,6 +53,7 @@ import { AlmasahaVideoPlayer } from '../components/media/AlmasahaVideoPlayer';
 import { AnimatedAudioLogo } from '../components/audio/AnimatedAudioLogo';
 import { AudioWaveBars } from '../components/audio/AudioWaveBars';
 import { getExternalPlatformLabel } from '../lib/mediaMeta';
+import { EditorialSectionHeader } from '../components/editorial/EditorialCard';
 
 export function AudioWorkDetailPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -74,19 +79,30 @@ export function AudioWorkDetailPage() {
   } = useAudioPlayer();
 
   const videoSectionRef = useRef<HTMLDivElement | null>(null);
-  const [work, setWork] = useState<AudioWork | null>(null);
+  const canPreviewDraft = isPreviewRequested && isEditorOrHigher(role);
+  const cachedWork = slug && !canPreviewDraft ? peekAudioWorkBySlug(slug) : undefined;
+
+  const [work, setWork] = useState<AudioWork | null>(() => cachedWork ?? null);
   const [related, setRelated] = useState<AudioWork[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !cachedWork);
   const [videoExpanded, setVideoExpanded] = useState(false);
-
-  const canPreviewDraft = isPreviewRequested && isEditorOrHigher(role);
 
   useEffect(() => {
     if (!slug) return;
-    setLoading(true);
+    let active = true;
+    const nextCached = !canPreviewDraft ? peekAudioWorkBySlug(slug) : undefined;
+    if (nextCached) {
+      setWork(nextCached);
+      setLoading(false);
+    } else {
+      setWork(null);
+      setRelated([]);
+      setLoading(true);
+    }
     fetchAudioWorkBySlug(slug, { allowUnpublished: canPreviewDraft })
       .then((item) => {
+        if (!active) return;
         setWork(item);
         if (item) {
           const attr = audioWorkAttribution(item);
@@ -103,16 +119,23 @@ export function AudioWorkDetailPage() {
 
           fetchAudioWorks(item.work_type)
             .then((sameType) => {
+              if (!active) return;
               const filtered = sameType.filter((r) => r.id !== item.id);
               if (filtered.length >= 3) {
                 setRelated(filtered.slice(0, 4));
               } else {
                 fetchAudioWorks()
-                  .then((all) => setRelated(all.filter((r) => r.id !== item.id).slice(0, 4)))
-                  .catch(() => setRelated(filtered));
+                  .then((all) => {
+                    if (active) setRelated(all.filter((r) => r.id !== item.id).slice(0, 4));
+                  })
+                  .catch(() => {
+                    if (active) setRelated(filtered);
+                  });
               }
             })
-            .catch(() => setRelated([]));
+            .catch(() => {
+              if (active) setRelated([]);
+            });
         } else {
           applyPageSeo({
             title: 'العمل الصوتي غير موجود',
@@ -121,8 +144,15 @@ export function AudioWorkDetailPage() {
           });
         }
       })
-      .catch(() => setWork(null))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (active && !nextCached) setWork(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [slug, canPreviewDraft]);
 
   useEffect(() => {
@@ -153,10 +183,19 @@ export function AudioWorkDetailPage() {
 
   if (loading) {
     return (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="ios-card p-8 flex items-center justify-center gap-3 text-sm text-ink-muted">
-          <Loader2 className="w-5 h-5 animate-spin text-accent" />
-          <span>جارٍ تحميل العمل الصوتي...</span>
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6 animate-pulse" aria-busy="true">
+        <div className="h-4 w-40 rounded bg-surface-subtle" />
+        <div className="ios-card p-6 sm:p-8 space-y-6">
+          <div className="flex flex-col sm:flex-row gap-6 items-start">
+            <div className="w-full sm:w-52 aspect-square rounded-2xl bg-surface-subtle shrink-0" />
+            <div className="flex-1 w-full space-y-3">
+              <div className="h-6 w-28 rounded-full bg-surface-subtle" />
+              <div className="h-8 w-4/5 rounded bg-surface-subtle" />
+              <div className="h-4 w-1/2 rounded bg-surface-subtle" />
+              <div className="h-4 w-2/3 rounded bg-surface-subtle" />
+            </div>
+          </div>
+          <div className="h-24 w-full rounded-2xl bg-surface-subtle" />
         </div>
       </div>
     );
@@ -634,8 +673,11 @@ export function AudioWorkDetailPage() {
 
       {/* Related Works */}
       {related.length > 0 && (
-        <section className="space-y-4">
-          <h2 className="text-lg font-bold text-ink">أعمال ذات صلة</h2>
+        <section className="space-y-5">
+          <EditorialSectionHeader
+            kicker="استماع متصل"
+            title="أعمال ذات صلة"
+          />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {related.map((item) => {
               const attr = audioWorkAttribution(item);
@@ -644,7 +686,7 @@ export function AudioWorkDetailPage() {
               return (
                 <div
                   key={item.id}
-                  className="ios-card p-3.5 flex items-center gap-3 hover:shadow-md transition-shadow"
+                  className="ios-card editorial-card-hover p-3.5 flex items-center gap-3"
                 >
                   <button
                     type="button"
@@ -671,6 +713,9 @@ export function AudioWorkDetailPage() {
                       <img
                         src={item.cover_image_url}
                         alt={item.title}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     ) : (

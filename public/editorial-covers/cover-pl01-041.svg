@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة «أجارتنا إن الخطوب تنوب» لامرئ القيس (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="96%" y2="99%">
+      <stop offset="0%" stop-color="#182237"/>
+      <stop offset="100%" stop-color="#284c66"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="51%" cy="37%" r="62%">
+      <stop offset="0%" stop-color="#e6be7a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#182237" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="653.3" cy="451.2" r="1.8" fill="#81b1c4" opacity="0.27"/><circle cx="1083.3" cy="177.2" r="1.5" fill="#d5a862" opacity="0.41"/><circle cx="1229.8" cy="444.3" r="3.0" fill="#d5a862" opacity="0.59"/><circle cx="264.7" cy="222.2" r="2.6" fill="#81b1c4" opacity="0.60"/><circle cx="1472.7" cy="227.0" r="2.1" fill="#81b1c4" opacity="0.54"/><circle cx="423.6" cy="324.7" r="2.6" fill="#81b1c4" opacity="0.32"/><circle cx="899.7" cy="320.6" r="2.9" fill="#81b1c4" opacity="0.55"/><circle cx="439.3" cy="220.0" r="2.4" fill="#d5a862" opacity="0.30"/><circle cx="1299.2" cy="288.1" r="2.1" fill="#81b1c4" opacity="0.55"/><circle cx="837.5" cy="287.1" r="2.0" fill="#d5a862" opacity="0.58"/><circle cx="795.0" cy="189.9" r="2.8" fill="#d5a862" opacity="0.57"/><circle cx="1248.6" cy="374.8" r="1.1" fill="#81b1c4" opacity="0.61"/><circle cx="1185.9" cy="459.8" r="0.9" fill="#81b1c4" opacity="0.48"/><circle cx="871.6" cy="145.1" r="1.8" fill="#81b1c4" opacity="0.42"/><circle cx="270.1" cy="199.9" r="1.9" fill="#d5a862" opacity="0.21"/>
+        <circle cx="838" cy="303" r="132" fill="#e6be7a" opacity="0.16"/>
+        <circle cx="838" cy="303" r="70" fill="none" stroke="#d5a862" stroke-width="1.6" opacity="0.52"/>
+        <polygon points="0,780 392,426 752,780" fill="#1c3147" opacity="0.72"/>
+        <polygon points="418,820 838,323 1258,820" fill="#0e1522" opacity="0.88" stroke="#d5a862" stroke-opacity="0.25" stroke-width="1.5"/>
+        <polygon points="812,780 1172,407 1600,780" fill="#1c3147" opacity="0.75"/>
+        <polygon points="838,323 753,443 838,418 908,438" fill="#e6be7a" opacity="0.18"/>
+        <path d="M0 715 Q480 655 880 710 T1600 680 L1600 900 L0 900 Z" fill="#09101e" opacity="0.94"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d5a862" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d5a862" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

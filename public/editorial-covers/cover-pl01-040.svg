@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمطلع «لامية العجم» للطغرائي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="79%" y2="78%">
+      <stop offset="0%" stop-color="#202115"/>
+      <stop offset="100%" stop-color="#403a26"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="56%" cy="41%" r="62%">
+      <stop offset="0%" stop-color="#ead09e" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#202115" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="627.3" cy="450.2" r="2.9" fill="#a9967e" opacity="0.28"/><circle cx="667.7" cy="206.1" r="2.1" fill="#a9967e" opacity="0.34"/><circle cx="567.3" cy="461.3" r="2.5" fill="#d3b66a" opacity="0.58"/><circle cx="1130.2" cy="430.4" r="1.1" fill="#d3b66a" opacity="0.25"/><circle cx="1083.3" cy="235.8" r="2.5" fill="#d3b66a" opacity="0.73"/><circle cx="1404.6" cy="390.7" r="1.2" fill="#d3b66a" opacity="0.70"/><circle cx="1198.6" cy="458.5" r="1.8" fill="#d3b66a" opacity="0.47"/><circle cx="971.1" cy="168.6" r="2.6" fill="#a9967e" opacity="0.37"/><circle cx="339.0" cy="308.0" r="2.4" fill="#a9967e" opacity="0.41"/><circle cx="764.8" cy="454.1" r="1.3" fill="#a9967e" opacity="0.71"/><circle cx="1316.0" cy="400.1" r="1.2" fill="#d3b66a" opacity="0.73"/><circle cx="435.5" cy="166.1" r="1.6" fill="#d3b66a" opacity="0.20"/><circle cx="1473.2" cy="127.4" r="1.6" fill="#d3b66a" opacity="0.51"/><circle cx="946.9" cy="144.1" r="1.8" fill="#a9967e" opacity="0.35"/><circle cx="1116.3" cy="439.8" r="2.2" fill="#d3b66a" opacity="0.65"/><circle cx="1401.1" cy="174.3" r="2.6" fill="#d3b66a" opacity="0.45"/><circle cx="670.6" cy="241.2" r="1.7" fill="#d3b66a" opacity="0.60"/><circle cx="433.0" cy="160.7" r="3.0" fill="#a9967e" opacity="0.67"/><circle cx="1323.7" cy="219.7" r="1.1" fill="#a9967e" opacity="0.37"/><circle cx="1296.7" cy="137.0" r="1.4" fill="#a9967e" opacity="0.28"/><circle cx="1479.2" cy="241.6" r="2.2" fill="#d3b66a" opacity="0.47"/><circle cx="1402.6" cy="106.1" r="2.8" fill="#d3b66a" opacity="0.27"/><circle cx="541.1" cy="232.1" r="2.6" fill="#d3b66a" opacity="0.67"/><circle cx="1285.8" cy="110.5" r="1.4" fill="#a9967e" opacity="0.51"/>
+        <line x1="718" y1="517" x2="417.2" y2="461.8" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/><line x1="718" y1="517" x2="350.9" y2="403.8" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/><line x1="718" y1="517" x2="444.3" y2="314.5" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/><line x1="718" y1="517" x2="566.2" y2="275.9" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/><line x1="718" y1="517" x2="626.9" y2="183.0" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/><line x1="718" y1="517" x2="718.0" y2="221.0" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/><line x1="718" y1="517" x2="829.0" y2="255.2" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/><line x1="718" y1="517" x2="924.8" y2="233.9" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/><line x1="718" y1="517" x2="980.2" y2="315.1" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/><line x1="718" y1="517" x2="1057.6" y2="355.2" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/><line x1="718" y1="517" x2="1120.9" y2="447.6" stroke="#d3b66a" stroke-width="1.3" opacity="0.24"/>
+        <circle cx="718" cy="517" r="198" fill="#ead09e" opacity="0.16"/>
+        <circle cx="718" cy="517" r="143" fill="#d3b66a" opacity="0.34"/>
+        <circle cx="718" cy="517" r="143" fill="none" stroke="#ead09e" stroke-width="2" opacity="0.58"/>
+        <rect x="0" y="517" width="1600" height="383" fill="#13130c" opacity="0.9"/>
+        <line x1="140" y1="517" x2="1460" y2="517" stroke="#d3b66a" stroke-width="2.2" opacity="0.6"/>
+        <line x1="488" y1="561" x2="948" y2="561" stroke="#d3b66a" stroke-width="1.8" opacity="0.45"/>
+        <line x1="563" y1="603" x2="873" y2="603" stroke="#a9967e" stroke-width="1.4" opacity="0.36"/>
+        <line x1="633" y1="645" x2="803" y2="645" stroke="#d3b66a" stroke-width="1.2" opacity="0.28"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d3b66a" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d3b66a" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

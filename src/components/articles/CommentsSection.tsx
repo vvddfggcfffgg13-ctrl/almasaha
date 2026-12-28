@@ -4,6 +4,7 @@ import { Flag, Pin, Reply, Trash2, Edit3 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../../lib/supabase';
+import { peekCached, setCached } from '../../lib/dataCache';
 import {
   addComment,
   deleteComment,
@@ -19,12 +20,18 @@ interface CommentsSectionProps {
   allowComments: boolean;
 }
 
+const COMMENTS_CACHE_TTL_MS = 30_000;
+const commentsCacheKey = (articleId: string, sort: 'newest' | 'oldest') =>
+  `priv:comments:${articleId}:${sort}`;
+
 export function CommentsSection({ articleId, allowComments }: CommentsSectionProps) {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [comments, setComments] = useState<CommentItem[]>([]);
   const [sort, setSort] = useState<'newest' | 'oldest'>('newest');
-  const [loading, setLoading] = useState(true);
+  const initialComments = peekCached<CommentItem[]>(commentsCacheKey(articleId, 'newest'));
+  const [comments, setComments] = useState<CommentItem[]>(() => initialComments ?? []);
+  const [loading, setLoading] = useState<boolean>(() => !initialComments);
+  const [hasLoaded, setHasLoaded] = useState<boolean>(() => Boolean(initialComments));
   const [body, setBody] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [replyTo, setReplyTo] = useState<string | null>(null);
@@ -34,20 +41,34 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
   const [reportingId, setReportingId] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState('');
 
-  const load = async () => {
-    setLoading(true);
+  const load = async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const data = await fetchComments(articleId, sort);
       setComments(data);
+      setHasLoaded(true);
+      setCached(commentsCacheKey(articleId, sort), data, { maxAgeMs: COMMENTS_CACHE_TTL_MS });
     } catch {
-      toast('تعذّر تحميل التعليقات.', 'error');
+      if (!silent) {
+        toast('تعذّر تحميل التعليقات.', 'error');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    load();
+    const cached = peekCached<CommentItem[]>(commentsCacheKey(articleId, sort));
+    if (cached) {
+      setComments(cached);
+      setHasLoaded(true);
+      setLoading(false);
+      load(true);
+    } else {
+      load(comments.length > 0);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [articleId, sort]);
 
@@ -382,9 +403,20 @@ export function CommentsSection({ articleId, allowComments }: CommentsSectionPro
         </form>
       )}
 
-      {loading ? (
-        <p className="text-sm text-ink-muted py-4">جارٍ تحميل النقاش...</p>
-      ) : comments.length === 0 ? (
+      {loading && !hasLoaded && comments.length === 0 ? (
+        <div className="divide-y divide-[var(--border-hairline)]" aria-busy="true">
+          {[0, 1].map((i) => (
+            <div key={i} className="py-6 flex items-start gap-3">
+              <div className="w-9 h-9 rounded-full bg-surface-subtle animate-pulse shrink-0" />
+              <div className="flex-1 space-y-2.5">
+                <div className="h-3.5 w-36 rounded-md bg-surface-subtle animate-pulse" />
+                <div className="h-4 w-full rounded-md bg-surface-subtle animate-pulse" />
+                <div className="h-4 w-2/3 rounded-md bg-surface-subtle animate-pulse" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : hasLoaded && comments.length === 0 ? (
         <p className="text-sm text-ink-muted py-6">لا توجد تعليقات حتى الآن. كن أول من يفتح النقاش.</p>
       ) : (
         <div>{comments.map((c) => renderComment(c))}</div>

@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Share2, UserCheck, UserPlus } from 'lucide-react';
-import { fetchArticles, fetchAuthorBySlug } from '../services/contentService';
+import {
+  fetchArticles,
+  fetchAuthorBySlug,
+  peekArticles,
+  peekAuthorBySlug,
+} from '../services/contentService';
 import { isFollowingAuthor, toggleFollowAuthor } from '../services/interactionService';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import {
-  formatArabicDate,
   formatNumber,
-  kindLabel,
   shareContent,
 } from '../lib/utils';
 import { applyPageSeo, buildPersonSchema } from '../lib/seo';
-import { isIraqiPopularPoem, resolvePoemPoetName } from '../lib/poetryConfig';
-import { EditorialImage } from '../components/ui/EditorialImage';
-import { PoemCover } from '../components/articles/PoemCover';
+import { isIraqiPopularPoem } from '../lib/poetryConfig';
+import { EditorialCard, EditorialSectionHeader } from '../components/editorial/EditorialCard';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import type { Article, Author } from '../types/database';
 
@@ -23,31 +25,61 @@ export function AuthorProfilePage() {
   const { slug } = useParams<{ slug: string }>();
   const { user } = useAuth();
   const { toast } = useToast();
-  const [author, setAuthor] = useState<Author | null>(null);
-  const [articles, setArticles] = useState<Article[]>([]);
+  const cachedAuthor = slug ? peekAuthorBySlug(slug) : undefined;
+  const cachedArts = slug ? peekArticles({ authorSlug: slug }) : undefined;
+
+  const [author, setAuthor] = useState<Author | null>(() => cachedAuthor ?? null);
+  const [articles, setArticles] = useState<Article[]>(() => cachedArts ?? []);
   const [following, setFollowing] = useState(false);
-  const [followersCount, setFollowersCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [followersCount, setFollowersCount] = useState<number | null>(
+    () => (cachedAuthor ? cachedAuthor.followers_count ?? 0 : null)
+  );
+  const [articlesLoaded, setArticlesLoaded] = useState<boolean>(() => cachedArts !== undefined);
+  const [loading, setLoading] = useState<boolean>(() => !cachedAuthor);
 
   useEffect(() => {
     if (!slug) return;
-    setLoading(true);
+    let active = true;
+    const nextCachedAuthor = peekAuthorBySlug(slug);
+    const nextCachedArts = peekArticles({ authorSlug: slug });
+
+    if (nextCachedAuthor) {
+      setAuthor(nextCachedAuthor);
+      setFollowersCount(nextCachedAuthor.followers_count ?? 0);
+      setLoading(false);
+    } else {
+      setAuthor(null);
+      setFollowersCount(null);
+      setLoading(true);
+    }
+
+    if (nextCachedArts !== undefined) {
+      setArticles(nextCachedArts);
+      setArticlesLoaded(true);
+    } else {
+      setArticles([]);
+      setArticlesLoaded(false);
+    }
+
     Promise.all([fetchAuthorBySlug(slug), fetchArticles({ authorSlug: slug })])
-      .then(async ([authRow, arts]) => {
+      .then(([authRow, arts]) => {
+        if (!active) return;
         setAuthor(authRow);
         setArticles(arts);
-        setFollowersCount(authRow?.followers_count ?? 0);
+        setArticlesLoaded(true);
+        setFollowersCount(authRow ? authRow.followers_count ?? 0 : null);
         if (authRow) {
           applyPageSeo({
             title: authRow.display_name,
-            description: authRow.bio || authRow.literary_biography || `صفحة الكاتب ${authRow.display_name} في مجلة المساحة.`,
+            description:
+              authRow.bio ||
+              authRow.literary_biography ||
+              `صفحة الكاتب ${authRow.display_name} في مجلة المساحة.`,
             path: `/author/${authRow.slug}`,
             type: 'profile',
             image: authRow.avatar_url,
             jsonLd: buildPersonSchema(authRow),
           });
-          const f = await isFollowingAuthor(authRow.id, user?.id);
-          setFollowing(f);
         } else {
           applyPageSeo({
             title: 'صفحة الكاتب غير موجودة',
@@ -56,8 +88,29 @@ export function AuthorProfilePage() {
           });
         }
       })
-      .finally(() => setLoading(false));
-  }, [slug, user?.id]);
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [slug]);
+
+  useEffect(() => {
+    if (!author?.id || !user?.id) {
+      setFollowing(false);
+      return;
+    }
+    let active = true;
+    isFollowingAuthor(author.id, user.id)
+      .then((f) => {
+        if (active) setFollowing(f);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [author?.id, user?.id]);
 
   const handleFollow = async () => {
     if (!author) return;
@@ -72,7 +125,7 @@ export function AuthorProfilePage() {
     try {
       const next = await toggleFollowAuthor(author.id, user.id, following);
       setFollowing(next);
-      setFollowersCount((prev) => Math.max(0, prev + (next ? 1 : -1)));
+      setFollowersCount((prev) => Math.max(0, (prev ?? 0) + (next ? 1 : -1)));
       toast(next ? `أصبحت تتابع ${author.display_name}.` : 'أُلغيت المتابعة.', 'success');
     } catch (err) {
       toast(formatSupabaseError(err, 'تعذّر تحديث المتابعة.'), 'error');
@@ -105,7 +158,28 @@ export function AuthorProfilePage() {
   );
 
   if (loading) {
-    return <div className="max-w-4xl mx-auto px-4 py-20 text-center text-sm text-ink-muted">جارٍ التحميل...</div>;
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-10 animate-pulse" aria-busy="true">
+        <div className="ios-card-lg p-7 sm:p-10 flex flex-col sm:flex-row items-start gap-7">
+          <div className="w-24 h-24 rounded-full bg-surface-subtle shrink-0" />
+          <div className="flex-1 space-y-3 w-full">
+            <div className="h-3 w-24 rounded bg-surface-subtle" />
+            <div className="h-8 w-56 rounded bg-surface-subtle" />
+            <div className="h-4 w-full max-w-xl rounded bg-surface-subtle" />
+            <div className="h-4 w-2/3 max-w-md rounded bg-surface-subtle" />
+            <div className="flex gap-3 pt-2">
+              <div className="h-9 w-28 rounded-full bg-surface-subtle" />
+              <div className="h-9 w-28 rounded-full bg-surface-subtle" />
+            </div>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="ios-card h-64 bg-surface-subtle" />
+          ))}
+        </div>
+      </div>
+    );
   }
 
   if (!author) {
@@ -118,41 +192,44 @@ export function AuthorProfilePage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-10 animate-soft-enter">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-10 animate-soft-enter">
       <header className="ios-card-lg p-7 sm:p-10 flex flex-col sm:flex-row items-start gap-7">
         <div className="w-24 h-24 rounded-full bg-surface-subtle hairline flex items-center justify-center font-bold text-4xl text-ink shrink-0 overflow-hidden">
           {author.avatar_url ? (
-            <img src={author.avatar_url} alt={author.display_name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+            <img
+              src={author.avatar_url}
+              alt={author.display_name}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
           ) : (
             author.display_name.slice(0, 1)
           )}
         </div>
         <div className="flex-1 space-y-3">
           <div>
-            <p className="text-xs text-accent font-semibold">{author.title}</p>
-            <h1 className="text-3xl sm:text-4xl font-bold text-ink mt-1">
+            {author.title && <p className="editorial-kicker">{author.title}</p>}
+            <h1 className="text-3xl sm:text-4xl font-bold text-ink mt-1 leading-tight">
               {author.display_name}
             </h1>
           </div>
-          <p className="text-sm sm:text-base text-ink-secondary leading-relaxed max-w-2xl">
+          <p className="text-sm sm:text-base text-ink-secondary leading-[1.85] max-w-2xl">
             {author.literary_biography || author.bio}
           </p>
           {(hasIraqiPoetry || publishedPoetryTypes.length > 0) && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <p className="text-xs text-ink-muted flex flex-wrap items-center gap-x-2 gap-y-1">
               {hasIraqiPoetry && (
-                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/12 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
+                <span className="text-amber-800 dark:text-amber-300 font-semibold">
                   شاعر شعبي عراقي
                 </span>
               )}
-              {publishedPoetryTypes.map((pt) => (
-                <span
-                  key={pt}
-                  className="px-2.5 py-0.5 rounded-full bg-surface-subtle text-ink-secondary text-[11px] font-medium"
-                >
-                  {pt}
-                </span>
-              ))}
-            </div>
+              {hasIraqiPoetry && publishedPoetryTypes.length > 0 && <span aria-hidden="true">·</span>}
+              {publishedPoetryTypes.length > 0 && (
+                <span>{publishedPoetryTypes.join(' · ')}</span>
+              )}
+            </p>
           )}
           <div className="pt-2 flex flex-wrap items-center gap-3">
             <button
@@ -175,9 +252,11 @@ export function AuthorProfilePage() {
               <Share2 className="w-4 h-4" />
               <span>مشاركة الصفحة</span>
             </button>
-            <span className="text-xs text-ink-muted tabular-nums">
-              {formatNumber(followersCount)} متابع · {articles.length} مادة
-            </span>
+            {followersCount !== null && articlesLoaded && (
+              <span className="text-xs text-ink-muted tabular-nums">
+                {formatNumber(followersCount)} متابع · {articles.length} مادة
+              </span>
+            )}
           </div>
           <div className="pt-3 hairline-t">
             <ShareButtons
@@ -189,52 +268,23 @@ export function AuthorProfilePage() {
         </div>
       </header>
 
-      <section className="space-y-8">
-        <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-          {author.is_poet ? 'الأعمال والقصائد' : 'المواد المنشورة'}
-        </h2>
-        {articles.length === 0 ? (
+      <section className="space-y-6">
+        <EditorialSectionHeader
+          kicker="الأرشيف"
+          title={author.is_poet ? 'الأعمال والقصائد' : 'المواد المنشورة'}
+        />
+        {!articlesLoaded ? (
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5 animate-pulse">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="ios-card h-64 bg-surface-subtle" />
+            ))}
+          </div>
+        ) : articles.length === 0 ? (
           <p className="text-sm text-ink-muted">لا توجد مواد منشورة لهذا الكاتب بعد.</p>
         ) : (
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
             {articles.map((art) => (
-              <Link key={art.id} to={`/article/${art.slug}`} className="ios-tap ios-card p-3.5 group space-y-3">
-                {art.kind === 'poem' ? (
-                  <PoemCover
-                    title={art.title}
-                    poetName={resolvePoemPoetName(art) || author.display_name}
-                    coverUrl={art.cover_image_url}
-                    poetryType={art.poetry_type}
-                    categorySlug={art.category?.slug}
-                    isIraqi={isIraqiPopularPoem(art)}
-                    variant="card"
-                    aspectClass="aspect-[4/3]"
-                    showExcerpt={false}
-                    showTextOnPhoto={false}
-                    className="rounded-xl"
-                  />
-                ) : (
-                  <EditorialImage
-                    src={art.cover_image_url}
-                    alt={art.title}
-                    aspectClass="aspect-[4/3]"
-                    className="rounded-xl"
-                    categorySlug={art.category?.slug}
-                    categoryName={art.category?.name_ar}
-                  />
-                )}
-                <div className="px-1 pb-1 space-y-1.5">
-                  <p className="text-xs text-ink-muted">
-                    {art.kind === 'poem' && art.poetry_type ? art.poetry_type : kindLabel(art.kind)} · {formatArabicDate(art.published_at)}
-                  </p>
-                  <h3 className="text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
-                    {art.title}
-                  </h3>
-                  <p className={`text-sm text-ink-secondary line-clamp-3 ${art.kind === 'poem' ? 'poem-verse' : 'leading-relaxed'}`}>
-                    {art.excerpt}
-                  </p>
-                </div>
-              </Link>
+              <EditorialCard key={art.id} article={art} />
             ))}
           </div>
         )}

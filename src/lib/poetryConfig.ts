@@ -21,6 +21,11 @@ export const CLASSICAL_POETRY_TYPES: PoetryTypeOption[] = [
     label: 'قصيدة نثر',
     description: 'نص شعري كثيف يستند إلى الصورة والموسيقى الخفية والتوتر الدلالي.',
   },
+  {
+    value: 'شعر نبطي',
+    label: 'شعر نبطي',
+    description: 'قصائد نبطية أصيلة موزونة على ألحان وبحور الشعر الشعبي في الجزيرة العربية والخليج والعراق والشام.',
+  },
 ];
 
 /** Legacy values mapped to the unified "شعر التفعيلة (الحر)" label without altering DB records */

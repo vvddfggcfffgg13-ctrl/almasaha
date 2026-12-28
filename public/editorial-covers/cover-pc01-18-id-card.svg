@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة بطاقة هوية: بطاقة هندسية محفورة وخطوط زيتون وأرض صلبة">
+  <defs>
+    <linearGradient id="bg_cover_pc01_18_id_card_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1d261b"/>
+      <stop offset="100%" stop-color="#3a4c34"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_18_id_card_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#d9b974" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#1d261b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_18_id_card_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_18_id_card_svg)"/>
+  
+      <rect x="460" y="240" width="680" height="420" rx="22" fill="#131912" opacity="0.72" stroke="#d9b974" stroke-width="2.5" stroke-opacity="0.7"/>
+      <rect x="520" y="310" width="160" height="200" rx="12" fill="none" stroke="#92a885" stroke-width="2" opacity="0.6"/>
+      <g stroke="#d9b974" stroke-width="3" stroke-linecap="round" opacity="0.55">
+        <line x1="740" y1="340" x2="1060" y2="340"/>
+        <line x1="740" y1="400" x2="1010" y2="400"/>
+        <line x1="740" y1="460" x2="960" y2="460"/>
+        <line x1="740" y1="520" x2="1040" y2="520"/>
+      </g>
+      <circle cx="600" cy="390" r="32" fill="#92a885" opacity="0.45"/>
+      <path d="M555 480 Q600 435 645 480" fill="none" stroke="#92a885" stroke-width="3" opacity="0.55"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d9b974" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة «يا رب إن عظمت ذنوبي» لأبي نواس (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="79%" y2="99%">
+      <stop offset="0%" stop-color="#0f2627"/>
+      <stop offset="100%" stop-color="#254355"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="49%" cy="41%" r="62%">
+      <stop offset="0%" stop-color="#ead1a4" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0f2627" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="366.9" cy="110.2" r="1.9" fill="#daad76" opacity="0.38"/><circle cx="1334.2" cy="370.4" r="1.8" fill="#daad76" opacity="0.41"/><circle cx="489.1" cy="156.0" r="2.0" fill="#daad76" opacity="0.73"/><circle cx="430.6" cy="452.7" r="2.6" fill="#daad76" opacity="0.71"/><circle cx="1181.3" cy="437.3" r="2.9" fill="#909ec6" opacity="0.59"/><circle cx="656.7" cy="150.1" r="2.9" fill="#daad76" opacity="0.41"/><circle cx="1455.4" cy="216.9" r="1.3" fill="#909ec6" opacity="0.26"/><circle cx="1095.1" cy="329.6" r="2.1" fill="#daad76" opacity="0.57"/><circle cx="1010.1" cy="433.7" r="2.1" fill="#909ec6" opacity="0.41"/><circle cx="978.5" cy="318.0" r="1.7" fill="#daad76" opacity="0.35"/><circle cx="1010.4" cy="142.9" r="1.9" fill="#daad76" opacity="0.55"/><circle cx="1396.3" cy="313.9" r="1.0" fill="#daad76" opacity="0.74"/><circle cx="1439.2" cy="304.4" r="2.0" fill="#daad76" opacity="0.59"/><circle cx="319.6" cy="158.1" r="2.9" fill="#daad76" opacity="0.44"/><circle cx="695.3" cy="321.2" r="2.5" fill="#daad76" opacity="0.56"/><circle cx="861.9" cy="335.0" r="3.0" fill="#daad76" opacity="0.68"/><circle cx="358.1" cy="252.6" r="2.5" fill="#daad76" opacity="0.36"/><circle cx="473.0" cy="259.9" r="1.0" fill="#909ec6" opacity="0.30"/><circle cx="896.6" cy="96.1" r="1.4" fill="#daad76" opacity="0.45"/><circle cx="350.5" cy="242.1" r="2.8" fill="#daad76" opacity="0.27"/><circle cx="1205.7" cy="292.2" r="1.3" fill="#909ec6" opacity="0.43"/><circle cx="177.3" cy="205.9" r="1.5" fill="#daad76" opacity="0.43"/>
+        <circle cx="826" cy="412" r="99" fill="#daad76" opacity="0.14"/>
+        <polygon points="826,337 881,412 826,487 771,412" fill="none" stroke="#daad76" stroke-width="1.8" opacity="0.52"/>
+        <path d="M545 740 L545 412 Q545 232 826 204 Q1107 232 1107 412 L1107 740" fill="none" stroke="#daad76" stroke-width="2.6" opacity="0.62"/><path d="M603 740 L603 467 Q603 287 826 259 Q1049 287 1049 467 L1049 740" fill="none" stroke="#909ec6" stroke-width="2.1" opacity="0.48"/><path d="M661 740 L661 522 Q661 342 826 314 Q991 342 991 522 L991 740" fill="none" stroke="#909ec6" stroke-width="1.6" opacity="0.34"/>
+        <path d="M315 740 L315 450 Q410 340 505 450 L505 740" fill="none" stroke="#daad76" stroke-width="1.5" opacity="0.28"/>
+        <path d="M1147 740 L1147 450 Q1242 340 1337 450 L1337 740" fill="none" stroke="#daad76" stroke-width="1.5" opacity="0.28"/>
+        <line x1="210" y1="740" x2="1390" y2="740" stroke="#daad76" stroke-width="1.8" opacity="0.35"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#daad76" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#daad76" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

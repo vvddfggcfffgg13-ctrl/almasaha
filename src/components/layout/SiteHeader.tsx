@@ -428,18 +428,42 @@ export function DesktopTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
           >
             <BrandSymbol sizeClass="w-7 h-7" />
             <span>{settings.general.site_name || 'المساحة'}</span>
-            <span className="text-[11px] font-medium text-ink-muted hidden xl:inline">
+            <span className="text-[11px] font-medium text-ink-muted hidden 2xl:inline">
               {settings.general.site_name_en || 'ALMASAHA'}
             </span>
           </Link>
         </div>
 
+        <nav aria-label="أقسام المجلة" className="hidden xl:flex items-center gap-1 shrink-0">
+          {[
+            { to: '/categories', label: 'الأقسام' },
+            { to: '/poetry', label: 'الشعر' },
+            { to: '/audio', label: 'الصوتيات' },
+            { to: '/podcasts', label: 'البودكاست' },
+            { to: '/videos', label: 'المرئيات' },
+          ].map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={({ isActive }) =>
+                `whitespace-nowrap px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors ${
+                  isActive
+                    ? 'text-accent bg-accent-soft'
+                    : 'text-ink-secondary hover:text-ink hover:bg-surface-subtle/60'
+                }`
+              }
+            >
+              {item.label}
+            </NavLink>
+          ))}
+        </nav>
+
         <Link
           to="/search"
-          className="ios-tap h-9 w-72 px-3.5 rounded-full bg-surface/75 hairline inline-flex items-center gap-2 text-xs text-ink-muted hover:text-ink hover:bg-surface transition-colors"
+          className="ios-tap h-9 w-56 xl:w-64 px-3.5 rounded-full bg-surface/75 hairline inline-flex items-center gap-2 text-xs text-ink-muted hover:text-ink hover:bg-surface transition-colors shrink-0"
         >
           <Search className="w-4 h-4 shrink-0" />
-          <span className="truncate">ابحث في المقالات، القصائد، والكتّاب...</span>
+          <span className="truncate">ابحث في المساحة...</span>
         </Link>
 
         <div className="flex items-center gap-2 shrink-0">

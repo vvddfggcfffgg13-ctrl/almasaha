@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لموشح «جادك الغيث» للسان الدين بن الخطيب (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="100%" y2="95%">
+      <stop offset="0%" stop-color="#0c1931"/>
+      <stop offset="100%" stop-color="#1d4262"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="42%" cy="47%" r="62%">
+      <stop offset="0%" stop-color="#edd39d" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0c1931" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1372.6" cy="196.1" r="1.3" fill="#7fc1c1" opacity="0.33"/><circle cx="1020.5" cy="377.0" r="1.4" fill="#7fc1c1" opacity="0.28"/><circle cx="824.2" cy="244.5" r="3.0" fill="#e1b477" opacity="0.41"/><circle cx="887.3" cy="317.8" r="1.0" fill="#7fc1c1" opacity="0.28"/><circle cx="962.1" cy="151.6" r="2.1" fill="#e1b477" opacity="0.50"/><circle cx="568.4" cy="153.7" r="1.3" fill="#e1b477" opacity="0.58"/><circle cx="430.0" cy="290.0" r="2.7" fill="#7fc1c1" opacity="0.52"/><circle cx="845.2" cy="391.2" r="1.3" fill="#e1b477" opacity="0.29"/><circle cx="1205.0" cy="388.0" r="2.7" fill="#7fc1c1" opacity="0.27"/><circle cx="1208.6" cy="230.2" r="1.5" fill="#e1b477" opacity="0.24"/>
+        <circle cx="841" cy="394" r="125" fill="#e1b477" opacity="0.14"/>
+        <polygon points="841,319 896,394 841,469 786,394" fill="none" stroke="#e1b477" stroke-width="1.8" opacity="0.52"/>
+        <path d="M608 740 L608 394 Q608 214 841 186 Q1074 214 1074 394 L1074 740" fill="none" stroke="#e1b477" stroke-width="2.6" opacity="0.62"/><path d="M666 740 L666 449 Q666 269 841 241 Q1016 269 1016 449 L1016 740" fill="none" stroke="#7fc1c1" stroke-width="2.1" opacity="0.48"/>
+        <path d="M378 740 L378 450 Q473 340 568 450 L568 740" fill="none" stroke="#e1b477" stroke-width="1.5" opacity="0.28"/>
+        <path d="M1114 740 L1114 450 Q1209 340 1304 450 L1304 740" fill="none" stroke="#e1b477" stroke-width="1.5" opacity="0.28"/>
+        <line x1="210" y1="740" x2="1390" y2="740" stroke="#e1b477" stroke-width="1.8" opacity="0.35"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e1b477" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#e1b477" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

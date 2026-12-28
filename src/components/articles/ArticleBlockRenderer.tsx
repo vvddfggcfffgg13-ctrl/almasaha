@@ -34,7 +34,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
             return (
               <h2
                 key={block.id || index}
-                className="font-display text-2xl sm:text-3xl font-bold text-ink pt-5 leading-snug"
+                className="font-display text-2xl sm:text-[1.75rem] font-bold text-ink pt-7 pb-2 hairline-b leading-snug tracking-tight"
               >
                 <RichInlineText text={c.text} />
               </h2>
@@ -44,7 +44,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
             return (
               <h3
                 key={block.id || index}
-                className="font-display text-xl sm:text-2xl font-bold text-ink pt-3 leading-snug"
+                className="font-display text-xl sm:text-[1.35rem] font-bold text-ink pt-4 leading-snug"
               >
                 <RichInlineText text={c.text} />
               </h3>
@@ -54,28 +54,28 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
             return (
               <blockquote
                 key={block.id || index}
-                className="my-10 py-8 hairline-t hairline-b text-center space-y-3"
+                className="my-12 py-8 px-4 hairline-t hairline-b text-center space-y-3"
               >
-                <p className="font-display text-2xl sm:text-3xl text-ink leading-[1.7] max-w-2xl mx-auto">
+                <p className="font-poetry text-2xl sm:text-[1.85rem] text-ink leading-[1.8] max-w-2xl mx-auto">
                   «<RichInlineText text={c.text} />»
                 </p>
                 {c.attribution && (
-                  <footer className="text-xs text-ink-muted">— {c.attribution}</footer>
+                  <footer className="text-xs font-medium text-ink-muted">— {c.attribution}</footer>
                 )}
               </blockquote>
             );
 
           case 'image':
             return (
-              <figure key={block.id || index} className="my-9 space-y-2.5">
+              <figure key={block.id || index} className="my-10 space-y-2.5">
                 <EditorialImage
                   src={sanitizeUrl(c.url)}
                   alt={c.alt || c.caption || 'صورة ضمن المقال'}
                   aspectClass="aspect-[16/10]"
-                  className="rounded-lg"
+                  className="rounded-xl"
                 />
                 {c.caption && (
-                  <figcaption className="text-xs text-ink-muted leading-relaxed text-center">
+                  <figcaption className="text-xs text-ink-muted leading-relaxed text-center max-w-xl mx-auto">
                     {c.caption}
                   </figcaption>
                 )}
@@ -84,7 +84,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
 
           case 'list':
             return c.ordered ? (
-              <ol key={block.id || index} className="list-decimal list-inside space-y-2 pr-2">
+              <ol key={block.id || index} className="list-decimal list-inside space-y-2.5 pr-2">
                 {(c.items ?? []).map((item, idx) => (
                   <li key={idx}>
                     <RichInlineText text={item} />
@@ -92,7 +92,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 ))}
               </ol>
             ) : (
-              <ul key={block.id || index} className="list-disc list-inside space-y-2 pr-2">
+              <ul key={block.id || index} className="list-disc list-inside space-y-2.5 pr-2">
                 {(c.items ?? []).map((item, idx) => (
                   <li key={idx}>
                     <RichInlineText text={item} />
@@ -103,7 +103,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
 
           case 'divider':
             return (
-              <div key={block.id || index} className="py-4 flex justify-center" aria-hidden="true">
+              <div key={block.id || index} className="py-5 flex justify-center" aria-hidden="true">
                 <span className="w-16 h-px bg-line block" />
               </div>
             );
@@ -112,7 +112,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
             return (
               <div
                 key={block.id || index}
-                className="poem-verse text-xl sm:text-2xl text-ink text-center py-6 px-4 bg-surface-subtle/60 rounded-lg"
+                className="poem-verse text-xl sm:text-2xl text-ink text-center py-7 px-5 bg-surface-subtle/55 hairline rounded-xl my-8"
               >
                 <RichInlineText text={c.text} />
               </div>
@@ -124,7 +124,7 @@ export function ArticleBlockRenderer({ blocks }: { blocks: ArticleBlock[] }) {
                 <section
                   key={block.id || index}
                   aria-label="المصادر والمراجع"
-                  className="mt-10 p-5 sm:p-6 rounded-xl bg-surface-subtle hairline space-y-4 not-prose"
+                  className="mt-12 pt-6 hairline-t space-y-4 not-prose"
                 >
                   <h3 className="font-display text-lg font-bold text-ink inline-flex items-center gap-2">
                     <BookOpen className="w-4 h-4 text-accent shrink-0" />

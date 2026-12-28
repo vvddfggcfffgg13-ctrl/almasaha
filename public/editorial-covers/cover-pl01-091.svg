@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمطلع «عيون المها» لعلي بن الجهم — بغداد (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="90%" y2="94%">
+      <stop offset="0%" stop-color="#181b38"/>
+      <stop offset="100%" stop-color="#284567"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="47%" cy="44%" r="62%">
+      <stop offset="0%" stop-color="#e6be7a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#181b38" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="413.3" cy="102.1" r="2.2" fill="#daa456" opacity="0.60"/><circle cx="624.2" cy="142.0" r="2.7" fill="#daa456" opacity="0.67"/><circle cx="658.9" cy="169.3" r="1.6" fill="#daa456" opacity="0.58"/><circle cx="435.8" cy="143.5" r="2.7" fill="#77b7c4" opacity="0.20"/><circle cx="692.7" cy="252.5" r="2.9" fill="#77b7c4" opacity="0.42"/><circle cx="1352.2" cy="114.5" r="2.0" fill="#77b7c4" opacity="0.24"/><circle cx="427.2" cy="356.1" r="2.4" fill="#daa456" opacity="0.27"/><circle cx="804.5" cy="328.6" r="2.6" fill="#77b7c4" opacity="0.43"/><circle cx="316.9" cy="272.0" r="2.1" fill="#daa456" opacity="0.58"/><circle cx="905.4" cy="405.1" r="2.8" fill="#daa456" opacity="0.38"/><circle cx="960.2" cy="138.3" r="2.3" fill="#77b7c4" opacity="0.48"/>
+        <circle cx="723" cy="343" r="110" fill="#daa456" opacity="0.16"/>
+        <circle cx="723" cy="343" r="75" fill="none" stroke="#daa456" stroke-width="2" opacity="0.62"/>
+        <path d="M463 545 Q723 213 983 545" fill="none" stroke="#daa456" stroke-width="2.4" opacity="0.46"/>
+        <path d="M543 545 Q723 298 903 545" fill="none" stroke="#77b7c4" stroke-width="1.6" opacity="0.38"/>
+        <path d="M0 545 Q277.94611621648073 500 537.9461162164807 550 T1048.9730581082404 537 T1600 555 L1600 900 L0 900 Z" fill="#1c2a48" opacity="0.72"/>
+        <path d="M0 606 Q282.05388378351927 568 592.8215535134077 614 T1200 594 T1600 618 L1600 900 L0 900 Z" fill="#0e1222" opacity="0.82"/>
+        <path d="M0 685 Q360 657 720 695 T1600 679 L1600 900 L0 900 Z" fill="#0a0e1e" opacity="0.92"/>
+        <g><line x1="559" y1="575" x2="887" y2="575" stroke="#daa456" stroke-width="1.8" opacity="0.50"/><line x1="579" y1="603" x2="867" y2="603" stroke="#daa456" stroke-width="1.7" opacity="0.44"/><line x1="592" y1="631" x2="854" y2="631" stroke="#daa456" stroke-width="1.5" opacity="0.38"/><line x1="591" y1="659" x2="855" y2="659" stroke="#daa456" stroke-width="1.4" opacity="0.32"/><line x1="614" y1="687" x2="832" y2="687" stroke="#daa456" stroke-width="1.2" opacity="0.26"/><line x1="624" y1="715" x2="822" y2="715" stroke="#daa456" stroke-width="1.1" opacity="0.20"/></g>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#daa456" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#daa456" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

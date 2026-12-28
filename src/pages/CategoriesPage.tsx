@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ChevronLeft, RefreshCw } from 'lucide-react';
-import { fetchCategories, fetchCategoryArticleCounts } from '../services/contentService';
+import {
+  fetchCategories,
+  fetchCategoryArticleCounts,
+  peekCategories,
+  peekCategoryArticleCounts,
+} from '../services/contentService';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import {
   EDITORIAL_CATEGORIES,
@@ -12,29 +17,45 @@ import { canAccessAdmin, formatNumber } from '../lib/utils';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { useAuth } from '../contexts/AuthContext';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
+import { EditorialPageHeader } from '../components/editorial/EditorialCard';
 import type { Category } from '../types/database';
 
 export function CategoriesPage() {
   const { role } = useAuth();
   const isStaff = canAccessAdmin(role);
 
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const [loading, setLoading] = useState(true);
+  const [categories, setCategories] = useState<Category[]>(() => peekCategories() ?? []);
+  const [counts, setCounts] = useState<Record<string, number>>(
+    () => peekCategoryArticleCounts() ?? {}
+  );
+  const [countsLoaded, setCountsLoaded] = useState<boolean>(
+    () => peekCategoryArticleCounts() !== undefined
+  );
+  const [loading, setLoading] = useState<boolean>(
+    () => isSupabaseConfigured && peekCategories() === undefined
+  );
   const [error, setError] = useState('');
 
-  const load = useCallback(() => {
-    setLoading(true);
-    setError('');
+  const load = useCallback((forceRefresh = false) => {
     if (!isSupabaseConfigured) {
       setLoading(false);
       return;
     }
-    Promise.allSettled([fetchCategories(), fetchCategoryArticleCounts()])
+    if (peekCategories() === undefined || forceRefresh) {
+      setLoading((prev) => prev || peekCategories() === undefined);
+    }
+    setError('');
+    Promise.allSettled([
+      fetchCategories(false, { forceRefresh }),
+      fetchCategoryArticleCounts({ forceRefresh }),
+    ])
       .then(([catsRes, countsRes]) => {
         if (catsRes.status === 'fulfilled') setCategories(catsRes.value);
         else setError(formatSupabaseError(catsRes.reason, 'تعذّر تحميل الأقسام.'));
-        if (countsRes.status === 'fulfilled') setCounts(countsRes.value);
+        if (countsRes.status === 'fulfilled') {
+          setCounts(countsRes.value);
+          setCountsLoaded(true);
+        }
       })
       .finally(() => setLoading(false));
   }, []);
@@ -60,14 +81,12 @@ export function CategoriesPage() {
   const isUsingLiveCategories = categories.length > 0;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter">
-      <header className="space-y-2 max-w-2xl">
-        <p className="text-xs font-semibold text-accent">خريطة المحتوى</p>
-        <h1 className="text-3xl sm:text-4xl font-bold text-ink">الأقسام التحريرية</h1>
-        <p className="text-sm sm:text-base text-ink-muted leading-relaxed">
-          {EDITORIAL_CATEGORIES.length} قسماً تغطي الفكر والفلسفة والأدب والشعر الفصيح والشعر الشعبي العراقي والنقد والحوارات والملفات الخاصة والدراسات.
-        </p>
-      </header>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter">
+      <EditorialPageHeader
+        kicker="خريطة المحتوى"
+        title="الأقسام التحريرية"
+        description={`${EDITORIAL_CATEGORIES.length} قسماً تغطي الفكر والفلسفة والأدب والشعر الفصيح والشعر الشعبي العراقي والنقد والحوارات والملفات الخاصة والدراسات.`}
+      />
 
       {error && (
         <div role="alert" className="ios-card p-4 border border-red-500/25 bg-red-500/5 flex flex-wrap items-center justify-between gap-3">
@@ -77,7 +96,7 @@ export function CategoriesPage() {
           </div>
           <button
             type="button"
-            onClick={load}
+            onClick={() => load(true)}
             className="ios-tap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface hairline text-xs font-medium text-ink cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -121,7 +140,7 @@ export function CategoriesPage() {
                     <CategoryIcon name={visual.icon} className="w-5 h-5" />
                   </div>
                   <div className="flex items-center gap-1.5 text-xs text-ink-muted">
-                    {isUsingLiveCategories && (
+                    {isUsingLiveCategories && countsLoaded && (
                       <span className="tabular-nums font-medium">
                         {count > 0 ? `${formatNumber(count)} مادة` : 'جديد'}
                       </span>

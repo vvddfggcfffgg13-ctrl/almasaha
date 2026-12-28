@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقاطع من «أراك عصي الدمع» لأبي فراس الحمداني (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="78%" y2="99%">
+      <stop offset="0%" stop-color="#0b1d2a"/>
+      <stop offset="100%" stop-color="#1c465b"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="49%" cy="50%" r="62%">
+      <stop offset="0%" stop-color="#edd39d" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0b1d2a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1386.0" cy="243.1" r="2.5" fill="#dbbd76" opacity="0.20"/><circle cx="1287.9" cy="436.6" r="1.0" fill="#80c0c1" opacity="0.59"/><circle cx="585.0" cy="368.8" r="1.8" fill="#dbbd76" opacity="0.69"/><circle cx="1320.9" cy="454.9" r="1.7" fill="#dbbd76" opacity="0.37"/><circle cx="873.1" cy="330.7" r="1.8" fill="#dbbd76" opacity="0.41"/><circle cx="625.0" cy="209.3" r="1.9" fill="#80c0c1" opacity="0.45"/><circle cx="901.0" cy="100.3" r="1.1" fill="#dbbd76" opacity="0.42"/><circle cx="1202.9" cy="392.0" r="1.6" fill="#80c0c1" opacity="0.39"/><circle cx="395.2" cy="432.6" r="2.9" fill="#80c0c1" opacity="0.65"/><circle cx="1131.6" cy="283.7" r="2.3" fill="#80c0c1" opacity="0.39"/><circle cx="1097.9" cy="105.9" r="1.8" fill="#dbbd76" opacity="0.62"/><circle cx="1010.8" cy="278.2" r="0.9" fill="#80c0c1" opacity="0.33"/><circle cx="1431.8" cy="152.2" r="2.9" fill="#80c0c1" opacity="0.66"/><circle cx="566.5" cy="275.0" r="2.1" fill="#dbbd76" opacity="0.63"/><circle cx="345.3" cy="433.8" r="1.0" fill="#dbbd76" opacity="0.28"/><circle cx="1106.1" cy="185.4" r="3.0" fill="#80c0c1" opacity="0.59"/><circle cx="1253.9" cy="400.8" r="2.7" fill="#80c0c1" opacity="0.42"/><circle cx="841.1" cy="440.9" r="2.9" fill="#dbbd76" opacity="0.51"/>
+        <circle cx="891" cy="384" r="220" fill="#edd39d" opacity="0.14"/>
+        <circle cx="891" cy="384" r="115" fill="#dbbd76" opacity="0.18"/>
+        <circle cx="891" cy="384" r="110" fill="none" stroke="#dbbd76" stroke-width="1.3" opacity="0.32"/><circle cx="891" cy="384" r="178" fill="none" stroke="#80c0c1" stroke-width="1.3" opacity="0.26"/><circle cx="891" cy="384" r="246" fill="none" stroke="#dbbd76" stroke-width="1.3" opacity="0.20"/>
+        <line x1="891" y1="74" x2="891" y2="282" stroke="#dbbd76" stroke-width="2" opacity="0.62"/>
+        <polygon points="891,282 949,342 933,452 891,492 849,452 833,342" fill="#113042" fill-opacity="0.72" stroke="#dbbd76" stroke-width="2.5"/>
+        <polygon points="891,312 919,366 909,432 891,456 873,432 863,366" fill="#edd39d" opacity="0.45"/>
+        <circle cx="891" cy="390" r="18" fill="#edd39d" opacity="0.82"/>
+        <path d="M651 725 L1131 725" stroke="#dbbd76" stroke-width="1.4" opacity="0.32"/>
+        <path d="M0 680 Q891 610 1600 695 L1600 900 L0 900 Z" fill="#07121a" opacity="0.78"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#dbbd76" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#dbbd76" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

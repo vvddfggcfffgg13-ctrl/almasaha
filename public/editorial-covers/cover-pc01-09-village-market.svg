@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة سوق القرية: شمس ظهيرة ترابية وأقواس طينية وحزم قش هندسية">
+  <defs>
+    <linearGradient id="bg_cover_pc01_09_village_market_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4a2f1d"/>
+      <stop offset="100%" stop-color="#8a5a32"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_09_village_market_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#f2cc8f" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#4a2f1d" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_09_village_market_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_09_village_market_svg)"/>
+  
+      <circle cx="800" cy="240" r="105" fill="#f2cc8f" opacity="0.82"/>
+      <path d="M220 690 L220 510 L470 510 L470 690 Z" fill="#2c1a0f" opacity="0.72"/>
+      <path d="M470 690 L470 460 Q640 365 810 460 L810 690 Z" fill="#3a2314" opacity="0.8"/>
+      <path d="M810 690 L810 520 L1140 520 L1140 690 Z" fill="#26160c" opacity="0.78"/>
+      <path d="M1140 690 L1140 480 L1380 480 L1380 690 Z" fill="#3d2415" opacity="0.72"/>
+      <rect x="0" y="690" width="1600" height="210" fill="#1e120a"/>
+      <circle cx="640" cy="610" r="48" fill="none" stroke="#f2cc8f" stroke-opacity="0.4" stroke-width="2"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#f2cc8f" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

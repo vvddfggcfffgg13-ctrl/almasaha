@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة للعباس بن الأحنف (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="82%" y2="81%">
+      <stop offset="0%" stop-color="#0a2331"/>
+      <stop offset="100%" stop-color="#1a4d60"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="54%" cy="49%" r="62%">
+      <stop offset="0%" stop-color="#e6be7a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0a2331" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="641.5" cy="146.4" r="2.2" fill="#7aafbc" opacity="0.50"/><circle cx="1015.5" cy="171.1" r="2.3" fill="#daaf63" opacity="0.42"/><circle cx="813.5" cy="253.0" r="2.0" fill="#daaf63" opacity="0.73"/><circle cx="475.2" cy="364.6" r="2.6" fill="#7aafbc" opacity="0.63"/><circle cx="264.9" cy="451.0" r="2.2" fill="#daaf63" opacity="0.51"/><circle cx="296.0" cy="223.7" r="1.1" fill="#daaf63" opacity="0.26"/><circle cx="1311.9" cy="228.1" r="2.5" fill="#7aafbc" opacity="0.67"/><circle cx="1350.2" cy="148.2" r="2.6" fill="#7aafbc" opacity="0.35"/><circle cx="1130.8" cy="354.0" r="1.6" fill="#daaf63" opacity="0.40"/><circle cx="695.7" cy="426.0" r="2.3" fill="#daaf63" opacity="0.24"/>
+        <circle cx="826" cy="354" r="220" fill="#e6be7a" opacity="0.14"/>
+        <circle cx="826" cy="354" r="115" fill="#daaf63" opacity="0.18"/>
+        <circle cx="826" cy="354" r="110" fill="none" stroke="#daaf63" stroke-width="1.3" opacity="0.32"/><circle cx="826" cy="354" r="178" fill="none" stroke="#7aafbc" stroke-width="1.3" opacity="0.26"/><circle cx="826" cy="354" r="246" fill="none" stroke="#daaf63" stroke-width="1.3" opacity="0.20"/><circle cx="826" cy="354" r="314" fill="none" stroke="#7aafbc" stroke-width="1.3" opacity="0.14"/>
+        <line x1="826" y1="74" x2="826" y2="252" stroke="#daaf63" stroke-width="2" opacity="0.62"/>
+        <polygon points="826,252 884,312 868,422 826,462 784,422 768,312" fill="#0e3241" fill-opacity="0.72" stroke="#daaf63" stroke-width="2.5"/>
+        <polygon points="826,282 854,336 844,402 826,426 808,402 798,336" fill="#e6be7a" opacity="0.45"/>
+        <circle cx="826" cy="360" r="18" fill="#e6be7a" opacity="0.82"/>
+        <path d="M586 725 L1066 725" stroke="#daaf63" stroke-width="1.4" opacity="0.32"/>
+        <path d="M0 680 Q826 610 1600 695 L1600 900 L0 900 Z" fill="#07161f" opacity="0.78"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#daaf63" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#daaf63" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

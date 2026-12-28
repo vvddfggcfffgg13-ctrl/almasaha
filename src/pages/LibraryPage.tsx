@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useToast } from '../contexts/ToastContext';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { peekCached, setCached } from '../lib/dataCache';
 import {
   fetchFollowedAuthors,
   fetchFollowingFeed,
@@ -22,27 +23,56 @@ import {
 } from '../lib/audioWorksConfig';
 import { formatArabicDate, formatDuration, kindLabel } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
+import { EditorialPageHeader } from '../components/editorial/EditorialCard';
 import type { Article, Author, PodcastEpisode } from '../types/database';
 
 type LibraryTab = 'articles' | 'poems' | 'audio' | 'podcasts' | 'following';
+
+interface LibrarySnapshot {
+  bookmarks: Array<{ id: string; note: string; article: Article }>;
+  savedEpisodes: Array<{ id: string; episode: PodcastEpisode }>;
+  followedAuthors: Author[];
+  followingFeed: Article[];
+}
+
+const LIBRARY_CACHE_TTL_MS = 60_000;
+const libraryCacheKey = (userId: string) => `priv:user:${userId}:library`;
 
 export function LibraryPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const { playEpisode } = useAudioPlayer();
   const [tab, setTab] = useState<LibraryTab>('articles');
-  const [bookmarks, setBookmarks] = useState<Array<{ id: string; note: string; article: Article }>>([]);
-  const [savedEpisodes, setSavedEpisodes] = useState<Array<{ id: string; episode: PodcastEpisode }>>([]);
-  const [followedAuthors, setFollowedAuthors] = useState<Author[]>([]);
-  const [followingFeed, setFollowingFeed] = useState<Article[]>([]);
-  const [loading, setLoading] = useState(true);
 
-  const load = async () => {
+  const initialCache = user?.id ? peekCached<LibrarySnapshot>(libraryCacheKey(user.id)) : undefined;
+  const [bookmarks, setBookmarks] = useState<Array<{ id: string; note: string; article: Article }>>(
+    () => initialCache?.bookmarks ?? []
+  );
+  const [savedEpisodes, setSavedEpisodes] = useState<Array<{ id: string; episode: PodcastEpisode }>>(
+    () => initialCache?.savedEpisodes ?? []
+  );
+  const [followedAuthors, setFollowedAuthors] = useState<Author[]>(
+    () => initialCache?.followedAuthors ?? []
+  );
+  const [followingFeed, setFollowingFeed] = useState<Article[]>(
+    () => initialCache?.followingFeed ?? []
+  );
+  const [loading, setLoading] = useState<boolean>(() => Boolean(user?.id) && !initialCache);
+  const [hasLoaded, setHasLoaded] = useState<boolean>(() => Boolean(initialCache));
+
+  const persistSnapshot = (userId: string, next: LibrarySnapshot) => {
+    setCached(libraryCacheKey(userId), next, { maxAgeMs: LIBRARY_CACHE_TTL_MS });
+  };
+
+  const load = async (silent = false) => {
     if (!user || !isSupabaseConfigured) {
       setLoading(false);
+      setHasLoaded(true);
       return;
     }
-    setLoading(true);
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const [bms, eps, authors, feed] = await Promise.all([
         fetchUserBookmarks(user.id),
@@ -50,12 +80,22 @@ export function LibraryPage() {
         fetchFollowedAuthors(user.id),
         fetchFollowingFeed(user.id),
       ]);
-      setBookmarks(bms.filter((b) => Boolean(b.article)));
+      const cleanBookmarks = bms.filter((b) => Boolean(b.article));
+      setBookmarks(cleanBookmarks);
       setSavedEpisodes(eps);
       setFollowedAuthors(authors);
       setFollowingFeed(feed);
+      setHasLoaded(true);
+      persistSnapshot(user.id, {
+        bookmarks: cleanBookmarks,
+        savedEpisodes: eps,
+        followedAuthors: authors,
+        followingFeed: feed,
+      });
     } catch {
-      toast('تعذّر تحميل مكتبتك الخاصة.', 'error');
+      if (!silent) {
+        toast('تعذّر تحميل مكتبتك الخاصة.', 'error');
+      }
     } finally {
       setLoading(false);
     }
@@ -67,7 +107,32 @@ export function LibraryPage() {
       path: '/library',
       noindex: true,
     });
-    load();
+    if (!user?.id) {
+      setBookmarks([]);
+      setSavedEpisodes([]);
+      setFollowedAuthors([]);
+      setFollowingFeed([]);
+      setHasLoaded(false);
+      setLoading(false);
+      return;
+    }
+    const cached = peekCached<LibrarySnapshot>(libraryCacheKey(user.id));
+    if (cached) {
+      setBookmarks(cached.bookmarks);
+      setSavedEpisodes(cached.savedEpisodes);
+      setFollowedAuthors(cached.followedAuthors);
+      setFollowingFeed(cached.followingFeed);
+      setHasLoaded(true);
+      setLoading(false);
+      load(true);
+    } else {
+      setBookmarks([]);
+      setSavedEpisodes([]);
+      setFollowedAuthors([]);
+      setFollowingFeed([]);
+      setHasLoaded(false);
+      load(false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
@@ -75,7 +140,14 @@ export function LibraryPage() {
     if (!user) return;
     try {
       await toggleBookmark(articleId, user.id, true);
-      setBookmarks((prev) => prev.filter((b) => b.article.id !== articleId));
+      const nextBookmarks = bookmarks.filter((b) => b.article.id !== articleId);
+      setBookmarks(nextBookmarks);
+      persistSnapshot(user.id, {
+        bookmarks: nextBookmarks,
+        savedEpisodes,
+        followedAuthors,
+        followingFeed,
+      });
       toast('أُزيلت المادة من مكتبتك.', 'success');
     } catch {
       toast('تعذّر إزالة المادة.', 'error');
@@ -86,7 +158,14 @@ export function LibraryPage() {
     if (!user) return;
     try {
       await toggleSaveEpisode(episodeId, user.id, true);
-      setSavedEpisodes((prev) => prev.filter((s) => s.episode.id !== episodeId));
+      const nextEpisodes = savedEpisodes.filter((s) => s.episode.id !== episodeId);
+      setSavedEpisodes(nextEpisodes);
+      persistSnapshot(user.id, {
+        bookmarks,
+        savedEpisodes: nextEpisodes,
+        followedAuthors,
+        followingFeed,
+      });
       toast('أُزيل العمل الصوتي من مكتبتك.', 'success');
     } catch {
       toast('تعذّر الإزالة.', 'error');
@@ -114,39 +193,50 @@ export function LibraryPage() {
   const savedAudioWorks = savedEpisodes.filter((s) => isAudioWorkEpisode(s.episode));
   const savedPodcasts = savedEpisodes.filter((s) => !isAudioWorkEpisode(s.episode));
 
+  const formatCount = (n: number) => (hasLoaded ? ` (${n})` : '');
+
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter">
-      <header className="space-y-1.5">
-        <h1 className="text-3xl sm:text-4xl font-bold text-ink">مكتبتي</h1>
-        <p className="text-sm text-ink-muted">
-          موادك وصوتياتك المحفوظة وقائمة القراءة والاستماع وأحدث ما ينشره الكتّاب الذين تتابعهم — خاصة بحسابك فقط.
-        </p>
-      </header>
+      <EditorialPageHeader
+        kicker="حسابي"
+        title="مكتبتي"
+        description="موادك وصوتياتك المحفوظة وقائمة القراءة والاستماع وأحدث ما ينشره الكتّاب الذين تتابعهم — خاصة بحسابك فقط."
+      />
 
       <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
         <button type="button" onClick={() => setTab('articles')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
-          المقالات ({savedArticles.length})
+          المقالات{formatCount(savedArticles.length)}
         </button>
         <button type="button" onClick={() => setTab('poems')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
-          القصائد ({savedPoems.length})
+          القصائد{formatCount(savedPoems.length)}
         </button>
         <button type="button" onClick={() => setTab('audio')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'audio' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
-          الأغاني والصوتيات ({savedAudioWorks.length})
+          الأغاني والصوتيات{formatCount(savedAudioWorks.length)}
         </button>
         <button type="button" onClick={() => setTab('podcasts')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'podcasts' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
-          البودكاست ({savedPodcasts.length})
+          البودكاست{formatCount(savedPodcasts.length)}
         </button>
         <button type="button" onClick={() => setTab('following')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'following' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
-          من أتابع ({followedAuthors.length})
+          من أتابع{formatCount(followedAuthors.length)}
         </button>
       </div>
 
-      {loading ? (
-        <p className="text-sm text-ink-muted">جارٍ تحميل المكتبة...</p>
+      {loading && !hasLoaded ? (
+        <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden" aria-busy="true">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="p-5 flex items-center justify-between gap-4">
+              <div className="space-y-2.5 flex-1">
+                <div className="h-3 w-40 rounded-md bg-surface-subtle animate-pulse" />
+                <div className="h-5 w-3/4 rounded-md bg-surface-subtle animate-pulse" />
+              </div>
+              <div className="w-9 h-9 rounded-full bg-surface-subtle animate-pulse shrink-0" />
+            </div>
+          ))}
+        </div>
       ) : tab === 'articles' || tab === 'poems' ? (
         (() => {
           const list = tab === 'articles' ? savedArticles : savedPoems;
-          if (list.length === 0) {
+          if (hasLoaded && list.length === 0) {
             return <p className="text-sm text-ink-muted py-8">لم تحفظ أي مواد في هذا القسم بعد.</p>;
           }
           return (

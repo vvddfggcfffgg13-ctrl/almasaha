@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لقصيدة «حمام ياللي على نبنوب» لمحمد بن لعبون (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="88%" y2="97%">
+      <stop offset="0%" stop-color="#0d222c"/>
+      <stop offset="100%" stop-color="#1d4c5b"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="62%" cy="34%" r="62%">
+      <stop offset="0%" stop-color="#e6be7a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0d222c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="314.4" cy="442.8" r="2.8" fill="#84abb7" opacity="0.67"/><circle cx="800.3" cy="145.7" r="1.0" fill="#d2ad57" opacity="0.52"/><circle cx="305.0" cy="314.8" r="2.1" fill="#84abb7" opacity="0.67"/><circle cx="152.5" cy="283.0" r="1.3" fill="#84abb7" opacity="0.64"/><circle cx="227.3" cy="352.8" r="2.1" fill="#d2ad57" opacity="0.70"/><circle cx="1252.5" cy="280.6" r="2.2" fill="#d2ad57" opacity="0.52"/><circle cx="145.7" cy="456.6" r="1.3" fill="#d2ad57" opacity="0.48"/><circle cx="120.9" cy="433.7" r="1.4" fill="#d2ad57" opacity="0.35"/><circle cx="848.2" cy="407.4" r="1.4" fill="#84abb7" opacity="0.69"/><circle cx="220.1" cy="341.9" r="1.6" fill="#d2ad57" opacity="0.28"/><circle cx="1472.6" cy="101.9" r="0.9" fill="#d2ad57" opacity="0.24"/><circle cx="1043.3" cy="456.6" r="2.4" fill="#d2ad57" opacity="0.21"/><circle cx="533.0" cy="441.4" r="1.0" fill="#d2ad57" opacity="0.60"/><circle cx="1401.6" cy="179.6" r="2.4" fill="#d2ad57" opacity="0.73"/><circle cx="1094.2" cy="261.2" r="2.0" fill="#d2ad57" opacity="0.42"/><circle cx="512.1" cy="97.6" r="2.9" fill="#84abb7" opacity="0.36"/>
+        <circle cx="981" cy="303" r="156" fill="#e6be7a" opacity="0.14"/>
+        <circle cx="981" cy="303" r="94" fill="#d2ad57" opacity="0.28"/>
+        <circle cx="981" cy="303" r="94" fill="none" stroke="#d2ad57" stroke-width="1.6" opacity="0.58"/>
+        <path d="M0 528 Q292.96405982226133 418 692.9640598222613 510 Q1160 598 1600 448 L1600 900 L0 900 Z" fill="#11313c" opacity="0.72"/>
+        <path d="M0 625 Q487.03594017773867 535 893.5179700888693 637 Q1280 705 1600 570 L1600 900 L0 900 Z" fill="#08151c" opacity="0.86"/>
+        <path d="M0 721 Q480 666 960 739 T1600 696 L1600 900 L0 900 Z" fill="#021119" opacity="0.94"/>
+        <path d="M801 650 Q981 607 1181 641" fill="none" stroke="#d2ad57" stroke-width="1.4" opacity="0.38"/>
+        <path d="M0 538 Q292.96405982226133 426 692.9640598222613 518" fill="none" stroke="#d2ad57" stroke-width="1.5" opacity="0.4"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d2ad57" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d2ad57" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

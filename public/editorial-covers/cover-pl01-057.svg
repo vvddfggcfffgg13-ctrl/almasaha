@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمناجاة القيد للمعتمد بن عباد (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="77%" y2="93%">
+      <stop offset="0%" stop-color="#1e2315"/>
+      <stop offset="100%" stop-color="#383f2c"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="70%" cy="38%" r="62%">
+      <stop offset="0%" stop-color="#e7c995" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1e2315" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="653.2" cy="434.4" r="1.4" fill="#9b9d9b" opacity="0.23"/><circle cx="219.2" cy="171.3" r="1.4" fill="#dba570" opacity="0.33"/><circle cx="775.8" cy="364.5" r="2.4" fill="#dba570" opacity="0.40"/><circle cx="1347.3" cy="121.1" r="1.2" fill="#9b9d9b" opacity="0.45"/><circle cx="1044.2" cy="118.3" r="1.8" fill="#9b9d9b" opacity="0.41"/><circle cx="522.5" cy="414.8" r="2.0" fill="#dba570" opacity="0.46"/><circle cx="698.0" cy="234.2" r="1.0" fill="#dba570" opacity="0.21"/><circle cx="308.8" cy="257.0" r="3.0" fill="#9b9d9b" opacity="0.58"/><circle cx="809.5" cy="367.0" r="2.8" fill="#9b9d9b" opacity="0.54"/><circle cx="1407.5" cy="171.2" r="2.7" fill="#dba570" opacity="0.35"/><circle cx="855.1" cy="253.4" r="1.4" fill="#dba570" opacity="0.39"/><circle cx="694.9" cy="412.5" r="1.8" fill="#dba570" opacity="0.67"/>
+        <circle cx="780" cy="427" r="111" fill="#dba570" opacity="0.14"/>
+        <polygon points="780,352 835,427 780,502 725,427" fill="none" stroke="#dba570" stroke-width="1.8" opacity="0.52"/>
+        <path d="M531 740 L531 427 Q531 247 780 219 Q1029 247 1029 427 L1029 740" fill="none" stroke="#dba570" stroke-width="2.6" opacity="0.62"/><path d="M589 740 L589 482 Q589 302 780 274 Q971 302 971 482 L971 740" fill="none" stroke="#9b9d9b" stroke-width="2.1" opacity="0.48"/><path d="M647 740 L647 537 Q647 357 780 329 Q913 357 913 537 L913 740" fill="none" stroke="#9b9d9b" stroke-width="1.6" opacity="0.34"/>
+        <path d="M301 740 L301 450 Q396 340 491 450 L491 740" fill="none" stroke="#dba570" stroke-width="1.5" opacity="0.28"/>
+        <path d="M1069 740 L1069 450 Q1164 340 1259 450 L1259 740" fill="none" stroke="#dba570" stroke-width="1.5" opacity="0.28"/>
+        <line x1="210" y1="740" x2="1390" y2="740" stroke="#dba570" stroke-width="1.8" opacity="0.35"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#dba570" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#dba570" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

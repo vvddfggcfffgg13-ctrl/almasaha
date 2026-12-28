@@ -16,6 +16,7 @@ import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { sanitizeUrl } from '../lib/utils';
 import { applyPageSeo, buildBreadcrumbSchema, SITE_ORIGIN } from '../lib/seo';
+import { EditorialPageHeader } from '../components/editorial/EditorialCard';
 
 type InquiryType = 'استفسار' | 'اقتراح' | 'شكوى' | 'مراسلة تحريرية';
 type SubmitState = 'idle' | 'submitting' | 'success' | 'error';
@@ -232,13 +233,12 @@ export function ContactPage() {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-10 animate-soft-enter">
       {/* Header */}
-      <header className="space-y-3 text-center max-w-2xl mx-auto">
-        <p className="text-xs font-semibold text-accent">التواصل الرسمي</p>
-        <h1 className="text-3xl sm:text-5xl font-bold text-ink">اتصل بنا</h1>
-        <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
-          {settings.pages.contact_note}
-        </p>
-      </header>
+      <EditorialPageHeader
+        align="center"
+        kicker="التواصل الرسمي"
+        title="اتصل بنا"
+        description={settings.pages.contact_note}
+      />
 
       {/* Official Email Spotlight Card */}
       <section className="ios-card-lg p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">

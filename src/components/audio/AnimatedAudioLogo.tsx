@@ -207,6 +207,8 @@ export function AnimatedAudioLogo({
             src={logo.imageUrl}
             alt={alt || ''}
             draggable={false}
+            loading="lazy"
+            decoding="async"
             className={`max-w-full max-h-full w-full h-full object-contain object-center pointer-events-none select-none ${logo.animationClass} ${stateClass}`}
           />
         </div>

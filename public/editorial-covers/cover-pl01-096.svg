@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لقصيدة «ذكرت صقلية» لابن حمديس الصقلي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="82%" y2="80%">
+      <stop offset="0%" stop-color="#261512"/>
+      <stop offset="100%" stop-color="#512728"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="52%" cy="35%" r="62%">
+      <stop offset="0%" stop-color="#eed2a6" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#261512" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1451.8" cy="451.7" r="1.8" fill="#e4b27a" opacity="0.67"/><circle cx="1430.9" cy="179.9" r="2.1" fill="#e4b27a" opacity="0.21"/><circle cx="626.8" cy="147.2" r="2.1" fill="#e4b27a" opacity="0.22"/><circle cx="1453.8" cy="258.4" r="2.0" fill="#b98e8f" opacity="0.50"/><circle cx="1291.9" cy="106.9" r="3.0" fill="#b98e8f" opacity="0.75"/><circle cx="1310.3" cy="424.1" r="1.2" fill="#e4b27a" opacity="0.32"/><circle cx="844.1" cy="230.1" r="1.8" fill="#b98e8f" opacity="0.36"/><circle cx="1381.5" cy="249.3" r="2.7" fill="#e4b27a" opacity="0.58"/><circle cx="352.9" cy="333.6" r="2.6" fill="#b98e8f" opacity="0.56"/><circle cx="938.8" cy="378.1" r="1.6" fill="#e4b27a" opacity="0.59"/><circle cx="834.0" cy="169.7" r="2.8" fill="#e4b27a" opacity="0.37"/><circle cx="178.5" cy="456.7" r="1.9" fill="#b98e8f" opacity="0.25"/><circle cx="479.5" cy="388.1" r="1.4" fill="#b98e8f" opacity="0.41"/><circle cx="1353.6" cy="112.1" r="1.1" fill="#e4b27a" opacity="0.40"/><circle cx="735.9" cy="215.9" r="1.8" fill="#b98e8f" opacity="0.62"/><circle cx="1466.0" cy="370.8" r="1.5" fill="#b98e8f" opacity="0.71"/><circle cx="571.4" cy="104.0" r="2.7" fill="#e4b27a" opacity="0.61"/><circle cx="352.3" cy="401.4" r="2.4" fill="#e4b27a" opacity="0.44"/><circle cx="451.7" cy="429.0" r="1.5" fill="#e4b27a" opacity="0.43"/><circle cx="1120.9" cy="368.6" r="2.7" fill="#e4b27a" opacity="0.31"/><circle cx="852.6" cy="352.2" r="1.1" fill="#e4b27a" opacity="0.63"/><circle cx="468.7" cy="376.8" r="2.1" fill="#e4b27a" opacity="0.50"/><circle cx="909.7" cy="155.9" r="2.9" fill="#e4b27a" opacity="0.67"/><circle cx="1164.9" cy="360.2" r="2.5" fill="#e4b27a" opacity="0.64"/><circle cx="1192.1" cy="379.2" r="1.1" fill="#e4b27a" opacity="0.24"/>
+        <circle cx="853" cy="252" r="144" fill="#eed2a6" opacity="0.18"/>
+        <path d="M821 180 A89.28 89.28 0 1 0 908 316.8 A72 72 0 1 1 821 180 Z" fill="#eed2a6" opacity="0.65"/>
+        <path d="M915 544 L915 391 L1010 518 Z" fill="#e4b27a" opacity="0.3" stroke="#e4b27a" stroke-width="1.6"/>
+        <path d="M867 540 Q950 568 1035 538 Z" fill="#160c0b" opacity="0.85" stroke="#b98e8f" stroke-width="1.4"/>
+        <path d="M0 526 Q200 508 400 526 T800 526 T1200 526 T1600 526 L1600 900 L0 900 Z" fill="#3a1c1c" opacity="0.36"/><path d="M0 570 Q200 544 400 570 T800 570 T1200 570 T1600 570 L1600 900 L0 900 Z" fill="#160c0b" opacity="0.46"/><path d="M0 614 Q200 580 400 614 T800 614 T1200 614 T1600 614 L1600 900 L0 900 Z" fill="#3a1c1c" opacity="0.56"/><path d="M0 658 Q200 640 400 658 T800 658 T1200 658 T1600 658 L1600 900 L0 900 Z" fill="#160c0b" opacity="0.66"/><path d="M0 702 Q200 676 400 702 T800 702 T1200 702 T1600 702 L1600 900 L0 900 Z" fill="#3a1c1c" opacity="0.76"/><path d="M0 746 Q200 712 400 746 T800 746 T1200 746 T1600 746 L1600 900 L0 900 Z" fill="#160c0b" opacity="0.86"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e4b27a" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#e4b27a" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

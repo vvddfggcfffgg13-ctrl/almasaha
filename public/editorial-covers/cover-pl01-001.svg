@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لقصيدة «المجرشة» لملا عبود الكرخي — التراث الشعبي العراقي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_iraqi_popular_poetry" x1="0%" y1="0%" x2="77%" y2="82%">
+      <stop offset="0%" stop-color="#13292e"/>
+      <stop offset="100%" stop-color="#23535d"/>
+    </linearGradient>
+    <radialGradient id="rad_iraqi_popular_poetry" cx="62%" cy="37%" r="62%">
+      <stop offset="0%" stop-color="#e6be7a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#13292e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_iraqi_popular_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_iraqi_popular_poetry)"/>
+  <circle cx="620.1" cy="101.1" r="2.5" fill="#dca45f" opacity="0.55"/><circle cx="299.4" cy="394.2" r="2.0" fill="#dca45f" opacity="0.61"/><circle cx="1310.1" cy="443.5" r="1.1" fill="#dca45f" opacity="0.31"/><circle cx="1228.4" cy="445.3" r="1.7" fill="#dca45f" opacity="0.39"/><circle cx="1437.9" cy="195.3" r="2.3" fill="#dca45f" opacity="0.67"/><circle cx="682.3" cy="103.0" r="2.4" fill="#76aec0" opacity="0.55"/><circle cx="202.0" cy="433.9" r="2.1" fill="#dca45f" opacity="0.52"/><circle cx="1156.9" cy="261.7" r="1.8" fill="#dca45f" opacity="0.71"/><circle cx="391.6" cy="118.0" r="1.0" fill="#dca45f" opacity="0.23"/><circle cx="168.6" cy="309.7" r="2.8" fill="#dca45f" opacity="0.30"/><circle cx="424.5" cy="181.8" r="2.5" fill="#76aec0" opacity="0.71"/><circle cx="907.6" cy="429.5" r="2.8" fill="#76aec0" opacity="0.66"/><circle cx="1185.2" cy="136.3" r="1.6" fill="#76aec0" opacity="0.40"/><circle cx="918.3" cy="436.1" r="1.5" fill="#dca45f" opacity="0.70"/><circle cx="499.4" cy="201.5" r="1.0" fill="#76aec0" opacity="0.51"/><circle cx="577.4" cy="164.8" r="1.3" fill="#dca45f" opacity="0.54"/><circle cx="1376.2" cy="138.3" r="2.2" fill="#76aec0" opacity="0.20"/>
+        <circle cx="796" cy="445" r="244" fill="#e6be7a" opacity="0.09"/>
+        <rect x="586" y="231" width="420" height="495" rx="18" fill="#17383e" fill-opacity="0.7" stroke="#dca45f" stroke-width="2.2" opacity="0.82"/>
+        <rect x="610" y="255" width="372" height="447" rx="10" fill="none" stroke="#76aec0" stroke-width="1.3" opacity="0.48"/>
+        <rect x="558" y="211" width="476" height="36" rx="18" fill="#dca45f" fill-opacity="0.28" stroke="#dca45f" stroke-width="1.8"/>
+        <rect x="558" y="709" width="476" height="36" rx="18" fill="#dca45f" fill-opacity="0.28" stroke="#dca45f" stroke-width="1.8"/>
+        <line x1="682" y1="326" x2="910" y2="326" stroke="#dca45f" stroke-width="2.2" opacity="0.58"/><line x1="667" y1="368" x2="925" y2="368" stroke="#dca45f" stroke-width="1.3" opacity="0.34"/><line x1="665" y1="410" x2="927" y2="410" stroke="#dca45f" stroke-width="1.3" opacity="0.34"/><line x1="669" y1="452" x2="923" y2="452" stroke="#dca45f" stroke-width="1.3" opacity="0.34"/><line x1="666" y1="494" x2="926" y2="494" stroke="#dca45f" stroke-width="1.3" opacity="0.34"/><line x1="651" y1="536" x2="941" y2="536" stroke="#dca45f" stroke-width="1.3" opacity="0.34"/><line x1="685" y1="578" x2="907" y2="578" stroke="#dca45f" stroke-width="1.3" opacity="0.34"/><line x1="736" y1="620" x2="856" y2="620" stroke="#dca45f" stroke-width="1.3" opacity="0.34"/>
+        <circle cx="796" cy="283" r="14" fill="none" stroke="#e6be7a" stroke-width="1.8" opacity="0.65"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#dca45f" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#dca45f" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

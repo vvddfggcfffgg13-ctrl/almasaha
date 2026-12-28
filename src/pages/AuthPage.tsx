@@ -288,7 +288,7 @@ export function AuthPage() {
     <div className="max-w-md mx-auto px-4 py-12 sm:py-16 animate-soft-enter">
       <div className="ios-card-lg p-7 sm:p-9 space-y-6">
         <div className="text-center space-y-1.5">
-          <p className="text-xs font-semibold text-accent">المساحة</p>
+          <p className="editorial-kicker text-accent">المساحة</p>
           <h1 className="text-2xl sm:text-3xl font-bold text-ink">
             {mode === 'signin'
               ? 'تسجيل الدخول'

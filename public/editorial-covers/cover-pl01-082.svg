@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمرثية نمر بن عدوان في وضحى (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="92%" y2="83%">
+      <stop offset="0%" stop-color="#1a102c"/>
+      <stop offset="100%" stop-color="#391f40"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="33%" cy="48%" r="62%">
+      <stop offset="0%" stop-color="#ebd09c" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1a102c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="459.4" cy="222.5" r="2.9" fill="#dcab68" opacity="0.26"/><circle cx="694.2" cy="233.0" r="1.3" fill="#dcab68" opacity="0.68"/><circle cx="1157.9" cy="305.2" r="2.8" fill="#dcab68" opacity="0.47"/><circle cx="274.9" cy="462.8" r="1.4" fill="#bf839b" opacity="0.24"/><circle cx="856.3" cy="405.0" r="3.0" fill="#dcab68" opacity="0.23"/><circle cx="700.2" cy="114.7" r="2.0" fill="#bf839b" opacity="0.30"/><circle cx="1028.0" cy="224.8" r="2.5" fill="#bf839b" opacity="0.61"/><circle cx="1019.1" cy="213.6" r="2.2" fill="#bf839b" opacity="0.74"/><circle cx="702.1" cy="102.2" r="2.6" fill="#dcab68" opacity="0.70"/><circle cx="439.3" cy="122.3" r="1.5" fill="#dcab68" opacity="0.35"/><circle cx="476.7" cy="212.6" r="2.6" fill="#dcab68" opacity="0.54"/><circle cx="238.7" cy="255.7" r="1.3" fill="#dcab68" opacity="0.65"/><circle cx="645.3" cy="207.4" r="1.5" fill="#dcab68" opacity="0.56"/><circle cx="474.1" cy="371.1" r="1.7" fill="#dcab68" opacity="0.56"/>
+        <circle cx="895" cy="420" r="220" fill="#ebd09c" opacity="0.14"/>
+        <circle cx="895" cy="420" r="115" fill="#dcab68" opacity="0.18"/>
+        <circle cx="895" cy="420" r="110" fill="none" stroke="#dcab68" stroke-width="1.3" opacity="0.32"/><circle cx="895" cy="420" r="178" fill="none" stroke="#bf839b" stroke-width="1.3" opacity="0.26"/><circle cx="895" cy="420" r="246" fill="none" stroke="#dcab68" stroke-width="1.3" opacity="0.20"/>
+        <line x1="895" y1="74" x2="895" y2="318" stroke="#dcab68" stroke-width="2" opacity="0.62"/>
+        <polygon points="895,318 953,378 937,488 895,528 853,488 837,378" fill="#261333" fill-opacity="0.72" stroke="#dcab68" stroke-width="2.5"/>
+        <polygon points="895,348 923,402 913,468 895,492 877,468 867,402" fill="#ebd09c" opacity="0.45"/>
+        <circle cx="895" cy="426" r="18" fill="#ebd09c" opacity="0.82"/>
+        <path d="M655 725 L1135 725" stroke="#dcab68" stroke-width="1.4" opacity="0.32"/>
+        <path d="M0 680 Q895 610 1600 695 L1600 900 L0 900 Z" fill="#100a1b" opacity="0.78"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#dcab68" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#dcab68" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

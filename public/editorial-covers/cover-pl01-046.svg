@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة حاتم الطائي في الجود والذكر الحسن (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="82%" y2="98%">
+      <stop offset="0%" stop-color="#1d1622"/>
+      <stop offset="100%" stop-color="#482838"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="40%" cy="35%" r="62%">
+      <stop offset="0%" stop-color="#eed2a6" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1d1622" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1133.1" cy="218.7" r="1.0" fill="#dcb173" opacity="0.63"/><circle cx="1175.5" cy="378.8" r="3.0" fill="#dcb173" opacity="0.26"/><circle cx="291.3" cy="154.9" r="1.5" fill="#b88994" opacity="0.34"/><circle cx="701.9" cy="362.0" r="1.3" fill="#dcb173" opacity="0.23"/><circle cx="342.2" cy="456.8" r="1.5" fill="#b88994" opacity="0.28"/><circle cx="1145.6" cy="249.4" r="2.4" fill="#dcb173" opacity="0.34"/><circle cx="1198.5" cy="418.3" r="2.7" fill="#b88994" opacity="0.70"/><circle cx="1327.4" cy="309.6" r="2.8" fill="#dcb173" opacity="0.43"/><circle cx="669.3" cy="295.6" r="2.7" fill="#dcb173" opacity="0.58"/><circle cx="247.2" cy="189.1" r="2.2" fill="#b88994" opacity="0.30"/><circle cx="860.7" cy="98.4" r="1.8" fill="#b88994" opacity="0.67"/><circle cx="1084.7" cy="455.5" r="2.8" fill="#b88994" opacity="0.44"/><circle cx="295.3" cy="282.3" r="2.3" fill="#dcb173" opacity="0.20"/><circle cx="904.2" cy="346.9" r="2.3" fill="#b88994" opacity="0.25"/><circle cx="1058.3" cy="147.9" r="2.7" fill="#dcb173" opacity="0.26"/><circle cx="424.9" cy="375.5" r="2.2" fill="#b88994" opacity="0.61"/><circle cx="229.8" cy="420.0" r="2.1" fill="#dcb173" opacity="0.39"/><circle cx="204.7" cy="119.8" r="1.3" fill="#dcb173" opacity="0.46"/><circle cx="204.6" cy="346.0" r="1.2" fill="#dcb173" opacity="0.72"/><circle cx="497.4" cy="233.7" r="1.8" fill="#dcb173" opacity="0.59"/>
+        <circle cx="693" cy="390" r="220" fill="#eed2a6" opacity="0.14"/>
+        <circle cx="693" cy="390" r="115" fill="#dcb173" opacity="0.18"/>
+        <circle cx="693" cy="390" r="110" fill="none" stroke="#dcb173" stroke-width="1.3" opacity="0.32"/><circle cx="693" cy="390" r="178" fill="none" stroke="#b88994" stroke-width="1.3" opacity="0.26"/><circle cx="693" cy="390" r="246" fill="none" stroke="#dcb173" stroke-width="1.3" opacity="0.20"/>
+        <line x1="693" y1="74" x2="693" y2="288" stroke="#dcb173" stroke-width="2" opacity="0.62"/>
+        <polygon points="693,288 751,348 735,458 693,498 651,458 635,348" fill="#311d2c" fill-opacity="0.72" stroke="#dcb173" stroke-width="2.5"/>
+        <polygon points="693,318 721,372 711,438 693,462 675,438 665,372" fill="#eed2a6" opacity="0.45"/>
+        <circle cx="693" cy="396" r="18" fill="#eed2a6" opacity="0.82"/>
+        <path d="M453 725 L933 725" stroke="#dcb173" stroke-width="1.4" opacity="0.32"/>
+        <path d="M0 680 Q693 610 1600 695 L1600 900 L0 900 Z" fill="#120c13" opacity="0.78"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#dcb173" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#dcb173" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

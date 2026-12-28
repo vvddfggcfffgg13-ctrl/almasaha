@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة يا دجلة الخير: أمواج نهر دجلة وأقواس بغداد عند الغسق">
+  <defs>
+    <linearGradient id="bg_cover_pc01_01_dijla_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f2430"/>
+      <stop offset="100%" stop-color="#1f4e5f"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_01_dijla_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#d8a85c" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0f2430" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_01_dijla_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_01_dijla_svg)"/>
+  
+      <circle cx="800" cy="295" r="140" fill="#d8a85c" opacity="0.18"/>
+      <circle cx="800" cy="295" r="95" fill="none" stroke="#d8a85c" stroke-width="2" opacity="0.65"/>
+      <path d="M540 560 Q800 180 1060 560" fill="none" stroke="#d8a85c" stroke-width="2.5" opacity="0.48"/>
+      <path d="M620 560 Q800 265 980 560" fill="none" stroke="#7db0be" stroke-width="1.8" opacity="0.42"/>
+      <path d="M0 590 Q240 535 480 585 T960 580 T1440 565 T1600 590 L1600 900 L0 900 Z" fill="#0b1b24" opacity="0.72"/>
+      <path d="M0 650 Q260 610 520 655 T1040 645 T1600 660 L1600 900 L0 900 Z" fill="#133340" opacity="0.82"/>
+      <path d="M0 725 Q300 685 600 730 T1200 720 T1600 735 L1600 900 L0 900 Z" fill="#08131a" opacity="0.92"/>
+      <g stroke="#d8a85c" stroke-width="1.5" opacity="0.45">
+        <line x1="650" y1="620" x2="950" y2="620"/><line x1="685" y1="655" x2="915" y2="655"/><line x1="720" y1="690" x2="880" y2="690"/>
+      </g>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d8a85c" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

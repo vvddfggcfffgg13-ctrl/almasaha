@@ -85,8 +85,8 @@ export function FounderPage() {
           </div>
 
           <div className="space-y-2 min-w-0 flex-1">
-            <p className="text-xs font-semibold text-accent">المؤسس والإدارة</p>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-ink leading-tight">
+            <p className="editorial-kicker">المؤسس والإدارة</p>
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-ink leading-[1.22]">
               {FOUNDER_FULL_NAME}
             </h1>
             <p className="text-base sm:text-lg font-medium text-ink-secondary">
@@ -128,8 +128,8 @@ export function FounderPage() {
 
       {/* Official Magazine Information */}
       <section className="ios-card p-6 sm:p-8 space-y-5" aria-labelledby="magazine-info-heading">
-        <div className="space-y-1">
-          <p className="text-xs font-semibold text-accent">الانتماء المؤسسي</p>
+        <div className="space-y-1 pb-3 editorial-rule-subtle">
+          <p className="editorial-kicker">الانتماء المؤسسي</p>
           <h2 id="magazine-info-heading" className="text-xl sm:text-2xl font-bold text-ink">
             {SITE_NAME_FULL}
           </h2>
@@ -179,7 +179,7 @@ export function FounderPage() {
         <div className="grid sm:grid-cols-2 gap-4">
           <Link
             to="/about"
-            className="ios-tap ios-card p-5 flex items-center justify-between gap-4 group"
+            className="ios-tap editorial-card-hover ios-card p-5 flex items-center justify-between gap-4 group"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent inline-flex items-center justify-center shrink-0">
@@ -197,7 +197,7 @@ export function FounderPage() {
 
           <Link
             to="/editorial-board"
-            className="ios-tap ios-card p-5 flex items-center justify-between gap-4 group"
+            className="ios-tap editorial-card-hover ios-card p-5 flex items-center justify-between gap-4 group"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent inline-flex items-center justify-center shrink-0">
@@ -215,7 +215,7 @@ export function FounderPage() {
 
           <Link
             to="/editorial-policy"
-            className="ios-tap ios-card p-5 flex items-center justify-between gap-4 group"
+            className="ios-tap editorial-card-hover ios-card p-5 flex items-center justify-between gap-4 group"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent inline-flex items-center justify-center shrink-0">
@@ -233,7 +233,7 @@ export function FounderPage() {
 
           <Link
             to="/contact"
-            className="ios-tap ios-card p-5 flex items-center justify-between gap-4 group"
+            className="ios-tap editorial-card-hover ios-card p-5 flex items-center justify-between gap-4 group"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent inline-flex items-center justify-center shrink-0">

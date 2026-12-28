@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لقصيدة «حنين إلى العراق» لعبد المحسن الكاظمي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="90%" y2="80%">
+      <stop offset="0%" stop-color="#251a1b"/>
+      <stop offset="100%" stop-color="#3f3632"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="64%" cy="31%" r="62%">
+      <stop offset="0%" stop-color="#e7c995" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#251a1b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1235.4" cy="367.0" r="2.1" fill="#daa66c" opacity="0.40"/><circle cx="436.9" cy="287.2" r="2.5" fill="#daa66c" opacity="0.23"/><circle cx="1118.4" cy="306.1" r="2.5" fill="#daa66c" opacity="0.70"/><circle cx="862.1" cy="366.9" r="2.5" fill="#daa66c" opacity="0.50"/><circle cx="1112.8" cy="255.1" r="2.7" fill="#a4a88e" opacity="0.37"/><circle cx="965.5" cy="124.8" r="2.5" fill="#daa66c" opacity="0.62"/><circle cx="282.1" cy="118.0" r="1.3" fill="#a4a88e" opacity="0.34"/><circle cx="327.6" cy="416.7" r="1.2" fill="#daa66c" opacity="0.31"/><circle cx="413.5" cy="228.3" r="1.0" fill="#a4a88e" opacity="0.40"/><circle cx="733.9" cy="292.1" r="1.3" fill="#a4a88e" opacity="0.43"/><circle cx="1250.1" cy="157.5" r="1.5" fill="#daa66c" opacity="0.23"/><circle cx="950.0" cy="364.8" r="1.6" fill="#a4a88e" opacity="0.65"/><circle cx="363.9" cy="249.3" r="3.0" fill="#daa66c" opacity="0.24"/><circle cx="227.9" cy="296.0" r="1.2" fill="#a4a88e" opacity="0.49"/><circle cx="450.5" cy="234.0" r="1.0" fill="#daa66c" opacity="0.23"/><circle cx="124.5" cy="402.3" r="1.3" fill="#a4a88e" opacity="0.70"/><circle cx="1275.7" cy="445.3" r="1.3" fill="#daa66c" opacity="0.39"/><circle cx="321.9" cy="409.8" r="1.9" fill="#daa66c" opacity="0.62"/><circle cx="842.3" cy="243.1" r="2.0" fill="#a4a88e" opacity="0.26"/><circle cx="421.5" cy="178.1" r="2.5" fill="#a4a88e" opacity="0.43"/><circle cx="607.4" cy="190.6" r="2.6" fill="#daa66c" opacity="0.62"/><circle cx="777.0" cy="205.9" r="2.8" fill="#daa66c" opacity="0.25"/>
+        <circle cx="778" cy="294" r="136" fill="#daa66c" opacity="0.16"/>
+        <circle cx="778" cy="294" r="92" fill="none" stroke="#daa66c" stroke-width="2" opacity="0.62"/>
+        <path d="M518 553 Q778 177 1038 553" fill="none" stroke="#daa66c" stroke-width="2.4" opacity="0.46"/>
+        <path d="M598 553 Q778 262 958 553" fill="none" stroke="#a4a88e" stroke-width="1.6" opacity="0.38"/>
+        <path d="M0 553 Q195.57073689997196 508 455.57073689997196 558 T1007.785368449986 545 T1600 563 L1600 900 L0 900 Z" fill="#312825" opacity="0.72"/>
+        <path d="M0 627 Q364.42926310002804 589 625.7717052400112 635 T1200 615 T1600 639 L1600 900 L0 900 Z" fill="#151111" opacity="0.82"/>
+        <path d="M0 716 Q360 688 720 726 T1600 710 L1600 900 L0 900 Z" fill="#110d0d" opacity="0.92"/>
+        <g><line x1="605" y1="583" x2="951" y2="583" stroke="#daa66c" stroke-width="1.8" opacity="0.50"/><line x1="613" y1="611" x2="943" y2="611" stroke="#daa66c" stroke-width="1.7" opacity="0.44"/><line x1="632" y1="639" x2="924" y2="639" stroke="#daa66c" stroke-width="1.5" opacity="0.38"/><line x1="656" y1="667" x2="900" y2="667" stroke="#daa66c" stroke-width="1.4" opacity="0.32"/><line x1="679" y1="695" x2="877" y2="695" stroke="#daa66c" stroke-width="1.2" opacity="0.26"/><line x1="680" y1="723" x2="876" y2="723" stroke="#daa66c" stroke-width="1.1" opacity="0.20"/></g>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#daa66c" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#daa66c" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

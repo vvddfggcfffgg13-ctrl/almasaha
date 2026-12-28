@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لحكم راشد الخلاوي النبطية (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="92%" y2="82%">
+      <stop offset="0%" stop-color="#1c1930"/>
+      <stop offset="100%" stop-color="#32365e"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="56%" cy="46%" r="62%">
+      <stop offset="0%" stop-color="#ead1a4" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1c1930" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1188.3" cy="314.4" r="1.9" fill="#d3b36e" opacity="0.34"/><circle cx="1065.9" cy="146.9" r="2.0" fill="#d3b36e" opacity="0.34"/><circle cx="975.3" cy="311.1" r="2.1" fill="#d3b36e" opacity="0.33"/><circle cx="863.5" cy="197.3" r="1.9" fill="#d3b36e" opacity="0.31"/><circle cx="216.2" cy="397.5" r="2.6" fill="#d3b36e" opacity="0.44"/><circle cx="1257.4" cy="133.5" r="1.0" fill="#d3b36e" opacity="0.46"/><circle cx="1451.8" cy="211.5" r="1.8" fill="#8d9cd0" opacity="0.57"/><circle cx="1296.3" cy="286.1" r="1.0" fill="#d3b36e" opacity="0.36"/><circle cx="455.7" cy="406.4" r="1.3" fill="#d3b36e" opacity="0.63"/><circle cx="599.1" cy="209.3" r="1.0" fill="#d3b36e" opacity="0.28"/><circle cx="844.8" cy="270.5" r="2.1" fill="#d3b36e" opacity="0.33"/><circle cx="819.4" cy="348.4" r="2.3" fill="#d3b36e" opacity="0.51"/><circle cx="1168.4" cy="415.2" r="1.9" fill="#8d9cd0" opacity="0.41"/><circle cx="546.0" cy="181.8" r="1.2" fill="#8d9cd0" opacity="0.60"/><circle cx="1363.6" cy="235.8" r="3.0" fill="#8d9cd0" opacity="0.69"/><circle cx="1403.7" cy="124.1" r="2.4" fill="#d3b36e" opacity="0.30"/><circle cx="297.6" cy="166.2" r="2.1" fill="#8d9cd0" opacity="0.67"/><circle cx="824.1" cy="162.9" r="1.5" fill="#8d9cd0" opacity="0.21"/>
+        <circle cx="985" cy="249" r="133" fill="#ead1a4" opacity="0.14"/>
+        <circle cx="985" cy="249" r="78" fill="#d3b36e" opacity="0.28"/>
+        <circle cx="985" cy="249" r="78" fill="none" stroke="#d3b36e" stroke-width="1.6" opacity="0.58"/>
+        <path d="M0 522 Q344.68707993626595 412 744.687079936266 504 Q1160 592 1600 442 L1600 900 L0 900 Z" fill="#242445" opacity="0.72"/>
+        <path d="M0 625 Q435.31292006373405 535 867.656460031867 637 Q1280 705 1600 570 L1600 900 L0 900 Z" fill="#10101e" opacity="0.86"/>
+        <path d="M0 734 Q480 679 960 752 T1600 709 L1600 900 L0 900 Z" fill="#0a0c1b" opacity="0.94"/>
+        <path d="M805 650 Q985 607 1185 641" fill="none" stroke="#d3b36e" stroke-width="1.4" opacity="0.38"/>
+        <path d="M0 532 Q344.68707993626595 420 744.687079936266 512" fill="none" stroke="#d3b36e" stroke-width="1.5" opacity="0.4"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d3b36e" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d3b36e" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

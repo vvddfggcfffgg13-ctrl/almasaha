@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لقصيدة «يا ليل الصب متى غده» للحصري القيرواني (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="92%" y2="90%">
+      <stop offset="0%" stop-color="#1c1f1c"/>
+      <stop offset="100%" stop-color="#3c382d"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="69%" cy="48%" r="62%">
+      <stop offset="0%" stop-color="#ead09e" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1c1f1c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1160.6" cy="242.2" r="1.1" fill="#d6b070" opacity="0.23"/><circle cx="940.3" cy="390.4" r="1.4" fill="#d6b070" opacity="0.57"/><circle cx="575.9" cy="297.1" r="0.9" fill="#d6b070" opacity="0.61"/><circle cx="819.5" cy="397.8" r="0.9" fill="#d6b070" opacity="0.21"/><circle cx="1289.7" cy="395.8" r="2.4" fill="#d6b070" opacity="0.24"/><circle cx="1291.6" cy="399.4" r="1.8" fill="#d6b070" opacity="0.65"/><circle cx="1234.8" cy="112.1" r="0.9" fill="#d6b070" opacity="0.52"/><circle cx="992.9" cy="123.9" r="1.7" fill="#a39282" opacity="0.62"/><circle cx="308.1" cy="436.2" r="2.6" fill="#a39282" opacity="0.48"/><circle cx="911.9" cy="172.2" r="1.1" fill="#d6b070" opacity="0.74"/><circle cx="537.7" cy="99.3" r="2.3" fill="#d6b070" opacity="0.37"/>
+        <circle cx="794" cy="370" r="220" fill="#ead09e" opacity="0.14"/>
+        <circle cx="794" cy="370" r="115" fill="#d6b070" opacity="0.18"/>
+        <circle cx="794" cy="370" r="110" fill="none" stroke="#d6b070" stroke-width="1.3" opacity="0.32"/><circle cx="794" cy="370" r="178" fill="none" stroke="#a39282" stroke-width="1.3" opacity="0.26"/><circle cx="794" cy="370" r="246" fill="none" stroke="#d6b070" stroke-width="1.3" opacity="0.20"/>
+        <line x1="794" y1="74" x2="794" y2="268" stroke="#d6b070" stroke-width="2" opacity="0.62"/>
+        <polygon points="794,268 852,328 836,438 794,478 752,438 736,328" fill="#2b2a22" fill-opacity="0.72" stroke="#d6b070" stroke-width="2.5"/>
+        <polygon points="794,298 822,352 812,418 794,442 776,418 766,352" fill="#ead09e" opacity="0.45"/>
+        <circle cx="794" cy="376" r="18" fill="#ead09e" opacity="0.82"/>
+        <path d="M554 725 L1034 725" stroke="#d6b070" stroke-width="1.4" opacity="0.32"/>
+        <path d="M0 680 Q794 610 1600 695 L1600 900 L0 900 Z" fill="#111210" opacity="0.78"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d6b070" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d6b070" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

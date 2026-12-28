@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقاطع من «كفي الملام» لفهد العسكر (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="92%" y2="85%">
+      <stop offset="0%" stop-color="#181d20"/>
+      <stop offset="100%" stop-color="#323937"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="37%" cy="53%" r="62%">
+      <stop offset="0%" stop-color="#e7c995" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#181d20" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1444.6" cy="280.2" r="1.4" fill="#9caa91" opacity="0.21"/><circle cx="1350.2" cy="162.0" r="1.9" fill="#9caa91" opacity="0.54"/><circle cx="565.1" cy="255.0" r="1.4" fill="#d8a670" opacity="0.53"/><circle cx="512.2" cy="176.6" r="1.9" fill="#d8a670" opacity="0.73"/><circle cx="1277.0" cy="294.2" r="2.3" fill="#d8a670" opacity="0.58"/><circle cx="157.0" cy="337.3" r="2.5" fill="#d8a670" opacity="0.59"/><circle cx="1011.8" cy="97.2" r="1.9" fill="#9caa91" opacity="0.47"/><circle cx="1249.2" cy="409.0" r="2.1" fill="#d8a670" opacity="0.28"/><circle cx="122.9" cy="202.8" r="1.8" fill="#9caa91" opacity="0.69"/><circle cx="1026.0" cy="170.6" r="2.4" fill="#d8a670" opacity="0.38"/><circle cx="1219.2" cy="348.7" r="1.3" fill="#9caa91" opacity="0.45"/><circle cx="1300.6" cy="317.3" r="1.5" fill="#9caa91" opacity="0.40"/><circle cx="675.3" cy="235.0" r="2.8" fill="#d8a670" opacity="0.52"/><circle cx="412.6" cy="224.9" r="2.8" fill="#d8a670" opacity="0.28"/><circle cx="797.0" cy="162.0" r="1.6" fill="#d8a670" opacity="0.34"/><circle cx="138.1" cy="412.6" r="1.2" fill="#9caa91" opacity="0.42"/><circle cx="1290.9" cy="242.2" r="1.0" fill="#d8a670" opacity="0.42"/><circle cx="201.2" cy="155.4" r="2.3" fill="#9caa91" opacity="0.56"/>
+        <circle cx="791" cy="298" r="102" fill="#e7c995" opacity="0.18"/>
+        <path d="M759 247 A63.24 63.24 0 1 0 846 343.9 A51 51 0 1 1 759 247 Z" fill="#e7c995" opacity="0.65"/>
+        <path d="M783 533 L783 380 L878 507 Z" fill="#d8a670" opacity="0.3" stroke="#d8a670" stroke-width="1.6"/>
+        <path d="M735 529 Q818 557 903 527 Z" fill="#0f1213" opacity="0.85" stroke="#9caa91" stroke-width="1.4"/>
+        <path d="M0 515 Q200 497 400 515 T800 515 T1200 515 T1600 515 L1600 900 L0 900 Z" fill="#242b2a" opacity="0.36"/><path d="M0 559 Q200 533 400 559 T800 559 T1200 559 T1600 559 L1600 900 L0 900 Z" fill="#0f1213" opacity="0.46"/><path d="M0 603 Q200 569 400 603 T800 603 T1200 603 T1600 603 L1600 900 L0 900 Z" fill="#242b2a" opacity="0.56"/><path d="M0 647 Q200 629 400 647 T800 647 T1200 647 T1600 647 L1600 900 L0 900 Z" fill="#0f1213" opacity="0.66"/><path d="M0 691 Q200 665 400 691 T800 691 T1200 691 T1600 691 L1600 900 L0 900 Z" fill="#242b2a" opacity="0.76"/><path d="M0 735 Q200 701 400 735 T800 735 T1200 735 T1600 735 L1600 900 L0 900 Z" fill="#0f1213" opacity="0.86"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d8a670" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d8a670" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

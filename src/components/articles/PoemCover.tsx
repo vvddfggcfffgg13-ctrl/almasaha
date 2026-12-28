@@ -212,15 +212,15 @@ export function PoemCover({
     variant === 'hero'
       ? 'p-6 sm:p-10 md:p-12'
       : variant === 'card'
-      ? 'p-5 sm:p-6'
-      : 'p-4 sm:p-5';
+      ? 'p-3 sm:p-5'
+      : 'p-2.5 sm:p-4';
 
   const titleClass =
     variant === 'hero'
       ? 'text-2xl sm:text-4xl md:text-[2.75rem] leading-[1.3]'
       : variant === 'card'
-      ? 'text-xl sm:text-[1.45rem] leading-[1.35] line-clamp-2'
-      : 'text-lg sm:text-xl leading-[1.35] line-clamp-2';
+      ? 'text-sm sm:text-lg md:text-xl leading-[1.35] line-clamp-2'
+      : 'text-xs sm:text-base leading-[1.35] line-clamp-2';
 
   const excerptClass =
     variant === 'hero'
@@ -247,6 +247,7 @@ export function PoemCover({
             referrerPolicy={imageRetried ? undefined : 'no-referrer'}
             loading={priority ? 'eager' : 'lazy'}
             decoding="async"
+            fetchPriority={priority ? 'high' : 'low'}
             onError={() => {
               if (!imageRetried) {
                 setImageRetried(true);
@@ -254,7 +255,7 @@ export function PoemCover({
                 setImageFailed(true);
               }
             }}
-            className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+            className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-300 ease-out group-hover:scale-[1.02]"
           />
           {showTextOnPhoto && (
             /* Balanced literary scrim for crisp Arabic contrast without hiding artwork */
@@ -288,8 +289,10 @@ export function PoemCover({
           aria-hidden="true"
           width={180}
           height={180}
+          loading="lazy"
+          decoding="async"
           className={`pointer-events-none absolute -bottom-5 -left-5 opacity-[0.06] ${
-            variant === 'hero' ? 'w-44 h-44 sm:w-56 sm:h-56' : 'w-28 h-28 sm:w-32 sm:h-32'
+            variant === 'hero' ? 'w-44 h-44 sm:w-56 sm:h-56' : 'w-20 h-20 sm:w-28 sm:h-28'
           }`}
         />
       )}
@@ -298,14 +301,14 @@ export function PoemCover({
       {(!hasPhoto || showTextOnPhoto) && (
       <div className={`relative z-10 h-full w-full flex flex-col justify-between ${paddingClass}`}>
         {/* Top editorial row */}
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-2">
           <span
-            className={`text-[11px] sm:text-xs font-semibold tracking-wide ${
+            className={`text-[9px] sm:text-xs font-semibold tracking-wide truncate ${
               hasPhoto ? 'text-[#F5EFE4]/90' : palette.badgeClass
             }`}
           >
             {formLabel}
-            {isIraqi && formLabel !== 'شعر شعبي عراقي' ? ' · شعر شعبي عراقي' : ''}
+            {isIraqi && formLabel !== 'شعر شعبي عراقي' ? ' · شعبي عراقي' : ''}
           </span>
 
           <span
@@ -318,7 +321,9 @@ export function PoemCover({
               alt="مجلة المساحة"
               width={16}
               height={16}
-              className="w-3.5 h-3.5 sm:w-4 sm:h-4 opacity-90"
+              loading="lazy"
+              decoding="async"
+              className="w-3 h-3 sm:w-4 sm:h-4 opacity-90"
             />
             <span className="hidden sm:inline">ALMASAHA</span>
           </span>
@@ -347,18 +352,18 @@ export function PoemCover({
           )}
 
           <div
-            className={`flex items-center gap-2.5 pt-1 ${
+            className={`flex items-center gap-1.5 sm:gap-2.5 pt-0.5 sm:pt-1 ${
               variant === 'hero' ? 'justify-center' : 'justify-start'
             }`}
           >
             <span
               aria-hidden="true"
-              className={`h-[1.5px] w-7 sm:w-9 rounded-full shrink-0 ${
+              className={`h-[1.5px] w-4 sm:w-8 rounded-full shrink-0 ${
                 hasPhoto ? 'bg-[#E5C996]/85' : palette.accentLine
               }`}
             />
             <span
-              className={`text-xs sm:text-sm font-medium ${
+              className={`text-[10px] sm:text-sm font-medium truncate ${
                 hasPhoto ? 'text-[#F5EFE4]' : palette.textSecondary
               }`}
             >

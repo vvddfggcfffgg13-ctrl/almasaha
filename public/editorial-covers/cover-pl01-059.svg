@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لموشح «هل درى ظبي الحمى» لابن سهل الأندلسي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="88%" y2="90%">
+      <stop offset="0%" stop-color="#251017"/>
+      <stop offset="100%" stop-color="#4c2732"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="46%" cy="53%" r="62%">
+      <stop offset="0%" stop-color="#f0d2a0" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#251017" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1249.5" cy="160.8" r="2.5" fill="#bd95a4" opacity="0.35"/><circle cx="1367.3" cy="427.2" r="2.8" fill="#e4b177" opacity="0.58"/><circle cx="1457.3" cy="415.5" r="2.2" fill="#e4b177" opacity="0.31"/><circle cx="169.4" cy="371.9" r="2.3" fill="#e4b177" opacity="0.58"/><circle cx="1402.0" cy="311.4" r="2.8" fill="#e4b177" opacity="0.74"/><circle cx="892.3" cy="133.3" r="2.8" fill="#e4b177" opacity="0.38"/><circle cx="1013.0" cy="159.2" r="2.3" fill="#bd95a4" opacity="0.45"/><circle cx="1264.2" cy="390.8" r="1.1" fill="#e4b177" opacity="0.69"/><circle cx="1285.2" cy="316.9" r="2.6" fill="#e4b177" opacity="0.53"/><circle cx="762.9" cy="111.4" r="2.9" fill="#bd95a4" opacity="0.60"/><circle cx="1231.7" cy="216.6" r="1.5" fill="#bd95a4" opacity="0.25"/>
+        <circle cx="786" cy="366" r="93" fill="#e4b177" opacity="0.14"/>
+        <polygon points="786,291 841,366 786,441 731,366" fill="none" stroke="#e4b177" stroke-width="1.8" opacity="0.52"/>
+        <path d="M522 740 L522 366 Q522 186 786 158 Q1050 186 1050 366 L1050 740" fill="none" stroke="#e4b177" stroke-width="2.6" opacity="0.62"/><path d="M580 740 L580 421 Q580 241 786 213 Q992 241 992 421 L992 740" fill="none" stroke="#bd95a4" stroke-width="2.1" opacity="0.48"/><path d="M638 740 L638 476 Q638 296 786 268 Q934 296 934 476 L934 740" fill="none" stroke="#bd95a4" stroke-width="1.6" opacity="0.34"/>
+        <path d="M292 740 L292 450 Q387 340 482 450 L482 740" fill="none" stroke="#e4b177" stroke-width="1.5" opacity="0.28"/>
+        <path d="M1090 740 L1090 450 Q1185 340 1280 450 L1280 740" fill="none" stroke="#e4b177" stroke-width="1.5" opacity="0.28"/>
+        <line x1="210" y1="740" x2="1390" y2="740" stroke="#e4b177" stroke-width="1.8" opacity="0.35"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e4b177" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#e4b177" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

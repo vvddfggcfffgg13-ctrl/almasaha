@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة القيامة: جدار متشقق رمزي وضوء فجر برتقالي يخترق الظلمة">
+  <defs>
+    <linearGradient id="bg_cover_pc01_14_qiyama_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#171110"/>
+      <stop offset="100%" stop-color="#3d221c"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_14_qiyama_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#e68854" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#171110" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_14_qiyama_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_14_qiyama_svg)"/>
+  
+      <rect x="260" y="130" width="1080" height="640" fill="none" stroke="#9e7c72" stroke-opacity="0.28" stroke-width="2"/>
+      <path d="M800 130 L760 290 L835 390 L740 530 L820 640 L790 770" fill="none" stroke="#e68854" stroke-width="5" opacity="0.9"/>
+      <path d="M800 130 L760 290 L835 390 L740 530 L820 640 L790 770" fill="none" stroke="#ffd2a6" stroke-width="2" opacity="0.7"/>
+      <circle cx="785" cy="450" r="190" fill="#e68854" opacity="0.14"/>
+      <g stroke="#9e7c72" stroke-opacity="0.26" stroke-width="2">
+        <line x1="360" y1="300" x2="640" y2="300"/><line x1="940" y1="300" x2="1240" y2="300"/>
+        <line x1="360" y1="560" x2="620" y2="560"/><line x1="960" y1="560" x2="1240" y2="560"/>
+      </g>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e68854" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

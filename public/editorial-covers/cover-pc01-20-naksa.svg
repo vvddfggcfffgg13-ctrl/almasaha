@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة هوامش على دفتر النكسة: صفحات دفتر مفتوح مشطوب بخط أحمر داكن">
+  <defs>
+    <linearGradient id="bg_cover_pc01_20_naksa_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b1a1f"/>
+      <stop offset="100%" stop-color="#3b2c32"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_20_naksa_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#d45c5c" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#1b1a1f" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_20_naksa_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_20_naksa_svg)"/>
+  
+      <rect x="400" y="210" width="380" height="480" rx="10" fill="#cfc7ba" opacity="0.14" stroke="#cfc7ba" stroke-width="2" stroke-opacity="0.45"/>
+      <rect x="820" y="210" width="380" height="480" rx="10" fill="#cfc7ba" opacity="0.1" stroke="#cfc7ba" stroke-width="2" stroke-opacity="0.4"/>
+      <g stroke="#cfc7ba" stroke-opacity="0.28" stroke-width="2">
+        <line x1="450" y1="300" x2="730" y2="300"/><line x1="450" y1="360" x2="730" y2="360"/>
+        <line x1="450" y1="420" x2="730" y2="420"/><line x1="870" y1="300" x2="1150" y2="300"/>
+        <line x1="870" y1="360" x2="1150" y2="360"/><line x1="870" y1="420" x2="1150" y2="420"/>
+      </g>
+      <line x1="360" y1="650" x2="1240" y2="250" stroke="#d45c5c" stroke-width="7" opacity="0.88"/>
+      <line x1="800" y1="190" x2="800" y2="710" stroke="#d45c5c" stroke-width="2" opacity="0.5"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d45c5c" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

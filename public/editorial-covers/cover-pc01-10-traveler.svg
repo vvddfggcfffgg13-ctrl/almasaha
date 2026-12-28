@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة مسافر بلا حقائب: ظلال أفق وطريق رملي مفتوح تحت سماء مغتربة">
+  <defs>
+    <linearGradient id="bg_cover_pc01_10_traveler_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1c2833"/>
+      <stop offset="100%" stop-color="#3b4c5e"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_10_traveler_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#d9b37c" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#1c2833" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_10_traveler_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_10_traveler_svg)"/>
+  
+      <path d="M0 540 Q380 465 800 535 T1600 510 L1600 900 L0 900 Z" fill="#131c24"/>
+      <path d="M785 530 Q740 690 480 900 L1120 900 Q860 690 815 530 Z" fill="#d9b37c" opacity="0.22"/>
+      <circle cx="800" cy="360" r="175" fill="none" stroke="#d9b37c" stroke-opacity="0.32" stroke-width="1.5"/>
+      <path d="M792 490 L800 410 L808 490 Z" fill="#e6cfa8" opacity="0.75"/>
+      <circle cx="800" cy="396" r="10" fill="#e6cfa8" opacity="0.8"/>
+      <line x1="200" y1="220" x2="540" y2="220" stroke="#94a6b8" stroke-opacity="0.25" stroke-width="2"/>
+      <line x1="1060" y1="280" x2="1400" y2="280" stroke="#94a6b8" stroke-opacity="0.25" stroke-width="2"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d9b37c" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

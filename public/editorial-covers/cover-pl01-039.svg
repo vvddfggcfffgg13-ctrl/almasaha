@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لقصيدة «أنا من أهوى» للحلاج (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="83%" y2="98%">
+      <stop offset="0%" stop-color="#1f1917"/>
+      <stop offset="100%" stop-color="#463032"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="66%" cy="39%" r="62%">
+      <stop offset="0%" stop-color="#f0d2a0" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1f1917" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1371.3" cy="183.8" r="1.3" fill="#deb874" opacity="0.35"/><circle cx="461.9" cy="306.0" r="2.0" fill="#deb874" opacity="0.48"/><circle cx="1408.2" cy="106.5" r="1.2" fill="#bb9aa6" opacity="0.51"/><circle cx="796.0" cy="418.4" r="1.2" fill="#deb874" opacity="0.38"/><circle cx="1442.5" cy="456.7" r="1.2" fill="#bb9aa6" opacity="0.24"/><circle cx="372.5" cy="247.0" r="2.0" fill="#deb874" opacity="0.37"/><circle cx="370.0" cy="179.9" r="2.1" fill="#deb874" opacity="0.64"/><circle cx="167.2" cy="227.2" r="1.7" fill="#deb874" opacity="0.31"/><circle cx="1246.6" cy="257.8" r="2.3" fill="#deb874" opacity="0.25"/><circle cx="243.3" cy="242.9" r="1.0" fill="#bb9aa6" opacity="0.52"/><circle cx="581.9" cy="104.5" r="1.7" fill="#bb9aa6" opacity="0.69"/><circle cx="678.6" cy="249.6" r="1.6" fill="#deb874" opacity="0.48"/><circle cx="180.0" cy="407.9" r="2.7" fill="#deb874" opacity="0.72"/><circle cx="1435.3" cy="297.3" r="1.3" fill="#deb874" opacity="0.42"/><circle cx="696.5" cy="208.5" r="1.7" fill="#deb874" opacity="0.21"/><circle cx="1170.6" cy="451.8" r="1.0" fill="#bb9aa6" opacity="0.34"/><circle cx="419.2" cy="108.1" r="1.8" fill="#deb874" opacity="0.47"/><circle cx="1048.5" cy="269.3" r="1.1" fill="#deb874" opacity="0.27"/><circle cx="1348.8" cy="201.0" r="1.8" fill="#deb874" opacity="0.70"/>
+        <circle cx="861" cy="420" r="214" fill="#deb874" opacity="0.1"/>
+        <circle cx="861" cy="420" r="162" fill="none" stroke="#bb9aa6" stroke-width="1.2" opacity="0.28"/>
+        <line x1="274" y1="320" x2="620" y2="320" stroke="#deb874" stroke-width="1.4" opacity="0.26"/><line x1="285" y1="374" x2="727" y2="374" stroke="#deb874" stroke-width="1.4" opacity="0.24"/><line x1="281" y1="428" x2="665" y2="428" stroke="#deb874" stroke-width="1.4" opacity="0.21"/><line x1="282" y1="482" x2="705" y2="482" stroke="#deb874" stroke-width="1.4" opacity="0.18"/><line x1="304" y1="536" x2="737" y2="536" stroke="#deb874" stroke-width="1.4" opacity="0.16"/><line x1="291" y1="590" x2="668" y2="590" stroke="#deb874" stroke-width="1.4" opacity="0.14"/>
+        <g transform="translate(861 450) rotate(-12)">
+          <path d="M-12 245 Q10 40 30 -215 Q115 -140 88 -15 Q68 90 12 185 Z" fill="#deb874" opacity="0.22" stroke="#deb874" stroke-width="2.2"/>
+          <path d="M-12 245 Q12 30 30 -215" fill="none" stroke="#f0d2a0" stroke-width="2.8" stroke-linecap="round" opacity="0.75"/>
+          <path d="M26 -140 L68 -118 M22 -70 L76 -45 M16 5 L64 26 M8 78 L46 95" stroke="#bb9aa6" stroke-width="1.3" opacity="0.45"/>
+        </g>
+        <path d="M0 735 Q800 685 1600 735 L1600 900 L0 900 Z" fill="#130e0f" opacity="0.88"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#deb874" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#deb874" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

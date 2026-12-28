@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة «أيام بغداد» لعبد الغفار الأخرس (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="92%" y2="76%">
+      <stop offset="0%" stop-color="#191222"/>
+      <stop offset="100%" stop-color="#382136"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="41%" cy="55%" r="62%">
+      <stop offset="0%" stop-color="#ebd09c" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#191222" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="426.3" cy="234.2" r="2.9" fill="#d3b268" opacity="0.60"/><circle cx="810.5" cy="213.6" r="1.2" fill="#d3b268" opacity="0.51"/><circle cx="182.7" cy="275.2" r="1.5" fill="#b38497" opacity="0.45"/><circle cx="1130.2" cy="258.3" r="2.8" fill="#d3b268" opacity="0.43"/><circle cx="1384.2" cy="127.9" r="2.4" fill="#b38497" opacity="0.34"/><circle cx="189.8" cy="110.7" r="2.4" fill="#d3b268" opacity="0.68"/><circle cx="527.5" cy="162.3" r="1.1" fill="#b38497" opacity="0.49"/><circle cx="414.9" cy="144.4" r="2.4" fill="#b38497" opacity="0.44"/><circle cx="1087.2" cy="462.7" r="2.6" fill="#d3b268" opacity="0.24"/><circle cx="1071.5" cy="142.5" r="2.8" fill="#d3b268" opacity="0.33"/><circle cx="1243.6" cy="355.3" r="1.2" fill="#d3b268" opacity="0.32"/><circle cx="852.6" cy="354.3" r="1.0" fill="#b38497" opacity="0.23"/><circle cx="121.4" cy="222.6" r="3.0" fill="#d3b268" opacity="0.37"/><circle cx="1247.3" cy="234.8" r="1.3" fill="#d3b268" opacity="0.46"/><circle cx="595.9" cy="110.5" r="1.2" fill="#b38497" opacity="0.37"/><circle cx="894.8" cy="274.3" r="2.1" fill="#b38497" opacity="0.25"/><circle cx="156.0" cy="163.8" r="2.0" fill="#d3b268" opacity="0.41"/><circle cx="703.2" cy="376.7" r="1.1" fill="#d3b268" opacity="0.57"/><circle cx="132.0" cy="147.4" r="1.2" fill="#d3b268" opacity="0.37"/><circle cx="349.6" cy="253.5" r="2.0" fill="#d3b268" opacity="0.31"/><circle cx="878.1" cy="164.4" r="1.0" fill="#b38497" opacity="0.43"/><circle cx="1228.5" cy="469.9" r="3.0" fill="#d3b268" opacity="0.62"/><circle cx="1323.1" cy="364.4" r="2.8" fill="#d3b268" opacity="0.61"/><circle cx="738.0" cy="103.1" r="1.7" fill="#d3b268" opacity="0.34"/>
+        <circle cx="823" cy="250" r="113" fill="#d3b268" opacity="0.16"/>
+        <circle cx="823" cy="250" r="77" fill="none" stroke="#d3b268" stroke-width="2" opacity="0.62"/>
+        <path d="M563 575 Q823 195 1083 575" fill="none" stroke="#d3b268" stroke-width="2.4" opacity="0.46"/>
+        <path d="M643 575 Q823 280 1003 575" fill="none" stroke="#b38497" stroke-width="1.6" opacity="0.38"/>
+        <path d="M0 575 Q186.77441261708736 530 446.77441261708736 580 T1003.3872063085437 567 T1600 585 L1600 900 L0 900 Z" fill="#251529" opacity="0.72"/>
+        <path d="M0 653 Q373.22558738291264 615 629.290234953165 661 T1200 641 T1600 665 L1600 900 L0 900 Z" fill="#100b16" opacity="0.82"/>
+        <path d="M0 732 Q360 704 720 742 T1600 726 L1600 900 L0 900 Z" fill="#0c0712" opacity="0.92"/>
+        <g><line x1="634" y1="605" x2="1012" y2="605" stroke="#d3b268" stroke-width="1.8" opacity="0.50"/><line x1="675" y1="633" x2="971" y2="633" stroke="#d3b268" stroke-width="1.7" opacity="0.44"/><line x1="691" y1="661" x2="955" y2="661" stroke="#d3b268" stroke-width="1.5" opacity="0.38"/><line x1="707" y1="689" x2="939" y2="689" stroke="#d3b268" stroke-width="1.4" opacity="0.32"/><line x1="711" y1="717" x2="935" y2="717" stroke="#d3b268" stroke-width="1.2" opacity="0.26"/><line x1="743" y1="745" x2="903" y2="745" stroke="#d3b268" stroke-width="1.1" opacity="0.20"/></g>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d3b268" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d3b268" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

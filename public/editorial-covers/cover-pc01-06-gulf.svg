@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة غريب على الخليج: شمس غاربة بعيدة وموج متتالٍ وأشرعة صامتة">
+  <defs>
+    <linearGradient id="bg_cover_pc01_06_gulf_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1a2433"/>
+      <stop offset="100%" stop-color="#4d3533"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_06_gulf_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#e89f65" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#1a2433" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_06_gulf_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_06_gulf_svg)"/>
+  
+      <circle cx="800" cy="490" r="150" fill="#e89f65" opacity="0.82"/>
+      <rect x="0" y="510" width="1600" height="390" fill="#121e2b" opacity="0.92"/>
+      <g stroke="#e89f65" stroke-opacity="0.45" stroke-width="2.5">
+        <line x1="650" y1="548" x2="950" y2="548"/><line x1="690" y1="588" x2="910" y2="588"/>
+        <line x1="720" y1="628" x2="880" y2="628"/><line x1="745" y1="672" x2="855" y2="672"/>
+      </g>
+      <path d="M480 510 L545 360 L565 510 Z" fill="#0b131c"/>
+      <path d="M465 510 L590 510 L565 540 L488 540 Z" fill="#0b131c"/>
+      <path d="M1040 510 Q1120 470 1200 510" fill="none" stroke="#9ab1c4" stroke-opacity="0.3" stroke-width="2"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e89f65" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

@@ -44,6 +44,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured, STORAGE_BUCKETS } from '../lib/supabase';
+import { peekCached, setCached } from '../lib/dataCache';
 import {
   bootstrapFirstFounder,
   checkHasFounder,
@@ -248,6 +249,54 @@ const entityTypeLabel = (entityType: string): string => {
   }
 };
 
+interface AdminDashboardSnapshot {
+  stats: DashboardStats | null;
+  articles: Article[];
+  categories: Category[];
+  authors: Author[];
+  submissions: Submission[];
+  emailLogs: SubmissionEmailLog[];
+  emailMigrationMissing: boolean;
+  sendEmailOnArchive: boolean;
+  users: Profile[];
+  comments: CommentItem[];
+  reports: ReportItem[];
+  media: MediaAsset[];
+  podcastShows: PodcastShow[];
+  podcastEpisodes: PodcastEpisode[];
+  audioWorks: AudioWork[];
+  adminVideos: VideoItem[];
+  subscribers: NewsletterSubscriber[];
+  logs: AuditLog[];
+  settings: SiteSettingsMap | null;
+}
+
+const ADMIN_CACHE_TTL_MS = 60_000;
+const adminSnapshotKey = (userId: string, role: AppRole | null) =>
+  `priv:admin:${userId}:${role ?? 'none'}:snapshot`;
+
+function AdminListSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div
+      className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden"
+      aria-busy="true"
+    >
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="p-4 flex items-center justify-between gap-4">
+          <div className="space-y-2 flex-1 min-w-0">
+            <div className="h-3 w-32 rounded-md bg-surface-subtle animate-pulse" />
+            <div className="h-4 w-3/4 rounded-md bg-surface-subtle animate-pulse" />
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="h-7 w-16 rounded-full bg-surface-subtle animate-pulse" />
+            <div className="h-7 w-7 rounded-full bg-surface-subtle animate-pulse" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function AdminDashboard() {
   const { user, role, loading: authLoading, roleLoading, roleError, refreshProfile } = useAuth();
   const { refreshSettings } = useSiteSettings();
@@ -292,13 +341,21 @@ export function AdminDashboard() {
     };
   }, [mobileNavOpen]);
 
-  const [loading, setLoading] = useState(false);
+  const initialSnapshot =
+    user?.id && canAccessAdmin(role)
+      ? peekCached<AdminDashboardSnapshot>(adminSnapshotKey(user.id, role))
+      : undefined;
+
+  const [loading, setLoading] = useState<boolean>(
+    () => Boolean(isSupabaseConfigured && user?.id && canAccessAdmin(role) && !initialSnapshot)
+  );
+  const [hasLoaded, setHasLoaded] = useState<boolean>(() => Boolean(initialSnapshot));
   const [sectionErrors, setSectionErrors] = useState<Partial<Record<string, string>>>({});
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [articles, setArticles] = useState<Article[]>([]);
+  const [stats, setStats] = useState<DashboardStats | null>(() => initialSnapshot?.stats ?? null);
+  const [articles, setArticles] = useState<Article[]>(() => initialSnapshot?.articles ?? []);
   const [articleFilter, setArticleFilter] = useState<'all' | ArticleStatus>('all');
   const [articleSearch, setArticleSearch] = useState('');
   const [poemFilter, setPoemFilter] = useState<'all' | ArticleStatus>('all');
@@ -306,11 +363,11 @@ export function AdminDashboard() {
   const [poemSearch, setPoemSearch] = useState('');
   const [reviewKindTab, setReviewKindTab] = useState<'articles' | 'poems'>('articles');
   const [draftKindTab, setDraftKindTab] = useState<'articles' | 'poems'>('articles');
-  const [importingDraftBatch, setImportingDraftBatch] = useState<'b1' | 'b2' | 'b3' | 'b4' | null>(null);
+  const [importingDraftBatch, setImportingDraftBatch] = useState<'b1' | 'b2' | 'b3' | 'b4' | 'poetry25' | 'poetry100' | null>(null);
   const [editingArticle, setEditingArticle] = useState<Article | null | 'new'>(null);
   const [editingPoem, setEditingPoem] = useState<Article | null | 'new'>(null);
 
-  const [categories, setCategories] = useState<Category[]>([]);
+  const [categories, setCategories] = useState<Category[]>(() => initialSnapshot?.categories ?? []);
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [catName, setCatName] = useState('');
   const [catNameEn, setCatNameEn] = useState('');
@@ -319,28 +376,36 @@ export function AdminDashboard() {
   const [catOrder, setCatOrder] = useState('0');
   const [catActive, setCatActive] = useState(true);
 
-  const [authors, setAuthors] = useState<Author[]>([]);
+  const [authors, setAuthors] = useState<Author[]>(() => initialSnapshot?.authors ?? []);
   const [editingAuthor, setEditingAuthor] = useState<Partial<Author> | null>(null);
   const [authorMode, setAuthorMode] = useState<'author' | 'board'>('author');
   const [selectedBoardCandidateId, setSelectedBoardCandidateId] = useState('');
   const [authorAvatarUploading, setAuthorAvatarUploading] = useState(false);
   const authorFileInputRef = useRef<HTMLInputElement>(null);
 
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [emailLogs, setEmailLogs] = useState<SubmissionEmailLog[]>([]);
-  const [emailMigrationMissing, setEmailMigrationMissing] = useState(false);
-  const [sendEmailOnArchive, setSendEmailOnArchive] = useState(false);
-  const [users, setUsers] = useState<Profile[]>([]);
-  const [comments, setComments] = useState<CommentItem[]>([]);
-  const [reports, setReports] = useState<ReportItem[]>([]);
-  const [media, setMedia] = useState<MediaAsset[]>([]);
-  const [podcastShows, setPodcastShows] = useState<PodcastShow[]>([]);
-  const [podcastEpisodes, setPodcastEpisodes] = useState<PodcastEpisode[]>([]);
-  const [audioWorks, setAudioWorks] = useState<AudioWork[]>([]);
-  const [adminVideos, setAdminVideos] = useState<VideoItem[]>([]);
-  const [subscribers, setSubscribers] = useState<NewsletterSubscriber[]>([]);
-  const [logs, setLogs] = useState<AuditLog[]>([]);
-  const [settings, setSettings] = useState<SiteSettingsMap | null>(null);
+  const [submissions, setSubmissions] = useState<Submission[]>(() => initialSnapshot?.submissions ?? []);
+  const [emailLogs, setEmailLogs] = useState<SubmissionEmailLog[]>(() => initialSnapshot?.emailLogs ?? []);
+  const [emailMigrationMissing, setEmailMigrationMissing] = useState<boolean>(
+    () => initialSnapshot?.emailMigrationMissing ?? false
+  );
+  const [sendEmailOnArchive, setSendEmailOnArchive] = useState<boolean>(
+    () => initialSnapshot?.sendEmailOnArchive ?? false
+  );
+  const [users, setUsers] = useState<Profile[]>(() => initialSnapshot?.users ?? []);
+  const [comments, setComments] = useState<CommentItem[]>(() => initialSnapshot?.comments ?? []);
+  const [reports, setReports] = useState<ReportItem[]>(() => initialSnapshot?.reports ?? []);
+  const [media, setMedia] = useState<MediaAsset[]>(() => initialSnapshot?.media ?? []);
+  const [podcastShows, setPodcastShows] = useState<PodcastShow[]>(() => initialSnapshot?.podcastShows ?? []);
+  const [podcastEpisodes, setPodcastEpisodes] = useState<PodcastEpisode[]>(
+    () => initialSnapshot?.podcastEpisodes ?? []
+  );
+  const [audioWorks, setAudioWorks] = useState<AudioWork[]>(() => initialSnapshot?.audioWorks ?? []);
+  const [adminVideos, setAdminVideos] = useState<VideoItem[]>(() => initialSnapshot?.adminVideos ?? []);
+  const [subscribers, setSubscribers] = useState<NewsletterSubscriber[]>(
+    () => initialSnapshot?.subscribers ?? []
+  );
+  const [logs, setLogs] = useState<AuditLog[]>(() => initialSnapshot?.logs ?? []);
+  const [settings, setSettings] = useState<SiteSettingsMap | null>(() => initialSnapshot?.settings ?? null);
   const [settingsTab, setSettingsTab] = useState<
     'general' | 'homepage' | 'contact' | 'about' | 'policies' | 'social' | 'seo' | 'newsletter'
   >('general');
@@ -360,104 +425,223 @@ export function AdminDashboard() {
   }, []);
 
   /**
-   * تحميل كل قسم بشكل مستقل عبر Promise.allSettled
-   * حتى لا يؤدي فشل جدول واحد إلى تعطيل بقية لوحة الإدارة أو إظهار خطأ شامل بعد نجاح الحفظ.
+   * تحميل جميع أقسام لوحة الإدارة في موجة متوازية واحدة عبر Promise.allSettled
+   * حتى لا يؤدي فشل جدول واحد إلى تعطيل بقية لوحة الإدارة أو إطالة زمن التحميل الأولي.
    */
-  const loadData = async () => {
+  const loadData = async (forceRefresh = false) => {
     if (!isSupabaseConfigured || !user || !canAccessAdmin(role)) return;
-    setLoading(true);
+    const shouldForce = forceRefresh === true;
+    const cacheKey = adminSnapshotKey(user.id, role);
+    const cached = peekCached<AdminDashboardSnapshot>(cacheKey);
+    if (!cached && !hasLoaded) {
+      setLoading(true);
+    } else if (shouldForce) {
+      setLoading(true);
+    }
+
     const errors: Partial<Record<string, string>> = {};
     const extractMsg = (reason: unknown, fallback: string) =>
       formatSupabaseError(reason, fallback);
 
-    const coreResults = await Promise.allSettled([
-      fetchCategories(true),
-      fetchAuthors(),
+    const canStaff = isEditorOrHigher(role);
+    const canAdmin = isAdminOrFounder(role);
+
+    const [
+      categoriesRes,
+      authorsRes,
+      articlesRes,
+      podcastShowsRes,
+      podcastEpisodesRes,
+      videosRes,
+      audioWorksRes,
+      statsRes,
+      submissionsRes,
+      usersRes,
+      commentsRes,
+      reportsRes,
+      mediaRes,
+      subscribersRes,
+      logsRes,
+      settingsRes,
+      emailLogsRes,
+      archiveEmailRes,
+    ] = await Promise.allSettled([
+      fetchCategories(true, { forceRefresh: shouldForce }),
+      fetchAuthors({ forceRefresh: shouldForce }),
       fetchAdminArticles(),
+      canStaff ? fetchAdminPodcastShows() : Promise.resolve<PodcastShow[]>([]),
+      canStaff ? fetchAdminPodcastEpisodes() : Promise.resolve<PodcastEpisode[]>([]),
+      canStaff ? fetchAdminVideos() : Promise.resolve<VideoItem[]>([]),
+      canStaff ? fetchAdminAudioWorks() : Promise.resolve<AudioWork[]>([]),
+      canAdmin ? fetchDashboardStats() : Promise.resolve<DashboardStats | null>(null),
+      canAdmin ? fetchAdminSubmissions() : Promise.resolve<Submission[]>([]),
+      canAdmin ? fetchAdminUsers() : Promise.resolve<Profile[]>([]),
+      canAdmin ? fetchAdminComments() : Promise.resolve<CommentItem[]>([]),
+      canAdmin ? fetchAdminReports() : Promise.resolve<ReportItem[]>([]),
+      canAdmin ? fetchMediaLibrary() : Promise.resolve<MediaAsset[]>([]),
+      canAdmin ? fetchNewsletterSubscribers() : Promise.resolve<NewsletterSubscriber[]>([]),
+      canAdmin ? fetchAuditLogs() : Promise.resolve<AuditLog[]>([]),
+      canAdmin ? fetchSiteSettings({ forceRefresh: shouldForce }) : Promise.resolve<SiteSettingsMap | null>(null),
+      canAdmin
+        ? fetchSubmissionEmailLogs()
+        : Promise.resolve<{ logs: SubmissionEmailLog[]; migrationMissing: boolean }>({
+            logs: [],
+            migrationMissing: false,
+          }),
+      canAdmin ? fetchArchiveEmailSetting() : Promise.resolve<boolean>(false),
     ]);
 
-    if (coreResults[0].status === 'fulfilled') setCategories(coreResults[0].value);
-    else errors.categories = extractMsg(coreResults[0].reason, 'تعذّر تحميل الأقسام.');
+    const nextSnapshot: AdminDashboardSnapshot = {
+      stats: cached?.stats ?? stats,
+      articles: cached?.articles ?? articles,
+      categories: cached?.categories ?? categories,
+      authors: cached?.authors ?? authors,
+      submissions: cached?.submissions ?? submissions,
+      emailLogs: cached?.emailLogs ?? emailLogs,
+      emailMigrationMissing: cached?.emailMigrationMissing ?? emailMigrationMissing,
+      sendEmailOnArchive: cached?.sendEmailOnArchive ?? sendEmailOnArchive,
+      users: cached?.users ?? users,
+      comments: cached?.comments ?? comments,
+      reports: cached?.reports ?? reports,
+      media: cached?.media ?? media,
+      podcastShows: cached?.podcastShows ?? podcastShows,
+      podcastEpisodes: cached?.podcastEpisodes ?? podcastEpisodes,
+      audioWorks: cached?.audioWorks ?? audioWorks,
+      adminVideos: cached?.adminVideos ?? adminVideos,
+      subscribers: cached?.subscribers ?? subscribers,
+      logs: cached?.logs ?? logs,
+      settings: cached?.settings ?? settings,
+    };
 
-    if (coreResults[1].status === 'fulfilled') setAuthors(coreResults[1].value);
-    else errors.authors = extractMsg(coreResults[1].reason, 'تعذّر تحميل الكتّاب.');
+    if (categoriesRes.status === 'fulfilled') {
+      setCategories(categoriesRes.value);
+      nextSnapshot.categories = categoriesRes.value;
+    } else errors.categories = extractMsg(categoriesRes.reason, 'تعذّر تحميل الأقسام.');
 
-    if (coreResults[2].status === 'fulfilled') setArticles(coreResults[2].value);
-    else errors.articles = extractMsg(coreResults[2].reason, 'تعذّر تحميل المقالات.');
+    if (authorsRes.status === 'fulfilled') {
+      setAuthors(authorsRes.value);
+      nextSnapshot.authors = authorsRes.value;
+    } else errors.authors = extractMsg(authorsRes.reason, 'تعذّر تحميل الكتّاب.');
 
-    if (isEditorOrHigher(role)) {
-      const avResults = await Promise.allSettled([
-        fetchAdminPodcastShows(),
-        fetchAdminPodcastEpisodes(),
-        fetchAdminVideos(),
-        fetchAdminAudioWorks(),
-      ]);
-      if (avResults[0].status === 'fulfilled') setPodcastShows(avResults[0].value);
-      if (avResults[1].status === 'fulfilled') setPodcastEpisodes(avResults[1].value);
-      else errors.podcasts = extractMsg(avResults[1].reason, 'تعذّر تحميل حلقات البودكاست.');
-      if (avResults[2].status === 'fulfilled') setAdminVideos(avResults[2].value);
-      else errors.videos = extractMsg(avResults[2].reason, 'تعذّر تحميل المرئيات.');
-      if (avResults[3].status === 'fulfilled') setAudioWorks(avResults[3].value);
-      else errors['audio-works'] = extractMsg(avResults[3].reason, 'تعذّر تحميل الأغاني والشعر الصوتي.');
+    if (articlesRes.status === 'fulfilled') {
+      setArticles(articlesRes.value);
+      nextSnapshot.articles = articlesRes.value;
+    } else errors.articles = extractMsg(articlesRes.reason, 'تعذّر تحميل المقالات.');
+
+    if (canStaff) {
+      if (podcastShowsRes.status === 'fulfilled') {
+        setPodcastShows(podcastShowsRes.value);
+        nextSnapshot.podcastShows = podcastShowsRes.value;
+      }
+      if (podcastEpisodesRes.status === 'fulfilled') {
+        setPodcastEpisodes(podcastEpisodesRes.value);
+        nextSnapshot.podcastEpisodes = podcastEpisodesRes.value;
+      } else errors.podcasts = extractMsg(podcastEpisodesRes.reason, 'تعذّر تحميل حلقات البودكاست.');
+      if (videosRes.status === 'fulfilled') {
+        setAdminVideos(videosRes.value);
+        nextSnapshot.adminVideos = videosRes.value;
+      } else errors.videos = extractMsg(videosRes.reason, 'تعذّر تحميل المرئيات.');
+      if (audioWorksRes.status === 'fulfilled') {
+        setAudioWorks(audioWorksRes.value);
+        nextSnapshot.audioWorks = audioWorksRes.value;
+      } else errors['audio-works'] = extractMsg(audioWorksRes.reason, 'تعذّر تحميل الأغاني والشعر الصوتي.');
     }
 
-    if (isAdminOrFounder(role)) {
-      const adminResults = await Promise.allSettled([
-        fetchDashboardStats(),
-        fetchAdminSubmissions(),
-        fetchAdminUsers(),
-        fetchAdminComments(),
-        fetchAdminReports(),
-        fetchMediaLibrary(),
-        fetchNewsletterSubscribers(),
-        fetchAuditLogs(),
-        fetchSiteSettings(),
-        fetchSubmissionEmailLogs(),
-        fetchArchiveEmailSetting(),
-      ]);
-
-      if (adminResults[0].status === 'fulfilled') setStats(adminResults[0].value);
-      else errors.overview = extractMsg(adminResults[0].reason, 'تعذّر تحميل الإحصائيات.');
-
-      if (adminResults[1].status === 'fulfilled') setSubmissions(adminResults[1].value);
-      else errors.submissions = extractMsg(adminResults[1].reason, 'تعذّر تحميل طلبات الانضمام.');
-
-      if (adminResults[2].status === 'fulfilled') setUsers(adminResults[2].value);
-      else errors.users = extractMsg(adminResults[2].reason, 'تعذّر تحميل المستخدمين.');
-
-      if (adminResults[3].status === 'fulfilled') setComments(adminResults[3].value);
-      else errors.comments = extractMsg(adminResults[3].reason, 'تعذّر تحميل التعليقات.');
-
-      if (adminResults[4].status === 'fulfilled') setReports(adminResults[4].value);
-      else errors.reports = extractMsg(adminResults[4].reason, 'تعذّر تحميل البلاغات.');
-
-      if (adminResults[5].status === 'fulfilled') setMedia(adminResults[5].value);
-      else errors.media = extractMsg(adminResults[5].reason, 'تعذّر تحميل مكتبة الوسائط.');
-
-      if (adminResults[6].status === 'fulfilled') setSubscribers(adminResults[6].value);
-      else errors.newsletter = extractMsg(adminResults[6].reason, 'تعذّر تحميل مشتركي النشرة.');
-
-      if (adminResults[7].status === 'fulfilled') setLogs(adminResults[7].value);
-      else errors['audit-logs'] = extractMsg(adminResults[7].reason, 'تعذّر تحميل سجل التدقيق.');
-
-      if (adminResults[8].status === 'fulfilled') setSettings(adminResults[8].value);
-      else errors.settings = extractMsg(adminResults[8].reason, 'تعذّر تحميل إعدادات المجلة.');
-
-      if (adminResults[9].status === 'fulfilled') {
-        setEmailLogs(adminResults[9].value.logs);
-        setEmailMigrationMissing(adminResults[9].value.migrationMissing);
+    if (canAdmin) {
+      if (statsRes.status === 'fulfilled' && statsRes.value) {
+        setStats(statsRes.value);
+        nextSnapshot.stats = statsRes.value;
+      } else if (statsRes.status === 'rejected') {
+        errors.overview = extractMsg(statsRes.reason, 'تعذّر تحميل الإحصائيات.');
       }
-      if (adminResults[10].status === 'fulfilled') {
-        setSendEmailOnArchive(adminResults[10].value);
+
+      if (submissionsRes.status === 'fulfilled') {
+        setSubmissions(submissionsRes.value);
+        nextSnapshot.submissions = submissionsRes.value;
+      } else errors.submissions = extractMsg(submissionsRes.reason, 'تعذّر تحميل طلبات الانضمام.');
+
+      if (usersRes.status === 'fulfilled') {
+        setUsers(usersRes.value);
+        nextSnapshot.users = usersRes.value;
+      } else errors.users = extractMsg(usersRes.reason, 'تعذّر تحميل المستخدمين.');
+
+      if (commentsRes.status === 'fulfilled') {
+        setComments(commentsRes.value);
+        nextSnapshot.comments = commentsRes.value;
+      } else errors.comments = extractMsg(commentsRes.reason, 'تعذّر تحميل التعليقات.');
+
+      if (reportsRes.status === 'fulfilled') {
+        setReports(reportsRes.value);
+        nextSnapshot.reports = reportsRes.value;
+      } else errors.reports = extractMsg(reportsRes.reason, 'تعذّر تحميل البلاغات.');
+
+      if (mediaRes.status === 'fulfilled') {
+        setMedia(mediaRes.value);
+        nextSnapshot.media = mediaRes.value;
+      } else errors.media = extractMsg(mediaRes.reason, 'تعذّر تحميل مكتبة الوسائط.');
+
+      if (subscribersRes.status === 'fulfilled') {
+        setSubscribers(subscribersRes.value);
+        nextSnapshot.subscribers = subscribersRes.value;
+      } else errors.newsletter = extractMsg(subscribersRes.reason, 'تعذّر تحميل مشتركي النشرة.');
+
+      if (logsRes.status === 'fulfilled') {
+        setLogs(logsRes.value);
+        nextSnapshot.logs = logsRes.value;
+      } else errors['audit-logs'] = extractMsg(logsRes.reason, 'تعذّر تحميل سجل التدقيق.');
+
+      if (settingsRes.status === 'fulfilled' && settingsRes.value) {
+        setSettings(settingsRes.value);
+        nextSnapshot.settings = settingsRes.value;
+      } else if (settingsRes.status === 'rejected') {
+        errors.settings = extractMsg(settingsRes.reason, 'تعذّر تحميل إعدادات المجلة.');
+      }
+
+      if (emailLogsRes.status === 'fulfilled') {
+        setEmailLogs(emailLogsRes.value.logs);
+        setEmailMigrationMissing(emailLogsRes.value.migrationMissing);
+        nextSnapshot.emailLogs = emailLogsRes.value.logs;
+        nextSnapshot.emailMigrationMissing = emailLogsRes.value.migrationMissing;
+      }
+      if (archiveEmailRes.status === 'fulfilled') {
+        setSendEmailOnArchive(archiveEmailRes.value);
+        nextSnapshot.sendEmailOnArchive = archiveEmailRes.value;
       }
     }
 
+    setCached(cacheKey, nextSnapshot, { maxAgeMs: ADMIN_CACHE_TTL_MS });
     setSectionErrors(errors);
+    setHasLoaded(true);
     setLoading(false);
   };
 
   useEffect(() => {
-    loadData();
+    if (!isSupabaseConfigured || !user?.id || !canAccessAdmin(role)) return;
+    const cached = peekCached<AdminDashboardSnapshot>(adminSnapshotKey(user.id, role));
+    if (cached) {
+      setStats(cached.stats);
+      setArticles(cached.articles);
+      setCategories(cached.categories);
+      setAuthors(cached.authors);
+      setSubmissions(cached.submissions);
+      setEmailLogs(cached.emailLogs);
+      setEmailMigrationMissing(cached.emailMigrationMissing);
+      setSendEmailOnArchive(cached.sendEmailOnArchive);
+      setUsers(cached.users);
+      setComments(cached.comments);
+      setReports(cached.reports);
+      setMedia(cached.media);
+      setPodcastShows(cached.podcastShows);
+      setPodcastEpisodes(cached.podcastEpisodes);
+      setAudioWorks(cached.audioWorks);
+      setAdminVideos(cached.adminVideos);
+      setSubscribers(cached.subscribers);
+      setLogs(cached.logs);
+      setSettings(cached.settings);
+      setHasLoaded(true);
+      setLoading(false);
+    }
+    loadData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, role]);
 
@@ -522,9 +706,33 @@ export function AdminDashboard() {
 
   if (authLoading || (Boolean(user) && roleLoading)) {
     return (
-      <div className="admin-glass-shell min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-20">
-        <div className="admin-glass-panel px-8 py-6 text-center text-sm text-ink-secondary">
-          جارٍ التحقق من الجلسة والصلاحيات من قاعدة البيانات...
+      <div className="admin-glass-shell min-h-[calc(100vh-4rem)] py-6 px-4 sm:px-6 lg:px-7" aria-busy="true">
+        <div className="max-w-[1440px] mx-auto space-y-5">
+          <div className="admin-glass-panel px-6 py-5 flex items-center justify-between gap-4">
+            <div className="space-y-2">
+              <div className="h-3 w-28 rounded-md bg-surface-subtle animate-pulse" />
+              <div className="h-7 w-52 rounded-lg bg-surface-subtle animate-pulse" />
+            </div>
+            <div className="h-9 w-28 rounded-xl bg-surface-subtle animate-pulse" />
+          </div>
+          <div className="flex flex-col lg:flex-row gap-5">
+            <div className="hidden lg:block lg:w-64 h-[420px] admin-glass-sidebar p-4 space-y-3">
+              {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+                <div key={i} className="h-9 rounded-xl bg-surface-subtle animate-pulse" />
+              ))}
+            </div>
+            <div className="flex-1 space-y-4">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="admin-glass-stat p-5 space-y-4">
+                    <div className="h-3.5 w-20 rounded-md bg-surface-subtle animate-pulse" />
+                    <div className="h-8 w-16 rounded-md bg-surface-subtle animate-pulse" />
+                  </div>
+                ))}
+              </div>
+              <AdminListSkeleton rows={5} />
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -1386,7 +1594,7 @@ export function AdminDashboard() {
             </Link>
             <button
               type="button"
-              onClick={loadData}
+              onClick={() => loadData(true)}
               disabled={loading}
               className="ios-tap min-h-[38px] px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
@@ -1461,7 +1669,7 @@ export function AdminDashboard() {
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>{activeTabError}</span>
               </div>
-              <button type="button" onClick={loadData} className="underline font-semibold shrink-0 cursor-pointer">
+              <button type="button" onClick={() => loadData(true)} className="underline font-semibold shrink-0 cursor-pointer">
                 إعادة المحاولة
               </button>
             </div>
@@ -1669,13 +1877,13 @@ export function AdminDashboard() {
                 <div className="space-y-1 max-w-xl">
                   <h2 className="text-base sm:text-lg font-bold text-ink">إدارة التحرير السريعة</h2>
                   <p className="text-xs text-ink-secondary leading-relaxed">
-                    {categories.length < EDITORIAL_CATEGORIES.length
+                    {hasLoaded && categories.length < EDITORIAL_CATEGORIES.length
                       ? `يتوفر حالياً ${categories.length} قسماً في قاعدة البيانات. يمكنك تجهيز جميع الأقسام الـ ${EDITORIAL_CATEGORIES.length} بنقرة واحدة.`
                       : 'اختر نوع العمل لفتحه في محرره المخصّص مباشرة دون خلط بين المقالات والقصائد.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {isAdminOrFounder(role) && categories.length < EDITORIAL_CATEGORIES.length && (
+                  {hasLoaded && isAdminOrFounder(role) && categories.length < EDITORIAL_CATEGORIES.length && (
                     <button
                       type="button"
                       disabled={busy}
@@ -1727,13 +1935,34 @@ export function AdminDashboard() {
                           <Icon className="w-4 h-4" />
                         </span>
                       </div>
-                      <p className="text-2xl sm:text-3xl font-bold tabular-nums text-ink">
-                        {formatNumber(card.value)}
-                      </p>
+                      {hasLoaded ? (
+                        <p className="text-2xl sm:text-3xl font-bold tabular-nums text-ink">
+                          {formatNumber(card.value)}
+                        </p>
+                      ) : (
+                        <div className="h-8 w-16 rounded-md bg-surface-subtle animate-pulse" aria-hidden="true" />
+                      )}
                     </button>
                   );
                 })}
               </div>
+
+              {isAdminOrFounder(role) && !stats && !hasLoaded && (
+                <section className="space-y-2.5" aria-busy="true">
+                  <h2 className="px-1 text-xs font-semibold text-ink-muted">مؤشرات المنصة</h2>
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    {Array.from({ length: 8 }).map((_, i) => (
+                      <div key={i} className="admin-glass-stat p-4 sm:p-5 flex flex-col justify-between gap-3">
+                        <div className="flex items-center justify-between gap-2 w-full">
+                          <div className="h-3.5 w-20 rounded-md bg-surface-subtle animate-pulse" />
+                          <div className="w-8 h-8 rounded-lg bg-surface-subtle animate-pulse" />
+                        </div>
+                        <div className="h-7 w-14 rounded-md bg-surface-subtle animate-pulse" />
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
 
               {stats && (
                 <section className="space-y-2.5">
@@ -1875,7 +2104,7 @@ export function AdminDashboard() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar">
                   {([
-                    { id: 'all', label: `الكل (${onlyArticles.length})` },
+                    { id: 'all', label: hasLoaded ? `الكل (${onlyArticles.length})` : 'الكل' },
                     { id: 'published', label: 'المنشورة' },
                     { id: 'draft', label: 'المسودات' },
                     { id: 'in_review', label: 'المراجعة' },
@@ -1906,7 +2135,9 @@ export function AdminDashboard() {
                 </div>
               </div>
 
-              {filteredArticles.length === 0 ? (
+              {!hasLoaded ? (
+                <AdminListSkeleton rows={6} />
+              ) : filteredArticles.length === 0 ? (
                 <EmptyState
                   icon={<FileText className="w-7 h-7" />}
                   title="لا توجد مقالات مطابقة"
@@ -1950,7 +2181,7 @@ export function AdminDashboard() {
                       : 'bg-surface text-ink-secondary border-divider hover:text-ink'
                   }`}
                 >
-                  جميع الاختصاصات ({onlyPoems.length})
+                  جميع الاختصاصات{hasLoaded ? ` (${onlyPoems.length})` : ''}
                 </button>
                 {POETRY_SPECIALTIES.map((sp) => {
                   const count = onlyPoems.filter((p) => inferPoetrySpecialty(p) === sp).length;
@@ -1966,7 +2197,7 @@ export function AdminDashboard() {
                           : 'bg-surface text-ink-secondary border-divider hover:text-ink'
                       }`}
                     >
-                      {sp} ({count})
+                      {sp}{hasLoaded ? ` (${count})` : ''}
                     </button>
                   );
                 })}
@@ -2006,7 +2237,9 @@ export function AdminDashboard() {
                 </div>
               </div>
 
-              {filteredPoems.length === 0 ? (
+              {!hasLoaded ? (
+                <AdminListSkeleton rows={6} />
+              ) : filteredPoems.length === 0 ? (
                 <EmptyState
                   icon={<Feather className="w-7 h-7" />}
                   title="لا توجد قصائد مطابقة"
@@ -2038,7 +2271,7 @@ export function AdminDashboard() {
                       reviewKindTab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
                     }`}
                   >
-                    مراجعة المقالات ({articlesInReview.length})
+                    مراجعة المقالات{hasLoaded ? ` (${articlesInReview.length})` : ''}
                   </button>
                   <button
                     type="button"
@@ -2047,12 +2280,14 @@ export function AdminDashboard() {
                       reviewKindTab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
                     }`}
                   >
-                    مراجعة القصائد ({poemsInReview.length})
+                    مراجعة القصائد{hasLoaded ? ` (${poemsInReview.length})` : ''}
                   </button>
                 </div>
               </div>
 
-              {(reviewKindTab === 'articles' ? articlesInReview : poemsInReview).length === 0 ? (
+              {!hasLoaded ? (
+                <AdminListSkeleton rows={4} />
+              ) : (reviewKindTab === 'articles' ? articlesInReview : poemsInReview).length === 0 ? (
                 <EmptyState
                   icon={<ClipboardCheck className="w-7 h-7" />}
                   title={
@@ -2296,7 +2531,119 @@ export function AdminDashboard() {
                           ? 'جارٍ الاستيراد…'
                           : 'استيراد الدفعة 4 (12 مطوّلة)'}
                       </button>
+                      <button
+                        type="button"
+                        disabled={importingDraftBatch !== null}
+                        onClick={async () => {
+                          setImportingDraftBatch('poetry25');
+                          try {
+                            const { EDITORIAL_LIBRARY_POETRY_COLLECTION, importEditorialDraftBatch } =
+                              await import('../data/editorialLibrary');
+                            const result = await importEditorialDraftBatch({
+                              batch: EDITORIAL_LIBRARY_POETRY_COLLECTION,
+                              categories,
+                              existingArticles: articles,
+                              actorId: user.id,
+                            });
+                            if (result.added > 0) {
+                              const skippedNote =
+                                result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : '';
+                              const failedNote =
+                                result.failed > 0 ? ` — تعذّر حفظ ${result.failed}` : '';
+                              toast(
+                                `تمت إضافة ${result.added} مادة من المجموعة الشعرية كمسودات للمراجعة${skippedNote}${failedNote}.`,
+                                result.failed > 0 ? 'info' : 'success'
+                              );
+                              await loadData();
+                            } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                              toast(
+                                `بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات (${result.missingCategories.join('، ')})؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.`,
+                                'error'
+                              );
+                            } else if (result.failed > 0) {
+                              toast(
+                                `تعذّر حفظ ${result.failed} مسودة من المجموعة الشعرية (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                                'error'
+                              );
+                            } else {
+                              toast(
+                                'جميع مواد المجموعة الشعرية (25 قصيدة) موجودة مسبقاً ولم يُنشأ أي تكرار.',
+                                'info'
+                              );
+                            }
+                          } catch (err) {
+                            toast(
+                              formatSupabaseError(err, 'تعذّر استيراد مسودات المجموعة الشعرية.'),
+                              'error'
+                            );
+                          } finally {
+                            setImportingDraftBatch(null);
+                          }
+                        }}
+                        className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-indigo-700/12 hover:bg-indigo-700/20 text-indigo-900 dark:text-indigo-200 text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                      >
+                        {importingDraftBatch === 'poetry25'
+                          ? 'جارٍ الاستيراد…'
+                          : 'استيراد المجموعة الشعرية (25 قصيدة)'}
+                      </button>
                     </>
+                  )}
+                  {isEditorOrHigher(role) && draftKindTab === 'poems' && user && (
+                    <button
+                      type="button"
+                      disabled={importingDraftBatch !== null}
+                      onClick={async () => {
+                        setImportingDraftBatch('poetry100');
+                        try {
+                          const { POETRY_LIBRARY_100, importPoetryLibraryBatch } =
+                            await import('../data/poetryLibrary');
+                          const result = await importPoetryLibraryBatch({
+                            batch: POETRY_LIBRARY_100,
+                            categories,
+                            existingArticles: articles,
+                            actorId: user.id,
+                          });
+                          if (result.added > 0) {
+                            const skippedNote =
+                              result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : '';
+                            const failedNote =
+                              result.failed > 0 ? ` — تعذّر حفظ ${result.failed}` : '';
+                            toast(
+                              `تمت إضافة ${result.added} قصيدة من المكتبة الشعرية كمسودات غير منشورة${skippedNote}${failedNote}.`,
+                              result.failed > 0 ? 'info' : 'success'
+                            );
+                            await loadData();
+                          } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                            toast(
+                              `بعض أقسام الشعر غير مفعّلة بعد في قاعدة البيانات (${result.missingCategories.join('، ')})؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.`,
+                              'error'
+                            );
+                          } else if (result.failed > 0) {
+                            toast(
+                              `تعذّر حفظ ${result.failed} قصيدة من المكتبة الشعرية (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                              'error'
+                            );
+                          } else {
+                            toast(
+                              'جميع قصائد المكتبة الشعرية (100 قصيدة) موجودة مسبقاً ولم يُنشأ أي تكرار.',
+                              'info'
+                            );
+                          }
+                        } catch (err) {
+                          toast(
+                            formatSupabaseError(err, 'تعذّر استيراد المكتبة الشعرية (100 قصيدة).'),
+                            'error'
+                          );
+                        } finally {
+                          setImportingDraftBatch(null);
+                        }
+                      }}
+                      className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-indigo-700/12 hover:bg-indigo-700/20 text-indigo-900 dark:text-indigo-200 text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                    >
+                      {importingDraftBatch === 'poetry100'
+                        ? 'جارٍ الاستيراد…'
+                        : 'استيراد المكتبة الشعرية (100 قصيدة)'}
+                    </button>
                   )}
                   <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle shrink-0">
                     <button
@@ -2306,7 +2653,7 @@ export function AdminDashboard() {
                         draftKindTab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
                       }`}
                     >
-                      مسودات المقالات ({articleDrafts.length})
+                      مسودات المقالات{hasLoaded ? ` (${articleDrafts.length})` : ''}
                     </button>
                     <button
                       type="button"
@@ -2315,13 +2662,15 @@ export function AdminDashboard() {
                         draftKindTab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
                       }`}
                     >
-                      مسودات القصائد ({poemDrafts.length})
+                      مسودات القصائد{hasLoaded ? ` (${poemDrafts.length})` : ''}
                     </button>
                   </div>
                 </div>
               </div>
 
-              {(draftKindTab === 'articles' ? articleDrafts : poemDrafts).length === 0 ? (
+              {!hasLoaded ? (
+                <AdminListSkeleton rows={5} />
+              ) : (draftKindTab === 'articles' ? articleDrafts : poemDrafts).length === 0 ? (
                 <EmptyState
                   icon={<FileEdit className="w-7 h-7" />}
                   title={
@@ -2429,7 +2778,9 @@ export function AdminDashboard() {
               </form>
 
               <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                {categories.length === 0 ? (
+                {!hasLoaded ? (
+                  <AdminListSkeleton rows={5} />
+                ) : categories.length === 0 ? (
                   <p className="p-8 text-center text-sm text-ink-muted">لا توجد أقسام مضافة بعد.</p>
                 ) : (
                   categories.map((c) => (
@@ -2474,7 +2825,9 @@ export function AdminDashboard() {
             <div className="space-y-4">
               <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <h2 className="text-xl font-bold text-ink">الكتّاب والشعراء ({authors.length})</h2>
+                  <h2 className="text-xl font-bold text-ink">
+                    الكتّاب والشعراء{hasLoaded ? ` (${authors.length})` : ''}
+                  </h2>
                   <p className="text-xs text-ink-muted">
                     يتم انضمام الكتّاب الجدد حصراً عبر تقديم طلب من صفحة «انضم إلى المساحة» ثم اعتماده وربط حسابه من قسم «الطلبات».
                   </p>
@@ -2487,7 +2840,9 @@ export function AdminDashboard() {
                   <UserCheck className="w-3.5 h-3.5" /> مراجعة طلبات الانضمام
                 </button>
               </div>
-              {authors.length === 0 ? (
+              {!hasLoaded ? (
+                <AdminListSkeleton rows={5} />
+              ) : authors.length === 0 ? (
                 <EmptyState
                   icon={<Users className="w-7 h-7" />}
                   title="لا يوجد كتّاب معتمدون بعد"
@@ -2555,7 +2910,9 @@ export function AdminDashboard() {
             <div className="space-y-4">
               <div className="ios-card p-5 space-y-3">
                 <div>
-                  <h2 className="text-xl font-bold text-ink">هيئة التحرير ({editorialBoard.length})</h2>
+                  <h2 className="text-xl font-bold text-ink">
+                    هيئة التحرير{hasLoaded ? ` (${editorialBoard.length})` : ''}
+                  </h2>
                   <p className="text-xs text-ink-muted">
                     رتّب أعضاء هيئة التحرير وعدّل مسمياتهم ونبذهم، أو اختر كاتباً معتمداً لإدراجه ضمن الهيئة.
                   </p>
@@ -2599,7 +2956,9 @@ export function AdminDashboard() {
                   </p>
                 )}
               </div>
-              {editorialBoard.length === 0 ? (
+              {!hasLoaded ? (
+                <AdminListSkeleton rows={4} />
+              ) : editorialBoard.length === 0 ? (
                 <EmptyState
                   icon={<Award className="w-7 h-7" />}
                   title="لم تُضف أسماء هيئة التحرير بعد"
@@ -2678,72 +3037,88 @@ export function AdminDashboard() {
             </div>
           ) : effectiveTab === 'users' ? (
             /* 6. المستخدمون والأدوار */
-            <UsersManager
-              users={users}
-              currentUserId={user.id}
-              currentRole={role}
-              initialUserId={selectedUserIdForTab}
-              onRefresh={loadData}
-              onConfirm={(cfg) => setConfirmState(cfg)}
-            />
+            !hasLoaded ? (
+              <AdminListSkeleton rows={6} />
+            ) : (
+              <UsersManager
+                users={users}
+                currentUserId={user.id}
+                currentRole={role}
+                initialUserId={selectedUserIdForTab}
+                onRefresh={() => loadData(true)}
+                onConfirm={(cfg) => setConfirmState(cfg)}
+              />
+            )
           ) : effectiveTab === 'submissions' ? (
             /* 7. طلبات الانضمام */
-            <SubmissionsManager
-              submissions={submissions}
-              emailLogs={emailLogs}
-              emailMigrationMissing={emailMigrationMissing}
-              sendEmailOnArchive={sendEmailOnArchive}
-              logs={logs}
-              currentUserId={user.id}
-              currentRole={role}
-              initialSubmissionId={selectedSubmissionId}
-              onRefresh={loadData}
-              onToggleArchiveEmail={async (enabled) => {
-                try {
-                  await updateArchiveEmailSetting(enabled, user.id);
-                  setSendEmailOnArchive(enabled);
-                  toast(enabled ? 'تم تفعيل بريد الأرشفة.' : 'تم إيقاف بريد الأرشفة.', 'success');
-                } catch (err) {
-                  toast(formatSupabaseError(err, 'تعذّر تحديث إعداد بريد الأرشفة.'), 'error');
-                }
-              }}
-              onOpenUsersTab={(targetUserId) => {
-                if (targetUserId) setSelectedUserIdForTab(targetUserId);
-                setTab('users');
-              }}
-              onConfirm={(cfg) => setConfirmState(cfg)}
-            />
+            !hasLoaded ? (
+              <AdminListSkeleton rows={5} />
+            ) : (
+              <SubmissionsManager
+                submissions={submissions}
+                emailLogs={emailLogs}
+                emailMigrationMissing={emailMigrationMissing}
+                sendEmailOnArchive={sendEmailOnArchive}
+                logs={logs}
+                currentUserId={user.id}
+                currentRole={role}
+                initialSubmissionId={selectedSubmissionId}
+                onRefresh={() => loadData(true)}
+                onToggleArchiveEmail={async (enabled) => {
+                  try {
+                    await updateArchiveEmailSetting(enabled, user.id);
+                    setSendEmailOnArchive(enabled);
+                    toast(enabled ? 'تم تفعيل بريد الأرشفة.' : 'تم إيقاف بريد الأرشفة.', 'success');
+                  } catch (err) {
+                    toast(formatSupabaseError(err, 'تعذّر تحديث إعداد بريد الأرشفة.'), 'error');
+                  }
+                }}
+                onOpenUsersTab={(targetUserId) => {
+                  if (targetUserId) setSelectedUserIdForTab(targetUserId);
+                  setTab('users');
+                }}
+                onConfirm={(cfg) => setConfirmState(cfg)}
+              />
+            )
           ) : effectiveTab === 'emails' ? (
             /* 7.5 سجل المراسلات البريدية */
-            <EmailLogsTab
-              logs={emailLogs}
-              submissions={submissions}
-              migrationMissing={emailMigrationMissing}
-              sendEmailOnArchive={sendEmailOnArchive}
-              currentRole={role}
-              onRefresh={loadData}
-              onToggleArchiveEmail={async (enabled) => {
-                try {
-                  await updateArchiveEmailSetting(enabled, user.id);
-                  setSendEmailOnArchive(enabled);
-                  toast(enabled ? 'تم تفعيل بريد الأرشفة.' : 'تم إيقاف بريد الأرشفة.', 'success');
-                } catch (err) {
-                  toast(formatSupabaseError(err, 'تعذّر تحديث إعداد بريد الأرشفة.'), 'error');
-                }
-              }}
-              onOpenSubmission={(subId) => {
-                setSelectedSubmissionId(subId);
-                setTab('submissions');
-              }}
-              onConfirm={(cfg) => setConfirmState(cfg)}
-            />
+            !hasLoaded ? (
+              <AdminListSkeleton rows={5} />
+            ) : (
+              <EmailLogsTab
+                logs={emailLogs}
+                submissions={submissions}
+                migrationMissing={emailMigrationMissing}
+                sendEmailOnArchive={sendEmailOnArchive}
+                currentRole={role}
+                onRefresh={() => loadData(true)}
+                onToggleArchiveEmail={async (enabled) => {
+                  try {
+                    await updateArchiveEmailSetting(enabled, user.id);
+                    setSendEmailOnArchive(enabled);
+                    toast(enabled ? 'تم تفعيل بريد الأرشفة.' : 'تم إيقاف بريد الأرشفة.', 'success');
+                  } catch (err) {
+                    toast(formatSupabaseError(err, 'تعذّر تحديث إعداد بريد الأرشفة.'), 'error');
+                  }
+                }}
+                onOpenSubmission={(subId) => {
+                  setSelectedSubmissionId(subId);
+                  setTab('submissions');
+                }}
+                onConfirm={(cfg) => setConfirmState(cfg)}
+              />
+            )
           ) : effectiveTab === 'comments' ? (
             /* 8. التعليقات والبلاغات */
             <div className="space-y-6">
               <section className="space-y-3">
-                <h2 className="text-xl font-bold text-ink">التعليقات ({comments.length})</h2>
+                <h2 className="text-xl font-bold text-ink">
+                  التعليقات{hasLoaded ? ` (${comments.length})` : ''}
+                </h2>
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                  {comments.length === 0 ? (
+                  {!hasLoaded ? (
+                    <AdminListSkeleton rows={4} />
+                  ) : comments.length === 0 ? (
                     <p className="p-8 text-center text-sm text-ink-muted">لا توجد تعليقات حالياً.</p>
                   ) : (
                     comments.map((c) => (
@@ -2815,9 +3190,13 @@ export function AdminDashboard() {
               </section>
 
               <section className="space-y-3">
-                <h2 className="text-xl font-bold text-ink">البلاغات ({reports.length})</h2>
+                <h2 className="text-xl font-bold text-ink">
+                  البلاغات{hasLoaded ? ` (${reports.length})` : ''}
+                </h2>
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                  {reports.length === 0 ? (
+                  {!hasLoaded ? (
+                    <AdminListSkeleton rows={3} />
+                  ) : reports.length === 0 ? (
                     <p className="p-8 text-center text-sm text-ink-muted">لا توجد بلاغات مفتوحة.</p>
                   ) : (
                     reports.map((r) => (
@@ -2853,87 +3232,101 @@ export function AdminDashboard() {
             effectiveTab === 'audio-work-new' ||
             effectiveTab === 'audio-works-published' ||
             effectiveTab === 'audio-works-drafts' ? (
-            <AudioWorksManager
-              mode={
-                effectiveTab === 'audio-work-new'
-                  ? 'create'
-                  : effectiveTab === 'audio-works-published'
-                  ? 'published'
-                  : effectiveTab === 'audio-works-drafts'
-                  ? 'drafts'
-                  : 'all'
-              }
-              works={audioWorks}
-              actorId={user.id}
-              loadError={sectionErrors['audio-works']}
-              onRefresh={loadData}
-              onModeChange={(nextMode) => {
-                if (nextMode === 'published') setTab('audio-works-published');
-                else if (nextMode === 'drafts') setTab('audio-works-drafts');
-                else if (nextMode === 'create') setTab('audio-work-new');
-                else setTab('audio-works');
-              }}
-            />
+            !hasLoaded && effectiveTab !== 'audio-work-new' ? (
+              <AdminListSkeleton rows={5} />
+            ) : (
+              <AudioWorksManager
+                mode={
+                  effectiveTab === 'audio-work-new'
+                    ? 'create'
+                    : effectiveTab === 'audio-works-published'
+                    ? 'published'
+                    : effectiveTab === 'audio-works-drafts'
+                    ? 'drafts'
+                    : 'all'
+                }
+                works={audioWorks}
+                actorId={user.id}
+                loadError={sectionErrors['audio-works']}
+                onRefresh={() => loadData(true)}
+                onModeChange={(nextMode) => {
+                  if (nextMode === 'published') setTab('audio-works-published');
+                  else if (nextMode === 'drafts') setTab('audio-works-drafts');
+                  else if (nextMode === 'create') setTab('audio-work-new');
+                  else setTab('audio-works');
+                }}
+              />
+            )
           ) : effectiveTab === 'player-logos' ? (
             <PlayerLogosManager />
           ) : effectiveTab === 'podcasts' ||
             effectiveTab === 'podcast-new' ||
             effectiveTab === 'podcasts-published' ||
             effectiveTab === 'podcasts-drafts' ? (
-            <PodcastsManager
-              mode={
-                effectiveTab === 'podcast-new'
-                  ? 'create'
-                  : effectiveTab === 'podcasts-published'
-                  ? 'published'
-                  : effectiveTab === 'podcasts-drafts'
-                  ? 'drafts'
-                  : 'all'
-              }
-              shows={podcastShows}
-              episodes={podcastEpisodes}
-              categories={categories}
-              actorId={user.id}
-              loadError={sectionErrors.podcasts}
-              onRefresh={loadData}
-              onModeChange={(nextMode) => {
-                if (nextMode === 'published') setTab('podcasts-published');
-                else if (nextMode === 'drafts') setTab('podcasts-drafts');
-                else if (nextMode === 'create') setTab('podcast-new');
-                else setTab('podcasts');
-              }}
-            />
+            !hasLoaded && effectiveTab !== 'podcast-new' ? (
+              <AdminListSkeleton rows={5} />
+            ) : (
+              <PodcastsManager
+                mode={
+                  effectiveTab === 'podcast-new'
+                    ? 'create'
+                    : effectiveTab === 'podcasts-published'
+                    ? 'published'
+                    : effectiveTab === 'podcasts-drafts'
+                    ? 'drafts'
+                    : 'all'
+                }
+                shows={podcastShows}
+                episodes={podcastEpisodes}
+                categories={categories}
+                actorId={user.id}
+                loadError={sectionErrors.podcasts}
+                onRefresh={() => loadData(true)}
+                onModeChange={(nextMode) => {
+                  if (nextMode === 'published') setTab('podcasts-published');
+                  else if (nextMode === 'drafts') setTab('podcasts-drafts');
+                  else if (nextMode === 'create') setTab('podcast-new');
+                  else setTab('podcasts');
+                }}
+              />
+            )
           ) : effectiveTab === 'videos' ||
             effectiveTab === 'video-new' ||
             effectiveTab === 'videos-published' ||
             effectiveTab === 'videos-drafts' ? (
-            <VideosManager
-              mode={
-                effectiveTab === 'video-new'
-                  ? 'create'
-                  : effectiveTab === 'videos-published'
-                  ? 'published'
-                  : effectiveTab === 'videos-drafts'
-                  ? 'drafts'
-                  : 'all'
-              }
-              videos={adminVideos}
-              categories={categories}
-              actorId={user.id}
-              loadError={sectionErrors.videos}
-              onRefresh={loadData}
-              onModeChange={(nextMode) => {
-                if (nextMode === 'published') setTab('videos-published');
-                else if (nextMode === 'drafts') setTab('videos-drafts');
-                else if (nextMode === 'create') setTab('video-new');
-                else setTab('videos');
-              }}
-            />
+            !hasLoaded && effectiveTab !== 'video-new' ? (
+              <AdminListSkeleton rows={5} />
+            ) : (
+              <VideosManager
+                mode={
+                  effectiveTab === 'video-new'
+                    ? 'create'
+                    : effectiveTab === 'videos-published'
+                    ? 'published'
+                    : effectiveTab === 'videos-drafts'
+                    ? 'drafts'
+                    : 'all'
+                }
+                videos={adminVideos}
+                categories={categories}
+                actorId={user.id}
+                loadError={sectionErrors.videos}
+                onRefresh={() => loadData(true)}
+                onModeChange={(nextMode) => {
+                  if (nextMode === 'published') setTab('videos-published');
+                  else if (nextMode === 'drafts') setTab('videos-drafts');
+                  else if (nextMode === 'create') setTab('video-new');
+                  else setTab('videos');
+                }}
+              />
+            )
           ) : effectiveTab === 'media' ? (
             /* 9. مكتبة الوسائط */
             <div className="space-y-5">
               <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-xl font-bold text-ink">مكتبة الوسائط ({media.length})</h2>
+                <h2 className="text-xl font-bold text-ink">
+                  مكتبة الوسائط{hasLoaded ? ` (${media.length})` : ''}
+                </h2>
                 <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={uploadBucket}
@@ -2956,7 +3349,16 @@ export function AdminDashboard() {
                 </div>
               </div>
 
-              {media.length === 0 ? (
+              {!hasLoaded ? (
+                <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4" aria-busy="true">
+                  {[0, 1, 2, 3, 4, 5].map((i) => (
+                    <div key={i} className="ios-card p-3 space-y-2.5">
+                      <div className="w-full aspect-[4/3] rounded-xl bg-surface-subtle animate-pulse" />
+                      <div className="h-3.5 w-2/3 rounded-md bg-surface-subtle animate-pulse" />
+                    </div>
+                  ))}
+                </div>
+              ) : media.length === 0 ? (
                 <EmptyState
                   icon={<Upload className="w-7 h-7" />}
                   title="مكتبة الوسائط فارغة"
@@ -3017,7 +3419,11 @@ export function AdminDashboard() {
             </div>
           ) : effectiveTab === 'audit-logs' ? (
             /* 10. سجل التدقيق */
-            <AuditLogsTab logs={logs} users={users} />
+            !hasLoaded ? (
+              <AdminListSkeleton rows={6} />
+            ) : (
+              <AuditLogsTab logs={logs} users={users} />
+            )
           ) : (
             /* 11. إعدادات المجلة والتواصل والصفحات الرسمية + النشرة البريدية */
             <div className="space-y-5">
@@ -3030,7 +3436,7 @@ export function AdminDashboard() {
                   { id: 'policies', label: 'السياسات' },
                   { id: 'social', label: 'التواصل الاجتماعي' },
                   { id: 'seo', label: 'SEO' },
-                  { id: 'newsletter', label: `النشرة (${subscribers.length})` },
+                  { id: 'newsletter', label: hasLoaded ? `النشرة (${subscribers.length})` : 'النشرة' },
                 ] as const).map((t) => (
                   <button
                     key={t.id}
@@ -3047,7 +3453,9 @@ export function AdminDashboard() {
 
               {settingsTab === 'newsletter' ? (
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                  {subscribers.length === 0 ? (
+                  {!hasLoaded ? (
+                    <AdminListSkeleton rows={4} />
+                  ) : subscribers.length === 0 ? (
                     <div className="p-8 text-center space-y-2">
                       <Mail className="w-6 h-6 text-ink-muted mx-auto" />
                       <p className="text-sm text-ink-muted">لا يوجد مشتركون في النشرة البريدية بعد.</p>
@@ -3310,6 +3718,15 @@ export function AdminDashboard() {
                   >
                     {busy ? 'جارٍ الحفظ...' : 'حفظ الإعدادات'}
                   </button>
+                </div>
+              ) : !hasLoaded ? (
+                <div className="ios-card p-6 space-y-4" aria-busy="true">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="space-y-2">
+                      <div className="h-3.5 w-28 rounded-md bg-surface-subtle animate-pulse" />
+                      <div className="h-11 w-full rounded-xl bg-surface-subtle animate-pulse" />
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <div className="ios-card p-6 text-sm text-ink-muted">تعذّر عرض الإعدادات حالياً.</div>

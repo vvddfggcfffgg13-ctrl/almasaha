@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لقصيدة «يا ظبية البان» للشريف الرضي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="82%" y2="92%">
+      <stop offset="0%" stop-color="#111c18"/>
+      <stop offset="100%" stop-color="#2b382f"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="49%" cy="48%" r="62%">
+      <stop offset="0%" stop-color="#e7c995" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#111c18" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="373.9" cy="454.7" r="3.0" fill="#9aa190" opacity="0.40"/><circle cx="1192.3" cy="275.3" r="1.7" fill="#9aa190" opacity="0.51"/><circle cx="1358.0" cy="293.3" r="2.0" fill="#d3ae64" opacity="0.68"/><circle cx="563.5" cy="102.4" r="2.9" fill="#d3ae64" opacity="0.35"/><circle cx="732.2" cy="461.7" r="2.5" fill="#d3ae64" opacity="0.44"/><circle cx="681.4" cy="426.7" r="1.2" fill="#d3ae64" opacity="0.35"/><circle cx="1390.8" cy="308.1" r="1.8" fill="#d3ae64" opacity="0.48"/><circle cx="717.6" cy="349.5" r="2.8" fill="#9aa190" opacity="0.56"/><circle cx="379.4" cy="210.3" r="2.8" fill="#9aa190" opacity="0.54"/><circle cx="824.7" cy="138.7" r="2.4" fill="#d3ae64" opacity="0.40"/><circle cx="540.4" cy="121.4" r="2.8" fill="#d3ae64" opacity="0.56"/><circle cx="480.4" cy="249.4" r="2.8" fill="#d3ae64" opacity="0.41"/><circle cx="1137.1" cy="405.3" r="1.4" fill="#9aa190" opacity="0.50"/><circle cx="471.6" cy="205.6" r="3.0" fill="#9aa190" opacity="0.70"/><circle cx="196.9" cy="241.9" r="1.1" fill="#9aa190" opacity="0.53"/><circle cx="782.4" cy="308.5" r="2.0" fill="#d3ae64" opacity="0.26"/><circle cx="991.2" cy="227.4" r="2.9" fill="#9aa190" opacity="0.45"/><circle cx="808.7" cy="363.7" r="2.5" fill="#d3ae64" opacity="0.57"/><circle cx="1382.8" cy="214.1" r="2.4" fill="#9aa190" opacity="0.46"/><circle cx="1208.2" cy="262.5" r="2.6" fill="#d3ae64" opacity="0.63"/><circle cx="1147.1" cy="459.0" r="1.7" fill="#d3ae64" opacity="0.31"/><circle cx="1473.4" cy="371.2" r="2.8" fill="#d3ae64" opacity="0.30"/>
+        <circle cx="643" cy="321" r="170" fill="#e7c995" opacity="0.14"/>
+        <circle cx="643" cy="321" r="104" fill="#d3ae64" opacity="0.28"/>
+        <circle cx="643" cy="321" r="104" fill="none" stroke="#d3ae64" stroke-width="1.6" opacity="0.58"/>
+        <path d="M0 516 Q364.07194927334785 406 764.0719492733479 498 Q1160 586 1600 436 L1600 900 L0 900 Z" fill="#1d2a22" opacity="0.72"/>
+        <path d="M0 604 Q415.92805072665215 514 857.9640253633261 616 Q1280 684 1600 549 L1600 900 L0 900 Z" fill="#0b120f" opacity="0.86"/>
+        <path d="M0 696 Q480 641 960 714 T1600 671 L1600 900 L0 900 Z" fill="#050e0c" opacity="0.94"/>
+        <path d="M463 629 Q643 586 843 620" fill="none" stroke="#d3ae64" stroke-width="1.4" opacity="0.38"/>
+        <path d="M0 526 Q364.07194927334785 414 764.0719492733479 506" fill="none" stroke="#d3ae64" stroke-width="1.5" opacity="0.4"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d3ae64" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d3ae64" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

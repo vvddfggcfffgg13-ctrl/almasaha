@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة «أعطني الناي وغنّ» لجبران خليل جبران (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="87%" y2="93%">
+      <stop offset="0%" stop-color="#0f1a24"/>
+      <stop offset="100%" stop-color="#204355"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="57%" cy="37%" r="62%">
+      <stop offset="0%" stop-color="#edd39d" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0f1a24" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1201.0" cy="130.9" r="2.1" fill="#ddba74" opacity="0.42"/><circle cx="1435.7" cy="258.4" r="1.7" fill="#ddba74" opacity="0.56"/><circle cx="809.3" cy="308.9" r="2.9" fill="#ddba74" opacity="0.22"/><circle cx="1304.6" cy="285.2" r="1.9" fill="#ddba74" opacity="0.33"/><circle cx="1051.7" cy="96.2" r="1.1" fill="#ddba74" opacity="0.71"/><circle cx="1028.3" cy="326.3" r="1.2" fill="#ddba74" opacity="0.72"/><circle cx="1232.9" cy="140.6" r="2.1" fill="#ddba74" opacity="0.43"/><circle cx="929.9" cy="450.1" r="1.4" fill="#ddba74" opacity="0.52"/><circle cx="949.1" cy="282.2" r="2.6" fill="#8ab4c4" opacity="0.71"/><circle cx="183.5" cy="134.6" r="2.4" fill="#ddba74" opacity="0.39"/><circle cx="771.0" cy="243.0" r="2.0" fill="#ddba74" opacity="0.34"/>
+        <circle cx="880" cy="420" r="176" fill="#ddba74" opacity="0.1"/>
+        <circle cx="880" cy="420" r="124" fill="none" stroke="#8ab4c4" stroke-width="1.2" opacity="0.28"/>
+        <line x1="301" y1="320" x2="727" y2="320" stroke="#ddba74" stroke-width="1.4" opacity="0.26"/><line x1="263" y1="374" x2="596" y2="374" stroke="#ddba74" stroke-width="1.4" opacity="0.24"/><line x1="290" y1="428" x2="731" y2="428" stroke="#ddba74" stroke-width="1.4" opacity="0.21"/><line x1="270" y1="482" x2="741" y2="482" stroke="#ddba74" stroke-width="1.4" opacity="0.18"/><line x1="314" y1="536" x2="777" y2="536" stroke="#ddba74" stroke-width="1.4" opacity="0.16"/><line x1="274" y1="590" x2="737" y2="590" stroke="#ddba74" stroke-width="1.4" opacity="0.14"/>
+        <g transform="translate(880 450) rotate(-11)">
+          <path d="M-12 245 Q10 40 30 -215 Q115 -140 88 -15 Q68 90 12 185 Z" fill="#ddba74" opacity="0.22" stroke="#ddba74" stroke-width="2.2"/>
+          <path d="M-12 245 Q12 30 30 -215" fill="none" stroke="#edd39d" stroke-width="2.8" stroke-linecap="round" opacity="0.75"/>
+          <path d="M26 -140 L68 -118 M22 -70 L76 -45 M16 5 L64 26 M8 78 L46 95" stroke="#8ab4c4" stroke-width="1.3" opacity="0.45"/>
+        </g>
+        <path d="M0 735 Q800 685 1600 735 L1600 900 L0 900 Z" fill="#091117" opacity="0.88"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#ddba74" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#ddba74" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

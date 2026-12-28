@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة على هذه الأرض ما يستحق الحياة: شمس ربيعية وأغصان زيتون نابتة من حجر">
+  <defs>
+    <linearGradient id="bg_cover_pc01_19_worth_living_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#253528"/>
+      <stop offset="100%" stop-color="#4d6b52"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_19_worth_living_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#f0d494" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#253528" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_19_worth_living_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_19_worth_living_svg)"/>
+  
+      <circle cx="800" cy="330" r="145" fill="#f0d494" opacity="0.28"/>
+      <circle cx="800" cy="330" r="88" fill="#f0d494" opacity="0.82"/>
+      <path d="M520 760 L660 580 L940 580 L1080 760 Z" fill="#1b261d" opacity="0.85"/>
+      <path d="M800 580 Q790 480 815 415" fill="none" stroke="#a9c4aa" stroke-width="5" stroke-linecap="round"/>
+      <ellipse cx="775" cy="465" rx="34" ry="14" transform="rotate(-28 775 465)" fill="#a9c4aa" opacity="0.85"/>
+      <ellipse cx="838" cy="445" rx="34" ry="14" transform="rotate(25 838 445)" fill="#a9c4aa" opacity="0.85"/>
+      <ellipse cx="786" cy="518" rx="28" ry="12" transform="rotate(-22 786 518)" fill="#f0d494" opacity="0.65"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#f0d494" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

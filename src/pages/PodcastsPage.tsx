@@ -10,7 +10,12 @@ import {
   Play,
   Plus,
 } from 'lucide-react';
-import { fetchPodcastEpisodes, fetchPodcastShows } from '../services/contentService';
+import {
+  fetchPodcastEpisodes,
+  fetchPodcastShows,
+  peekPodcastEpisodes,
+  peekPodcastShows,
+} from '../services/contentService';
 import {
   fetchUserPodcastState,
   toggleFollowPodcast,
@@ -27,18 +32,22 @@ import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
 import { AudioWaveBars } from '../components/audio/AudioWaveBars';
+import { EditorialPageHeader, EditorialSectionHeader } from '../components/editorial/EditorialCard';
 import type { PodcastEpisode, PodcastShow } from '../types/database';
 
 export function PodcastsPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const { currentEpisode, isPlaying, playEpisode, togglePlay } = useAudioPlayer();
-  const [shows, setShows] = useState<PodcastShow[]>([]);
-  const [episodes, setEpisodes] = useState<PodcastEpisode[]>([]);
+  const cachedShows = peekPodcastShows();
+  const cachedEpisodes = peekPodcastEpisodes();
+
+  const [shows, setShows] = useState<PodcastShow[]>(() => cachedShows ?? []);
+  const [episodes, setEpisodes] = useState<PodcastEpisode[]>(() => cachedEpisodes ?? []);
   const [selectedShowId, setSelectedShowId] = useState<string>('all');
   const [followedShowIds, setFollowedShowIds] = useState<string[]>([]);
   const [savedEpisodeIds, setSavedEpisodeIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => cachedEpisodes === undefined);
 
   useEffect(() => {
     applyPageSeo({
@@ -98,16 +107,12 @@ export function PodcastsPage() {
     selectedShowId === 'all' ? episodes : episodes.filter((e) => e.show_id === selectedShowId);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-14 animate-soft-enter">
-      <header className="max-w-3xl space-y-4">
-        <p className="text-xs text-accent font-medium">الصوت والبودكاست</p>
-        <h1 className="font-display text-4xl sm:text-5xl font-bold text-ink">
-          حوارات تُصغي للأفكار على مهل
-        </h1>
-        <p className="text-base text-ink-secondary leading-relaxed">
-          برامج وحلقات صوتية مع الكتّاب والمفكرين والفنانين. يرافقك المشغل المصغّر أثناء تنقلك بين صفحات المجلة.
-        </p>
-      </header>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-12 animate-soft-enter">
+      <EditorialPageHeader
+        kicker="الصوت والبودكاست"
+        title="حوارات تُصغي للأفكار على مهل"
+        description="برامج وحلقات صوتية مع الكتّاب والمفكرين والفنانين. يرافقك المشغل المصغّر أثناء تنقلك بين صفحات المجلة."
+      />
 
       {/* Shows */}
       {shows.length > 0 && (
@@ -151,18 +156,21 @@ export function PodcastsPage() {
 
       {/* Episodes */}
       <section className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-2xl font-bold text-ink">الحلقات الصوتية</h2>
-          {selectedShowId !== 'all' && (
-            <button
-              type="button"
-              onClick={() => setSelectedShowId('all')}
-              className="text-xs font-semibold text-accent hover:underline cursor-pointer"
-            >
-              عرض جميع الحلقات
-            </button>
-          )}
-        </div>
+        <EditorialSectionHeader
+          kicker="الأرشيف الصوتي"
+          title="الحلقات الصوتية"
+          actions={
+            selectedShowId !== 'all' ? (
+              <button
+                type="button"
+                onClick={() => setSelectedShowId('all')}
+                className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+              >
+                عرض جميع الحلقات
+              </button>
+            ) : undefined
+          }
+        />
 
         {loading ? (
           <div className="space-y-3">
@@ -242,6 +250,9 @@ export function PodcastsPage() {
                         <img
                           src={coverSrc}
                           alt={ep.title}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
                       ) : (

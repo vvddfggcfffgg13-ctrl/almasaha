@@ -10,7 +10,7 @@ import {
   Play,
   Search,
 } from 'lucide-react';
-import { fetchAudioWorks } from '../services/contentService';
+import { fetchAudioWorks, peekAudioWorks } from '../services/contentService';
 import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { classifyAudioUrl } from '../lib/mediaMeta';
 import { buildRealPlaylists, isPlayableInGlobalPlayer } from '../lib/mediaPlaylists';
@@ -31,6 +31,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { AnimatedAudioLogo } from '../components/audio/AnimatedAudioLogo';
 import { AudioWaveBars } from '../components/audio/AudioWaveBars';
+import { EditorialPageHeader } from '../components/editorial/EditorialCard';
 
 export function AudioWorksPage() {
   const {
@@ -42,10 +43,12 @@ export function AudioWorksPage() {
     togglePlay,
   } = useAudioPlayer();
 
-  const [works, setWorks] = useState<AudioWork[]>([]);
+  const cachedWorks = peekAudioWorks();
+  const [works, setWorks] = useState<AudioWork[]>(() => cachedWorks ?? []);
   const [activeCategory, setActiveCategory] = useState<'all' | AudioWorkType>('all');
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState<boolean>(() => cachedWorks !== undefined);
+  const [loading, setLoading] = useState<boolean>(() => cachedWorks === undefined);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -75,10 +78,15 @@ export function AudioWorksPage() {
       ],
     });
 
-    setLoading(true);
+    if (peekAudioWorks() === undefined) {
+      setLoading(true);
+    }
     setError(null);
     fetchAudioWorks()
-      .then((rows) => setWorks(rows))
+      .then((rows) => {
+        setWorks(rows);
+        setHasLoaded(true);
+      })
       .catch((err) => setError(formatSupabaseError(err, 'تعذّر تحميل الأعمال الصوتية حالياً.')))
       .finally(() => setLoading(false));
   }, []);
@@ -127,35 +135,26 @@ export function AudioWorksPage() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
-      {/* Hero Header */}
-      <header className="ios-card p-6 sm:p-8 flex flex-col md:flex-row md:items-end justify-between gap-6">
-        <div className="space-y-3 max-w-2xl">
-          <p className="inline-flex items-center gap-2 text-xs font-semibold text-accent">
-            <Music className="w-4 h-4" />
-            <span>المكتبة الصوتية الفنية</span>
-          </p>
-          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-ink">
-            الأغاني والشعر الصوتي
-          </h1>
-          <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
-            مساحة مستقلة للاستماع إلى الأغاني المرخّصة، والقصائد الصوتية، والشعر الفصيح المسموع،
-            والشعر الشعبي العراقي، وتسجيلات الإلقاء والأمسيات الشعرية.
-          </p>
-        </div>
-
-        <div className="relative w-full md:w-72 shrink-0">
-          <Search className="w-4 h-4 text-ink-muted absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="ابحث بالعنوان أو الشاعر أو المؤدي..."
-            aria-label="بحث في الأغاني والشعر الصوتي"
-            className="w-full min-h-[42px] pr-10 pl-4 rounded-full bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
-          />
-        </div>
-      </header>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter">
+      {/* Editorial Header */}
+      <EditorialPageHeader
+        kicker="المكتبة الصوتية الفنية"
+        title="الأغاني والشعر الصوتي"
+        description="مساحة مستقلة للاستماع إلى الأغاني المرخّصة، والقصائد الصوتية، والشعر الفصيح المسموع، والشعر الشعبي العراقي، وتسجيلات الإلقاء والأمسيات الشعرية."
+        actions={
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 text-ink-muted absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="ابحث بالعنوان أو الشاعر أو المؤدي..."
+              aria-label="بحث في الأغاني والشعر الصوتي"
+              className="w-full min-h-[42px] pr-10 pl-4 rounded-full bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+            />
+          </div>
+        }
+      />
 
       {/* Categories Filter */}
       <nav
@@ -171,7 +170,7 @@ export function AudioWorksPage() {
               : 'bg-surface-subtle text-ink-secondary hover:text-ink hairline'
           }`}
         >
-          الكل ({works.length})
+          الكل{hasLoaded ? ` (${works.length})` : ''}
         </button>
         {AUDIO_WORK_CATEGORIES.map((cat) => {
           const count = works.filter((w) => w.work_type === cat.id).length;
@@ -249,10 +248,10 @@ export function AudioWorksPage() {
 
       {/* Loading Skeleton */}
       {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
           {[1, 2, 3].map((n) => (
-            <div key={n} className="ios-card p-4 space-y-3 animate-pulse">
-              <div className="aspect-square rounded-2xl bg-surface-subtle" />
+            <div key={n} className="ios-card p-3 sm:p-4 space-y-3 animate-pulse">
+              <div className="aspect-[4/3] rounded-2xl bg-surface-subtle" />
               <div className="h-4 w-2/3 rounded bg-surface-subtle" />
               <div className="h-3 w-1/2 rounded bg-surface-subtle" />
             </div>
@@ -278,7 +277,7 @@ export function AudioWorksPage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
           {filteredWorks.map((work) => {
             const isCurrent = currentEpisode?.id === work.id;
             const isThisPlaying = isCurrent && isPlaying;
@@ -290,10 +289,10 @@ export function AudioWorksPage() {
             return (
               <article
                 key={work.id}
-                className={`ios-card ${
+                className={`ios-card editorial-card-hover ${
                   work.cover_image_url ? 'overflow-hidden' : 'overflow-visible'
-                } flex flex-col transition-all ${
-                  isCurrent ? 'ring-2 ring-accent/45' : 'hover:shadow-md'
+                } flex flex-col ${
+                  isCurrent ? 'ring-2 ring-accent/45' : ''
                 }`}
               >
                 {/* Cover Art + Direct Play Overlay */}

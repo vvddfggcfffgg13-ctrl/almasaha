@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { formatSupabaseError, isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
+import { clearPrivateCache } from '../lib/dataCache';
 import { sanitizeInternalRedirect, validateUsername } from '../lib/username';
 import type { AppRole, Profile } from '../types/database';
 
@@ -156,71 +157,95 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Monotonic sequence & active UID guards prevent stale async responses from overwriting newer roles
   const loadSeqRef = useRef(0);
   const activeUidRef = useRef<string | null>(null);
+  const roleResolvedUidRef = useRef<string | null>(null);
+  const lastSilentRefreshRef = useRef<number>(0);
 
-  const loadProfileAndRole = useCallback(async (uid: string): Promise<AppRole | null> => {
-    if (!supabase || !uid) return null;
-    const seq = ++loadSeqRef.current;
-    activeUidRef.current = uid;
-    setRoleLoading(true);
-    setRoleError(null);
+  const loadProfileAndRole = useCallback(
+    async (uid: string, options?: { silent?: boolean }): Promise<AppRole | null> => {
+      if (!supabase || !uid) return null;
+      const seq = ++loadSeqRef.current;
+      activeUidRef.current = uid;
 
-    try {
-      const [profileRes, roleRes, notifRes] = await Promise.all([
-        supabase.from('profiles').select('*').eq('id', uid).maybeSingle(),
-        // Source of truth: always query public.user_roles for the exact auth.uid()
-        supabase.from('user_roles').select('role, updated_at').eq('user_id', uid).maybeSingle(),
-        supabase
-          .from('notifications')
-          .select('id', { count: 'exact', head: true })
-          .eq('user_id', uid)
-          .eq('is_read', false),
-      ]);
-
-      // Ignore stale responses if user changed or a newer request started
-      if (seq !== loadSeqRef.current || activeUidRef.current !== uid) {
-        return null;
+      // Only show blocking roleLoading on initial verification for this user;
+      // background refreshes (tab focus, token refresh, realtime) never unmount protected views.
+      const shouldShowLoading = !options?.silent && roleResolvedUidRef.current !== uid;
+      if (shouldShowLoading) {
+        setRoleLoading(true);
+      }
+      if (!options?.silent) {
+        setRoleError(null);
       }
 
-      setUnreadNotifications(notifRes.count ?? 0);
+      try {
+        const [profileRes, roleRes, notifRes] = await Promise.all([
+          supabase.from('profiles').select('*').eq('id', uid).maybeSingle(),
+          // Source of truth: always query public.user_roles for the exact auth.uid()
+          supabase.from('user_roles').select('role, updated_at').eq('user_id', uid).maybeSingle(),
+          supabase
+            .from('notifications')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', uid)
+            .eq('is_read', false),
+        ]);
 
-      if (roleRes.error) {
-        // Never silently disguise a DB read error as a confirmed 'reader' role
-        const msg = formatSupabaseError(roleRes.error, 'تعذّر قراءة صلاحيات الحساب من قاعدة البيانات.');
-        setRoleError(msg);
+        // Ignore stale responses if user changed or a newer request started
+        if (seq !== loadSeqRef.current || activeUidRef.current !== uid) {
+          return null;
+        }
+
+        if (typeof notifRes.count === 'number') {
+          setUnreadNotifications(notifRes.count);
+        }
+
+        if (roleRes.error) {
+          // Never silently disguise a DB read error as a confirmed 'reader' role
+          if (!options?.silent || roleResolvedUidRef.current !== uid) {
+            const msg = formatSupabaseError(
+              roleRes.error,
+              'تعذّر قراءة صلاحيات الحساب من قاعدة البيانات.'
+            );
+            setRoleError(msg);
+          }
+          if (profileRes.data) {
+            setProfile((prev) => ({
+              ...(profileRes.data as Profile),
+              role: prev?.id === uid ? prev.role : 'reader',
+            }));
+          }
+          return null;
+        }
+
+        const rawRole = roleRes.data?.role as string | undefined;
+        const resolvedRole: AppRole =
+          rawRole && VALID_APP_ROLES.has(rawRole as AppRole)
+            ? (rawRole as AppRole)
+            : 'reader';
+
+        roleResolvedUidRef.current = uid;
+        lastSilentRefreshRef.current = Date.now();
+        setRole(resolvedRole);
+        setRoleError(null);
+
         if (profileRes.data) {
-          setProfile((prev) => ({
-            ...(profileRes.data as Profile),
-            role: prev?.id === uid ? prev.role : 'reader',
-          }));
+          setProfile({ ...(profileRes.data as Profile), role: resolvedRole });
+        }
+        return resolvedRole;
+      } catch (err) {
+        if (seq !== loadSeqRef.current || activeUidRef.current !== uid) {
+          return null;
+        }
+        if (!options?.silent || roleResolvedUidRef.current !== uid) {
+          setRoleError(formatSupabaseError(err, 'تعذّر تحديث صلاحيات الحساب.'));
         }
         return null;
+      } finally {
+        if (seq === loadSeqRef.current && activeUidRef.current === uid && shouldShowLoading) {
+          setRoleLoading(false);
+        }
       }
-
-      const rawRole = roleRes.data?.role as string | undefined;
-      const resolvedRole: AppRole =
-        rawRole && VALID_APP_ROLES.has(rawRole as AppRole)
-          ? (rawRole as AppRole)
-          : 'reader';
-
-      setRole(resolvedRole);
-      setRoleError(null);
-
-      if (profileRes.data) {
-        setProfile({ ...(profileRes.data as Profile), role: resolvedRole });
-      }
-      return resolvedRole;
-    } catch (err) {
-      if (seq !== loadSeqRef.current || activeUidRef.current !== uid) {
-        return null;
-      }
-      setRoleError(formatSupabaseError(err, 'تعذّر تحديث صلاحيات الحساب.'));
-      return null;
-    } finally {
-      if (seq === loadSeqRef.current && activeUidRef.current === uid) {
-        setRoleLoading(false);
-      }
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -268,6 +293,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (!nextSession?.user) {
         loadSeqRef.current += 1;
+        roleResolvedUidRef.current = null;
+        clearPrivateCache();
         setProfile(null);
         setRole('reader');
         setRoleError(null);
@@ -279,6 +306,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       // Reset role immediately when switching accounts so previous user's role never leaks
       if (prevUid && prevUid !== nextUid) {
+        roleResolvedUidRef.current = null;
+        clearPrivateCache();
         setProfile(null);
         setRole('reader');
         setRoleError(null);
@@ -293,9 +322,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         prevUid !== nextUid
       ) {
         const uidToLoad = nextSession.user.id;
+        const isSameVerifiedUser =
+          prevUid === uidToLoad && roleResolvedUidRef.current === uidToLoad;
+        const silent =
+          isSameVerifiedUser &&
+          (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED' || event === 'SIGNED_IN');
         window.setTimeout(() => {
           if (mounted && activeUidRef.current === uidToLoad) {
-            void loadProfileAndRole(uidToLoad);
+            void loadProfileAndRole(uidToLoad, { silent });
           }
         }, 0);
       }
@@ -307,15 +341,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [loadProfileAndRole]);
 
-  // Refresh the user's real DB role on window focus / tab visibility change
+  // Silently refresh the user's real DB role on window focus / tab visibility change (throttled >= 30s)
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase || !user?.id) return;
     const uid = user.id;
 
     const handleRefreshTrigger = () => {
-      if (document.visibilityState === 'visible' && activeUidRef.current === uid) {
-        void loadProfileAndRole(uid);
-      }
+      if (document.visibilityState !== 'visible' || activeUidRef.current !== uid) return;
+      if (Date.now() - lastSilentRefreshRef.current < 30_000) return;
+      void loadProfileAndRole(uid, { silent: true });
     };
 
     window.addEventListener('focus', handleRefreshTrigger);
@@ -358,8 +392,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           filter: `user_id=eq.${uid}`,
         },
         () => {
-          // Always re-read from DB (never trust raw realtime payload alone)
-          void loadProfileAndRole(uid);
+          // Always re-read from DB silently (never trust raw realtime payload alone)
+          void loadProfileAndRole(uid, { silent: true });
         }
       )
       .subscribe();
@@ -379,6 +413,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (error) throw error;
     if (data.user?.id) {
       // Clear previous account role and await fresh DB role before resolving signIn
+      roleResolvedUidRef.current = null;
+      clearPrivateCache();
       setProfile(null);
       setRole('reader');
       setRoleError(null);
@@ -480,6 +516,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (error) throw error;
     loadSeqRef.current += 1;
     activeUidRef.current = null;
+    roleResolvedUidRef.current = null;
+    clearPrivateCache();
     setSession(null);
     setUser(null);
     setProfile(null);

@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Feather, PenLine, ScrollText, Search } from 'lucide-react';
-import { fetchArticles, fetchAuthors } from '../services/contentService';
+import {
+  fetchArticles,
+  fetchAuthors,
+  peekArticles,
+  peekAuthors,
+} from '../services/contentService';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import {
   CLASSICAL_POETRY_TYPES,
@@ -13,14 +18,18 @@ import {
 } from '../lib/poetryConfig';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PoemCover } from '../components/articles/PoemCover';
+import { EditorialAuthorCard, EditorialPageHeader } from '../components/editorial/EditorialCard';
 import type { Article, Author } from '../types/database';
 
 export function PoetryPage() {
-  const [allPoems, setAllPoems] = useState<Article[]>([]);
-  const [poets, setPoets] = useState<Author[]>([]);
+  const cachedPoems = peekArticles({ kind: 'poem' });
+  const cachedPoets = peekAuthors({ poetsOnly: true });
+
+  const [allPoems, setAllPoems] = useState<Article[]>(() => cachedPoems ?? []);
+  const [poets, setPoets] = useState<Author[]>(() => cachedPoets ?? []);
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('الكل');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => cachedPoems === undefined);
 
   useEffect(() => {
     applyPageSeo({
@@ -74,33 +83,30 @@ export function PoetryPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-10 animate-soft-enter">
-      <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-        <div className="max-w-3xl space-y-2">
-          <p className="text-xs text-accent font-semibold">ديوان المساحة</p>
-          <h1 className="text-3xl sm:text-4xl font-bold text-ink">الشعر الفصيح والقصائد</h1>
-          <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
-            مساحة أدبية مستقلة تحتفي بالقصيدة العربية الفصيحة، العمودية وشعر التفعيلة (الحر) وقصيدة النثر، بتنسيق يليق بإيقاع البيت والسطر.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <Link
-            to="/submit-poem?track=classical"
-            className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-accent text-white text-xs sm:text-sm font-semibold"
-          >
-            <PenLine className="w-4 h-4" />
-            <span>قدّم قصيدة للمراجعة</span>
-          </Link>
-          <Link
-            to="/iraqi-poetry"
-            className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-amber-500/12 border border-amber-700/25 text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200 hover:border-amber-700/50 transition-colors"
-          >
-            <ScrollText className="w-4 h-4" />
-            <span>الشعر الشعبي العراقي</span>
-            <ArrowLeft className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-      </header>
+      <EditorialPageHeader
+        kicker="ديوان المساحة"
+        title="الشعر الفصيح والقصائد"
+        description="مساحة أدبية مستقلة تحتفي بالقصيدة العربية الفصيحة، العمودية وشعر التفعيلة (الحر) وقصيدة النثر، بتنسيق يليق بإيقاع البيت والسطر."
+        actions={
+          <>
+            <Link
+              to="/submit-poem?track=classical"
+              className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-accent text-white text-xs sm:text-sm font-semibold whitespace-nowrap"
+            >
+              <PenLine className="w-4 h-4" />
+              <span>قدّم قصيدة للمراجعة</span>
+            </Link>
+            <Link
+              to="/iraqi-poetry"
+              className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-surface hairline text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200 hover:border-amber-700/50 transition-colors whitespace-nowrap"
+            >
+              <ScrollText className="w-4 h-4" />
+              <span>الشعر الشعبي العراقي</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </Link>
+          </>
+        }
+      />
 
       {/* Search & Poetry Type Filter */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -155,7 +161,7 @@ export function PoetryPage() {
               <Link
                 key={poem.id}
                 to={`/article/${poem.slug}`}
-                className="ios-tap ios-card-lg group overflow-hidden flex flex-col"
+                className="ios-tap editorial-card-hover ios-card-lg group overflow-hidden flex flex-col"
               >
                 <PoemCover
                   title={poem.title}
@@ -200,40 +206,11 @@ export function PoetryPage() {
             {poets.map((poet) => {
               const poetTypes = Array.from(poetTypesMap.get(poet.id) ?? []);
               return (
-                <Link
+                <EditorialAuthorCard
                   key={poet.id}
-                  to={`/author/${poet.slug}`}
-                  className="ios-tap ios-card group flex items-start gap-4 p-5"
-                >
-                  <div className="w-14 h-14 rounded-full bg-surface-subtle hairline flex items-center justify-center font-bold text-xl text-ink shrink-0 overflow-hidden">
-                    {poet.avatar_url ? (
-                      <img src={poet.avatar_url} alt={poet.display_name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                    ) : (
-                      poet.display_name.slice(0, 1)
-                    )}
-                  </div>
-                  <div className="space-y-1 min-w-0">
-                    <h3 className="font-bold text-base text-ink group-hover:text-accent transition-colors truncate">
-                      {poet.display_name}
-                    </h3>
-                    {poet.title && <p className="text-xs text-accent">{poet.title}</p>}
-                    {poetTypes.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {poetTypes.slice(0, 3).map((tp) => (
-                          <span
-                            key={tp}
-                            className="px-2 py-0.5 rounded-full bg-surface-subtle text-ink-secondary text-[10px] font-medium"
-                          >
-                            {tp}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {poet.bio && (
-                      <p className="text-sm text-ink-secondary leading-relaxed pt-1 line-clamp-2">{poet.bio}</p>
-                    )}
-                  </div>
-                </Link>
+                  author={poet}
+                  metaLine={poetTypes.length > 0 ? poetTypes.slice(0, 3).join(' · ') : null}
+                />
               );
             })}
           </div>

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة ما مرتاح: مرايا هندسية متشظية فوق أفق مائي داكن">
+  <defs>
+    <linearGradient id="bg_cover_pc01_15_katea_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1a1f29"/>
+      <stop offset="100%" stop-color="#2e394a"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_15_katea_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#d9a966" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#1a1f29" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_15_katea_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_15_katea_svg)"/>
+  
+      <polygon points="800,190 980,450 800,670 620,450" fill="none" stroke="#d9a966" stroke-width="2.5" opacity="0.72"/>
+      <line x1="690" y1="340" x2="910" y2="560" stroke="#8fa6c2" stroke-width="2" opacity="0.55"/>
+      <line x1="910" y1="340" x2="690" y2="560" stroke="#8fa6c2" stroke-width="2" opacity="0.55"/>
+      <polygon points="600,260 660,360 540,390" fill="#d9a966" opacity="0.22"/>
+      <polygon points="1030,520 1090,610 960,640" fill="#8fa6c2" opacity="0.22"/>
+      <rect x="0" y="720" width="1600" height="180" fill="#10141c" opacity="0.88"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d9a966" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

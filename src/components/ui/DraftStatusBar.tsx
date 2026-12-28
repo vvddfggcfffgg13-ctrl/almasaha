@@ -33,7 +33,7 @@ export function DraftStatusBar({
 
   return (
     <div
-      className={`rounded-xl bg-surface-subtle/80 border border-divider px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] ${className}`}
+      className={`rounded-xl bg-surface-subtle/80 hairline px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] ${className}`}
       role="status"
       aria-live="polite"
     >

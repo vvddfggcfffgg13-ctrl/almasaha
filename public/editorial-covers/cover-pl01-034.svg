@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة السري الرفاء الموصلي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="80%" y2="77%">
+      <stop offset="0%" stop-color="#2e1815"/>
+      <stop offset="100%" stop-color="#573023"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="30%" cy="35%" r="62%">
+      <stop offset="0%" stop-color="#f0cc96" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#2e1815" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="537.5" cy="312.6" r="2.5" fill="#e2b363" opacity="0.39"/><circle cx="819.6" cy="264.6" r="2.3" fill="#e2b363" opacity="0.41"/><circle cx="559.3" cy="184.9" r="2.2" fill="#ba846e" opacity="0.31"/><circle cx="284.4" cy="359.3" r="2.5" fill="#e2b363" opacity="0.64"/><circle cx="220.6" cy="455.1" r="2.8" fill="#e2b363" opacity="0.24"/><circle cx="1309.2" cy="297.3" r="1.5" fill="#e2b363" opacity="0.72"/><circle cx="498.3" cy="184.9" r="2.9" fill="#ba846e" opacity="0.40"/><circle cx="850.8" cy="342.7" r="1.4" fill="#e2b363" opacity="0.21"/><circle cx="419.7" cy="166.8" r="1.5" fill="#e2b363" opacity="0.42"/><circle cx="654.3" cy="155.2" r="1.3" fill="#e2b363" opacity="0.46"/><circle cx="504.7" cy="387.9" r="1.9" fill="#e2b363" opacity="0.49"/><circle cx="568.2" cy="337.9" r="2.4" fill="#ba846e" opacity="0.48"/>
+        <circle cx="784" cy="281" r="115" fill="#e2b363" opacity="0.16"/>
+        <circle cx="784" cy="281" r="78" fill="none" stroke="#e2b363" stroke-width="2" opacity="0.62"/>
+        <path d="M524 546 Q784 190 1044 546" fill="none" stroke="#e2b363" stroke-width="2.4" opacity="0.46"/>
+        <path d="M604 546 Q784 275 964 546" fill="none" stroke="#ba846e" stroke-width="1.6" opacity="0.38"/>
+        <path d="M0 546 Q229.5830649510026 501 489.5830649510026 551 T1024.7915324755013 538 T1600 556 L1600 900 L0 900 Z" fill="#402119" opacity="0.72"/>
+        <path d="M0 620 Q330.4169350489974 582 612.166774019599 628 T1200 608 T1600 632 L1600 900 L0 900 Z" fill="#1a0e0b" opacity="0.82"/>
+        <path d="M0 690 Q360 662 720 700 T1600 684 L1600 900 L0 900 Z" fill="#160a07" opacity="0.92"/>
+        <g><line x1="605" y1="576" x2="963" y2="576" stroke="#e2b363" stroke-width="1.8" opacity="0.50"/><line x1="613" y1="604" x2="955" y2="604" stroke="#e2b363" stroke-width="1.7" opacity="0.44"/><line x1="654" y1="632" x2="914" y2="632" stroke="#e2b363" stroke-width="1.5" opacity="0.38"/><line x1="676" y1="660" x2="892" y2="660" stroke="#e2b363" stroke-width="1.4" opacity="0.32"/><line x1="681" y1="688" x2="887" y2="688" stroke="#e2b363" stroke-width="1.2" opacity="0.26"/><line x1="704" y1="716" x2="864" y2="716" stroke="#e2b363" stroke-width="1.1" opacity="0.20"/></g>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e2b363" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#e2b363" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

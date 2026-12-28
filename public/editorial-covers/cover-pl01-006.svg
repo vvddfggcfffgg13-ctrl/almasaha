@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لموشح «يا غزال الكرخ» لمحمد سعيد الحبوبي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="81%" y2="87%">
+      <stop offset="0%" stop-color="#2c1022"/>
+      <stop offset="100%" stop-color="#572238"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="65%" cy="49%" r="62%">
+      <stop offset="0%" stop-color="#eed2a6" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#2c1022" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="215.9" cy="251.8" r="3.0" fill="#e4b87c" opacity="0.74"/><circle cx="759.5" cy="414.9" r="2.8" fill="#e4b87c" opacity="0.64"/><circle cx="641.7" cy="385.7" r="1.7" fill="#c48889" opacity="0.37"/><circle cx="503.3" cy="342.8" r="2.5" fill="#c48889" opacity="0.22"/><circle cx="243.9" cy="357.1" r="2.8" fill="#e4b87c" opacity="0.32"/><circle cx="452.8" cy="142.4" r="2.1" fill="#c48889" opacity="0.57"/><circle cx="381.5" cy="316.7" r="2.2" fill="#e4b87c" opacity="0.21"/><circle cx="224.6" cy="332.5" r="2.0" fill="#e4b87c" opacity="0.56"/><circle cx="1354.3" cy="186.0" r="2.5" fill="#c48889" opacity="0.48"/><circle cx="1133.2" cy="199.9" r="2.5" fill="#e4b87c" opacity="0.53"/><circle cx="787.4" cy="415.6" r="1.7" fill="#e4b87c" opacity="0.60"/><circle cx="933.0" cy="193.0" r="1.6" fill="#c48889" opacity="0.50"/><circle cx="988.5" cy="353.5" r="2.7" fill="#e4b87c" opacity="0.59"/><circle cx="597.1" cy="333.4" r="3.0" fill="#e4b87c" opacity="0.30"/><circle cx="632.4" cy="161.5" r="2.2" fill="#e4b87c" opacity="0.39"/><circle cx="211.6" cy="223.2" r="2.9" fill="#c48889" opacity="0.65"/><circle cx="1359.5" cy="453.9" r="2.7" fill="#e4b87c" opacity="0.55"/><circle cx="374.4" cy="115.4" r="1.5" fill="#e4b87c" opacity="0.67"/><circle cx="1345.0" cy="342.6" r="1.1" fill="#e4b87c" opacity="0.24"/><circle cx="758.2" cy="181.7" r="2.2" fill="#e4b87c" opacity="0.32"/><circle cx="612.1" cy="469.6" r="2.7" fill="#e4b87c" opacity="0.49"/><circle cx="702.2" cy="99.3" r="2.8" fill="#c48889" opacity="0.48"/><circle cx="159.0" cy="348.5" r="2.6" fill="#c48889" opacity="0.67"/>
+        <circle cx="806" cy="256" r="146" fill="#e4b87c" opacity="0.16"/>
+        <circle cx="806" cy="256" r="99" fill="none" stroke="#e4b87c" stroke-width="2" opacity="0.62"/>
+        <path d="M546 570 Q806 220 1066 570" fill="none" stroke="#e4b87c" stroke-width="2.4" opacity="0.46"/>
+        <path d="M626 570 Q806 305 986 570" fill="none" stroke="#c48889" stroke-width="1.6" opacity="0.38"/>
+        <path d="M0 570 Q336.62508353590965 525 596.6250835359097 575 T1078.3125417679548 562 T1600 580 L1600 900 L0 900 Z" fill="#40172c" opacity="0.72"/>
+        <path d="M0 639 Q223.37491646409035 601 569.3499665856361 647 T1200 627 T1600 651 L1600 900 L0 900 Z" fill="#190913" opacity="0.82"/>
+        <path d="M0 728 Q360 700 720 738 T1600 722 L1600 900 L0 900 Z" fill="#15050f" opacity="0.92"/>
+        <g><line x1="623" y1="600" x2="989" y2="600" stroke="#e4b87c" stroke-width="1.8" opacity="0.50"/><line x1="646" y1="628" x2="966" y2="628" stroke="#e4b87c" stroke-width="1.7" opacity="0.44"/><line x1="678" y1="656" x2="934" y2="656" stroke="#e4b87c" stroke-width="1.5" opacity="0.38"/><line x1="693" y1="684" x2="919" y2="684" stroke="#e4b87c" stroke-width="1.4" opacity="0.32"/><line x1="703" y1="712" x2="909" y2="712" stroke="#e4b87c" stroke-width="1.2" opacity="0.26"/><line x1="733" y1="740" x2="879" y2="740" stroke="#e4b87c" stroke-width="1.1" opacity="0.20"/></g>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e4b87c" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#e4b87c" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

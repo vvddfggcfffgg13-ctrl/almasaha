@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة من «حديقة الورد» لوردة اليازجي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="98%" y2="95%">
+      <stop offset="0%" stop-color="#261517"/>
+      <stop offset="100%" stop-color="#4d2c32"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="47%" cy="46%" r="62%">
+      <stop offset="0%" stop-color="#f0d2a0" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#261517" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="429.7" cy="361.7" r="2.6" fill="#c394aa" opacity="0.63"/><circle cx="196.7" cy="424.5" r="1.8" fill="#c394aa" opacity="0.34"/><circle cx="681.8" cy="460.8" r="1.0" fill="#e0b078" opacity="0.48"/><circle cx="1044.9" cy="98.2" r="2.8" fill="#e0b078" opacity="0.63"/><circle cx="1221.1" cy="186.2" r="1.7" fill="#c394aa" opacity="0.53"/><circle cx="500.4" cy="236.8" r="2.1" fill="#c394aa" opacity="0.45"/><circle cx="1071.9" cy="370.2" r="2.2" fill="#c394aa" opacity="0.24"/><circle cx="373.3" cy="230.2" r="1.3" fill="#e0b078" opacity="0.46"/><circle cx="158.6" cy="98.0" r="1.5" fill="#e0b078" opacity="0.49"/><circle cx="796.1" cy="412.6" r="2.0" fill="#e0b078" opacity="0.27"/>
+        <circle cx="786" cy="391" r="110" fill="#e0b078" opacity="0.14"/>
+        <polygon points="786,316 841,391 786,466 731,391" fill="none" stroke="#e0b078" stroke-width="1.8" opacity="0.52"/>
+        <path d="M518 740 L518 391 Q518 211 786 183 Q1054 211 1054 391 L1054 740" fill="none" stroke="#e0b078" stroke-width="2.6" opacity="0.62"/><path d="M576 740 L576 446 Q576 266 786 238 Q996 266 996 446 L996 740" fill="none" stroke="#c394aa" stroke-width="2.1" opacity="0.48"/><path d="M634 740 L634 501 Q634 321 786 293 Q938 321 938 501 L938 740" fill="none" stroke="#c394aa" stroke-width="1.6" opacity="0.34"/>
+        <path d="M288 740 L288 450 Q383 340 478 450 L478 740" fill="none" stroke="#e0b078" stroke-width="1.5" opacity="0.28"/>
+        <path d="M1094 740 L1094 450 Q1189 340 1284 450 L1284 740" fill="none" stroke="#e0b078" stroke-width="1.5" opacity="0.28"/>
+        <line x1="210" y1="740" x2="1390" y2="740" stroke="#e0b078" stroke-width="1.8" opacity="0.35"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e0b078" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#e0b078" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

@@ -17,7 +17,11 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { fetchPodcastEpisodeBySlug, fetchPodcastEpisodes } from '../services/contentService';
+import {
+  fetchPodcastEpisodeBySlug,
+  fetchPodcastEpisodes,
+  peekPodcastEpisodeBySlug,
+} from '../services/contentService';
 import { fetchUserPodcastState, toggleSaveEpisode } from '../services/interactionService';
 import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -37,6 +41,7 @@ import { AlmasahaVideoPlayer } from '../components/media/AlmasahaVideoPlayer';
 import { AnimatedAudioLogo } from '../components/audio/AnimatedAudioLogo';
 import { AudioWaveBars } from '../components/audio/AudioWaveBars';
 import { getExternalPlatformLabel } from '../lib/mediaMeta';
+import { EditorialSectionHeader } from '../components/editorial/EditorialCard';
 import type { PodcastEpisode } from '../types/database';
 
 export function PodcastEpisodeDetailPage() {
@@ -62,19 +67,30 @@ export function PodcastEpisodeDetailPage() {
   } = useAudioPlayer();
 
   const videoSectionRef = useRef<HTMLDivElement | null>(null);
-  const [episode, setEpisode] = useState<PodcastEpisode | null>(null);
+  const canPreviewDraft = isPreviewRequested && isEditorOrHigher(role);
+  const cachedEp = slug && !canPreviewDraft ? peekPodcastEpisodeBySlug(slug) : undefined;
+
+  const [episode, setEpisode] = useState<PodcastEpisode | null>(() => cachedEp ?? null);
   const [related, setRelated] = useState<PodcastEpisode[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !cachedEp);
   const [videoExpanded, setVideoExpanded] = useState(false);
-
-  const canPreviewDraft = isPreviewRequested && isEditorOrHigher(role);
 
   useEffect(() => {
     if (!slug) return;
-    setLoading(true);
+    let active = true;
+    const nextCached = !canPreviewDraft ? peekPodcastEpisodeBySlug(slug) : undefined;
+    if (nextCached) {
+      setEpisode(nextCached);
+      setLoading(false);
+    } else {
+      setEpisode(null);
+      setRelated([]);
+      setLoading(true);
+    }
     fetchPodcastEpisodeBySlug(slug, { allowUnpublished: canPreviewDraft })
       .then((ep) => {
+        if (!active) return;
         setEpisode(ep);
         if (ep) {
           const meta = getMediaExtraMeta('episode', ep.slug || ep.id);
@@ -91,8 +107,12 @@ export function PodcastEpisodeDetailPage() {
             jsonLd: ep.is_published ? buildPodcastEpisodeSchema(ep) : null,
           });
           fetchPodcastEpisodes(ep.show_id)
-            .then((all) => setRelated(all.filter((r) => r.id !== ep.id).slice(0, 4)))
-            .catch(() => setRelated([]));
+            .then((all) => {
+              if (active) setRelated(all.filter((r) => r.id !== ep.id).slice(0, 4));
+            })
+            .catch(() => {
+              if (active) setRelated([]);
+            });
         } else {
           applyPageSeo({
             title: 'الحلقة غير موجودة',
@@ -101,8 +121,15 @@ export function PodcastEpisodeDetailPage() {
           });
         }
       })
-      .catch(() => setEpisode(null))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (active && !nextCached) setEpisode(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [slug, canPreviewDraft]);
 
   useEffect(() => {
@@ -131,8 +158,20 @@ export function PodcastEpisodeDetailPage() {
 
   if (loading) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-20 text-center text-sm text-ink-muted">
-        جارٍ تحميل الحلقة...
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 space-y-6 animate-pulse" aria-busy="true">
+        <div className="h-4 w-32 rounded bg-surface-subtle" />
+        <div className="ios-card-lg p-6 sm:p-8 space-y-6">
+          <div className="flex flex-col md:flex-row gap-6 items-start">
+            <div className="w-full max-w-[240px] aspect-square rounded-2xl bg-surface-subtle shrink-0 mx-auto md:mx-0" />
+            <div className="flex-1 w-full space-y-3">
+              <div className="h-3.5 w-48 rounded bg-surface-subtle" />
+              <div className="h-9 w-4/5 rounded bg-surface-subtle" />
+              <div className="h-4 w-full rounded bg-surface-subtle" />
+              <div className="h-4 w-2/3 rounded bg-surface-subtle" />
+            </div>
+          </div>
+          <div className="h-24 w-full rounded-2xl bg-surface-subtle" />
+        </div>
       </div>
     );
   }
@@ -548,20 +587,26 @@ export function PodcastEpisodeDetailPage() {
 
       {/* Related episodes */}
       {related.length > 0 && (
-        <section className="space-y-4">
-          <h2 className="text-xl font-bold text-ink">حلقات أخرى من البرنامج</h2>
+        <section className="space-y-5">
+          <EditorialSectionHeader
+            kicker="المزيد من البرنامج"
+            title="حلقات أخرى من البرنامج"
+          />
           <div className="grid sm:grid-cols-2 gap-4">
             {related.map((ep) => (
               <Link
                 key={ep.id}
                 to={`/podcast/${ep.slug}`}
-                className="ios-tap ios-card p-4 flex items-center gap-4 group"
+                className="ios-tap editorial-card-hover ios-card p-4 flex items-center gap-4 group"
               >
                 <div className="w-16 h-16 rounded-xl overflow-hidden bg-surface-subtle shrink-0 hairline flex items-center justify-center">
                   {ep.cover_image_url || ep.show?.cover_image_url ? (
                     <img
                       src={ep.cover_image_url || ep.show?.cover_image_url || ''}
                       alt={ep.title}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (

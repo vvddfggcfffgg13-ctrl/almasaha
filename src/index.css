@@ -348,6 +348,45 @@ html[data-bg-preset] body {
   overflow-wrap: break-word;
 }
 
+/* Editorial magazine hierarchy helpers (theme-aware via semantic tokens) */
+.editorial-kicker {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--brand-accent);
+  line-height: 1.4;
+}
+
+.editorial-section-rule {
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.editorial-rule-subtle {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.editorial-lead-card {
+  background-color: var(--bg-surface);
+  border-radius: 1.375rem;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.poem-sheet {
+  background-color: var(--bg-surface);
+  border-radius: 1.375rem;
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--border-hairline);
+}
+
+.editorial-card-hover {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.editorial-card-hover:hover {
+  transform: translateY(-2px);
+}
+
 /* Tactile iOS press feedback */
 .ios-tap {
   transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease, background-color 180ms ease;
@@ -369,6 +408,12 @@ html[data-bg-preset] body {
 
 .animate-soft-enter {
   animation: softEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Improves scroll smoothness on long vertical magazine pages without altering visual identity */
+.home-section-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 420px;
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -515,10 +560,20 @@ html[data-bg-preset] body {
 .almasaha-logo-motion-7,
 .almasaha-logo-motion-8 {
   transform-origin: center center;
-  will-change: transform;
   object-fit: contain;
   filter: none;
   opacity: 1;
+}
+
+.almasaha-logo-motion-1.is-playing,
+.almasaha-logo-motion-2.is-playing,
+.almasaha-logo-motion-3.is-playing,
+.almasaha-logo-motion-4.is-playing,
+.almasaha-logo-motion-5.is-playing,
+.almasaha-logo-motion-6.is-playing,
+.almasaha-logo-motion-7.is-playing,
+.almasaha-logo-motion-8.is-playing {
+  will-change: transform;
 }
 
 /* 1 — نبض الموجة الأفقية (Horizontal Acoustic Ripple — strictly uniform scale) */

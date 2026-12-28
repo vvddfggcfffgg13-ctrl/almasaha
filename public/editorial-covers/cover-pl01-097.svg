@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لبيتي الهلال لابن المعتز العباسي (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="76%" y2="98%">
+      <stop offset="0%" stop-color="#1a1a15"/>
+      <stop offset="100%" stop-color="#34362c"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="34%" cy="36%" r="62%">
+      <stop offset="0%" stop-color="#e7c995" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1a1a15" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1075.7" cy="438.6" r="2.9" fill="#9aa698" opacity="0.53"/><circle cx="744.4" cy="256.3" r="2.5" fill="#dbaa6d" opacity="0.45"/><circle cx="616.3" cy="358.8" r="1.0" fill="#9aa698" opacity="0.25"/><circle cx="373.4" cy="205.1" r="2.5" fill="#dbaa6d" opacity="0.70"/><circle cx="376.5" cy="253.3" r="2.5" fill="#dbaa6d" opacity="0.36"/><circle cx="1222.7" cy="220.6" r="1.2" fill="#dbaa6d" opacity="0.35"/><circle cx="320.4" cy="303.4" r="1.5" fill="#dbaa6d" opacity="0.68"/><circle cx="368.7" cy="282.3" r="1.7" fill="#9aa698" opacity="0.22"/><circle cx="1351.3" cy="276.9" r="1.1" fill="#dbaa6d" opacity="0.67"/><circle cx="788.4" cy="219.5" r="1.3" fill="#dbaa6d" opacity="0.28"/><circle cx="291.7" cy="264.4" r="2.5" fill="#dbaa6d" opacity="0.72"/><circle cx="359.4" cy="240.0" r="1.8" fill="#dbaa6d" opacity="0.57"/><circle cx="507.1" cy="457.3" r="2.2" fill="#dbaa6d" opacity="0.60"/><circle cx="1126.1" cy="196.8" r="1.1" fill="#dbaa6d" opacity="0.42"/><circle cx="450.0" cy="324.4" r="2.6" fill="#dbaa6d" opacity="0.42"/><circle cx="1175.5" cy="123.7" r="2.3" fill="#dbaa6d" opacity="0.59"/><circle cx="171.2" cy="361.3" r="2.0" fill="#dbaa6d" opacity="0.56"/><circle cx="1477.2" cy="255.0" r="2.7" fill="#dbaa6d" opacity="0.54"/><circle cx="313.5" cy="273.5" r="1.9" fill="#dbaa6d" opacity="0.35"/><circle cx="830.1" cy="274.5" r="1.3" fill="#dbaa6d" opacity="0.50"/><circle cx="820.2" cy="313.9" r="1.8" fill="#9aa698" opacity="0.31"/>
+        <circle cx="769" cy="355" r="220" fill="#e7c995" opacity="0.14"/>
+        <circle cx="769" cy="355" r="115" fill="#dbaa6d" opacity="0.18"/>
+        <circle cx="769" cy="355" r="110" fill="none" stroke="#dbaa6d" stroke-width="1.3" opacity="0.32"/><circle cx="769" cy="355" r="178" fill="none" stroke="#9aa698" stroke-width="1.3" opacity="0.26"/><circle cx="769" cy="355" r="246" fill="none" stroke="#dbaa6d" stroke-width="1.3" opacity="0.20"/><circle cx="769" cy="355" r="314" fill="none" stroke="#9aa698" stroke-width="1.3" opacity="0.14"/>
+        <line x1="769" y1="74" x2="769" y2="253" stroke="#dbaa6d" stroke-width="2" opacity="0.62"/>
+        <polygon points="769,253 827,313 811,423 769,463 727,423 711,313" fill="#26281f" fill-opacity="0.72" stroke="#dbaa6d" stroke-width="2.5"/>
+        <polygon points="769,283 797,337 787,403 769,427 751,403 741,337" fill="#e7c995" opacity="0.45"/>
+        <circle cx="769" cy="361" r="18" fill="#e7c995" opacity="0.82"/>
+        <path d="M529 725 L1009 725" stroke="#dbaa6d" stroke-width="1.4" opacity="0.32"/>
+        <path d="M0 680 Q769 610 1600 695 L1600 900 L0 900 Z" fill="#10110e" opacity="0.78"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#dbaa6d" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#dbaa6d" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة التكافل لعروة بن الورد (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="88%" y2="84%">
+      <stop offset="0%" stop-color="#17262f"/>
+      <stop offset="100%" stop-color="#284f60"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="57%" cy="29%" r="62%">
+      <stop offset="0%" stop-color="#edd39d" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#17262f" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1329.5" cy="291.6" r="2.8" fill="#dfb374" opacity="0.74"/><circle cx="1227.7" cy="339.5" r="1.1" fill="#dfb374" opacity="0.51"/><circle cx="389.3" cy="142.0" r="2.3" fill="#dfb374" opacity="0.73"/><circle cx="501.1" cy="449.0" r="1.8" fill="#86b7c0" opacity="0.34"/><circle cx="176.5" cy="131.2" r="1.3" fill="#86b7c0" opacity="0.38"/><circle cx="1476.6" cy="324.6" r="2.4" fill="#dfb374" opacity="0.24"/><circle cx="361.1" cy="211.3" r="2.5" fill="#86b7c0" opacity="0.44"/><circle cx="369.6" cy="314.0" r="1.4" fill="#dfb374" opacity="0.24"/><circle cx="1143.9" cy="145.0" r="1.5" fill="#dfb374" opacity="0.27"/><circle cx="436.9" cy="467.1" r="1.3" fill="#86b7c0" opacity="0.71"/><circle cx="1311.8" cy="160.8" r="2.7" fill="#dfb374" opacity="0.66"/><circle cx="889.5" cy="253.6" r="0.9" fill="#dfb374" opacity="0.72"/><circle cx="186.8" cy="199.2" r="2.5" fill="#dfb374" opacity="0.57"/><circle cx="1280.9" cy="263.4" r="1.4" fill="#86b7c0" opacity="0.68"/><circle cx="870.9" cy="394.2" r="2.4" fill="#86b7c0" opacity="0.43"/><circle cx="449.2" cy="148.0" r="2.2" fill="#dfb374" opacity="0.25"/><circle cx="1192.3" cy="148.6" r="1.1" fill="#dfb374" opacity="0.73"/><circle cx="239.1" cy="235.1" r="2.4" fill="#86b7c0" opacity="0.33"/>
+        <circle cx="588" cy="281" r="155" fill="#edd39d" opacity="0.14"/>
+        <circle cx="588" cy="281" r="94" fill="#dfb374" opacity="0.28"/>
+        <circle cx="588" cy="281" r="94" fill="none" stroke="#dfb374" stroke-width="1.6" opacity="0.58"/>
+        <path d="M0 533 Q341.0047982260585 423 741.0047982260585 515 Q1160 603 1600 453 L1600 900 L0 900 Z" fill="#1d3947" opacity="0.72"/>
+        <path d="M0 621 Q438.9952017739415 531 869.4976008869708 633 Q1280 701 1600 566 L1600 900 L0 900 Z" fill="#0d171c" opacity="0.86"/>
+        <path d="M0 708 Q480 653 960 726 T1600 683 L1600 900 L0 900 Z" fill="#071319" opacity="0.94"/>
+        <path d="M408 646 Q588 603 788 637" fill="none" stroke="#dfb374" stroke-width="1.4" opacity="0.38"/>
+        <path d="M0 543 Q341.0047982260585 431 741.0047982260585 523" fill="none" stroke="#dfb374" stroke-width="1.5" opacity="0.4"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#dfb374" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#dfb374" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

@@ -30,6 +30,11 @@ import { ARTICLE_40 } from './batch04Article40';
 import { ARTICLE_41 } from './batch04Article41';
 import { ARTICLE_42 } from './batch04Article42';
 import { ARTICLE_43 } from './batch04Article43';
+import { POETRY_COLLECTION_01 } from './poetryCollection01';
+import { POETRY_COLLECTION_02 } from './poetryCollection02';
+import { POETRY_COLLECTION_03 } from './poetryCollection03';
+import { POETRY_COLLECTION_04 } from './poetryCollection04';
+import { POETRY_COLLECTION_05 } from './poetryCollection05';
 import type { EditorialDraftSeed } from './types';
 
 export type { EditorialDraftSeed } from './types';
@@ -94,6 +99,20 @@ export const EDITORIAL_LIBRARY_BATCH_04: EditorialDraftSeed[] = [
   ARTICLE_41,
   ARTICLE_42,
   ARTICLE_43,
+];
+
+/**
+ * المجموعة الشعرية لمجلة المساحة (25 قصيدة مختارة وموثّقة من 16 شاعراً عراقياً وعربياً).
+ * - تتنوّع بين العمودي والتفعيلة والحر والشعر الشعبي العراقي وقصيدة النثر واللافتة الساخرة.
+ * - تُحفظ حصراً كمسودات (status: 'draft', published_at: null) للمراجعة قبل النشر.
+ * - تلتزم بالملكية الفكرية: نصوص كاملة في الملك العام (معروف الرصافي)، ومقتطفات قصيرة نقدية للأعمال المحمية.
+ */
+export const EDITORIAL_LIBRARY_POETRY_COLLECTION: EditorialDraftSeed[] = [
+  ...POETRY_COLLECTION_01,
+  ...POETRY_COLLECTION_02,
+  ...POETRY_COLLECTION_03,
+  ...POETRY_COLLECTION_04,
+  ...POETRY_COLLECTION_05,
 ];
 
 function normalizeTitle(title: string): string {

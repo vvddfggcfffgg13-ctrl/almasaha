@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة لمصطفى وهبي التل (عرار) (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="98%" y2="84%">
+      <stop offset="0%" stop-color="#2e0f16"/>
+      <stop offset="100%" stop-color="#59212c"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="47%" cy="40%" r="62%">
+      <stop offset="0%" stop-color="#eed2a6" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#2e0f16" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1018.4" cy="452.9" r="0.9" fill="#e1ba79" opacity="0.31"/><circle cx="955.4" cy="147.2" r="3.0" fill="#e1ba79" opacity="0.58"/><circle cx="213.8" cy="136.9" r="2.6" fill="#e1ba79" opacity="0.50"/><circle cx="201.6" cy="345.8" r="2.1" fill="#e1ba79" opacity="0.44"/><circle cx="426.9" cy="308.8" r="1.0" fill="#e1ba79" opacity="0.27"/><circle cx="928.7" cy="179.4" r="1.6" fill="#e1ba79" opacity="0.58"/><circle cx="397.5" cy="273.6" r="1.2" fill="#e1ba79" opacity="0.59"/><circle cx="1299.7" cy="102.1" r="1.0" fill="#e1ba79" opacity="0.62"/><circle cx="214.5" cy="339.9" r="1.4" fill="#be908e" opacity="0.27"/><circle cx="897.5" cy="420.1" r="3.0" fill="#be908e" opacity="0.67"/><circle cx="611.4" cy="283.1" r="2.6" fill="#e1ba79" opacity="0.28"/><circle cx="221.5" cy="154.2" r="2.3" fill="#e1ba79" opacity="0.61"/><circle cx="486.0" cy="301.9" r="2.3" fill="#e1ba79" opacity="0.72"/><circle cx="889.2" cy="390.9" r="2.1" fill="#e1ba79" opacity="0.34"/><circle cx="669.1" cy="233.9" r="2.7" fill="#e1ba79" opacity="0.48"/><circle cx="402.7" cy="335.6" r="2.5" fill="#e1ba79" opacity="0.56"/><circle cx="1111.1" cy="369.5" r="2.5" fill="#e1ba79" opacity="0.67"/><circle cx="371.4" cy="341.5" r="2.7" fill="#be908e" opacity="0.31"/><circle cx="1283.1" cy="335.9" r="1.1" fill="#e1ba79" opacity="0.23"/><circle cx="293.2" cy="333.9" r="2.5" fill="#be908e" opacity="0.44"/><circle cx="1126.6" cy="421.5" r="1.9" fill="#be908e" opacity="0.71"/><circle cx="238.3" cy="271.1" r="1.4" fill="#be908e" opacity="0.40"/><circle cx="735.8" cy="368.9" r="2.2" fill="#be908e" opacity="0.44"/><circle cx="834.6" cy="438.2" r="1.1" fill="#be908e" opacity="0.65"/><circle cx="1058.6" cy="199.2" r="2.3" fill="#e1ba79" opacity="0.60"/>
+        <circle cx="761" cy="255" r="150" fill="#eed2a6" opacity="0.16"/>
+        <circle cx="761" cy="255" r="83" fill="none" stroke="#e1ba79" stroke-width="1.6" opacity="0.52"/>
+        <polygon points="0,780 521,401 881,780" fill="#421620" opacity="0.72"/>
+        <polygon points="341,820 761,275 1181,820" fill="#1a090d" opacity="0.88" stroke="#e1ba79" stroke-opacity="0.25" stroke-width="1.5"/>
+        <polygon points="855,780 1215,437 1600,780" fill="#421620" opacity="0.75"/>
+        <polygon points="761,275 676,395 761,370 831,390" fill="#eed2a6" opacity="0.18"/>
+        <path d="M0 715 Q480 655 880 710 T1600 680 L1600 900 L0 900 Z" fill="#150409" opacity="0.94"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e1ba79" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#e1ba79" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

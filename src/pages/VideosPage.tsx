@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Film, Play, Youtube } from 'lucide-react';
-import { fetchVideos } from '../services/contentService';
+import { fetchVideos, peekVideos } from '../services/contentService';
 import { formatArabicDate, formatDuration } from '../lib/utils';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
+import { EditorialPageHeader } from '../components/editorial/EditorialCard';
 import type { VideoItem } from '../types/database';
 
 export function VideosPage() {
-  const [videos, setVideos] = useState<VideoItem[]>([]);
+  const cachedVideos = peekVideos();
+  const [videos, setVideos] = useState<VideoItem[]>(() => cachedVideos ?? []);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => cachedVideos === undefined);
 
   useEffect(() => {
     applyPageSeo({
@@ -22,7 +24,9 @@ export function VideosPage() {
     });
     fetchVideos()
       .then(setVideos)
-      .catch(() => setVideos([]))
+      .catch(() => {
+        // Keep cached videos visible on transient refresh error
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -43,13 +47,11 @@ export function VideosPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-10 animate-soft-enter">
-      <header className="max-w-3xl space-y-2">
-        <p className="text-xs text-accent font-semibold">صورة ووثائقي</p>
-        <h1 className="text-3xl sm:text-4xl font-bold text-ink">المرئيات</h1>
-        <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
-          مقالات بصرية وأفلام قصيرة ولقاءات ثقافية مصوّرة توثّق العمارة والفن والمدينة والإنسان.
-        </p>
-      </header>
+      <EditorialPageHeader
+        kicker="صورة ووثائقي"
+        title="المرئيات"
+        description="مقالات بصرية وأفلام قصيرة ولقاءات ثقافية مصوّرة توثّق العمارة والفن والمدينة والإنسان."
+      />
 
       {categories.length > 0 && (
         <div className="flex flex-wrap gap-2">
@@ -82,9 +84,9 @@ export function VideosPage() {
       )}
 
       {loading ? (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
           {[1, 2, 3].map((n) => (
-            <div key={n} className="ios-card h-64 animate-pulse bg-surface-subtle" />
+            <div key={n} className="ios-card h-56 sm:h-64 animate-pulse bg-surface-subtle" />
           ))}
         </div>
       ) : visibleVideos.length === 0 ? (
@@ -94,49 +96,55 @@ export function VideosPage() {
           description="ستظهر المواد المرئية والوثائقية هنا فور نشرها من لوحة الإدارة."
         />
       ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
           {visibleVideos.map((vid) => (
             <Link
               key={vid.id}
               to={`/video/${vid.slug}`}
-              className="ios-tap ios-card p-3.5 group space-y-3 flex flex-col"
+              className="ios-tap editorial-card-hover ios-card overflow-hidden group flex flex-col"
             >
-              <div className="relative rounded-xl overflow-hidden">
+              <div className="relative overflow-hidden">
                 <EditorialImage
                   src={vid.cover_image_url}
                   alt={vid.title}
                   aspectClass="aspect-video"
-                  className="rounded-xl"
                 />
-                <div className="absolute inset-0 bg-black/20 group-hover:bg-black/35 transition-colors flex items-center justify-center">
-                  <span className="w-12 h-12 rounded-full bg-white/90 text-ink flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
-                    <Play className="w-5 h-5 mr-0.5 fill-current" />
+                <div className="absolute inset-0 bg-black/20 group-hover:bg-black/30 transition-colors flex items-center justify-center">
+                  <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-white/92 text-ink flex items-center justify-center shadow-md">
+                    <Play className="w-4 h-4 sm:w-5 sm:h-5 mr-0.5 fill-current" />
                   </span>
                 </div>
-                {vid.embed_provider === 'youtube' && (
-                  <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/75 text-white text-[10px] font-semibold inline-flex items-center gap-1">
-                    <Youtube className="w-3 h-3 text-rose-400" />
-                    YouTube
-                  </span>
-                )}
                 {vid.duration_seconds > 0 && (
-                  <span className="absolute bottom-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-black/75 text-white text-[11px] font-mono tabular-nums">
+                  <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-mono tabular-nums">
                     {formatDuration(vid.duration_seconds)}
                   </span>
                 )}
               </div>
-              <div className="px-1 pb-1 space-y-1.5 flex-1">
-                <p className="text-xs text-ink-muted">
-                  <span className="text-accent font-medium">
+              <div className="p-3 sm:p-4 space-y-1.5 flex-1 flex flex-col">
+                <p className="text-[10px] sm:text-xs text-ink-muted truncate flex items-center gap-1.5">
+                  <span className="text-accent font-semibold truncate">
                     {vid.category?.name_ar || 'مرئيات'}
-                  </span>{' '}
-                  · {formatArabicDate(vid.published_at)}
+                  </span>
+                  {vid.embed_provider === 'youtube' && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 shrink-0">
+                        <Youtube className="w-3 h-3 text-rose-500" />
+                        YouTube
+                      </span>
+                    </>
+                  )}
                 </p>
-                <h2 className="text-lg font-bold text-ink leading-snug group-hover:text-accent transition-colors">
+                <h2 className="text-[13px] sm:text-base font-bold text-ink leading-snug group-hover:text-accent transition-colors line-clamp-2">
                   {vid.title}
                 </h2>
-                <p className="text-sm text-ink-secondary leading-relaxed line-clamp-2">
-                  {vid.description}
+                {vid.description && (
+                  <p className="hidden sm:block text-xs text-ink-secondary leading-relaxed line-clamp-2">
+                    {vid.description}
+                  </p>
+                )}
+                <p className="mt-auto pt-2 hairline-t text-[10px] sm:text-[11px] text-ink-muted">
+                  {formatArabicDate(vid.published_at)}
                 </p>
               </div>
             </Link>

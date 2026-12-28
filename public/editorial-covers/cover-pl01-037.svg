@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لقصيدة «أحبك حبين» لرابعة العدوية (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="87%" y2="95%">
+      <stop offset="0%" stop-color="#24221e"/>
+      <stop offset="100%" stop-color="#3e3e35"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="60%" cy="43%" r="62%">
+      <stop offset="0%" stop-color="#e7c995" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#24221e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="758.1" cy="345.7" r="2.1" fill="#a4ab96" opacity="0.48"/><circle cx="668.6" cy="463.1" r="1.3" fill="#cfab6a" opacity="0.72"/><circle cx="1004.1" cy="404.3" r="2.3" fill="#cfab6a" opacity="0.39"/><circle cx="1146.5" cy="449.6" r="2.4" fill="#a4ab96" opacity="0.22"/><circle cx="305.4" cy="312.5" r="1.8" fill="#cfab6a" opacity="0.41"/><circle cx="747.8" cy="118.7" r="1.0" fill="#cfab6a" opacity="0.26"/><circle cx="591.9" cy="286.7" r="1.2" fill="#cfab6a" opacity="0.70"/><circle cx="1025.5" cy="311.4" r="2.9" fill="#cfab6a" opacity="0.41"/><circle cx="1139.3" cy="338.7" r="2.6" fill="#a4ab96" opacity="0.47"/><circle cx="1177.2" cy="273.8" r="3.0" fill="#cfab6a" opacity="0.51"/><circle cx="454.6" cy="324.2" r="1.0" fill="#cfab6a" opacity="0.22"/><circle cx="851.7" cy="451.4" r="2.8" fill="#cfab6a" opacity="0.39"/><circle cx="642.7" cy="439.9" r="2.6" fill="#cfab6a" opacity="0.65"/><circle cx="1062.8" cy="110.7" r="1.9" fill="#a4ab96" opacity="0.55"/>
+        <circle cx="915" cy="404" r="220" fill="#e7c995" opacity="0.14"/>
+        <circle cx="915" cy="404" r="115" fill="#cfab6a" opacity="0.18"/>
+        <circle cx="915" cy="404" r="110" fill="none" stroke="#cfab6a" stroke-width="1.3" opacity="0.32"/><circle cx="915" cy="404" r="178" fill="none" stroke="#a4ab96" stroke-width="1.3" opacity="0.26"/><circle cx="915" cy="404" r="246" fill="none" stroke="#cfab6a" stroke-width="1.3" opacity="0.20"/><circle cx="915" cy="404" r="314" fill="none" stroke="#a4ab96" stroke-width="1.3" opacity="0.14"/>
+        <line x1="915" y1="74" x2="915" y2="302" stroke="#cfab6a" stroke-width="2" opacity="0.62"/>
+        <polygon points="915,302 973,362 957,472 915,512 873,472 857,362" fill="#303028" fill-opacity="0.72" stroke="#cfab6a" stroke-width="2.5"/>
+        <polygon points="915,332 943,386 933,452 915,476 897,452 887,386" fill="#e7c995" opacity="0.45"/>
+        <circle cx="915" cy="410" r="18" fill="#e7c995" opacity="0.82"/>
+        <path d="M675 725 L1155 725" stroke="#cfab6a" stroke-width="1.4" opacity="0.32"/>
+        <path d="M0 680 Q915 610 1600 695 L1600 900 L0 900 Z" fill="#151512" opacity="0.78"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#cfab6a" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#cfab6a" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

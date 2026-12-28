@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
-import { fetchCategories, searchAll, type SearchResults } from '../services/contentService';
+import {
+  fetchCategories,
+  peekCategories,
+  peekSearchAll,
+  searchAll,
+  type SearchResults,
+} from '../services/contentService';
 import { formatArabicDate, formatDuration } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 import type { Category } from '../types/database';
@@ -13,25 +19,33 @@ import {
 } from '../lib/poetryConfig';
 import { PoemCover } from '../components/articles/PoemCover';
 import { EditorialImage } from '../components/ui/EditorialImage';
+import { EditorialAuthorCard, EditorialPageHeader } from '../components/editorial/EditorialCard';
 
 const SUGGESTIONS = ['بغداد', 'الشعر', 'الشعر الشعبي العراقي', 'الأبوذية', 'الدارمي', 'الزهيري', 'الفلسفة'];
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams();
   const initialQ = params.get('q') ?? '';
+  const activeParamQ = params.get('q') ?? '';
+  const initialCached = peekSearchAll(activeParamQ, undefined);
+
   const [query, setQuery] = useState(initialQ);
   const [typeFilter, setTypeFilter] = useState<'all' | 'articles' | 'poems' | 'authors' | 'podcasts' | 'videos'>('all');
   const [catSlug, setCatSlug] = useState('');
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [results, setResults] = useState<SearchResults>({
-    articles: [],
-    poems: [],
-    authors: [],
-    categories: [],
-    episodes: [],
-    videos: [],
-  });
-  const [loading, setLoading] = useState(false);
+  const [categories, setCategories] = useState<Category[]>(() => peekCategories() ?? []);
+  const [results, setResults] = useState<SearchResults>(
+    () =>
+      initialCached ?? {
+        articles: [],
+        poems: [],
+        authors: [],
+        categories: [],
+        episodes: [],
+        videos: [],
+      }
+  );
+  const [loading, setLoading] = useState<boolean>(() => !initialCached);
+  const [hasSearched, setHasSearched] = useState<boolean>(() => Boolean(initialCached));
 
   useEffect(() => {
     applyPageSeo({
@@ -40,15 +54,25 @@ export function SearchPage() {
       path: '/search',
       robots: 'noindex, follow',
     });
-    fetchCategories().then(setCategories);
+    fetchCategories().then(setCategories).catch(() => {});
   }, []);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    searchAll(params.get('q') ?? '', catSlug || undefined)
+    const cached = peekSearchAll(activeParamQ, catSlug || undefined);
+    if (cached) {
+      setResults(cached);
+      setHasSearched(true);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    searchAll(activeParamQ, catSlug || undefined)
       .then((res) => {
-        if (active) setResults(res);
+        if (active) {
+          setResults(res);
+          setHasSearched(true);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -56,7 +80,7 @@ export function SearchPage() {
     return () => {
       active = false;
     };
-  }, [params, catSlug]);
+  }, [activeParamQ, catSlug]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,9 +95,13 @@ export function SearchPage() {
     results.videos.length;
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10 animate-soft-enter">
-      <header className="space-y-4">
-        <h1 className="text-3xl sm:text-4xl font-bold text-ink">البحث الشامل</h1>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-10 animate-soft-enter">
+      <div className="space-y-5">
+        <EditorialPageHeader
+          kicker="الأرشيف"
+          title="البحث الشامل"
+          description="ابحث في المقالات والقصائد والشعراء والكتّاب وحلقات البودكاست والمرئيات."
+        />
         <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-ink-muted absolute right-4 top-1/2 -translate-y-1/2" />
@@ -120,16 +148,16 @@ export function SearchPage() {
             </button>
           ))}
         </div>
-      </header>
+      </div>
 
       <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
         {([
-          { id: 'all', label: `الكل (${totalCount})` },
-          { id: 'articles', label: `مقالات (${results.articles.length})` },
-          { id: 'poems', label: `قصائد (${results.poems.length})` },
-          { id: 'authors', label: `كتّاب (${results.authors.length})` },
-          { id: 'podcasts', label: `بودكاست (${results.episodes.length})` },
-          { id: 'videos', label: `مرئيات (${results.videos.length})` },
+          { id: 'all', label: hasSearched ? `الكل (${totalCount})` : 'الكل' },
+          { id: 'articles', label: hasSearched ? `مقالات (${results.articles.length})` : 'مقالات' },
+          { id: 'poems', label: hasSearched ? `قصائد (${results.poems.length})` : 'قصائد' },
+          { id: 'authors', label: hasSearched ? `كتّاب (${results.authors.length})` : 'كتّاب' },
+          { id: 'podcasts', label: hasSearched ? `بودكاست (${results.episodes.length})` : 'بودكاست' },
+          { id: 'videos', label: hasSearched ? `مرئيات (${results.videos.length})` : 'مرئيات' },
         ] as const).map((tab) => (
           <button
             key={tab.id}
@@ -144,8 +172,19 @@ export function SearchPage() {
         ))}
       </div>
 
-      {loading ? (
-        <p className="text-sm text-ink-muted py-6">جارٍ البحث...</p>
+      {loading || !hasSearched ? (
+        <div className="space-y-4 py-2" aria-busy="true" aria-label="جارٍ تحميل نتائج البحث">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="py-4 flex items-center gap-4 border-b border-[var(--border-hairline)] animate-pulse">
+              <div className="w-24 sm:w-32 aspect-[4/3] rounded-xl bg-surface-subtle shrink-0" />
+              <div className="flex-1 space-y-2">
+                <div className="h-3 w-1/3 rounded bg-surface-subtle" />
+                <div className="h-5 w-3/4 rounded bg-surface-subtle" />
+                <div className="h-3.5 w-full rounded bg-surface-subtle" />
+              </div>
+            </div>
+          ))}
+        </div>
       ) : totalCount === 0 ? (
         <div className="ios-card-lg p-12 text-center space-y-2">
           <p className="text-xl font-bold text-ink">لا توجد نتائج مطابقة</p>
@@ -234,11 +273,7 @@ export function SearchPage() {
               <h2 className="font-display text-2xl font-bold text-ink">الكتّاب والشعراء</h2>
               <div className="grid sm:grid-cols-2 gap-4">
                 {results.authors.map((a) => (
-                  <Link key={a.id} to={`/author/${a.slug}`} className="p-4 rounded-lg bg-surface hairline hover:border-[var(--border-strong)] space-y-1">
-                    <h3 className="font-semibold text-base text-ink">{a.display_name}</h3>
-                    <p className="text-xs text-accent">{a.title}</p>
-                    <p className="text-xs text-ink-secondary line-clamp-2">{a.bio}</p>
-                  </Link>
+                  <EditorialAuthorCard key={a.id} author={a} />
                 ))}
               </div>
             </section>
@@ -249,11 +284,35 @@ export function SearchPage() {
               <h2 className="font-display text-2xl font-bold text-ink">حلقات البودكاست</h2>
               <div className="divide-y divide-[var(--border-hairline)]">
                 {results.episodes.map((ep) => (
-                  <Link key={ep.id} to="/podcasts" className="block py-4 group space-y-1">
-                    <p className="text-xs text-ink-muted">
-                      {ep.show?.title} · <span className="font-mono tabular-nums">{formatDuration(ep.duration_seconds)}</span>
-                    </p>
-                    <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{ep.title}</h3>
+                  <Link
+                    key={ep.id}
+                    to={`/podcast/${ep.slug}`}
+                    className="py-4 group flex items-center gap-4"
+                  >
+                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-surface-subtle hairline overflow-hidden shrink-0">
+                      {ep.cover_image_url || ep.show?.cover_image_url ? (
+                        <img
+                          src={ep.cover_image_url || ep.show?.cover_image_url || ''}
+                          alt={ep.title}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-xs font-semibold text-ink-muted">
+                          بودكاست
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-xs text-ink-muted">
+                        {ep.show?.title} · <span className="font-mono tabular-nums">{formatDuration(ep.duration_seconds)}</span>
+                      </p>
+                      <h3 className="font-display text-lg sm:text-xl font-bold text-ink group-hover:text-accent transition-colors">
+                        {ep.title}
+                      </h3>
+                    </div>
                   </Link>
                 ))}
               </div>
@@ -265,9 +324,25 @@ export function SearchPage() {
               <h2 className="font-display text-2xl font-bold text-ink">المرئيات</h2>
               <div className="divide-y divide-[var(--border-hairline)]">
                 {results.videos.map((v) => (
-                  <Link key={v.id} to={`/video/${v.slug}`} className="block py-4 group space-y-1">
-                    <p className="text-xs text-ink-muted">{v.category?.name_ar} · {formatDuration(v.duration_seconds)}</p>
-                    <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{v.title}</h3>
+                  <Link key={v.id} to={`/video/${v.slug}`} className="py-4 group flex items-center gap-4">
+                    <div className="w-24 sm:w-32 shrink-0">
+                      <EditorialImage
+                        src={v.cover_image_url}
+                        alt={v.title}
+                        aspectClass="aspect-video"
+                        className="rounded-xl"
+                        categorySlug={v.category?.slug}
+                        categoryName={v.category?.name_ar}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-xs text-ink-muted">
+                        {v.category?.name_ar} · <span className="tabular-nums">{formatDuration(v.duration_seconds)}</span>
+                      </p>
+                      <h3 className="font-display text-lg sm:text-xl font-bold text-ink group-hover:text-accent transition-colors">
+                        {v.title}
+                      </h3>
+                    </div>
                   </Link>
                 ))}
               </div>

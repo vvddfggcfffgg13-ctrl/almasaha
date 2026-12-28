@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لأنشودة «عزة في هواك» لخليل فرح (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="87%" y2="98%">
+      <stop offset="0%" stop-color="#191418"/>
+      <stop offset="100%" stop-color="#392d29"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="49%" cy="53%" r="62%">
+      <stop offset="0%" stop-color="#ead09e" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#191418" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="1188.8" cy="295.9" r="2.3" fill="#ab9381" opacity="0.62"/><circle cx="578.9" cy="155.6" r="2.0" fill="#ab9381" opacity="0.22"/><circle cx="830.4" cy="246.0" r="2.6" fill="#ab9381" opacity="0.64"/><circle cx="1478.7" cy="227.4" r="2.3" fill="#d4af68" opacity="0.58"/><circle cx="861.7" cy="310.9" r="1.2" fill="#d4af68" opacity="0.28"/><circle cx="1120.9" cy="355.3" r="2.3" fill="#d4af68" opacity="0.51"/><circle cx="201.1" cy="290.5" r="2.4" fill="#d4af68" opacity="0.53"/><circle cx="614.7" cy="103.3" r="1.7" fill="#ab9381" opacity="0.68"/><circle cx="1096.7" cy="465.0" r="2.1" fill="#d4af68" opacity="0.58"/><circle cx="966.7" cy="296.2" r="2.0" fill="#d4af68" opacity="0.50"/><circle cx="265.8" cy="346.0" r="2.5" fill="#ab9381" opacity="0.62"/><circle cx="150.1" cy="421.2" r="1.4" fill="#d4af68" opacity="0.33"/>
+        <circle cx="897" cy="317" r="145" fill="#d4af68" opacity="0.16"/>
+        <circle cx="897" cy="317" r="99" fill="none" stroke="#d4af68" stroke-width="2" opacity="0.62"/>
+        <path d="M637 552 Q897 217 1157 552" fill="none" stroke="#d4af68" stroke-width="2.4" opacity="0.46"/>
+        <path d="M717 552 Q897 302 1077 552" fill="none" stroke="#ab9381" stroke-width="1.6" opacity="0.38"/>
+        <path d="M0 552 Q258.60953845083714 507 518.6095384508371 557 T1039.3047692254186 544 T1600 562 L1600 900 L0 900 Z" fill="#281f1e" opacity="0.72"/>
+        <path d="M0 616 Q301.39046154916286 578 600.5561846196651 624 T1200 604 T1600 628 L1600 900 L0 900 Z" fill="#100c0e" opacity="0.82"/>
+        <path d="M0 703 Q360 675 720 713 T1600 697 L1600 900 L0 900 Z" fill="#0c080a" opacity="0.92"/>
+        <g><line x1="715" y1="582" x2="1079" y2="582" stroke="#d4af68" stroke-width="1.8" opacity="0.50"/><line x1="726" y1="610" x2="1068" y2="610" stroke="#d4af68" stroke-width="1.7" opacity="0.44"/><line x1="764" y1="638" x2="1030" y2="638" stroke="#d4af68" stroke-width="1.5" opacity="0.38"/><line x1="766" y1="666" x2="1028" y2="666" stroke="#d4af68" stroke-width="1.4" opacity="0.32"/><line x1="790" y1="694" x2="1004" y2="694" stroke="#d4af68" stroke-width="1.2" opacity="0.26"/><line x1="816" y1="722" x2="978" y2="722" stroke="#d4af68" stroke-width="1.1" opacity="0.20"/></g>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d4af68" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d4af68" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

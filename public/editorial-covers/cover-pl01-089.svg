@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة من ديوان «إشراقة» للتجاني يوسف بشير (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="77%" y2="98%">
+      <stop offset="0%" stop-color="#24141f"/>
+      <stop offset="100%" stop-color="#4b2b3a"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="67%" cy="53%" r="62%">
+      <stop offset="0%" stop-color="#f0d2a0" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#24141f" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="518.0" cy="422.4" r="2.2" fill="#bd959f" opacity="0.34"/><circle cx="1335.1" cy="117.7" r="2.5" fill="#e2b175" opacity="0.75"/><circle cx="142.5" cy="452.1" r="1.5" fill="#e2b175" opacity="0.45"/><circle cx="1146.6" cy="274.4" r="2.5" fill="#e2b175" opacity="0.24"/><circle cx="428.5" cy="434.5" r="1.7" fill="#bd959f" opacity="0.66"/><circle cx="1078.8" cy="373.0" r="2.7" fill="#e2b175" opacity="0.42"/><circle cx="194.5" cy="281.8" r="1.7" fill="#e2b175" opacity="0.72"/><circle cx="300.5" cy="301.5" r="2.9" fill="#bd959f" opacity="0.63"/><circle cx="922.3" cy="113.2" r="1.1" fill="#e2b175" opacity="0.26"/><circle cx="1063.9" cy="314.6" r="1.9" fill="#e2b175" opacity="0.40"/><circle cx="1394.9" cy="102.9" r="0.9" fill="#bd959f" opacity="0.22"/><circle cx="522.1" cy="378.3" r="1.5" fill="#e2b175" opacity="0.48"/><circle cx="627.2" cy="258.5" r="0.9" fill="#e2b175" opacity="0.53"/><circle cx="929.8" cy="440.6" r="1.7" fill="#bd959f" opacity="0.44"/><circle cx="589.1" cy="146.0" r="3.0" fill="#bd959f" opacity="0.45"/>
+        <line x1="705" y1="548" x2="368.6" y2="476.5" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/><line x1="705" y1="548" x2="349.1" y2="387.4" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/><line x1="705" y1="548" x2="448.1" y2="338.0" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/><line x1="705" y1="548" x2="529.4" y2="281.1" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/><line x1="705" y1="548" x2="612.6" y2="235.2" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/><line x1="705" y1="548" x2="705.0" y2="261.4" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/><line x1="705" y1="548" x2="791.5" y2="248.1" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/><line x1="705" y1="548" x2="904.1" y2="316.5" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/><line x1="705" y1="548" x2="965.1" y2="374.1" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/><line x1="705" y1="548" x2="1083.8" y2="434.6" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/><line x1="705" y1="548" x2="1088.4" y2="495.2" stroke="#e2b175" stroke-width="1.3" opacity="0.24"/>
+        <circle cx="705" cy="548" r="209" fill="#f0d2a0" opacity="0.16"/>
+        <circle cx="705" cy="548" r="154" fill="#e2b175" opacity="0.34"/>
+        <circle cx="705" cy="548" r="154" fill="none" stroke="#f0d2a0" stroke-width="2" opacity="0.58"/>
+        <rect x="0" y="548" width="1600" height="352" fill="#160c13" opacity="0.9"/>
+        <line x1="140" y1="548" x2="1460" y2="548" stroke="#e2b175" stroke-width="2.2" opacity="0.6"/>
+        <line x1="475" y1="592" x2="935" y2="592" stroke="#e2b175" stroke-width="1.8" opacity="0.45"/>
+        <line x1="550" y1="634" x2="860" y2="634" stroke="#bd959f" stroke-width="1.4" opacity="0.36"/>
+        <line x1="620" y1="676" x2="790" y2="676" stroke="#e2b175" stroke-width="1.2" opacity="0.28"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e2b175" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#e2b175" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

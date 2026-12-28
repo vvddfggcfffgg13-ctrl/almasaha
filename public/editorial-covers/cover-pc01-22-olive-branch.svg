@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لقصيدة منتصب القامة أمشي: خط عمودي شامخ يخترق الأفق نحو نور الصباح">
+  <defs>
+    <linearGradient id="bg_cover_pc01_22_olive_branch_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b2824"/>
+      <stop offset="100%" stop-color="#304a42"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_22_olive_branch_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#e0be78" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#1b2824" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_22_olive_branch_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_22_olive_branch_svg)"/>
+  
+      <circle cx="800" cy="300" r="190" fill="#e0be78" opacity="0.14"/>
+      <line x1="800" y1="140" x2="800" y2="790" stroke="#e0be78" stroke-width="9" stroke-linecap="round" opacity="0.9"/>
+      <path d="M300 680 Q800 610 1300 680" fill="none" stroke="#8cb3a6" stroke-width="2.5" opacity="0.5"/>
+      <path d="M800 380 Q710 330 660 270" fill="none" stroke="#8cb3a6" stroke-width="4" stroke-linecap="round"/>
+      <path d="M800 380 Q890 330 940 270" fill="none" stroke="#8cb3a6" stroke-width="4" stroke-linecap="round"/>
+      <ellipse cx="695" cy="305" rx="26" ry="11" transform="rotate(-32 695 305)" fill="#8cb3a6" opacity="0.8"/>
+      <ellipse cx="905" cy="305" rx="26" ry="11" transform="rotate(32 905 305)" fill="#8cb3a6" opacity="0.8"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e0be78" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

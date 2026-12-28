@@ -447,7 +447,7 @@ export function SubmitPoemPage() {
                 setNotes('');
                 setRightsAck(false);
               }}
-              className="ios-tap inline-flex items-center gap-2 h-10 px-5 rounded-full bg-surface-subtle border border-divider text-sm font-medium text-ink cursor-pointer"
+              className="ios-tap inline-flex items-center gap-2 h-10 px-5 rounded-full bg-surface-subtle hairline text-sm font-medium text-ink cursor-pointer"
             >
               <span>تقديم قصيدة أخرى</span>
             </button>
@@ -461,7 +461,7 @@ export function SubmitPoemPage() {
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter">
-      <div className="space-y-2">
+      <header className="pb-6 editorial-rule-subtle space-y-2.5">
         <Link
           to={track === 'iraqi' ? '/iraqi-poetry' : '/poetry'}
           className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-accent transition-colors"
@@ -469,22 +469,23 @@ export function SubmitPoemPage() {
           <ArrowRight className="w-3.5 h-3.5" />
           <span>العودة إلى {track === 'iraqi' ? 'الشعر الشعبي العراقي' : 'الشعر الفصيح'}</span>
         </Link>
-        <h1 className="text-3xl font-bold text-ink">تقديم قصيدة للمراجعة</h1>
-        <p className="text-sm text-ink-secondary leading-relaxed">
+        <p className="editorial-kicker">بوابة المساهمات الشعرية</p>
+        <h1 className="text-3xl sm:text-4xl font-bold text-ink leading-[1.22]">تقديم قصيدة للمراجعة</h1>
+        <p className="text-sm sm:text-base text-ink-secondary leading-[1.85] max-w-2xl">
           لا تُنشر القصائد تلقائياً؛ تُحفظ جميع النصوص بلهجتها وحروفها الأصلية (بما فيها گ، چ، ژ)
           وتُحال إلى هيئة التحرير للمراجعة قبل النشر.
         </p>
-      </div>
+      </header>
 
       {/* Track Switch */}
       <div className="grid grid-cols-2 gap-3">
         <button
           type="button"
           onClick={() => handleTrackSwitch('iraqi')}
-          className={`ios-tap rounded-2xl p-4 border text-right transition-all cursor-pointer flex items-center gap-3 ${
+          className={`ios-tap rounded-2xl p-4 text-right transition-all cursor-pointer flex items-center gap-3 ${
             track === 'iraqi'
-              ? 'bg-amber-500/12 border-amber-700/40 dark:border-amber-400/40 text-ink'
-              : 'bg-surface-card border-divider text-ink-secondary hover:text-ink'
+              ? 'bg-amber-500/12 border border-amber-700/40 dark:border-amber-400/40 text-ink'
+              : 'bg-surface hairline text-ink-secondary hover:text-ink'
           }`}
         >
           <ScrollText className="w-5 h-5 shrink-0 text-amber-700 dark:text-amber-300" />
@@ -497,10 +498,10 @@ export function SubmitPoemPage() {
         <button
           type="button"
           onClick={() => handleTrackSwitch('classical')}
-          className={`ios-tap rounded-2xl p-4 border text-right transition-all cursor-pointer flex items-center gap-3 ${
+          className={`ios-tap rounded-2xl p-4 text-right transition-all cursor-pointer flex items-center gap-3 ${
             track === 'classical'
-              ? 'bg-accent-soft border-accent/40 text-ink'
-              : 'bg-surface-card border-divider text-ink-secondary hover:text-ink'
+              ? 'bg-accent-soft border border-accent/40 text-ink'
+              : 'bg-surface hairline text-ink-secondary hover:text-ink'
           }`}
         >
           <Feather className="w-5 h-5 shrink-0 text-accent" />
@@ -521,7 +522,7 @@ export function SubmitPoemPage() {
 
       <form onSubmit={handleSubmit} noValidate className="ios-card-lg p-6 sm:p-8 space-y-6">
         {!canSubmitAsContributor && (
-          <div className="grid sm:grid-cols-2 gap-4 pb-5 border-b border-divider">
+          <div className="grid sm:grid-cols-2 gap-4 pb-5 hairline-b">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-ink">اسم الشاعر / الاسم الكامل *</label>
               <input
@@ -529,7 +530,7 @@ export function SubmitPoemPage() {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="الاسم الذي تودّ نسبة القصيدة إليه"
-                className="w-full h-11 px-4 rounded-xl bg-surface border border-divider text-sm text-ink outline-none focus:border-accent"
+                className="w-full h-11 px-4 rounded-xl bg-surface border border-line text-sm text-ink outline-none focus:border-accent"
               />
             </div>
             <div className="space-y-1.5">
@@ -542,7 +543,7 @@ export function SubmitPoemPage() {
                 spellCheck={false}
                 autoComplete="email"
                 placeholder="name@example.com"
-                className="w-full h-11 px-4 rounded-xl bg-surface border border-divider text-sm text-ink text-left outline-none focus:border-accent"
+                className="w-full h-11 px-4 rounded-xl bg-surface border border-line text-sm text-ink text-left outline-none focus:border-accent"
               />
             </div>
             {/* Honeypot hidden field */}
@@ -570,7 +571,7 @@ export function SubmitPoemPage() {
               autoCorrect="off"
               autoCapitalize="none"
               placeholder="اكتب عنوان القصيدة كما تحب أن يظهر"
-              className="w-full h-11 px-4 rounded-xl bg-surface border border-divider text-sm text-ink outline-none focus:border-accent"
+              className="w-full h-11 px-4 rounded-xl bg-surface border border-line text-sm text-ink outline-none focus:border-accent"
             />
           </div>
 
@@ -579,7 +580,7 @@ export function SubmitPoemPage() {
             <select
               value={poetryType}
               onChange={(e) => setPoetryType(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-xl bg-surface border border-divider text-sm text-ink outline-none focus:border-accent"
+              className="w-full h-11 px-3.5 rounded-xl bg-surface border border-line text-sm text-ink outline-none focus:border-accent"
             >
               {typeOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -598,7 +599,7 @@ export function SubmitPoemPage() {
                 onChange={(e) => setCustomType(e.target.value)}
                 spellCheck={false}
                 placeholder="مثال: موال، حدي، ركباني..."
-                className="w-full h-11 px-4 rounded-xl bg-surface border border-divider text-sm text-ink outline-none focus:border-accent"
+                className="w-full h-11 px-4 rounded-xl bg-surface border border-line text-sm text-ink outline-none focus:border-accent"
               />
             </div>
           ) : track === 'iraqi' ? (
@@ -607,7 +608,7 @@ export function SubmitPoemPage() {
               <select
                 value={theme}
                 onChange={(e) => setTheme(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-xl bg-surface border border-divider text-sm text-ink outline-none focus:border-accent"
+                className="w-full h-11 px-3.5 rounded-xl bg-surface border border-line text-sm text-ink outline-none focus:border-accent"
               >
                 {IRAQI_POETRY_THEMES.map((th) => (
                   <option key={th} value={th}>
@@ -634,11 +635,11 @@ export function SubmitPoemPage() {
 
           {/* Formatting helpers */}
           {!showPreview && (
-            <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-surface-subtle border border-divider">
+            <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-surface-subtle border border-line">
               <button
                 type="button"
                 onClick={() => insertAtCursor(` ${HEMISTICH_SEPARATOR} `)}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-surface border border-divider text-xs font-medium text-ink hover:border-accent/40 cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-surface border border-line text-xs font-medium text-ink hover:border-accent/40 cursor-pointer"
                 title="إدراج فاصل بين الصدر والعجز"
               >
                 <SplitSquareHorizontal className="w-3.5 h-3.5 text-accent" />
@@ -654,7 +655,7 @@ export function SubmitPoemPage() {
                       type="button"
                       onClick={() => insertAtCursor(item.char)}
                       title={item.label}
-                      className="w-8 h-8 rounded-lg bg-surface border border-divider text-sm font-bold text-ink hover:border-accent/40 hover:text-accent cursor-pointer"
+                      className="w-8 h-8 rounded-lg bg-surface border border-line text-sm font-bold text-ink hover:border-accent/40 hover:text-accent cursor-pointer"
                     >
                       {item.char}
                     </button>
@@ -665,7 +666,7 @@ export function SubmitPoemPage() {
           )}
 
           {showPreview ? (
-            <div className="rounded-2xl bg-surface border border-divider p-5 sm:p-7">
+            <div className="rounded-2xl bg-surface border border-line p-5 sm:p-7">
               <PoemView
                 title={title || 'عنوان القصيدة'}
                 body={bodyText || 'اكتب نص القصيدة لتظهر المعاينة هنا...'}
@@ -691,7 +692,7 @@ export function SubmitPoemPage() {
                   ? `اكتب قصيدتك كما هي تماماً دون أي تصحيح أو تحويل للفصحى.\nللفصل بين الصدر والعجز في البيت الواحد استخدم زر «فاصل صدر وعجز»:\nالصدر هنا ${HEMISTICH_SEPARATOR} العجز هنا`
                   : `اكتب أبيات أو أسطر القصيدة مع الحفاظ على ترتيبها.\nللفصل بين الصدر والعجز استخدم زر «فاصل صدر وعجز».`
               }
-              className="poem-verse w-full p-4 sm:p-5 rounded-2xl bg-surface border border-divider text-lg sm:text-xl leading-[2.1] text-ink outline-none focus:border-accent resize-y"
+              className="poem-verse w-full p-4 sm:p-5 rounded-2xl bg-surface border border-line text-lg sm:text-xl leading-[2.1] text-ink outline-none focus:border-accent resize-y"
             />
           )}
 
@@ -708,18 +709,18 @@ export function SubmitPoemPage() {
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="أي توضيح حول مناسبة النص أو وزنه أو اسم النشر..."
-            className="w-full p-3.5 rounded-xl bg-surface border border-divider text-sm text-ink outline-none focus:border-accent resize-y"
+            className="w-full p-3.5 rounded-xl bg-surface border border-line text-sm text-ink outline-none focus:border-accent resize-y"
           />
         </div>
 
         {/* Acknowledgements */}
-        <div className="space-y-3 pt-2 border-t border-divider">
+        <div className="space-y-3 pt-2 border-t border-line">
           <label className="flex items-start gap-2.5 text-xs text-ink-secondary leading-relaxed cursor-pointer">
             <input
               type="checkbox"
               checked={rightsAck}
               onChange={(e) => setRightsAck(e.target.checked)}
-              className="mt-0.5 rounded border-divider accent-accent"
+              className="mt-0.5 rounded border-line accent-accent"
             />
             <span>
               أقرّ بأن هذه القصيدة من تأليفي الشخصي أو أنني مخوّل بنشرها مع نسبة واضحة لصاحبها،
@@ -733,7 +734,7 @@ export function SubmitPoemPage() {
                 type="checkbox"
                 checked={volunteerAck}
                 onChange={(e) => setVolunteerAck(e.target.checked)}
-                className="mt-0.5 rounded border-divider accent-accent"
+                className="mt-0.5 rounded border-line accent-accent"
               />
               <span>
                 أفهم أن المشاركة والنشر في المرحلة التأسيسية لمجلة المساحة عمل ثقافي تطوعي، وأن

@@ -71,8 +71,22 @@ export function ProfilePage() {
 
   if (loading) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center text-sm text-ink-muted">
-        جارٍ تحميل الحساب...
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6" aria-busy="true">
+        <div className="ios-card-lg p-6 sm:p-8 flex flex-col sm:flex-row items-center sm:items-start gap-6">
+          <div className="w-24 h-24 rounded-full bg-surface-subtle animate-pulse shrink-0" />
+          <div className="flex-1 space-y-3 w-full">
+            <div className="h-7 w-48 rounded-lg bg-surface-subtle animate-pulse mx-auto sm:mx-0" />
+            <div className="h-3.5 w-24 rounded-md bg-surface-subtle animate-pulse mx-auto sm:mx-0" />
+            <div className="h-4 w-64 rounded-md bg-surface-subtle animate-pulse mx-auto sm:mx-0" />
+          </div>
+        </div>
+        <div className="ios-card-lg p-6 sm:p-7 space-y-4">
+          <div className="h-5 w-40 rounded-md bg-surface-subtle animate-pulse" />
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div className="h-10 rounded-md bg-surface-subtle animate-pulse" />
+            <div className="h-10 rounded-md bg-surface-subtle animate-pulse" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -238,8 +252,12 @@ export function ProfilePage() {
             )}
           </div>
 
-          <p className="text-xs font-semibold text-accent">
-            {roleLoading ? 'جارٍ التحقق من الدور...' : roleLabel(role)}
+          <p className="editorial-kicker text-accent">
+            {roleLoading ? (
+              <span className="inline-block h-3.5 w-20 rounded bg-surface-subtle animate-pulse align-middle" />
+            ) : (
+              roleLabel(role)
+            )}
           </p>
 
           {roleError && (
@@ -266,21 +284,19 @@ export function ProfilePage() {
             </div>
           )}
 
-          <div className="pt-1 flex flex-wrap justify-center sm:justify-start gap-2 text-[11px]">
+          <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-x-2 gap-y-1.5 text-[11px] text-ink-muted">
             <span
-              className={`px-2.5 py-1 rounded-full font-medium ${
+              className={
                 isEmailVerified
-                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-              }`}
+                  ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                  : 'text-amber-800 dark:text-amber-300 font-medium'
+              }
             >
               {isEmailVerified ? 'البريد موثّق' : 'البريد غير موثّق'}
             </span>
             {authProviders.map((provider) => (
-              <span
-                key={provider}
-                className="px-2.5 py-1 rounded-full bg-surface-subtle text-ink-secondary font-medium"
-              >
+              <span key={provider} className="text-ink-secondary">
+                <span className="ml-2 text-ink-muted/60">·</span>
                 {provider === 'google'
                   ? 'مرتبط بـ Google'
                   : provider === 'email'
@@ -288,6 +304,7 @@ export function ProfilePage() {
                   : provider}
               </span>
             ))}
+            <span className="text-ink-muted/60">·</span>
             <button
               type="button"
               onClick={async () => {
@@ -300,7 +317,7 @@ export function ProfilePage() {
                 }
               }}
               dir="ltr"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-subtle text-ink-muted hover:text-accent cursor-pointer font-mono"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-subtle text-ink-muted hover:text-accent cursor-pointer font-mono"
               title="معرّف الحساب الدائم (auth.users.id)"
             >
               {copiedUid ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}

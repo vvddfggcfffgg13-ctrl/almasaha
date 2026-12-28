@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمجموعة أبوذيات الحاج زاير الدويج — الفرات الأوسط (ملك عام).">
+  <defs>
+    <linearGradient id="bg_iraqi_popular_poetry" x1="0%" y1="0%" x2="93%" y2="98%">
+      <stop offset="0%" stop-color="#23141c"/>
+      <stop offset="100%" stop-color="#422330"/>
+    </linearGradient>
+    <radialGradient id="rad_iraqi_popular_poetry" cx="67%" cy="47%" r="62%">
+      <stop offset="0%" stop-color="#ebd09c" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#23141c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_iraqi_popular_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_iraqi_popular_poetry)"/>
+  <circle cx="1037.1" cy="136.7" r="3.0" fill="#dcab66" opacity="0.54"/><circle cx="1426.8" cy="165.4" r="1.6" fill="#dcab66" opacity="0.39"/><circle cx="956.5" cy="378.2" r="1.0" fill="#dcab66" opacity="0.58"/><circle cx="1406.1" cy="228.0" r="3.0" fill="#c18999" opacity="0.68"/><circle cx="450.2" cy="139.8" r="1.5" fill="#c18999" opacity="0.22"/><circle cx="687.1" cy="337.9" r="2.5" fill="#dcab66" opacity="0.71"/><circle cx="675.1" cy="287.9" r="2.3" fill="#c18999" opacity="0.45"/><circle cx="743.3" cy="115.7" r="1.3" fill="#dcab66" opacity="0.32"/><circle cx="1126.8" cy="319.4" r="0.9" fill="#c18999" opacity="0.45"/><circle cx="702.5" cy="96.2" r="2.0" fill="#dcab66" opacity="0.69"/><circle cx="1175.5" cy="309.2" r="1.0" fill="#c18999" opacity="0.68"/><circle cx="1254.4" cy="284.5" r="1.0" fill="#c18999" opacity="0.56"/><circle cx="311.2" cy="457.5" r="1.7" fill="#dcab66" opacity="0.58"/><circle cx="498.3" cy="400.9" r="1.0" fill="#dcab66" opacity="0.38"/><circle cx="1317.7" cy="343.4" r="2.3" fill="#dcab66" opacity="0.51"/><circle cx="277.9" cy="408.2" r="2.4" fill="#c18999" opacity="0.68"/><circle cx="725.4" cy="415.1" r="1.4" fill="#dcab66" opacity="0.38"/><circle cx="1369.8" cy="445.7" r="2.1" fill="#dcab66" opacity="0.47"/>
+        <circle cx="784" cy="260" r="136" fill="#dcab66" opacity="0.16"/>
+        <circle cx="784" cy="260" r="92" fill="none" stroke="#dcab66" stroke-width="2" opacity="0.62"/>
+        <path d="M524 559 Q784 183 1044 559" fill="none" stroke="#dcab66" stroke-width="2.4" opacity="0.46"/>
+        <path d="M604 559 Q784 268 964 559" fill="none" stroke="#c18999" stroke-width="1.6" opacity="0.38"/>
+        <path d="M0 559 Q266.93156469613314 514 526.9315646961331 564 T1043.4657823480666 551 T1600 569 L1600 900 L0 900 Z" fill="#2f1723" opacity="0.72"/>
+        <path d="M0 625 Q293.06843530386686 587 597.2273741215467 633 T1200 613 T1600 637 L1600 900 L0 900 Z" fill="#150c13" opacity="0.82"/>
+        <path d="M0 696 Q360 668 720 706 T1600 690 L1600 900 L0 900 Z" fill="#11080f" opacity="0.92"/>
+        <g><line x1="599" y1="589" x2="969" y2="589" stroke="#dcab66" stroke-width="1.8" opacity="0.50"/><line x1="634" y1="617" x2="934" y2="617" stroke="#dcab66" stroke-width="1.7" opacity="0.44"/><line x1="654" y1="645" x2="914" y2="645" stroke="#dcab66" stroke-width="1.5" opacity="0.38"/><line x1="669" y1="673" x2="899" y2="673" stroke="#dcab66" stroke-width="1.4" opacity="0.32"/><line x1="686" y1="701" x2="882" y2="701" stroke="#dcab66" stroke-width="1.2" opacity="0.26"/><line x1="696" y1="729" x2="872" y2="729" stroke="#dcab66" stroke-width="1.1" opacity="0.20"/></g>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#dcab66" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#dcab66" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

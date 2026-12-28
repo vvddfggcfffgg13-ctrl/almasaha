@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمطلع «الجندول» لعلي محمود طه (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#211c1b"/>
+      <stop offset="100%" stop-color="#4c2e31"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="62%" cy="34%" r="62%">
+      <stop offset="0%" stop-color="#eed2a6" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#211c1b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="451.1" cy="194.7" r="2.3" fill="#c18687" opacity="0.48"/><circle cx="1420.3" cy="458.2" r="2.3" fill="#e6b87b" opacity="0.65"/><circle cx="849.8" cy="365.2" r="1.7" fill="#c18687" opacity="0.48"/><circle cx="493.6" cy="366.1" r="1.9" fill="#c18687" opacity="0.39"/><circle cx="391.2" cy="450.1" r="2.8" fill="#e6b87b" opacity="0.47"/><circle cx="390.1" cy="447.8" r="1.4" fill="#c18687" opacity="0.26"/><circle cx="896.1" cy="202.3" r="1.9" fill="#c18687" opacity="0.55"/><circle cx="356.5" cy="418.7" r="2.1" fill="#e6b87b" opacity="0.58"/><circle cx="719.3" cy="330.1" r="2.7" fill="#c18687" opacity="0.58"/><circle cx="431.6" cy="424.2" r="1.9" fill="#e6b87b" opacity="0.39"/><circle cx="630.5" cy="108.3" r="3.0" fill="#e6b87b" opacity="0.20"/><circle cx="948.7" cy="114.2" r="2.1" fill="#e6b87b" opacity="0.59"/><circle cx="555.8" cy="213.7" r="1.5" fill="#c18687" opacity="0.60"/><circle cx="262.0" cy="212.1" r="2.2" fill="#e6b87b" opacity="0.73"/><circle cx="254.2" cy="211.5" r="2.6" fill="#c18687" opacity="0.61"/>
+        <circle cx="869" cy="350" r="118" fill="#eed2a6" opacity="0.18"/>
+        <path d="M837 291 A73.16 73.16 0 1 0 924 403.1 A59 59 0 1 1 837 291 Z" fill="#eed2a6" opacity="0.65"/>
+        <path d="M637 567 L637 414 L732 541 Z" fill="#e6b87b" opacity="0.3" stroke="#e6b87b" stroke-width="1.6"/>
+        <path d="M589 563 Q672 591 757 561 Z" fill="#140f10" opacity="0.85" stroke="#c18687" stroke-width="1.4"/>
+        <path d="M0 549 Q200 531 400 549 T800 549 T1200 549 T1600 549 L1600 900 L0 900 Z" fill="#352325" opacity="0.36"/><path d="M0 593 Q200 567 400 593 T800 593 T1200 593 T1600 593 L1600 900 L0 900 Z" fill="#140f10" opacity="0.46"/><path d="M0 637 Q200 603 400 637 T800 637 T1200 637 T1600 637 L1600 900 L0 900 Z" fill="#352325" opacity="0.56"/><path d="M0 681 Q200 663 400 681 T800 681 T1200 681 T1600 681 L1600 900 L0 900 Z" fill="#140f10" opacity="0.66"/><path d="M0 725 Q200 699 400 725 T800 725 T1200 725 T1600 725 L1600 900 L0 900 Z" fill="#352325" opacity="0.76"/><path d="M0 769 Q200 735 400 769 T800 769 T1200 769 T1600 769 L1600 900 L0 900 Z" fill="#140f10" opacity="0.86"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#e6b87b" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#e6b87b" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

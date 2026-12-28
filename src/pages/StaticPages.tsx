@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Mail, Users } from 'lucide-react';
-import { fetchAuthors } from '../services/contentService';
+import { fetchAuthors, peekAuthors } from '../services/contentService';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { formatSupabaseError } from '../lib/supabase';
 import {
@@ -13,6 +13,7 @@ import {
   SITE_ORIGIN,
 } from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
+import { EditorialPageHeader } from '../components/editorial/EditorialCard';
 import type { Author } from '../types/database';
 
 /**
@@ -61,13 +62,23 @@ export function StaticPage({
   page: 'about' | 'editorial-board' | 'privacy' | 'terms' | 'editorial-policy';
 }) {
   const { settings, contactEmail } = useSiteSettings();
-  const [board, setBoard] = useState<Author[]>([]);
-  const [boardLoading, setBoardLoading] = useState(page === 'editorial-board');
+  const cachedBoard =
+    page === 'editorial-board' ? peekAuthors({ editorialBoardOnly: true }) : undefined;
+  const [board, setBoard] = useState<Author[]>(() => cachedBoard ?? []);
+  const [boardLoading, setBoardLoading] = useState(
+    () => page === 'editorial-board' && cachedBoard === undefined
+  );
   const [boardError, setBoardError] = useState('');
 
   useEffect(() => {
     if (page === 'editorial-board') {
-      setBoardLoading(true);
+      const nextCached = peekAuthors({ editorialBoardOnly: true });
+      if (nextCached) {
+        setBoard(nextCached);
+        setBoardLoading(false);
+      } else {
+        setBoardLoading(true);
+      }
       setBoardError('');
       fetchAuthors({ editorialBoardOnly: true })
         .then(setBoard)
@@ -135,13 +146,11 @@ export function StaticPage({
   if (page === 'editorial-board') {
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8 animate-soft-enter">
-        <header className="space-y-2 pb-6 hairline-b">
-          <p className="text-xs font-semibold text-accent">فريق المجلة</p>
-          <h1 className="text-3xl sm:text-5xl font-bold text-ink">هيئة التحرير</h1>
-          <p className="text-sm sm:text-base text-ink-secondary leading-relaxed max-w-2xl">
-            أعضاء هيئة التحرير المعتمدون في قاعدة بيانات مجلة المساحة.
-          </p>
-        </header>
+        <EditorialPageHeader
+          kicker="فريق المجلة"
+          title="هيئة التحرير"
+          description="أعضاء هيئة التحرير المعتمدون في قاعدة بيانات مجلة المساحة."
+        />
 
         {boardError && (
           <div className="ios-card p-4 text-xs text-red-700 dark:text-red-400">{boardError}</div>
@@ -162,12 +171,14 @@ export function StaticPage({
         ) : (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {board.map((m) => (
-              <Link key={m.id} to={`/author/${m.slug}`} className="ios-tap ios-card p-6 space-y-4">
+              <Link key={m.id} to={`/author/${m.slug}`} className="ios-tap editorial-card-hover ios-card p-6 space-y-4">
                 <div className="w-20 h-20 rounded-full bg-surface-subtle hairline flex items-center justify-center font-bold text-2xl text-ink overflow-hidden">
                   {m.avatar_url ? (
                     <img
                       src={m.avatar_url}
                       alt={m.display_name}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
@@ -216,13 +227,12 @@ export function StaticPage({
   if (page === 'about') {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8 animate-soft-enter">
-        <header className="space-y-3 text-center max-w-2xl mx-auto">
-          <p className="text-xs font-semibold text-accent">الهوية والرؤية</p>
-          <h1 className="text-3xl sm:text-5xl font-bold text-ink">من نحن</h1>
-          <p className="text-sm sm:text-base text-ink-secondary">
-            {settings.general.tagline} · {settings.general.identity}
-          </p>
-        </header>
+        <EditorialPageHeader
+          align="center"
+          kicker="الهوية والرؤية"
+          title="من نحن"
+          description={`${settings.general.tagline} · ${settings.general.identity}`}
+        />
 
         <section className="ios-card-lg p-7 sm:p-10 space-y-4">
           <h2 className="text-xl font-bold text-ink">عن {settings.general.site_name}</h2>
@@ -326,11 +336,11 @@ export function StaticPage({
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8 animate-soft-enter">
-      <header className="space-y-2 pb-6 hairline-b">
-        <p className="text-xs font-semibold text-accent">{meta.kicker}</p>
-        <h1 className="text-3xl sm:text-5xl font-bold text-ink">{meta.title}</h1>
-        <p className="text-sm sm:text-base text-ink-secondary">{meta.subtitle}</p>
-      </header>
+      <EditorialPageHeader
+        kicker={meta.kicker}
+        title={meta.title}
+        description={meta.subtitle}
+      />
 
       <StructuredArabicText text={meta.text} />
 

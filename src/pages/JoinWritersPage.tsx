@@ -294,15 +294,15 @@ export function JoinWritersPage() {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 space-y-12 animate-soft-enter">
       {/* Masthead */}
-      <header className="space-y-4 pb-8 hairline-b max-w-3xl">
-        <p className="text-xs font-semibold text-accent">مشاركة ثقافية مستقلة</p>
-        <h1 className="font-display text-3xl sm:text-5xl font-bold text-ink leading-tight">
+      <header className="space-y-3 pb-6 editorial-rule-subtle max-w-3xl">
+        <p className="editorial-kicker">مشاركة ثقافية مستقلة</p>
+        <h1 className="font-display text-3xl sm:text-5xl font-bold text-ink leading-[1.22]">
           انضم إلى المساحة
         </h1>
-        <p className="text-base text-ink-secondary leading-relaxed">
+        <p className="text-base text-ink-secondary leading-[1.85]">
           المساحة مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. نؤمن بأن الثقافة مسؤولية مشتركة، وأن الكتابة والفكر والحوار أدوات لصناعة الوعي.
         </p>
-        <p className="text-sm sm:text-base text-ink-muted leading-relaxed">
+        <p className="text-sm sm:text-base text-ink-muted leading-[1.85]">
           نفتح أبوابنا للأقلام الجادة والكفاءات التحريرية والمواهب التي ترغب في المساهمة في بناء مشروع ثقافي مستقل، والعمل ضمن فريق يؤمن بقيمة المعرفة والكلمة.
         </p>
       </header>
@@ -382,7 +382,7 @@ export function JoinWritersPage() {
       {/* Mandatory Voluntary Work Statement */}
       <section
         aria-labelledby="voluntary-notice-heading"
-        className="ios-card-lg p-6 sm:p-8 border border-amber-500/30 bg-amber-500/5 space-y-4"
+        className="ios-card-lg p-6 sm:p-8 hairline bg-amber-500/5 space-y-4"
       >
         <div className="flex items-center gap-2.5 text-amber-800 dark:text-amber-300">
           <Info className="w-5 h-5 shrink-0" />

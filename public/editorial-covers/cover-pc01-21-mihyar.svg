@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="عمل بصري رمزي لنص مزمور من أغاني مهيار الدمشقي: حلقات ريح هندسية وقناع دائري تجريدي">
+  <defs>
+    <linearGradient id="bg_cover_pc01_21_mihyar_svg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141126"/>
+      <stop offset="100%" stop-color="#2f2252"/>
+    </linearGradient>
+    <radialGradient id="rad_cover_pc01_21_mihyar_svg" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#d9b372" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#141126" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_cover_pc01_21_mihyar_svg)"/>
+  <rect width="1600" height="900" fill="url(#rad_cover_pc01_21_mihyar_svg)"/>
+  
+      <ellipse cx="800" cy="450" rx="340" ry="110" transform="rotate(-18 800 450)" fill="none" stroke="#9b8bc9" stroke-width="2" opacity="0.5"/>
+      <ellipse cx="800" cy="450" rx="340" ry="110" transform="rotate(18 800 450)" fill="none" stroke="#d9b372" stroke-width="2" opacity="0.55"/>
+      <circle cx="800" cy="450" r="125" fill="#141126" stroke="#d9b372" stroke-width="3" opacity="0.9"/>
+      <path d="M740 420 Q800 370 860 420" fill="none" stroke="#d9b372" stroke-width="2.5" opacity="0.8"/>
+      <path d="M740 480 Q800 530 860 480" fill="none" stroke="#9b8bc9" stroke-width="2.5" opacity="0.75"/>
+      <circle cx="800" cy="450" r="12" fill="#d9b372"/>
+    
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d9b372" stroke-opacity="0.2" stroke-width="1.5"/>
+</svg>

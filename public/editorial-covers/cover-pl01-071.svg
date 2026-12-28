@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقاطع من «كن جميلاً» لإيليا أبو ماضي (ملك عام وفق قانون 50 عاماً).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="84%" y2="96%">
+      <stop offset="0%" stop-color="#102c33"/>
+      <stop offset="100%" stop-color="#205662"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="41%" cy="31%" r="62%">
+      <stop offset="0%" stop-color="#e6be7a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#102c33" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="609.6" cy="106.1" r="1.1" fill="#83b1c0" opacity="0.41"/><circle cx="168.1" cy="357.0" r="1.2" fill="#83b1c0" opacity="0.33"/><circle cx="564.9" cy="369.1" r="2.5" fill="#d5a657" opacity="0.45"/><circle cx="1379.5" cy="233.5" r="2.1" fill="#d5a657" opacity="0.34"/><circle cx="1388.1" cy="290.9" r="2.8" fill="#83b1c0" opacity="0.49"/><circle cx="1265.8" cy="400.4" r="2.1" fill="#83b1c0" opacity="0.59"/><circle cx="506.5" cy="425.2" r="1.7" fill="#83b1c0" opacity="0.21"/><circle cx="1291.3" cy="173.0" r="2.0" fill="#d5a657" opacity="0.66"/><circle cx="1206.2" cy="97.6" r="2.1" fill="#83b1c0" opacity="0.31"/><circle cx="1084.6" cy="133.8" r="2.4" fill="#83b1c0" opacity="0.58"/>
+        <line x1="777" y1="494" x2="384.3" y2="419.3" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/><line x1="777" y1="494" x2="466.7" y2="371.3" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/><line x1="777" y1="494" x2="541.7" y2="286.0" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/><line x1="777" y1="494" x2="602.6" y2="220.5" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/><line x1="777" y1="494" x2="680.4" y2="177.4" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/><line x1="777" y1="494" x2="777.0" y2="166.7" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/><line x1="777" y1="494" x2="867.2" y2="254.1" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/><line x1="777" y1="494" x2="993.8" y2="228.0" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/><line x1="777" y1="494" x2="1034.4" y2="277.1" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/><line x1="777" y1="494" x2="1065.5" y2="370.9" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/><line x1="777" y1="494" x2="1165.8" y2="419.3" stroke="#d5a657" stroke-width="1.3" opacity="0.24"/>
+        <circle cx="777" cy="494" r="151" fill="#e6be7a" opacity="0.16"/>
+        <circle cx="777" cy="494" r="96" fill="#d5a657" opacity="0.34"/>
+        <circle cx="777" cy="494" r="96" fill="none" stroke="#e6be7a" stroke-width="2" opacity="0.58"/>
+        <rect x="0" y="494" width="1600" height="406" fill="#0a1a20" opacity="0.9"/>
+        <line x1="140" y1="494" x2="1460" y2="494" stroke="#d5a657" stroke-width="2.2" opacity="0.6"/>
+        <line x1="547" y1="538" x2="1007" y2="538" stroke="#d5a657" stroke-width="1.8" opacity="0.45"/>
+        <line x1="622" y1="580" x2="932" y2="580" stroke="#83b1c0" stroke-width="1.4" opacity="0.36"/>
+        <line x1="692" y1="622" x2="862" y2="622" stroke="#d5a657" stroke-width="1.2" opacity="0.28"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d5a657" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d5a657" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="غلاف رمزي لمقطوعة من «على بساط الريح» لفوزي المعلوف (ملك عام).">
+  <defs>
+    <linearGradient id="bg_poetry" x1="0%" y1="0%" x2="76%" y2="80%">
+      <stop offset="0%" stop-color="#132913"/>
+      <stop offset="100%" stop-color="#264a2f"/>
+    </linearGradient>
+    <radialGradient id="rad_poetry" cx="49%" cy="29%" r="62%">
+      <stop offset="0%" stop-color="#e5c68a" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#132913" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg_poetry)"/>
+  <rect width="1600" height="900" fill="url(#rad_poetry)"/>
+  <circle cx="918.5" cy="456.2" r="1.7" fill="#d5ab63" opacity="0.39"/><circle cx="447.4" cy="453.6" r="1.2" fill="#d5ab63" opacity="0.33"/><circle cx="1455.5" cy="343.4" r="2.5" fill="#d5ab63" opacity="0.24"/><circle cx="1369.2" cy="173.0" r="2.5" fill="#8aa991" opacity="0.33"/><circle cx="286.8" cy="137.1" r="3.0" fill="#d5ab63" opacity="0.54"/><circle cx="1343.9" cy="392.9" r="2.4" fill="#d5ab63" opacity="0.48"/><circle cx="855.9" cy="265.4" r="1.1" fill="#8aa991" opacity="0.47"/><circle cx="610.4" cy="172.5" r="2.4" fill="#d5ab63" opacity="0.48"/><circle cx="275.6" cy="197.8" r="1.8" fill="#8aa991" opacity="0.66"/><circle cx="218.0" cy="166.8" r="2.2" fill="#d5ab63" opacity="0.73"/>
+        <circle cx="836" cy="310" r="140" fill="#e5c68a" opacity="0.16"/>
+        <circle cx="836" cy="310" r="76" fill="none" stroke="#d5ab63" stroke-width="1.6" opacity="0.52"/>
+        <polygon points="0,780 395,447 755,780" fill="#1a3920" opacity="0.72"/>
+        <polygon points="416,820 836,330 1256,820" fill="#0c180d" opacity="0.88" stroke="#d5ab63" stroke-opacity="0.25" stroke-width="1.5"/>
+        <polygon points="827,780 1187,368 1600,780" fill="#1a3920" opacity="0.75"/>
+        <polygon points="836,330 751,450 836,425 906,445" fill="#e5c68a" opacity="0.18"/>
+        <path d="M0 715 Q480 655 880 710 T1600 680 L1600 900 L0 900 Z" fill="#071309" opacity="0.94"/>
+  <rect x="90" y="74" width="1420" height="752" fill="none" stroke="#d5ab63" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g stroke="#d5ab63" stroke-opacity="0.48" stroke-width="2" fill="none">
+    <path d="M90 102 L90 74 L118 74"/>
+    <path d="M1482 74 L1510 74 L1510 102"/>
+    <path d="M90 798 L90 826 L118 826"/>
+    <path d="M1482 826 L1510 826 L1510 798"/>
+  </g>
+</svg>
