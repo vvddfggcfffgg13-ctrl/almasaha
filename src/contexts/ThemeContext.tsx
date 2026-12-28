@@ -695,18 +695,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const setPreference = useCallback((pref: ThemePreference) => {
     setPreferenceState(pref);
-    // Switching explicitly to a mode clears conflicting background preset so user sees immediate effect
-    if (pref === 'blue-glass') {
-      setColorsState((prev) => {
-        const next = { ...prev, background: 'default' as BackgroundPresetId };
-        try {
-          localStorage.setItem(COLORS_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
-    }
+    // Switching explicitly to a mode clears any conflicting background preset so user sees immediate effect
+    setColorsState((prev) => {
+      if (prev.background === 'default') return prev;
+      const next = { ...prev, background: 'default' as BackgroundPresetId };
+      try {
+        localStorage.setItem(COLORS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
     try {
       localStorage.setItem(THEME_STORAGE_KEY, pref);
     } catch {

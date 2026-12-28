@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Bookmark, BookmarkCheck, Check, Headphones, Pause, Play, Plus } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Pause, Play, Plus, Check } from 'lucide-react';
 import { fetchPodcastEpisodes, fetchPodcastShows } from '../services/contentService';
 import {
   fetchUserPodcastState,
@@ -11,11 +10,11 @@ import { useAudioPlayer } from '../contexts/AudioPlayerContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
-import { formatArabicDate } from '../lib/utils';
-import { formatSecondsToTimecode, isYouTubePageUrl } from '../lib/mediaHelpers';
+import { formatArabicDate, formatDuration } from '../lib/utils';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
+import { Headphones } from 'lucide-react';
 import type { PodcastEpisode, PodcastShow } from '../types/database';
 
 export function PodcastsPage() {
@@ -34,11 +33,7 @@ export function PodcastsPage() {
       title: 'البودكاست والحلقات الصوتية | المساحة',
       description: 'برامج صوتية وحوارات مفتوحة تُصغي للأفكار على مهل.',
       path: '/podcasts',
-      jsonLd: buildCollectionSchema(
-        'البودكاست والحلقات الصوتية',
-        'برامج صوتية وحوارات مفتوحة في مجلة المساحة.',
-        '/podcasts'
-      ),
+      jsonLd: buildCollectionSchema('البودكاست والحلقات الصوتية', 'برامج صوتية وحوارات مفتوحة في مجلة المساحة.', '/podcasts'),
     });
     Promise.all([fetchPodcastShows(), fetchPodcastEpisodes()])
       .then(([s, e]) => {
@@ -110,14 +105,9 @@ export function PodcastsPage() {
             return (
               <div key={show.id} className="ios-card p-5 sm:p-6 flex flex-col sm:flex-row gap-5 items-start">
                 <div className="w-28 h-28 shrink-0">
-                  <EditorialImage
-                    src={show.cover_image_url}
-                    alt={show.title}
-                    aspectClass="aspect-square"
-                    className="rounded-2xl"
-                  />
+                  <EditorialImage src={show.cover_image_url} alt={show.title} aspectClass="aspect-square" className="rounded-2xl" />
                 </div>
-                <div className="space-y-2.5 flex-1 min-w-0">
+                <div className="space-y-2.5 flex-1">
                   <h2 className="text-xl font-bold text-ink">{show.title}</h2>
                   <p className="text-xs text-accent font-medium">تقديم: {show.host_name}</p>
                   <p className="text-sm text-ink-secondary leading-relaxed">{show.description}</p>
@@ -167,93 +157,36 @@ export function PodcastsPage() {
             {visibleEpisodes.map((ep) => {
               const active = currentEpisode?.id === ep.id;
               const saved = savedEpisodeIds.includes(ep.id);
-              const isYouTube = isYouTubePageUrl(ep.audio_url);
-              const cover = ep.cover_image_url || ep.show?.cover_image_url;
-
               return (
-                <article
-                  key={ep.id}
-                  className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5"
-                >
-                  <div className="flex items-center gap-3.5 shrink-0">
-                    {isYouTube ? (
-                      <Link
-                        to={`/podcast/${ep.slug}`}
-                        aria-label="فتح الحلقة على YouTube"
-                        className="ios-tap w-12 h-12 rounded-full bg-surface-subtle text-ink hover:bg-line inline-flex items-center justify-center shrink-0"
-                      >
-                        <Play className="w-4 h-4 mr-0.5" />
-                      </Link>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => (active ? togglePlay() : playEpisode(ep))}
-                        aria-label={active && isPlaying ? 'إيقاف الحلقة' : 'تشغيل الحلقة'}
-                        className={`ios-tap w-12 h-12 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-accent text-white'
-                            : 'bg-surface-subtle text-ink hover:bg-line'
-                        }`}
-                      >
-                        {active && isPlaying ? (
-                          <Pause className="w-4 h-4" />
-                        ) : (
-                          <Play className="w-4 h-4 mr-0.5" />
-                        )}
-                      </button>
-                    )}
-
-                    {cover && (
-                      <Link to={`/podcast/${ep.slug}`} className="w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-surface-subtle">
-                        <img src={cover} alt={ep.title} className="w-full h-full object-cover" />
-                      </Link>
-                    )}
-                  </div>
-
+                <article key={ep.id} className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-5">
+                  <button
+                    type="button"
+                    onClick={() => (active ? togglePlay() : playEpisode(ep))}
+                    aria-label={active && isPlaying ? 'إيقاف الحلقة' : 'تشغيل الحلقة'}
+                    className={`ios-tap w-12 h-12 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-accent text-white'
+                        : 'bg-surface-subtle text-ink hover:bg-line'
+                    }`}
+                  >
+                    {active && isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 mr-0.5" />}
+                  </button>
                   <div className="flex-1 space-y-1.5 min-w-0">
-                    <p className="text-xs text-ink-muted flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span>{ep.show?.title || 'بودكاست المساحة'}</span>
-                      <span>· {formatArabicDate(ep.published_at)}</span>
-                      {ep.duration_seconds > 0 && (
-                        <span className="font-mono tabular-nums">
-                          · {formatSecondsToTimecode(ep.duration_seconds)}
-                        </span>
-                      )}
-                      {isYouTube && (
-                        <span className="text-accent font-semibold">· YouTube</span>
-                      )}
+                    <p className="text-xs text-ink-muted">
+                      {ep.show?.title || 'بودكاست المساحة'} · {formatArabicDate(ep.published_at)} ·{' '}
+                      <span className="font-mono tabular-nums">{formatDuration(ep.duration_seconds)}</span>
                     </p>
-                    <Link
-                      to={`/podcast/${ep.slug}`}
-                      className="block text-xl font-bold text-ink hover:text-accent transition-colors"
-                    >
-                      {ep.title}
-                    </Link>
-                    <p className="text-sm text-ink-secondary leading-relaxed line-clamp-2">
-                      {ep.description}
-                    </p>
+                    <h3 className="text-xl font-bold text-ink">{ep.title}</h3>
+                    <p className="text-sm text-ink-secondary leading-relaxed">{ep.description}</p>
                   </div>
-
-                  <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
-                    <Link
-                      to={`/podcast/${ep.slug}`}
-                      className="ios-tap px-3.5 py-2 rounded-full bg-accent-soft text-accent text-xs font-semibold"
-                    >
-                      التفاصيل
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => handleSaveEpisode(ep.id)}
-                      className="ios-tap px-3.5 py-2 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      {saved ? (
-                        <BookmarkCheck className="w-4 h-4 text-accent" />
-                      ) : (
-                        <Bookmark className="w-4 h-4" />
-                      )}
-                      <span>{saved ? 'محفوظة' : 'لاحقاً'}</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveEpisode(ep.id)}
+                    className="ios-tap px-4 py-2 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 self-start sm:self-center shrink-0 cursor-pointer"
+                  >
+                    {saved ? <BookmarkCheck className="w-4 h-4 text-accent" /> : <Bookmark className="w-4 h-4" />}
+                    <span>{saved ? 'محفوظة' : 'لاحقاً'}</span>
+                  </button>
                 </article>
               );
             })}

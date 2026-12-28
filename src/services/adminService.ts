@@ -1,13 +1,6 @@
 import { normalizeEmailInput } from '../contexts/AuthContext';
-import {
-  isSupabaseConfigured,
-  requireSupabase,
-  supabase,
-  supabaseAnonKey,
-  supabaseUrl,
-} from '../lib/supabase';
+import { isSupabaseConfigured, requireSupabase, supabase } from '../lib/supabase';
 import { EDITORIAL_CATEGORIES } from '../lib/editorialCategories';
-import { normalizeAsciiSlug as normalizeOptionalAsciiSlug } from '../lib/articleFormatting';
 import { estimateReadingTime, slugify } from '../lib/utils';
 import { hydrateArticles } from './contentService';
 import type {
@@ -24,8 +17,6 @@ import type {
   EditorialReview,
   MediaAsset,
   NewsletterSubscriber,
-  PodcastEpisode,
-  PodcastShow,
   Profile,
   ReportItem,
   ReportStatus,
@@ -34,7 +25,6 @@ import type {
   SubmissionEmailLog,
   SubmissionEmailStatus,
   SubmissionStatus,
-  VideoItem,
   VolunteerRoleStatus,
 } from '../types/database';
 
@@ -214,9 +204,7 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
   const reading_time_minutes = estimateReadingTime(combinedText);
 
   const safeBaseSlug = slugify(input.title).replace(/[^\x00-\x7F]/g, '').replace(/-+/g, '-').replace(/^-|-$/g, '');
-  const normalizedExplicitSlug = input.slug ? normalizeOptionalAsciiSlug(input.slug) : '';
   const slug =
-    normalizedExplicitSlug ||
     input.slug?.trim() ||
     `${safeBaseSlug || 'article'}-${Date.now().toString(36).slice(-5)}`;
 
@@ -253,12 +241,9 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
 
   let saved: Article;
   if (input.id) {
-    const updatePayload = normalizedExplicitSlug
-      ? { ...payload, slug: normalizedExplicitSlug }
-      : payload;
     const { data, error } = await client
       .from('articles')
-      .update(updatePayload)
+      .update(payload)
       .eq('id', input.id)
       .select('*')
       .single();
@@ -1512,383 +1497,4 @@ export async function fetchAuditLogs(): Promise<AuditLog[]> {
     .limit(80);
   if (error) throw error;
   return (data ?? []) as AuditLog[];
-}
-
-/* ========================= البودكاست والصوتيات ========================= */
-
-export async function fetchAdminPodcastShows(): Promise<PodcastShow[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('podcast_shows')
-    .select('*')
-    .order('created_at', { ascending: false });
-  if (error) throw error;
-  return (data ?? []) as PodcastShow[];
-}
-
-export async function savePodcastShow(
-  input: {
-    id?: string;
-    slug?: string;
-    title: string;
-    description?: string;
-    host_name: string;
-    cover_image_url?: string | null;
-    category_id?: string | null;
-    is_active: boolean;
-  },
-  actorId: string
-): Promise<PodcastShow> {
-  const client = requireSupabase();
-  const slug = normalizeAsciiSlug(input.slug || input.title, 'show');
-  const payload = {
-    title: input.title.trim(),
-    description: (input.description ?? '').trim(),
-    host_name: input.host_name.trim(),
-    cover_image_url: input.cover_image_url?.trim() || null,
-    category_id: input.category_id || null,
-    is_active: input.is_active,
-  };
-
-  let saved: PodcastShow;
-  if (input.id) {
-    const updatePayload = input.slug?.trim() ? { ...payload, slug } : payload;
-    const { data, error } = await client
-      .from('podcast_shows')
-      .update(updatePayload)
-      .eq('id', input.id)
-      .select('*')
-      .single();
-    if (error) throw error;
-    saved = data as PodcastShow;
-  } else {
-    const { data, error } = await client
-      .from('podcast_shows')
-      .insert({ ...payload, slug })
-      .select('*')
-      .single();
-    if (error) throw error;
-    saved = data as PodcastShow;
-  }
-
-  await logAuditAction(
-    actorId,
-    input.id ? 'update_podcast_show' : 'create_podcast_show',
-    'podcast_shows',
-    saved.id,
-    { title: saved.title }
-  );
-  return saved;
-}
-
-export async function deletePodcastShow(showId: string, actorId: string): Promise<void> {
-  const client = requireSupabase();
-  const { error } = await client.from('podcast_shows').delete().eq('id', showId);
-  if (error) throw error;
-  await logAuditAction(actorId, 'delete_podcast_show', 'podcast_shows', showId);
-}
-
-export async function fetchAdminPodcastEpisodes(): Promise<PodcastEpisode[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('podcast_episodes')
-    .select('*, show:podcast_shows(*)')
-    .order('published_at', { ascending: false });
-  if (error) throw error;
-  return (data ?? []) as PodcastEpisode[];
-}
-
-export async function savePodcastEpisode(
-  input: {
-    id?: string;
-    show_id: string;
-    slug?: string;
-    title: string;
-    description?: string;
-    audio_url: string;
-    cover_image_url?: string | null;
-    duration_seconds?: number;
-    episode_number?: number | null;
-    published_at?: string;
-    is_published: boolean;
-  },
-  actorId: string
-): Promise<PodcastEpisode> {
-  const client = requireSupabase();
-  const slug = normalizeAsciiSlug(input.slug || input.title, 'ep');
-  const payload = {
-    show_id: input.show_id,
-    title: input.title.trim(),
-    description: (input.description ?? '').trim(),
-    audio_url: input.audio_url.trim(),
-    cover_image_url: input.cover_image_url?.trim() || null,
-    duration_seconds: Math.max(0, Math.floor(Number(input.duration_seconds) || 0)),
-    episode_number:
-      input.episode_number !== null && input.episode_number !== undefined && Number.isFinite(input.episode_number)
-        ? Math.floor(input.episode_number)
-        : null,
-    published_at: input.published_at ? new Date(input.published_at).toISOString() : new Date().toISOString(),
-    is_published: input.is_published,
-  };
-
-  let saved: PodcastEpisode;
-  if (input.id) {
-    const updatePayload = input.slug?.trim() ? { ...payload, slug } : payload;
-    const { data, error } = await client
-      .from('podcast_episodes')
-      .update(updatePayload)
-      .eq('id', input.id)
-      .select('*, show:podcast_shows(*)')
-      .single();
-    if (error) throw error;
-    saved = data as PodcastEpisode;
-  } else {
-    const { data, error } = await client
-      .from('podcast_episodes')
-      .insert({ ...payload, slug })
-      .select('*, show:podcast_shows(*)')
-      .single();
-    if (error) throw error;
-    saved = data as PodcastEpisode;
-  }
-
-  await logAuditAction(
-    actorId,
-    input.id ? 'update_podcast_episode' : 'create_podcast_episode',
-    'podcast_episodes',
-    saved.id,
-    { title: saved.title, is_published: saved.is_published }
-  );
-  return saved;
-}
-
-export async function deletePodcastEpisode(episodeId: string, actorId: string): Promise<void> {
-  const client = requireSupabase();
-  const { error } = await client.from('podcast_episodes').delete().eq('id', episodeId);
-  if (error) throw error;
-  await logAuditAction(actorId, 'delete_podcast_episode', 'podcast_episodes', episodeId);
-}
-
-/* ========================= رفع الملفات مع شريط تقدم فعلي ========================= */
-
-function resolveUploadMime(bucket: string, file: File): string {
-  const raw = (file.type || '').toLowerCase();
-  if (raw === 'image/jpg') return 'image/jpeg';
-  if (raw === 'audio/mp3') return 'audio/mpeg';
-  if (raw) return raw;
-  const ext = file.name.split('.').pop()?.toLowerCase();
-  if (bucket === 'podcast-audio') {
-    if (ext === 'mp3') return 'audio/mpeg';
-    if (ext === 'm4a') return 'audio/x-m4a';
-    if (ext === 'wav') return 'audio/wav';
-    if (ext === 'ogg') return 'audio/ogg';
-    if (ext === 'mp4') return 'audio/mp4';
-  }
-  if (bucket === 'videos') {
-    if (ext === 'mp4') return 'video/mp4';
-    if (ext === 'webm') return 'video/webm';
-    if (ext === 'mov') return 'video/quicktime';
-  }
-  return normalizeImageMime(file);
-}
-
-/**
- * Upload media directly to the existing Supabase Storage bucket via XHR
- * to report REAL byte-by-byte upload progress (0-100%).
- * Never fakes progress and never reports success before the server confirms 2xx.
- */
-export async function uploadMediaFileWithProgress(
-  bucket: string,
-  file: File,
-  actorId: string,
-  folder = 'general',
-  altText = '',
-  onProgress?: (percent: number, loadedBytes: number, totalBytes: number) => void
-): Promise<MediaAsset> {
-  const client = requireSupabase();
-  const maxBytes = ALLOWED_SIZE_LIMITS[bucket] ?? 10 * 1024 * 1024;
-  if (file.size > maxBytes) {
-    throw new Error(`حجم الملف يتجاوز الحد المسموح (${Math.round(maxBytes / (1024 * 1024))}MB).`);
-  }
-
-  if (['article-covers', 'article-images', 'podcast-covers', 'video-covers', 'author-avatars'].includes(bucket)) {
-    validateImageFile(file, maxBytes);
-  }
-
-  const mime = resolveUploadMime(bucket, file);
-  const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
-  const safePath = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-
-  const { data: sessionData } = await client.auth.getSession();
-  const accessToken = sessionData.session?.access_token;
-  if (!accessToken || !supabaseUrl || !supabaseAnonKey) {
-    // Fallback to standard Supabase SDK upload if session header unavailable
-    onProgress?.(10, 0, file.size);
-    const asset = await uploadMediaFile(bucket, file, actorId, folder, altText);
-    onProgress?.(100, file.size, file.size);
-    return asset;
-  }
-
-  const endpoint = `${supabaseUrl.replace(/\/+$/, '')}/storage/v1/object/${encodeURIComponent(bucket)}/${safePath
-    .split('/')
-    .map(encodeURIComponent)
-    .join('/')}`;
-
-  await new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', endpoint, true);
-    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
-    xhr.setRequestHeader('apikey', supabaseAnonKey);
-    xhr.setRequestHeader('Content-Type', mime);
-    xhr.setRequestHeader('x-upsert', 'false');
-    xhr.setRequestHeader('cache-control', '3600');
-
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable && ev.total > 0) {
-        const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
-        onProgress?.(pct, ev.loaded, ev.total);
-      }
-    };
-
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        onProgress?.(100, file.size, file.size);
-        resolve();
-      } else {
-        let serverMsg = `HTTP ${xhr.status}`;
-        try {
-          const parsed = JSON.parse(xhr.responseText);
-          if (parsed?.message || parsed?.error) {
-            serverMsg = parsed.message || parsed.error;
-          }
-        } catch {
-          // keep status
-        }
-        reject(new Error(`تعذّر رفع الملف إلى الحاوية (${bucket}): ${serverMsg}`));
-      }
-    };
-
-    xhr.onerror = () => reject(new Error('انقطع الاتصال أثناء رفع الملف إلى Supabase Storage. يمكنك إعادة المحاولة.'));
-    xhr.onabort = () => reject(new Error('تم إلغاء عملية رفع الملف.'));
-    xhr.send(file);
-  });
-
-  const { data: urlData } = client.storage.from(bucket).getPublicUrl(safePath);
-  if (!urlData?.publicUrl) {
-    throw new Error('لم يُرجع التخزين رابطاً صالحاً بعد الرفع.');
-  }
-
-  const { data: mediaRow, error: dbError } = await client
-    .from('media')
-    .insert({
-      uploaded_by: actorId,
-      bucket,
-      storage_path: safePath,
-      public_url: urlData.publicUrl,
-      file_name: file.name,
-      mime_type: mime,
-      size_bytes: file.size,
-      alt_text: altText,
-      folder,
-    })
-    .select('*')
-    .single();
-
-  if (dbError) {
-    return {
-      id: safePath,
-      uploaded_by: actorId,
-      bucket,
-      storage_path: safePath,
-      public_url: urlData.publicUrl,
-      file_name: file.name,
-      mime_type: mime,
-      size_bytes: file.size,
-      alt_text: altText,
-      folder,
-      created_at: new Date().toISOString(),
-    };
-  }
-
-  return mediaRow as MediaAsset;
-}
-
-/* ========================= المرئيات والفيديو ========================= */
-
-export async function fetchAdminVideos(): Promise<VideoItem[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('videos')
-    .select('*, category:categories(*)')
-    .order('published_at', { ascending: false });
-  if (error) throw error;
-  return (data ?? []) as VideoItem[];
-}
-
-export async function saveVideo(
-  input: {
-    id?: string;
-    slug?: string;
-    title: string;
-    description?: string;
-    cover_image_url?: string | null;
-    video_url: string;
-    embed_provider?: 'storage' | 'youtube' | 'vimeo' | 'direct' | null;
-    category_id?: string | null;
-    duration_seconds?: number;
-    published_at?: string;
-    is_published: boolean;
-  },
-  actorId: string
-): Promise<VideoItem> {
-  const client = requireSupabase();
-  const slug = normalizeAsciiSlug(input.slug || input.title, 'video');
-  const payload = {
-    title: input.title.trim(),
-    description: (input.description ?? '').trim(),
-    cover_image_url: input.cover_image_url?.trim() || null,
-    video_url: input.video_url.trim(),
-    embed_provider: input.embed_provider ?? 'direct',
-    category_id: input.category_id || null,
-    duration_seconds: Math.max(0, Math.floor(Number(input.duration_seconds) || 0)),
-    published_at: input.published_at ? new Date(input.published_at).toISOString() : new Date().toISOString(),
-    is_published: input.is_published,
-  };
-
-  let saved: VideoItem;
-  if (input.id) {
-    const updatePayload = input.slug?.trim() ? { ...payload, slug } : payload;
-    const { data, error } = await client
-      .from('videos')
-      .update(updatePayload)
-      .eq('id', input.id)
-      .select('*, category:categories(*)')
-      .single();
-    if (error) throw error;
-    saved = data as VideoItem;
-  } else {
-    const { data, error } = await client
-      .from('videos')
-      .insert({ ...payload, slug })
-      .select('*, category:categories(*)')
-      .single();
-    if (error) throw error;
-    saved = data as VideoItem;
-  }
-
-  await logAuditAction(
-    actorId,
-    input.id ? 'update_video' : 'create_video',
-    'videos',
-    saved.id,
-    { title: saved.title, is_published: saved.is_published }
-  );
-  return saved;
-}
-
-export async function deleteVideo(videoId: string, actorId: string): Promise<void> {
-  const client = requireSupabase();
-  const { error } = await client.from('videos').delete().eq('id', videoId);
-  if (error) throw error;
-  await logAuditAction(actorId, 'delete_video', 'videos', videoId);
 }

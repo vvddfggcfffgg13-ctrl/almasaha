@@ -567,18 +567,10 @@ html[data-bg-preset] body {
   transition: background-color 180ms ease, border-color 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.admin-scroll-area {
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  button.admin-glass-stat:hover {
-    background-color: var(--admin-glass-stat-hover);
-    border-color: var(--admin-glass-border-strong);
-    transform: translateY(-1px);
-  }
+button.admin-glass-stat:hover {
+  background-color: var(--admin-glass-stat-hover);
+  border-color: var(--admin-glass-border-strong);
+  transform: translateY(-1px);
 }
 
 .admin-glass-icon-box {

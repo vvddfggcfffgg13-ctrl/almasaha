@@ -1,29 +1,114 @@
-import { Link, NavLink } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
   Bookmark,
   BookOpen,
   Feather,
+  FileText,
   Headphones,
   Home,
   Info,
   LayoutDashboard,
   LayoutGrid,
+  LogIn,
+  LogOut,
   Mail,
+  Menu,
   PenLine,
+  Scale,
   ScrollText,
   Search,
+  Send,
+  ShieldCheck,
   User,
+  UserRound,
   Users,
   Video,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useSiteSettings } from '../../contexts/SiteSettingsContext';
+import { useToast } from '../../contexts/ToastContext';
 import { canAccessAdmin, roleLabel } from '../../lib/utils';
+import { FOUNDER_PROFILE_PATH } from '../../lib/seo';
 import { ThemeSelector } from '../ui/ThemeSelector';
 import { AppearancePanel } from '../ui/AppearancePanel';
 
-export function DesktopSidebar() {
-  const { user, profile, role, unreadNotifications } = useAuth();
+interface SiteNavigationDrawerProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+function BrandSymbol({ sizeClass = 'w-7 h-7' }: { sizeClass?: string }) {
+  return (
+    <>
+      <img
+        src="/almasaha-symbol-black.svg"
+        alt="شعار مجلة المساحة"
+        width={28}
+        height={28}
+        className={`${sizeClass} shrink-0 dark:hidden`}
+      />
+      <img
+        src="/almasaha-symbol-ivory.svg"
+        alt="شعار مجلة المساحة"
+        width={28}
+        height={28}
+        className={`${sizeClass} shrink-0 hidden dark:block`}
+      />
+    </>
+  );
+}
+
+export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProps) {
+  const { user, profile, role, unreadNotifications, signOut } = useAuth();
+  const { settings, contactEmail } = useSiteSettings();
+  const { toast } = useToast();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const prevPathRef = useRef(pathname);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Close drawer automatically on route change
+  useEffect(() => {
+    if (prevPathRef.current !== pathname) {
+      prevPathRef.current = pathname;
+      if (open) onClose();
+    }
+  }, [pathname, open, onClose]);
+
+  // Lock background page scroll, support Escape, and move focus to close button on open
+  useEffect(() => {
+    if (!open) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    const focusTimer = window.setTimeout(() => {
+      closeBtnRef.current?.focus();
+    }, 60);
+
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open, onClose]);
+
+  const handleSignOut = async () => {
+    await signOut();
+    onClose();
+    toast('تم تسجيل الخروج.', 'info');
+    navigate('/');
+  };
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `ios-tap flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
@@ -32,160 +117,318 @@ export function DesktopSidebar() {
         : 'text-ink-secondary hover:bg-surface-subtle hover:text-ink'
     }`;
 
+  const siteName = settings.general.site_name || 'المساحة';
+  const siteTagline =
+    'مجلة ثقافية فكرية معاصرة – عراقية المنشأ – عربية الأفق – عالمية الاهتمامات.';
+
   return (
-    <aside
-      aria-label="الشريط الجانبي"
-      className="hidden lg:flex lg:flex-col fixed top-0 right-0 bottom-0 w-64 z-30 glass-surface hairline-l p-4 overflow-y-auto no-scrollbar"
+    <div
+      className={`fixed inset-0 z-50 transition-[visibility] duration-300 ${
+        open ? 'visible' : 'invisible pointer-events-none'
+      }`}
+      role="dialog"
+      aria-modal={open ? 'true' : undefined}
+      aria-label="القائمة الجانبية لمجلة المساحة"
+      aria-hidden={!open}
     >
-      {/* Brand Masthead */}
-      <Link to="/" className="px-3 pt-2 pb-6 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-2.5 min-w-0">
-          <img
-            src="/almasaha-symbol-black.svg"
-            alt="شعار مجلة المساحة"
-            width={28}
-            height={28}
-            className="w-7 h-7 shrink-0 dark:hidden"
-          />
-          <img
-            src="/almasaha-symbol-ivory.svg"
-            alt="شعار مجلة المساحة"
-            width={28}
-            height={28}
-            className="w-7 h-7 shrink-0 hidden dark:block"
-          />
-          <span className="text-2xl font-bold tracking-tight text-ink">المساحة</span>
-        </span>
-        <span className="text-[11px] font-medium text-ink-muted shrink-0">ALMASAHA</span>
-      </Link>
+      {/* Backdrop */}
+      <div
+        onClick={onClose}
+        aria-hidden="true"
+        className={`fixed inset-0 bg-slate-950/45 backdrop-blur-xs transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          open ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
 
-      {/* Main Groups */}
-      <nav className="flex-1 space-y-6">
-        <div className="space-y-1">
-          <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">المجلة</p>
-          <NavLink to="/" end className={linkClass}>
-            <Home className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>الرئيسية</span>
-          </NavLink>
-          <NavLink to="/categories" className={linkClass}>
-            <LayoutGrid className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>الأقسام</span>
-          </NavLink>
-          <NavLink to="/poetry" className={linkClass}>
-            <Feather className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>الشعر والقصائد</span>
-          </NavLink>
-          <NavLink to="/iraqi-poetry" className={linkClass}>
-            <ScrollText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>الشعر الشعبي العراقي</span>
-          </NavLink>
-          <NavLink to="/authors" className={linkClass}>
-            <Users className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>الكتّاب</span>
-          </NavLink>
-          <NavLink to="/editorial-board" className={linkClass}>
-            <BookOpen className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>هيئة التحرير</span>
-          </NavLink>
-          <NavLink to="/search" className={linkClass}>
-            <Search className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>البحث</span>
-          </NavLink>
+      {/* Slide-in RTL Panel (from right edge) */}
+      <aside
+        className={`fixed top-0 right-0 bottom-0 h-dvh max-h-screen w-[min(88vw,340px)] max-w-full z-10 glass-strong hairline-l rounded-l-3xl flex flex-col overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          open ? 'translate-x-0' : 'translate-x-full'
+        }`}
+      >
+        {/* Top bar with close button */}
+        <div className="shrink-0 px-4 pt-4 pb-3 flex items-center justify-between gap-2 hairline-b">
+          <span className="text-xs font-semibold text-ink-muted tracking-wide">
+            القائمة الرئيسية
+          </span>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            onClick={onClose}
+            aria-label="إغلاق القائمة الجانبية"
+            title="إغلاق القائمة"
+            className="ios-tap w-9 h-9 rounded-full bg-surface-subtle hover:bg-surface hairline inline-flex items-center justify-center text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+          >
+            <X className="w-[18px] h-[18px]" />
+          </button>
         </div>
 
-        <div className="space-y-1">
-          <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">الوسائط</p>
-          <NavLink to="/podcasts" className={linkClass}>
-            <Headphones className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>البودكاست</span>
-          </NavLink>
-          <NavLink to="/videos" className={linkClass}>
-            <Video className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>المرئيات</span>
-          </NavLink>
-        </div>
-
-        <div className="space-y-1">
-          <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">حسابي</p>
-          {user ? (
-            <>
-              <NavLink to="/library" className={linkClass}>
-                <Bookmark className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-                <span>مكتبتي</span>
-              </NavLink>
-              <NavLink to="/notifications" className={linkClass}>
-                <Bell className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-                <span className="flex-1">الإشعارات</span>
-                {unreadNotifications > 0 && (
-                  <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-full bg-accent/15 text-accent">
-                    {unreadNotifications}
+        {/* Independently scrollable content */}
+        <nav
+          aria-label="روابط وأقسام الموقع"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-6 pb-safe"
+        >
+          {/* 1. الرئيسية */}
+          <section className="space-y-2">
+            <p className="px-2 text-[11px] font-semibold text-ink-muted">الرئيسية</p>
+            <Link
+              to="/"
+              onClick={onClose}
+              className={`ios-tap block p-3.5 rounded-2xl hairline transition-colors ${
+                pathname === '/'
+                  ? 'bg-accent-soft border-accent/25'
+                  : 'bg-surface/75 hover:bg-surface'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex items-center gap-2.5 min-w-0">
+                  <BrandSymbol sizeClass="w-8 h-8" />
+                  <span className="text-xl font-bold tracking-tight text-ink truncate">
+                    {siteName}
                   </span>
-                )}
-              </NavLink>
-              <NavLink to="/profile" className={linkClass}>
-                <User className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-                <span className="truncate">{profile?.full_name || 'الملف الشخصي'}</span>
-              </NavLink>
-            </>
-          ) : (
-            <NavLink to="/auth" className={linkClass}>
-              <User className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>تسجيل الدخول</span>
+                </span>
+                <span className="text-[11px] font-semibold text-ink-muted shrink-0">
+                  {settings.general.site_name_en || 'ALMASAHA'}
+                </span>
+              </div>
+              <p className="text-xs text-ink-secondary leading-relaxed">
+                {siteTagline}
+              </p>
+            </Link>
+            <NavLink to="/" end onClick={onClose} className={linkClass}>
+              <Home className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>الصفحة الرئيسية</span>
             </NavLink>
-          )}
-          <NavLink to="/join" className={linkClass}>
-            <PenLine className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>انضم إلى المساحة</span>
-          </NavLink>
-          {canAccessAdmin(role) && (
-            <NavLink to="/admin" className={linkClass}>
-              <LayoutDashboard className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>
-                {role === 'editor'
-                  ? 'لوحة المحرر'
-                  : role === 'contributor'
-                  ? 'لوحة الكاتب'
-                  : 'لوحة الإدارة'}
+          </section>
+
+          {/* 2. استكشف */}
+          <section className="space-y-1">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">استكشف</p>
+            <NavLink to="/categories" onClick={onClose} className={linkClass}>
+              <LayoutGrid className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>الأقسام</span>
+            </NavLink>
+            <NavLink to="/poetry" onClick={onClose} className={linkClass}>
+              <Feather className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>الشعر الفصيح</span>
+            </NavLink>
+            <NavLink to="/iraqi-poetry" onClick={onClose} className={linkClass}>
+              <ScrollText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>الشعر الشعبي العراقي</span>
+            </NavLink>
+            <NavLink to="/podcasts" onClick={onClose} className={linkClass}>
+              <Headphones className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>البودكاست</span>
+            </NavLink>
+            <NavLink to="/videos" onClick={onClose} className={linkClass}>
+              <Video className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>المرئيات</span>
+            </NavLink>
+          </section>
+
+          {/* 3. شارك معنا */}
+          <section className="space-y-1">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">شارك معنا</p>
+            <NavLink to="/submit-poem" onClick={onClose} className={linkClass}>
+              <Send className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>قدّم قصيدتك</span>
+            </NavLink>
+            <NavLink to="/join" onClick={onClose} className={linkClass}>
+              <PenLine className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>انضم إلى المساحة</span>
+            </NavLink>
+          </section>
+
+          {/* 4. المجلة والتواصل */}
+          <section className="space-y-1">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">
+              المجلة والتواصل
+            </p>
+            <NavLink to="/about" onClick={onClose} className={linkClass}>
+              <Info className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>من نحن</span>
+            </NavLink>
+            <NavLink to={FOUNDER_PROFILE_PATH} onClick={onClose} className={linkClass}>
+              <UserRound className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>المؤسس والمدير</span>
+            </NavLink>
+            <NavLink to="/editorial-board" onClick={onClose} className={linkClass}>
+              <BookOpen className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>هيئة التحرير</span>
+            </NavLink>
+            <NavLink to="/authors" onClick={onClose} className={linkClass}>
+              <Users className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>الكتّاب</span>
+            </NavLink>
+            <NavLink to="/contact" onClick={onClose} className={linkClass}>
+              <Mail className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>اتصل بنا</span>
+            </NavLink>
+          </section>
+
+          {/* 5. السياسات */}
+          <section className="space-y-1">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">السياسات</p>
+            <NavLink to="/editorial-policy" onClick={onClose} className={linkClass}>
+              <FileText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>سياسة النشر</span>
+            </NavLink>
+            <NavLink to="/privacy" onClick={onClose} className={linkClass}>
+              <ShieldCheck className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>سياسة الخصوصية</span>
+            </NavLink>
+            <NavLink to="/terms" onClick={onClose} className={linkClass}>
+              <Scale className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>شروط الاستخدام</span>
+            </NavLink>
+          </section>
+
+          {/* 6. المظهر */}
+          <section className="space-y-2 pt-4 hairline-t">
+            <p className="px-2 text-[11px] font-semibold text-ink-muted">المظهر</p>
+            <ThemeSelector variant="grid" />
+          </section>
+
+          {/* 7. التواصل */}
+          <section className="space-y-2 pt-4 hairline-t">
+            <p className="px-2 text-[11px] font-semibold text-ink-muted">التواصل</p>
+            <a
+              href={`mailto:${contactEmail}`}
+              className="ios-tap flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-surface/75 hover:bg-surface hairline text-xs font-semibold text-accent transition-colors"
+            >
+              <span className="inline-flex items-center gap-2 text-ink-secondary">
+                <Mail className="w-4 h-4 text-accent shrink-0" />
+                <span>البريد الإلكتروني</span>
               </span>
-            </NavLink>
+              <span dir="ltr" className="truncate text-accent">
+                {contactEmail}
+              </span>
+            </a>
+          </section>
+
+          {/* حسابي (حسب حالة المستخدم) */}
+          <section className="space-y-1 pt-4 hairline-t">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">حسابي</p>
+            {user ? (
+              <>
+                <div className="px-3.5 py-2 mb-1 rounded-xl bg-surface-subtle/70 flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-full bg-surface hairline inline-flex items-center justify-center overflow-hidden text-xs font-bold text-ink shrink-0">
+                    {profile?.avatar_url ? (
+                      <img
+                        src={profile.avatar_url}
+                        alt={profile.full_name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      (profile?.full_name || 'ع').slice(0, 1)
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-ink truncate">
+                      {profile?.full_name || 'عضو المساحة'}
+                    </p>
+                    <p className="text-[11px] text-ink-muted truncate">{roleLabel(role)}</p>
+                  </div>
+                </div>
+                <NavLink to="/profile" onClick={onClose} className={linkClass}>
+                  <User className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>الملف الشخصي</span>
+                </NavLink>
+                <NavLink to="/library" onClick={onClose} className={linkClass}>
+                  <Bookmark className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>مكتبتي</span>
+                </NavLink>
+                <NavLink to="/notifications" onClick={onClose} className={linkClass}>
+                  <Bell className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span className="flex-1">الإشعارات</span>
+                  {unreadNotifications > 0 && (
+                    <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-full bg-accent/15 text-accent">
+                      {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                    </span>
+                  )}
+                </NavLink>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="ios-tap w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>تسجيل الخروج</span>
+                </button>
+              </>
+            ) : (
+              <NavLink to="/auth" onClick={onClose} className={linkClass}>
+                <LogIn className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>تسجيل الدخول</span>
+              </NavLink>
+            )}
+          </section>
+
+          {/* رابط الإدارة (يظهر للمستخدمين المخوّلين فقط) */}
+          {user && canAccessAdmin(role) && (
+            <section className="pt-4 hairline-t space-y-1">
+              <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">
+                إدارة التحرير
+              </p>
+              <NavLink to="/admin" onClick={onClose} className={linkClass}>
+                <LayoutDashboard className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>
+                  {role === 'editor'
+                    ? 'لوحة المحرر'
+                    : role === 'contributor'
+                    ? 'لوحة الكاتب'
+                    : 'لوحة الإدارة'}
+                </span>
+              </NavLink>
+            </section>
           )}
-        </div>
-
-        <div className="space-y-1">
-          <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">عن المجلة</p>
-          <NavLink to="/about" className={linkClass}>
-            <Info className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>من نحن</span>
-          </NavLink>
-          <NavLink to="/contact" className={linkClass}>
-            <Mail className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-            <span>اتصل بنا</span>
-          </NavLink>
-        </div>
-      </nav>
-
-      {/* Bottom Theme Segmented Control & Account Role */}
-      <div className="pt-5 mt-5 hairline-t space-y-3">
-        {user && (
-          <p className="px-2 text-[11px] text-ink-muted truncate">
-            {roleLabel(role)}
-          </p>
-        )}
-        <ThemeSelector variant="grid" />
-      </div>
-    </aside>
+        </nav>
+      </aside>
+    </div>
   );
 }
 
-export function DesktopTopBar() {
+interface TopBarProps {
+  menuOpen: boolean;
+  onOpenMenu: () => void;
+}
+
+export function DesktopTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
   const { user, profile, unreadNotifications } = useAuth();
+  const { settings } = useSiteSettings();
 
   return (
     <header
       aria-label="الشريط العلوي"
-      className="hidden lg:block sticky top-0 z-20 h-14 glass-surface hairline-b"
+      className="hidden lg:block sticky top-0 z-30 h-16 glass-surface hairline-b"
     >
       <div className="h-full max-w-7xl mx-auto px-8 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onOpenMenu}
+            aria-label="فتح القائمة الجانبية"
+            aria-expanded={menuOpen}
+            aria-haspopup="dialog"
+            className="ios-tap h-10 px-3 rounded-xl bg-surface/75 hairline inline-flex items-center gap-2 text-xs font-semibold text-ink hover:bg-surface transition-colors cursor-pointer shrink-0"
+          >
+            <Menu className="w-5 h-5" strokeWidth={2} />
+            <span>القائمة</span>
+          </button>
+
+          <Link
+            to="/"
+            className="inline-flex items-center gap-2.5 text-xl font-bold tracking-tight text-ink whitespace-nowrap shrink-0"
+          >
+            <BrandSymbol sizeClass="w-7 h-7" />
+            <span>{settings.general.site_name || 'المساحة'}</span>
+            <span className="text-[11px] font-medium text-ink-muted hidden xl:inline">
+              {settings.general.site_name_en || 'ALMASAHA'}
+            </span>
+          </Link>
+        </div>
+
         <Link
           to="/search"
           className="ios-tap h-9 w-72 px-3.5 rounded-full bg-surface/75 hairline inline-flex items-center gap-2 text-xs text-ink-muted hover:text-ink hover:bg-surface transition-colors"
@@ -194,7 +437,7 @@ export function DesktopTopBar() {
           <span className="truncate">ابحث في المقالات، القصائد، والكتّاب...</span>
         </Link>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <AppearancePanel variant="desktop" />
 
           {user && (
@@ -242,29 +485,33 @@ export function DesktopTopBar() {
   );
 }
 
-export function MobileTopBar() {
+export function MobileTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
   const { user, profile, unreadNotifications } = useAuth();
+  const { settings } = useSiteSettings();
 
   return (
     <header className="lg:hidden sticky top-0 z-30 h-14 glass-surface hairline-b">
-      <div className="h-full px-3.5 flex items-center justify-between gap-2">
-        <Link to="/" className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-ink whitespace-nowrap shrink-0">
-          <img
-            src="/almasaha-symbol-black.svg"
-            alt="شعار مجلة المساحة"
-            width={24}
-            height={24}
-            className="w-6 h-6 shrink-0 dark:hidden"
-          />
-          <img
-            src="/almasaha-symbol-ivory.svg"
-            alt="شعار مجلة المساحة"
-            width={24}
-            height={24}
-            className="w-6 h-6 shrink-0 hidden dark:block"
-          />
-          <span>المساحة</span>
-        </Link>
+      <div className="h-full px-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={onOpenMenu}
+            aria-label="فتح القائمة الجانبية"
+            aria-expanded={menuOpen}
+            aria-haspopup="dialog"
+            className="ios-tap w-10 h-10 rounded-xl bg-surface/75 hairline inline-flex items-center justify-center text-ink hover:bg-surface transition-colors cursor-pointer shrink-0"
+          >
+            <Menu className="w-5 h-5" strokeWidth={2} />
+          </button>
+
+          <Link
+            to="/"
+            className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-ink whitespace-nowrap shrink-0"
+          >
+            <BrandSymbol sizeClass="w-6 h-6" />
+            <span>{settings.general.site_name || 'المساحة'}</span>
+          </Link>
+        </div>
 
         <div className="flex items-center gap-1 shrink-0">
           <Link

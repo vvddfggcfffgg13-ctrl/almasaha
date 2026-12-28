@@ -10,8 +10,8 @@ const THEME_OPTIONS: ReadonlyArray<{
 }> = [
   { id: 'light', label: 'الوضع الفاتح', shortLabel: 'فاتح', icon: Sun },
   { id: 'dark', label: 'الوضع الداكن', shortLabel: 'داكن', icon: Moon },
-  { id: 'system', label: 'حسب الجهاز', shortLabel: 'تلقائي', icon: Monitor },
   { id: 'blue-glass', label: 'الأزرق الزجاجي', shortLabel: 'أزرق زجاجي', icon: Droplets },
+  { id: 'system', label: 'حسب الجهاز', shortLabel: 'تلقائي', icon: Monitor },
 ];
 
 interface ThemeSelectorProps {

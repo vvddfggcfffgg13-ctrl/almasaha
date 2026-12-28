@@ -8,7 +8,7 @@
  * - Never auto-publishes drafts and never modifies Supabase/RLS.
  */
 
-export type DraftScope = 'article' | 'poem' | 'poem-submit' | 'podcast-episode' | 'video';
+export type DraftScope = 'article' | 'poem' | 'poem-submit';
 
 export interface StoredCoverBlob {
   blob: Blob;
