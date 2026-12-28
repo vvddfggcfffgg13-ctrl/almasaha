@@ -1,5 +1,8 @@
 import {
+  buildBreadcrumbLd,
   DEFAULT_DESCRIPTION,
+  escapeHtml,
+  renderNoscriptNav,
   resolveOrigin,
   rewriteHtmlResponse,
   type SeoEnv,
@@ -21,5 +24,26 @@ export async function onRequestGet(context: {
     imageUrl: `${origin}/og-image.png`,
     twitterImageUrl: `${origin}/twitter-card.png`,
     imageAlt: 'مجلة المساحة | ALMASAHA — من نحن',
+    jsonLd: [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'AboutPage',
+        name: 'من نحن | مجلة المساحة',
+        description: DEFAULT_DESCRIPTION,
+        url: canonicalUrl,
+        inLanguage: 'ar',
+        isPartOf: { '@id': `${origin}/#website` },
+        mainEntity: { '@id': `${origin}/#organization` },
+      },
+      buildBreadcrumbLd(origin, [
+        { name: 'الرئيسية', path: '/' },
+        { name: 'من نحن', path: '/about' },
+      ]),
+    ],
+    noscriptHtml: `<main dir="rtl" lang="ar">
+  <h1>من نحن — مجلة المساحة</h1>
+  <p>${escapeHtml(DEFAULT_DESCRIPTION)}</p>
+  ${renderNoscriptNav(origin)}
+</main>`,
   });
 }

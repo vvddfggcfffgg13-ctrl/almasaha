@@ -26,7 +26,7 @@ import {
 } from '../lib/audioWorksConfig';
 import { formatArabicDate, formatDuration } from '../lib/utils';
 import { formatSupabaseError } from '../lib/supabase';
-import { applyPageSeo } from '../lib/seo';
+import { applyPageSeo, buildBreadcrumbSchema, buildCollectionSchema } from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { AnimatedAudioLogo } from '../components/audio/AnimatedAudioLogo';
@@ -61,6 +61,17 @@ export function AudioWorksPage() {
         'شعر شعبي عراقي',
         'أمسيات شعرية',
         'مجلة المساحة',
+      ],
+      jsonLd: [
+        buildCollectionSchema(
+          'الأغاني والشعر الصوتي',
+          'استمع إلى الأغاني المرخّصة والقصائد الصوتية والشعر الفصيح والشعر الشعبي العراقي والإلقاء والأمسيات الشعرية في مجلة المساحة.',
+          '/audio'
+        ),
+        buildBreadcrumbSchema([
+          { name: 'الرئيسية', path: '/' },
+          { name: 'الأغاني والشعر الصوتي', path: '/audio' },
+        ]),
       ],
     });
 

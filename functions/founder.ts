@@ -1,9 +1,11 @@
 import {
   DEFAULT_DESCRIPTION,
+  escapeHtml,
   FOUNDER_FULL_NAME,
   FOUNDER_ROLE,
   FOUNDER_SEO_DESCRIPTION,
   FOUNDER_SEO_TITLE,
+  renderNoscriptNav,
   resolveOrigin,
   rewriteHtmlResponse,
   type SeoEnv,
@@ -57,5 +59,10 @@ export async function onRequestGet(context: {
         ],
       },
     ],
+    noscriptHtml: `<main dir="rtl" lang="ar">
+  <h1>${escapeHtml(FOUNDER_FULL_NAME)} — ${escapeHtml(FOUNDER_ROLE)}</h1>
+  <p>${escapeHtml(FOUNDER_SEO_DESCRIPTION)}</p>
+  ${renderNoscriptNav(origin)}
+</main>`,
   });
 }

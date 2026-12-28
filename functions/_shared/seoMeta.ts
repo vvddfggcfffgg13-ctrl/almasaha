@@ -1,10 +1,10 @@
 /**
- * Shared server-side SEO & Open Graph / Twitter Card HTML injector
- * for Cloudflare Pages Functions.
+ * Shared server-side SEO, Open Graph, Twitter Card, Schema.org JSON-LD,
+ * and semantic <noscript> HTML injector for Cloudflare Pages Functions.
  *
- * Ensures non-JS link preview scrapers (WhatsApp, Telegram, Facebook, X)
- * receive exact page-specific title, description, canonical URL, and image
- * (article/poem cover, author avatar, video cover, or official magazine card).
+ * Ensures search engines and AI citation crawlers that do not execute JavaScript
+ * (as well as WhatsApp, Telegram, Facebook, X link scrapers) receive accurate
+ * page-specific metadata, structured data, and readable semantic HTML.
  *
  * Uses ONLY the public Supabase anon key (never service_role).
  */
@@ -25,14 +25,20 @@ export interface PageMetaPayload {
   imageAlt?: string;
   type?: 'website' | 'article' | 'profile';
   isDefaultImage?: boolean;
+  robots?: string;
+  keywords?: string[];
   publishedTime?: string | null;
   modifiedTime?: string | null;
+  section?: string | null;
   authorName?: string | null;
   twitterImageUrl?: string;
   jsonLd?: Record<string, unknown> | Array<Record<string, unknown>> | null;
+  /** Semantic HTML injected into <noscript id="almasaha-noscript"> for non-JS crawlers */
+  noscriptHtml?: string;
 }
 
 export const DEFAULT_ORIGIN = 'https://almasaha.pages.dev';
+export const SITE_NAME_AR = 'مجلة المساحة';
 export const SITE_NAME_FULL = 'مجلة المساحة | ALMASAHA';
 export const DEFAULT_DESCRIPTION =
   'مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
@@ -41,6 +47,7 @@ export const FOUNDER_ROLE = 'مؤسس ومدير مجلة المساحة الث�
 export const FOUNDER_SEO_TITLE = 'مصطفى ناظم محمد | مؤسس ومدير مجلة المساحة';
 export const FOUNDER_SEO_DESCRIPTION =
   'مصطفى ناظم محمد، مؤسس ومدير مجلة المساحة الثقافية، مجلة ثقافية فكرية معاصرة عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+export const AUDIO_WORKS_SHOW_SLUG = 'songs-and-audio-poetry';
 
 function extractHostname(raw?: string): string {
   const cleaned = (raw ?? '').trim();
@@ -77,8 +84,7 @@ export function resolveOrigin(env?: SeoEnv): string {
 export function resolveAbsoluteImageUrl(origin: string, image?: string | null): string {
   const trimmed = (image ?? '').trim();
   if (!trimmed) return '';
-  if (/^https:\/\//i.test(trimmed)) return trimmed;
-  if (/^http:\/\//i.test(trimmed)) return trimmed;
+  if (/^https:\/\//i.test(trimmed) || /^http:\/\//i.test(trimmed)) return trimmed;
   if (trimmed.startsWith('/')) return `${origin}${trimmed}`;
   return '';
 }
@@ -104,6 +110,7 @@ export function inferImageMime(url?: string | null): string {
 export function cleanText(text?: string | null, maxLength = 160): string {
   if (!text) return '';
   const plain = text
+    .replace(/<!--ALMASAHA_AUDIO_META:[\s\S]*?-->/g, ' ')
     .replace(/\|\|\|/g, ' … ')
     .replace(/<[^>]*>/g, ' ')
     .replace(/[#*_`>]+/g, ' ')
@@ -113,6 +120,54 @@ export function cleanText(text?: string | null, maxLength = 160): string {
   const sliced = plain.slice(0, maxLength - 1);
   const lastSpace = sliced.lastIndexOf(' ');
   return `${(lastSpace > 80 ? sliced.slice(0, lastSpace) : sliced).trim()}…`;
+}
+
+export function buildBreadcrumbLd(
+  origin: string,
+  items: Array<{ name: string; path: string }>
+): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map((item, idx) => ({
+      '@type': 'ListItem',
+      position: idx + 1,
+      name: item.name,
+      item: item.path === '/' ? `${origin}/` : `${origin}${item.path}`,
+    })),
+  };
+}
+
+export function renderNoscriptNav(origin: string): string {
+  return `<nav aria-label="روابط مجلة المساحة">
+  <a href="${escapeHtml(origin)}/">الرئيسية</a> |
+  <a href="${escapeHtml(origin)}/categories">الأقسام</a> |
+  <a href="${escapeHtml(origin)}/poetry">الشعر الفصيح</a> |
+  <a href="${escapeHtml(origin)}/iraqi-poetry">الشعر الشعبي العراقي</a> |
+  <a href="${escapeHtml(origin)}/audio">الأغاني والشعر الصوتي</a> |
+  <a href="${escapeHtml(origin)}/podcasts">البودكاست</a> |
+  <a href="${escapeHtml(origin)}/videos">المرئيات</a> |
+  <a href="${escapeHtml(origin)}/authors">الكتّاب</a> |
+  <a href="${escapeHtml(origin)}/about">من نحن</a> |
+  <a href="${escapeHtml(origin)}/founder">المؤسس والمدير</a> |
+  <a href="${escapeHtml(origin)}/editorial-board">هيئة التحرير</a> |
+  <a href="${escapeHtml(origin)}/editorial-policy">سياسة النشر</a> |
+  <a href="${escapeHtml(origin)}/submit-poem">تقديم قصيدة</a> |
+  <a href="${escapeHtml(origin)}/join">انضم إلى المساحة</a> |
+  <a href="${escapeHtml(origin)}/contact">اتصل بنا</a>
+</nav>`;
+}
+
+export function textToSafeParagraphs(raw?: string | null, maxParagraphs = 12): string {
+  if (!raw) return '';
+  return raw
+    .replace(/<!--ALMASAHA_AUDIO_META:[\s\S]*?-->/g, '')
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\|\|\|/g, ' / ').replace(/<[^>]*>/g, '').trim())
+    .filter(Boolean)
+    .slice(0, maxParagraphs)
+    .map((p) => `  <p>${escapeHtml(p)}</p>`)
+    .join('\n');
 }
 
 export function replaceOrInsertMeta(
@@ -130,7 +185,7 @@ export function replaceOrInsertMeta(
   if (regex.test(html)) {
     return html.replace(regex, tag);
   }
-  return html.replace('</head>', `  ${tag}\n  </head>`);
+  return html.replace('</head>', `    ${tag}\n  </head>`);
 }
 
 export function removeMetaTag(html: string, attr: 'name' | 'property', key: string): string {
@@ -154,28 +209,44 @@ export function injectSeoMeta(html: string, meta: PageMetaPayload): string {
 
   const ogImage = meta.imageUrl || `${origin}/og-image.png`;
   const secureOgImage = ogImage.replace(/^http:\/\//i, 'https://');
-  const twitterImage = meta.twitterImageUrl || (meta.isDefaultImage !== false && !meta.imageUrl
-    ? `${origin}/twitter-card.png`
-    : ogImage);
+  const twitterImage =
+    meta.twitterImageUrl ||
+    (meta.isDefaultImage !== false && !meta.imageUrl ? `${origin}/twitter-card.png` : ogImage);
   const imageAlt = meta.imageAlt || meta.title;
   const ogType = meta.type || 'website';
 
   out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
   out = replaceOrInsertMeta(out, 'name', 'description', meta.description);
 
+  if (meta.keywords && meta.keywords.length > 0) {
+    out = replaceOrInsertMeta(out, 'name', 'keywords', meta.keywords.join(', '));
+  }
+
+  out = replaceOrInsertMeta(
+    out,
+    'name',
+    'robots',
+    meta.robots || 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
+  );
+
   const canonicalTag = `<link rel="canonical" href="${escapeHtml(meta.canonicalUrl)}" />`;
   if (/<link\s+[^>]*rel=["']canonical["'][^>]*>/i.test(out)) {
     out = out.replace(/<link\s+[^>]*rel=["']canonical["'][^>]*>/i, canonicalTag);
   } else {
-    out = out.replace('</head>', `  ${canonicalTag}\n  </head>`);
+    out = out.replace('</head>', `    ${canonicalTag}\n  </head>`);
   }
 
   const alternateTag = `<link rel="alternate" hreflang="ar" href="${escapeHtml(meta.canonicalUrl)}" />`;
   if (/<link\s+[^>]*rel=["']alternate["'][^>]*hreflang=["']ar["'][^>]*>/i.test(out)) {
-    out = out.replace(/<link\s+[^>]*rel=["']alternate["'][^>]*hreflang=["']ar["'][^>]*>/i, alternateTag);
+    out = out.replace(
+      /<link\s+[^>]*rel=["']alternate["'][^>]*hreflang=["']ar["'][^>]*>/i,
+      alternateTag
+    );
   }
 
   out = replaceOrInsertMeta(out, 'property', 'og:type', ogType);
+  out = replaceOrInsertMeta(out, 'property', 'og:locale', 'ar_IQ');
+  out = replaceOrInsertMeta(out, 'property', 'og:site_name', SITE_NAME_AR);
   out = replaceOrInsertMeta(out, 'property', 'og:title', meta.title);
   out = replaceOrInsertMeta(out, 'property', 'og:description', meta.description);
   out = replaceOrInsertMeta(out, 'property', 'og:url', meta.canonicalUrl);
@@ -205,6 +276,9 @@ export function injectSeoMeta(html: string, meta: PageMetaPayload): string {
     if (meta.modifiedTime) {
       out = replaceOrInsertMeta(out, 'property', 'article:modified_time', meta.modifiedTime);
     }
+    if (meta.section) {
+      out = replaceOrInsertMeta(out, 'property', 'article:section', meta.section);
+    }
     if (meta.authorName) {
       out = replaceOrInsertMeta(out, 'property', 'article:author', meta.authorName);
     }
@@ -216,10 +290,22 @@ export function injectSeoMeta(html: string, meta: PageMetaPayload): string {
   out = replaceOrInsertMeta(out, 'name', 'twitter:image', twitterImage);
   out = replaceOrInsertMeta(out, 'name', 'twitter:image:alt', imageAlt);
 
+  // Replace existing page JSON-LD cleanly instead of duplicating
+  out = out.replace(/<script\s+id=["']almasaha-page-ldjson["'][^>]*>[\s\S]*?<\/script>/i, '');
   if (meta.jsonLd) {
     const safeJson = JSON.stringify(meta.jsonLd).replace(/</g, '\\u003c');
     const scriptTag = `<script id="almasaha-page-ldjson" type="application/ld+json">${safeJson}</script>`;
     out = out.replace('</head>', `    ${scriptTag}\n  </head>`);
+  }
+
+  // Inject page-specific semantic <noscript> content for non-JS search/AI crawlers
+  if (meta.noscriptHtml) {
+    const block = `<noscript id="almasaha-noscript">\n${meta.noscriptHtml}\n    </noscript>`;
+    if (/<noscript\s+id=["']almasaha-noscript["']>[\s\S]*?<\/noscript>/i.test(out)) {
+      out = out.replace(/<noscript\s+id=["']almasaha-noscript["']>[\s\S]*?<\/noscript>/i, block);
+    } else {
+      out = out.replace('</body>', `    ${block}\n  </body>`);
+    }
   }
 
   return out;

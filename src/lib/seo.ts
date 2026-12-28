@@ -165,7 +165,9 @@ export function applyPageSeo(options: PageSeoOptions): void {
   const ogType = options.type ?? 'website';
   const robotsValue =
     options.robots ??
-    (options.noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large');
+    (options.noindex
+      ? 'noindex, nofollow'
+      : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1');
 
   document.documentElement.lang = 'ar';
   document.documentElement.dir = 'rtl';
@@ -532,3 +534,96 @@ export function buildVideoSchema(video: VideoItem): Array<Record<string, unknown
     ]),
   ];
 }
+
+export function buildPodcastEpisodeSchema(episode: {
+  slug: string;
+  title: string;
+  description?: string | null;
+  cover_image_url?: string | null;
+  published_at?: string | null;
+  duration_seconds?: number | null;
+  show?: { title?: string | null; cover_image_url?: string | null } | null;
+}): Array<Record<string, unknown>> {
+  const url = buildCanonicalUrl(`/podcast/${episode.slug}`);
+  const imgUrl = resolveAbsoluteImageUrl(episode.cover_image_url || episode.show?.cover_image_url);
+  const schema: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'PodcastEpisode',
+    name: episode.title,
+    description:
+      cleanMetaText(episode.description, 200) ||
+      `استمع إلى حلقة «${episode.title}» من بودكاست ${SITE_NAME_AR}.`,
+    inLanguage: 'ar',
+    url,
+    image: imgUrl || DEFAULT_OG_IMAGE,
+    publisher: PUBLISHER_ORG,
+    isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
+  };
+  if (episode.published_at) schema.datePublished = episode.published_at;
+  if (episode.duration_seconds && episode.duration_seconds > 0) {
+    const mins = Math.floor(episode.duration_seconds / 60);
+    const secs = Math.floor(episode.duration_seconds % 60);
+    schema.timeRequired = `PT${mins}M${secs}S`;
+  }
+  if (episode.show?.title) {
+    schema.partOfSeries = {
+      '@type': 'PodcastSeries',
+      name: episode.show.title,
+      url: buildCanonicalUrl('/podcasts'),
+    };
+  }
+  return [
+    schema,
+    buildBreadcrumbSchema([
+      { name: 'الرئيسية', path: '/' },
+      { name: 'البودكاست', path: '/podcasts' },
+      { name: episode.title, path: `/podcast/${episode.slug}` },
+    ]),
+  ];
+}
+
+export function buildAudioWorkSchema(work: {
+  slug: string;
+  title: string;
+  description?: string | null;
+  cover_image_url?: string | null;
+  published_at?: string | null;
+  duration_seconds?: number | null;
+  performer_name?: string | null;
+  poet_name?: string | null;
+}): Array<Record<string, unknown>> {
+  const url = buildCanonicalUrl(`/audio/${work.slug}`);
+  const imgUrl = resolveAbsoluteImageUrl(work.cover_image_url);
+  const schema: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'AudioObject',
+    name: work.title,
+    description:
+      cleanMetaText(work.description, 200) ||
+      `استمع إلى «${work.title}» في قسم الأغاني والشعر الصوتي ب${SITE_NAME_AR}.`,
+    inLanguage: 'ar',
+    url,
+    thumbnailUrl: imgUrl || DEFAULT_OG_IMAGE,
+    publisher: PUBLISHER_ORG,
+    isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
+  };
+  if (work.published_at) schema.uploadDate = work.published_at;
+  if (work.duration_seconds && work.duration_seconds > 0) {
+    const mins = Math.floor(work.duration_seconds / 60);
+    const secs = Math.floor(work.duration_seconds % 60);
+    schema.duration = `PT${mins}M${secs}S`;
+  }
+  const creatorName = work.performer_name?.trim() || work.poet_name?.trim();
+  if (creatorName) {
+    schema.author = { '@type': 'Person', name: creatorName };
+  }
+  return [
+    schema,
+    buildBreadcrumbSchema([
+      { name: 'الرئيسية', path: '/' },
+      { name: 'الأغاني والشعر الصوتي', path: '/audio' },
+      { name: work.title, path: `/audio/${work.slug}` },
+    ]),
+  ];
+}
+

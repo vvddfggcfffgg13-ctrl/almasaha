@@ -1,0 +1,534 @@
+import type { Article, Author, VideoItem } from '../types/database';
+import { isIraqiPopularPoem } from './poetryConfig';
+
+export const DEFAULT_SITE_URL = 'https://almasaha.pages.dev';
+export const SITE_NAME_AR = 'مجلة المساحة';
+export const SITE_SHORT_NAME = 'المساحة';
+export const SITE_NAME_FULL = 'مجلة المساحة | ALMASAHA';
+export const FOUNDER_FULL_NAME = 'مصطفى ناظم محمد';
+export const FOUNDER_ROLE = 'مؤسس ومدير مجلة المساحة الثقافية';
+export const FOUNDER_PROFILE_PATH = '/founder';
+export const OFFICIAL_EMAIL = 'fdm42143@gmail.com';
+export const DEFAULT_META_DESCRIPTION =
+  'مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+
+function extractHostname(raw?: string): string {
+  const cleaned = (raw ?? '').trim();
+  if (!cleaned) return '';
+  try {
+    return new URL(cleaned).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function resolveSiteUrl(): string {
+  const envUrl = (import.meta.env.VITE_SITE_URL ?? '').trim().replace(/\/+$/, '');
+  const host = extractHostname(envUrl);
+  const supabaseHost = extractHostname(import.meta.env.VITE_SUPABASE_URL);
+  if (
+    envUrl &&
+    /^https:\/\//i.test(envUrl) &&
+    host &&
+    !host.includes('example.com') &&
+    !host.includes('localhost') &&
+    !host.includes('127.0.0.1') &&
+    !host.includes('0.0.0.0') &&
+    !host.endsWith('.supabase.co') &&
+    !host.endsWith('.supabase.in') &&
+    (!supabaseHost || host !== supabaseHost)
+  ) {
+    return envUrl;
+  }
+  return DEFAULT_SITE_URL;
+}
+
+export const SITE_ORIGIN = resolveSiteUrl();
+export const FOUNDER_PROFILE_URL = `${SITE_ORIGIN}${FOUNDER_PROFILE_PATH}`;
+export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-image.png`;
+export const DEFAULT_TWITTER_IMAGE = `${SITE_ORIGIN}/twitter-card.png`;
+export const DEFAULT_LOGO_URL = `${SITE_ORIGIN}/icon-512.png`;
+
+export function buildCanonicalUrl(pathname?: string): string {
+  const raw =
+    pathname ??
+    (typeof window !== 'undefined' ? window.location.pathname : '/');
+  const cleanPath = raw.split('?')[0].split('#')[0].trim() || '/';
+  const normalized =
+    cleanPath === '/' ? '/' : `/${cleanPath.replace(/^\/+|\/+$/g, '')}`;
+  return `${SITE_ORIGIN}${normalized}`;
+}
+
+export function resolveAbsoluteImageUrl(image?: string | null): string {
+  const trimmed = (image ?? '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) return `${SITE_ORIGIN}${trimmed}`;
+  return '';
+}
+
+export function cleanMetaText(text?: string | null, maxLength = 160): string {
+  if (!text) return '';
+  const plain = text
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[#*_`>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (plain.length <= maxLength) return plain;
+  const sliced = plain.slice(0, maxLength - 1);
+  const lastSpace = sliced.lastIndexOf(' ');
+  return `${(lastSpace > 80 ? sliced.slice(0, lastSpace) : sliced).trim()}…`;
+}
+
+export function normalizePageTitle(title: string): string {
+  const trimmed = title.trim();
+  if (!trimmed) return `${SITE_NAME_FULL} — مجلة ثقافية فكرية معاصرة`;
+  if (trimmed.includes(SITE_NAME_AR) || trimmed.includes(SITE_SHORT_NAME)) {
+    return trimmed;
+  }
+  return `${trimmed} | ${SITE_NAME_AR}`;
+}
+
+function upsertMeta(attr: 'name' | 'property', key: string, content: string): void {
+  let el = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attr, key);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
+function removeMeta(attr: 'name' | 'property', key: string): void {
+  const nodes = document.head.querySelectorAll(`meta[${attr}="${key}"]`);
+  nodes.forEach((n) => n.remove());
+}
+
+function upsertLink(rel: string, href: string, hreflang?: string): void {
+  const selector = hreflang
+    ? `link[rel="${rel}"][hreflang="${hreflang}"]`
+    : `link[rel="${rel}"]:not([hreflang])`;
+  let el = document.head.querySelector(selector) as HTMLLinkElement | null;
+  if (!el) {
+    el = document.createElement('link');
+    el.setAttribute('rel', rel);
+    if (hreflang) el.setAttribute('hreflang', hreflang);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('href', href);
+}
+
+function upsertJsonLdById(
+  id: string,
+  data?: Record<string, unknown> | Array<Record<string, unknown>> | null
+): void {
+  const existing = document.getElementById(id);
+  if (!data || (Array.isArray(data) && data.length === 0)) {
+    existing?.remove();
+    return;
+  }
+  const script = (existing as HTMLScriptElement | null) ?? document.createElement('script');
+  script.id = id;
+  script.type = 'application/ld+json';
+  script.textContent = JSON.stringify(data);
+  if (!existing) document.head.appendChild(script);
+}
+
+export function updateSiteJsonLd(description?: string): void {
+  if (typeof document === 'undefined') return;
+  upsertJsonLdById('almasaha-site-ldjson', buildHomeSchema(description));
+}
+
+export interface PageSeoOptions {
+  title: string;
+  description?: string | null;
+  keywords?: string[] | null;
+  path?: string;
+  type?: 'website' | 'article' | 'profile';
+  image?: string | null;
+  robots?: string;
+  noindex?: boolean;
+  publishedTime?: string | null;
+  modifiedTime?: string | null;
+  section?: string | null;
+  authorName?: string | null;
+  jsonLd?: Record<string, unknown> | Array<Record<string, unknown>> | null;
+  siteJsonLdDescription?: string;
+}
+
+export function applyPageSeo(options: PageSeoOptions): void {
+  if (typeof document === 'undefined') return;
+
+  const fullTitle = normalizePageTitle(options.title);
+  const desc = cleanMetaText(options.description, 160) || DEFAULT_META_DESCRIPTION;
+  const canonicalUrl = buildCanonicalUrl(options.path);
+  const ogType = options.type ?? 'website';
+  const robotsValue =
+    options.robots ??
+    (options.noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large');
+
+  document.documentElement.lang = 'ar';
+  document.documentElement.dir = 'rtl';
+  document.title = fullTitle;
+
+  upsertMeta('name', 'description', desc);
+  const keywordsList = (options.keywords ?? []).map((k) => k.trim()).filter(Boolean);
+  if (keywordsList.length > 0) {
+    upsertMeta('name', 'keywords', keywordsList.join(', '));
+  } else {
+    removeMeta('name', 'keywords');
+  }
+  upsertMeta('name', 'robots', robotsValue);
+  upsertLink('canonical', canonicalUrl);
+  upsertLink('alternate', canonicalUrl, 'ar');
+
+  upsertMeta('property', 'og:type', ogType);
+  upsertMeta('property', 'og:locale', 'ar_IQ');
+  upsertMeta('property', 'og:site_name', SITE_NAME_AR);
+  upsertMeta('property', 'og:title', fullTitle);
+  upsertMeta('property', 'og:description', desc);
+  upsertMeta('property', 'og:url', canonicalUrl);
+
+  const customImage = resolveAbsoluteImageUrl(options.image);
+  const ogImage = customImage || DEFAULT_OG_IMAGE;
+  const twitterImage = customImage || DEFAULT_TWITTER_IMAGE;
+
+  upsertMeta('name', 'twitter:card', 'summary_large_image');
+  upsertMeta('name', 'twitter:title', fullTitle);
+  upsertMeta('name', 'twitter:description', desc);
+  upsertMeta('name', 'twitter:image', twitterImage);
+  upsertMeta('name', 'twitter:image:alt', fullTitle);
+
+  upsertMeta('property', 'og:image', ogImage);
+  upsertMeta('property', 'og:image:secure_url', ogImage);
+  upsertMeta('property', 'og:image:alt', fullTitle);
+
+  if (!customImage) {
+    upsertMeta('property', 'og:image:type', 'image/png');
+    upsertMeta('property', 'og:image:width', '1200');
+    upsertMeta('property', 'og:image:height', '630');
+  } else {
+    removeMeta('property', 'og:image:type');
+    removeMeta('property', 'og:image:width');
+    removeMeta('property', 'og:image:height');
+  }
+
+  // Clean article-specific tags on non-article pages
+  removeMeta('property', 'article:published_time');
+  removeMeta('property', 'article:modified_time');
+  removeMeta('property', 'article:section');
+  removeMeta('property', 'article:author');
+
+  if (ogType === 'article') {
+    if (options.publishedTime) upsertMeta('property', 'article:published_time', options.publishedTime);
+    if (options.modifiedTime) upsertMeta('property', 'article:modified_time', options.modifiedTime);
+    if (options.section) upsertMeta('property', 'article:section', options.section);
+    if (options.authorName) upsertMeta('property', 'article:author', options.authorName);
+  }
+
+  // Keep a single unified site-level JSON-LD block (never duplicate on homepage)
+  if (options.siteJsonLdDescription !== undefined) {
+    updateSiteJsonLd(options.siteJsonLdDescription);
+  }
+
+  upsertJsonLdById('almasaha-page-ldjson', options.jsonLd ?? null);
+}
+
+/* ==================== Schema.org Builders (No Fake Data) ==================== */
+
+const PUBLISHER_REF = {
+  '@id': `${SITE_ORIGIN}/#organization`,
+};
+
+const PUBLISHER_ORG = {
+  '@type': 'Organization',
+  '@id': `${SITE_ORIGIN}/#organization`,
+  name: SITE_NAME_AR,
+  alternateName: [SITE_SHORT_NAME, 'ALMASAHA', SITE_NAME_FULL],
+  url: `${SITE_ORIGIN}/`,
+  email: OFFICIAL_EMAIL,
+  logo: {
+    '@type': 'ImageObject',
+    '@id': `${SITE_ORIGIN}/#logo`,
+    url: DEFAULT_LOGO_URL,
+    contentUrl: DEFAULT_LOGO_URL,
+    width: 512,
+    height: 512,
+    caption: SITE_NAME_FULL,
+  },
+  image: DEFAULT_OG_IMAGE,
+  founder: {
+    '@type': 'Person',
+    '@id': `${SITE_ORIGIN}/#founder`,
+    name: FOUNDER_FULL_NAME,
+    jobTitle: FOUNDER_ROLE,
+    url: FOUNDER_PROFILE_URL,
+    description: `${FOUNDER_FULL_NAME}، ${FOUNDER_ROLE}، ${DEFAULT_META_DESCRIPTION}`,
+    worksFor: PUBLISHER_REF,
+    affiliation: PUBLISHER_REF,
+  },
+  editor: {
+    '@id': `${SITE_ORIGIN}/#founder`,
+  },
+};
+
+export function buildFounderSchema(): Array<Record<string, unknown>> {
+  const founderDescription =
+    'مصطفى ناظم محمد، مؤسس ومدير مجلة المساحة الثقافية، مجلة ثقافية فكرية معاصرة عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+  const person: Record<string, unknown> = {
+    '@type': 'Person',
+    '@id': `${SITE_ORIGIN}/#founder`,
+    name: FOUNDER_FULL_NAME,
+    jobTitle: FOUNDER_ROLE,
+    url: FOUNDER_PROFILE_URL,
+    description: founderDescription,
+    worksFor: PUBLISHER_REF,
+    affiliation: PUBLISHER_REF,
+  };
+
+  const profilePage: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'ProfilePage',
+    '@id': `${FOUNDER_PROFILE_URL}#profilepage`,
+    url: FOUNDER_PROFILE_URL,
+    name: `${FOUNDER_FULL_NAME} | مؤسس ومدير مجلة المساحة`,
+    description: founderDescription,
+    inLanguage: 'ar',
+    isPartOf: {
+      '@id': `${SITE_ORIGIN}/#website`,
+    },
+    about: PUBLISHER_REF,
+    mainEntity: person,
+  };
+
+  return [
+    profilePage,
+    buildBreadcrumbSchema([
+      { name: 'الرئيسية', path: '/' },
+      { name: 'من نحن', path: '/about' },
+      { name: FOUNDER_FULL_NAME, path: FOUNDER_PROFILE_PATH },
+    ]),
+  ];
+}
+
+export function buildBreadcrumbSchema(
+  items: Array<{ name: string; path: string }>
+): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map((item, idx) => ({
+      '@type': 'ListItem',
+      position: idx + 1,
+      name: item.name,
+      item: buildCanonicalUrl(item.path),
+    })),
+  };
+}
+
+export function buildHomeSchema(description?: string): Record<string, unknown> {
+  const desc = cleanMetaText(description, 220) || DEFAULT_META_DESCRIPTION;
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        ...PUBLISHER_ORG,
+        description: desc,
+      },
+      {
+        '@type': 'WebSite',
+        '@id': `${SITE_ORIGIN}/#website`,
+        url: `${SITE_ORIGIN}/`,
+        name: SITE_NAME_AR,
+        alternateName: ['ALMASAHA', 'مجلة المساحة الثقافية', SITE_SHORT_NAME],
+        description: desc,
+        inLanguage: 'ar',
+        publisher: PUBLISHER_REF,
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: `${SITE_ORIGIN}/search?q={search_term_string}`,
+          'query-input': 'required name=search_term_string',
+        },
+      },
+      {
+        '@type': 'Periodical',
+        '@id': `${SITE_ORIGIN}/#periodical`,
+        name: SITE_NAME_FULL,
+        alternateName: [SITE_NAME_AR, SITE_SHORT_NAME, 'ALMASAHA'],
+        url: `${SITE_ORIGIN}/`,
+        description: desc,
+        inLanguage: 'ar',
+        publisher: PUBLISHER_REF,
+      },
+    ],
+  };
+}
+
+export function buildCollectionSchema(
+  name: string,
+  description: string,
+  path: string
+): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    name,
+    description: cleanMetaText(description, 200) || DEFAULT_META_DESCRIPTION,
+    url: buildCanonicalUrl(path),
+    inLanguage: 'ar',
+    isPartOf: {
+      '@id': `${SITE_ORIGIN}/#website`,
+    },
+    about: PUBLISHER_REF,
+  };
+}
+
+export function buildArticleSchema(article: Article): Array<Record<string, unknown>> {
+  const url = buildCanonicalUrl(`/article/${article.slug}`);
+  const isPoem = article.kind === 'poem';
+  const isIraqiPoem = isPoem && isIraqiPopularPoem(article);
+  const schemaType = isPoem
+    ? 'CreativeWork'
+    : article.kind === 'investigation' || article.kind === 'dossier'
+    ? 'Article'
+    : 'BlogPosting';
+
+  const desc = cleanMetaText(
+    article.seo_description || article.excerpt || article.subtitle || article.body_text,
+    200
+  );
+
+  const schema: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': schemaType,
+    mainEntityOfPage: {
+      '@type': 'WebPage',
+      '@id': url,
+    },
+    [isPoem ? 'name' : 'headline']: article.seo_title || article.title,
+    description: desc || DEFAULT_META_DESCRIPTION,
+    inLanguage: 'ar',
+    url,
+    publisher: PUBLISHER_ORG,
+    isPartOf: {
+      '@id': `${SITE_ORIGIN}/#website`,
+    },
+    author: article.author
+      ? {
+          '@type': 'Person',
+          name: article.author.display_name,
+          url: buildCanonicalUrl(`/author/${article.author.slug}`),
+        }
+      : PUBLISHER_REF,
+  };
+
+  if (isPoem) {
+    schema.genre = isIraqiPoem
+      ? ['الشعر الشعبي العراقي', article.poetry_type || 'قصيدة شعبية'].filter(Boolean)
+      : ['الشعر العربي', article.poetry_type || 'قصيدة'].filter(Boolean);
+    schema.headline = article.seo_title || article.title;
+  }
+
+  const coverUrl = resolveAbsoluteImageUrl(article.cover_image_url);
+  schema.image = [coverUrl || DEFAULT_OG_IMAGE];
+
+  if (article.published_at) schema.datePublished = article.published_at;
+  if (article.updated_at || article.published_at) {
+    schema.dateModified = article.updated_at || article.published_at;
+  }
+  if (article.category?.name_ar) {
+    if (!isPoem) schema.articleSection = article.category.name_ar;
+    else schema.keywords = article.category.name_ar;
+  }
+
+  const breadcrumbs: Array<{ name: string; path: string }> = [
+    { name: 'الرئيسية', path: '/' },
+  ];
+  if (isIraqiPoem) {
+    breadcrumbs.push({ name: 'الشعر الشعبي العراقي', path: '/iraqi-poetry' });
+  } else if (article.category?.slug && article.category?.name_ar) {
+    breadcrumbs.push({
+      name: article.category.name_ar,
+      path: article.category.slug === 'poetry' ? '/poetry' : `/category/${article.category.slug}`,
+    });
+  }
+  breadcrumbs.push({ name: article.title, path: `/article/${article.slug}` });
+
+  return [schema, buildBreadcrumbSchema(breadcrumbs)];
+}
+
+export function buildPersonSchema(author: Author): Array<Record<string, unknown>> {
+  const url = buildCanonicalUrl(`/author/${author.slug}`);
+  const desc = cleanMetaText(author.bio || author.literary_biography, 200);
+  const person: Record<string, unknown> = {
+    '@type': 'Person',
+    '@id': `${url}#person`,
+    name: author.display_name,
+    url,
+    jobTitle: author.title || (author.is_poet ? 'شاعر مساهم' : 'كاتب مساهم'),
+    description: desc || undefined,
+    worksFor: PUBLISHER_REF,
+  };
+  const avatarUrl = resolveAbsoluteImageUrl(author.avatar_url);
+  if (avatarUrl) {
+    person.image = avatarUrl;
+  }
+  if (author.website_url && /^https?:\/\//i.test(author.website_url)) {
+    person.sameAs = [author.website_url];
+  }
+
+  const profilePage: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'ProfilePage',
+    '@id': url,
+    url,
+    name: `${author.display_name} | ${SITE_NAME_AR}`,
+    description: desc || `صفحة الكاتب ${author.display_name} في ${SITE_NAME_AR}.`,
+    inLanguage: 'ar',
+    isPartOf: {
+      '@id': `${SITE_ORIGIN}/#website`,
+    },
+    mainEntity: person,
+  };
+
+  return [
+    profilePage,
+    buildBreadcrumbSchema([
+      { name: 'الرئيسية', path: '/' },
+      { name: 'الكتّاب', path: '/authors' },
+      { name: author.display_name, path: `/author/${author.slug}` },
+    ]),
+  ];
+}
+
+export function buildVideoSchema(video: VideoItem): Array<Record<string, unknown>> {
+  const url = buildCanonicalUrl(`/video/${video.slug}`);
+  const schema: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'VideoObject',
+    name: video.title,
+    description: cleanMetaText(video.description, 200) || video.title,
+    inLanguage: 'ar',
+    url,
+    publisher: PUBLISHER_ORG,
+    isPartOf: {
+      '@id': `${SITE_ORIGIN}/#website`,
+    },
+  };
+  const thumbUrl = resolveAbsoluteImageUrl(video.cover_image_url);
+  schema.thumbnailUrl = [thumbUrl || DEFAULT_OG_IMAGE];
+  if (video.published_at) schema.uploadDate = video.published_at;
+  if (video.duration_seconds && video.duration_seconds > 0) {
+    const mins = Math.floor(video.duration_seconds / 60);
+    const secs = Math.floor(video.duration_seconds % 60);
+    schema.duration = `PT${mins}M${secs}S`;
+  }
+  return [
+    schema,
+    buildBreadcrumbSchema([
+      { name: 'الرئيسية', path: '/' },
+      { name: 'المرئيات', path: '/videos' },
+      { name: video.title, path: `/video/${video.slug}` },
+    ]),
+  ];
+}

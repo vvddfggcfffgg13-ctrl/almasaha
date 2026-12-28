@@ -41,7 +41,7 @@ import {
   formatDuration,
   isEditorOrHigher,
 } from '../lib/utils';
-import { applyPageSeo } from '../lib/seo';
+import { applyPageSeo, buildAudioWorkSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ShareButtons } from '../components/ui/ShareButtons';
@@ -98,6 +98,7 @@ export function AudioWorkDetailPage() {
             path: `/audio/${item.slug}`,
             image: item.cover_image_url,
             noindex: !item.is_published,
+            jsonLd: item.is_published ? buildAudioWorkSchema(item) : null,
           });
 
           fetchAudioWorks(item.work_type)

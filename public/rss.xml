@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>مجلة المساحة | ALMASAHA</title>
+    <link>https://almasaha.pages.dev/</link>
+    <description>مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.</description>
+    <language>ar</language>
+    <atom:link href="https://almasaha.pages.dev/rss.xml" rel="self" type="application/rss+xml" />
+    <image>
+      <url>https://almasaha.pages.dev/icon-512.png</url>
+      <title>مجلة المساحة</title>
+      <link>https://almasaha.pages.dev/</link>
+    </image>
+  </channel>
+</rss>

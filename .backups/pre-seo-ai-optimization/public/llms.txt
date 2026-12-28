@@ -1,0 +1,25 @@
+# مجلة المساحة | ALMASAHA
+
+> مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. تُعنى بالأدب والشعر والشعر الشعبي العراقي والفلسفة والنقد والحوارات والملفات الخاصة.
+
+- الموقع الرسمي: https://almasaha.pages.dev/
+- المؤسس والمدير: [مصطفى ناظم محمد](https://almasaha.pages.dev/founder) — مؤسس ومدير مجلة المساحة الثقافية
+- البريد الرسمي: fdm42143@gmail.com
+- اللغة: العربية (RTL)
+- خريطة الموقع: https://almasaha.pages.dev/sitemap.xml
+
+## الأقسام الرئيسية
+- [الرئيسية](https://almasaha.pages.dev/)
+- [الأقسام والتصنيفات](https://almasaha.pages.dev/categories)
+- [الشعر والقصائد](https://almasaha.pages.dev/poetry)
+- [الشعر الشعبي العراقي](https://almasaha.pages.dev/iraqi-poetry)
+- [الأغاني والشعر الصوتي](https://almasaha.pages.dev/audio)
+- [الكتّاب](https://almasaha.pages.dev/authors)
+- [هيئة التحرير](https://almasaha.pages.dev/editorial-board)
+- [البودكاست](https://almasaha.pages.dev/podcasts)
+- [المرئيات](https://almasaha.pages.dev/videos)
+- [قدّم قصيدتك](https://almasaha.pages.dev/submit-poem)
+- [من نحن](https://almasaha.pages.dev/about)
+- [سياسة النشر](https://almasaha.pages.dev/editorial-policy)
+- [انضم إلى المساحة](https://almasaha.pages.dev/join)
+- [اتصل بنا](https://almasaha.pages.dev/contact)

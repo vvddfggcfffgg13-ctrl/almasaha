@@ -1,25 +1,35 @@
 # مجلة المساحة | ALMASAHA
 
-> مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. تُعنى بالأدب والشعر والشعر الشعبي العراقي والفلسفة والنقد والحوارات والملفات الخاصة.
+> مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. تُعنى بالأدب والشعر الفصيح والشعر الشعبي العراقي والفلسفة والنقد والحوارات والملفات الخاصة والبودكاست والأغاني والشعر الصوتي والمرئيات.
 
 - الموقع الرسمي: https://almasaha.pages.dev/
+- الاسم العربي الرسمي: مجلة المساحة
+- الاسم الإنجليزي: ALMASAHA
 - المؤسس والمدير: [مصطفى ناظم محمد](https://almasaha.pages.dev/founder) — مؤسس ومدير مجلة المساحة الثقافية
 - البريد الرسمي: fdm42143@gmail.com
-- اللغة: العربية (RTL)
-- خريطة الموقع: https://almasaha.pages.dev/sitemap.xml
+- اللغة والاتجاه: العربية (RTL)
+- خريطة الموقع (Sitemap): https://almasaha.pages.dev/sitemap.xml
+- خلاصة RSS: https://almasaha.pages.dev/rss.xml
+- دليل AI الموسّع: https://almasaha.pages.dev/llms-full.txt
+- سياسة الزحف والتدريب: يُسمح بالبحث والاستشهاد في الصفحات العامة فقط مع ذكر المصدر، ولا يُسمح بالتدريب الآلي أو سحب البيانات الجماعي دون موافقة خطية مسبقة (راجع `/robots.txt`).
 
-## الأقسام الرئيسية
-- [الرئيسية](https://almasaha.pages.dev/)
-- [الأقسام والتصنيفات](https://almasaha.pages.dev/categories)
-- [الشعر والقصائد](https://almasaha.pages.dev/poetry)
-- [الشعر الشعبي العراقي](https://almasaha.pages.dev/iraqi-poetry)
-- [الأغاني والشعر الصوتي](https://almasaha.pages.dev/audio)
-- [الكتّاب](https://almasaha.pages.dev/authors)
-- [هيئة التحرير](https://almasaha.pages.dev/editorial-board)
-- [البودكاست](https://almasaha.pages.dev/podcasts)
-- [المرئيات](https://almasaha.pages.dev/videos)
-- [قدّم قصيدتك](https://almasaha.pages.dev/submit-poem)
-- [من نحن](https://almasaha.pages.dev/about)
-- [سياسة النشر](https://almasaha.pages.dev/editorial-policy)
-- [انضم إلى المساحة](https://almasaha.pages.dev/join)
-- [اتصل بنا](https://almasaha.pages.dev/contact)
+## الصفحات والأقسام الرئيسية
+- [الرئيسية](https://almasaha.pages.dev/): أحدث المواد الثقافية والفكرية والأدبية المنشورة
+- [الأقسام والتصنيفات](https://almasaha.pages.dev/categories): دليل جميع الأقسام التحريرية في المجلة
+- [الشعر الفصيح](https://almasaha.pages.dev/poetry): القصائد العربية الفصحى والعمودية والتفعيلة والنثر
+- [الشعر الشعبي العراقي](https://almasaha.pages.dev/iraqi-poetry): القصائد الشعبية العراقية والأبوذية والدارمي
+- [الأغاني والشعر الصوتي](https://almasaha.pages.dev/audio): الأعمال الغنائية المرخّصة والقصائد المسموعة والإلقاء
+- [البودكاست](https://almasaha.pages.dev/podcasts): الحوارات والبرامج الصوتية
+- [المرئيات](https://almasaha.pages.dev/videos): التقارير البصرية واللقاءات المصوّرة
+- [الكتّاب](https://almasaha.pages.dev/authors): دليل الكتّاب والشعراء والباحثين المساهمين
+- [تقديم قصيدة](https://almasaha.pages.dev/submit-poem): نموذج إرسال القصائد للمراجعة التحريرية
+- [انضم إلى المساحة](https://almasaha.pages.dev/join): الانضمام إلى كتّاب وفريق المجلة
+
+## عن المجلة والسياسات
+- [من نحن](https://almasaha.pages.dev/about): رؤية مجلة المساحة ورسالتها وهويتها الثقافية
+- [المؤسس والمدير](https://almasaha.pages.dev/founder): مصطفى ناظم محمد
+- [هيئة التحرير](https://almasaha.pages.dev/editorial-board): فريق التحرير المعتمد
+- [سياسة النشر](https://almasaha.pages.dev/editorial-policy): المعايير التحريرية والمهنية للنشر
+- [اتصل بنا](https://almasaha.pages.dev/contact): قنوات التواصل الرسمية
+- [سياسة الخصوصية](https://almasaha.pages.dev/privacy)
+- [شروط الاستخدام](https://almasaha.pages.dev/terms)

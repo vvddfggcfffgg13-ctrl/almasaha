@@ -30,7 +30,7 @@ import {
   formatDuration,
   isEditorOrHigher,
 } from '../lib/utils';
-import { applyPageSeo } from '../lib/seo';
+import { applyPageSeo, buildPodcastEpisodeSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import { AlmasahaVideoPlayer } from '../components/media/AlmasahaVideoPlayer';
@@ -88,6 +88,7 @@ export function PodcastEpisodeDetailPage() {
             image: ep.cover_image_url || ep.show?.cover_image_url,
             keywords: parseKeywords(meta.seo_keywords),
             noindex: !ep.is_published,
+            jsonLd: ep.is_published ? buildPodcastEpisodeSchema(ep) : null,
           });
           fetchPodcastEpisodes(ep.show_id)
             .then((all) => setRelated(all.filter((r) => r.id !== ep.id).slice(0, 4)))

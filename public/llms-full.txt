@@ -1,0 +1,51 @@
+# مجلة المساحة | ALMASAHA — الدليل المرجعي الشامل لأنظمة البحث والذكاء الاصطناعي
+
+> مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. جميع الروابط أدناه تمثل صفحات عامة فعلية داخل الموقع الرسمي للمجلة، ولا تُدرَج أي مسارات خاصة أو حسابات أو لوحة إدارة.
+
+## الهوية الرسمية
+- **الاسم الرسمي**: مجلة المساحة
+- **الأسماء البديلة**: ALMASAHA، مجلة المساحة الثقافية، المساحة
+- **النطاق الرسمي**: https://almasaha.pages.dev/
+- **المؤسس والمدير**: مصطفى ناظم محمد (https://almasaha.pages.dev/founder)
+- **البريد الإلكتروني الرسمي**: fdm42143@gmail.com
+- **اللغة**: العربية (`ar` — `rtl`)
+- **خريطة الموقع XML**: https://almasaha.pages.dev/sitemap.xml
+- **خلاصة RSS 2.0**: https://almasaha.pages.dev/rss.xml
+- **ملف robots.txt**: https://almasaha.pages.dev/robots.txt
+
+## سياسة الاستخدام والاستشهاد
+- يُسمح لمحركات البحث الرسمية وروبوتات الاستشهاد والإجابة الفورية بالاطلاع على الصفحات العامة المنشورة وإظهارها مع الإحالة الواضحة إلى رابط المقال واسم «مجلة المساحة».
+- لا يُسمح لروبوتات التدريب الآلي وسحب البيانات الجماعي باستخدام محتوى المجلة دون موافقة خطية مسبقة، وتُفصل قواعدها بوضوح داخل `/robots.txt`.
+
+## جميع الأقسام التحريرية العامة
+1. الفلسفة والفكر: https://almasaha.pages.dev/category/philosophy
+2. الأدب والسرد: https://almasaha.pages.dev/category/literature
+3. النقد الأدبي: https://almasaha.pages.dev/category/literary-criticism
+4. المقالات والرأي: https://almasaha.pages.dev/category/opinion
+5. المجتمع والإنسان: https://almasaha.pages.dev/category/society
+6. السياسة والثقافة: https://almasaha.pages.dev/category/politics-culture
+7. التاريخ والذاكرة: https://almasaha.pages.dev/category/history
+8. الثقافة والفنون: https://almasaha.pages.dev/category/culture-arts
+9. الحوارات واللقاءات: https://almasaha.pages.dev/category/dialogues
+10. المراجعات والقراءات: https://almasaha.pages.dev/category/reviews
+11. الترجمات: https://almasaha.pages.dev/category/translations
+12. الملفات الخاصة: https://almasaha.pages.dev/category/special-dossiers
+13. قضايا معاصرة: https://almasaha.pages.dev/category/contemporary-issues
+14. الدراسات والبحوث: https://almasaha.pages.dev/category/studies-research
+15. الشعر الفصيح: https://almasaha.pages.dev/poetry
+16. الشعر الشعبي العراقي: https://almasaha.pages.dev/iraqi-poetry
+
+## المساحات الصوتية والمرئية والمجتمعية
+- الأغاني والشعر الصوتي: https://almasaha.pages.dev/audio
+- البودكاست: https://almasaha.pages.dev/podcasts
+- المرئيات: https://almasaha.pages.dev/videos
+- دليل الكتّاب والشعراء: https://almasaha.pages.dev/authors
+- تقديم قصيدة للمراجعة: https://almasaha.pages.dev/submit-poem
+- الانضمام إلى الفريق والكتّاب: https://almasaha.pages.dev/join
+
+## هيكل الروابط الديناميكية للمحتوى المنشور
+- المقالات والقصائد: `https://almasaha.pages.dev/article/{slug}`
+- ملفات الكتّاب والشعراء: `https://almasaha.pages.dev/author/{slug}`
+- الأعمال الصوتية: `https://almasaha.pages.dev/audio/{slug}`
+- حلقات البودكاست: `https://almasaha.pages.dev/podcast/{slug}`
+- المرئيات: `https://almasaha.pages.dev/video/{slug}`

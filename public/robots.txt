@@ -1,3 +1,84 @@
+# =====================================================================
+# مجلة المساحة | ALMASAHA — robots.txt
+# https://almasaha.pages.dev/
+#
+# السياسة المعتمدة:
+# 1) السماح لمحركات البحث الرسمية وروبوتات البحث/الاستشهاد في أنظمة الذكاء الاصطناعي
+#    بفهرسة الصفحات العامة فقط.
+# 2) منع روبوتات التدريب الآلي (AI Training Crawlers) من سحب المحتوى تلقائياً
+#    دون موافقة مسبقة من إدارة المجلة.
+# 3) حماية الصفحات الخاصة ولوحة الإدارة والحسابات في جميع الحالات.
+# =====================================================================
+
+# --- 1) Traditional Search Engines (Allowed on Public Pages) ---
+User-agent: Googlebot
+User-agent: Googlebot-Image
+User-agent: Googlebot-News
+User-agent: Googlebot-Video
+User-agent: Bingbot
+User-agent: msnbot
+User-agent: DuckDuckBot
+User-agent: Slurp
+User-agent: Bravebot
+User-agent: Applebot
+User-agent: Qwantify
+User-agent: Yandex
+Allow: /
+Allow: /googlebd860bd2dacb232e.html
+Disallow: /admin
+Disallow: /admin/
+Disallow: /profile
+Disallow: /profile/
+Disallow: /library
+Disallow: /library/
+Disallow: /notifications
+Disallow: /notifications/
+Disallow: /auth
+Disallow: /auth/
+
+# --- 2) AI Search & Real-Time Citation Bots (Allowed on Public Pages) ---
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: MistralAI-User
+User-agent: DuckAssistBot
+Allow: /
+Disallow: /admin
+Disallow: /admin/
+Disallow: /profile
+Disallow: /profile/
+Disallow: /library
+Disallow: /library/
+Disallow: /notifications
+Disallow: /notifications/
+Disallow: /auth
+Disallow: /auth/
+
+# --- 3) AI Training & Bulk Scraping Bots (Explicitly Blocked Pending Approval) ---
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: anthropic-ai
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: CCBot
+User-agent: Bytespider
+User-agent: Meta-ExternalAgent
+User-agent: Meta-ExternalFetcher
+User-agent: FacebookBot
+User-agent: Amazonbot
+User-agent: cohere-ai
+User-agent: cohere-training-data-crawler
+User-agent: Diffbot
+User-agent: omgili
+User-agent: omgilibot
+User-agent: ImagesiftBot
+User-agent: YouBot
+Disallow: /
+
+# --- 4) Default Rule for All Other Crawlers ---
 User-agent: *
 Allow: /
 Allow: /googlebd860bd2dacb232e.html

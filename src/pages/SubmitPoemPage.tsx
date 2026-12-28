@@ -14,7 +14,7 @@ import { useToast } from '../contexts/ToastContext';
 import { fetchAuthors, fetchCategories } from '../services/contentService';
 import { saveArticle } from '../services/adminService';
 import { submitApplication } from '../services/interactionService';
-import { applyPageSeo } from '../lib/seo';
+import { applyPageSeo, buildBreadcrumbSchema } from '../lib/seo';
 import { formatSupabaseError } from '../lib/supabase';
 import {
   CLASSICAL_POETRY_TYPES,
@@ -105,6 +105,10 @@ export function SubmitPoemPage() {
       title: 'تقديم قصيدة للمراجعة | المساحة',
       description: 'أرسل قصيدتك من الشعر الشعبي العراقي أو الشعر الفصيح لمراجعتها لدى هيئة تحرير مجلة المساحة قبل النشر.',
       path: '/submit-poem',
+      jsonLd: buildBreadcrumbSchema([
+        { name: 'الرئيسية', path: '/' },
+        { name: 'تقديم قصيدة للمراجعة', path: '/submit-poem' },
+      ]),
     });
     fetchCategories()
       .then(setCategories)
