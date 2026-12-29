@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, ChevronDown, Sparkles } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import {
   PLAYER_LOGOS,
   getPlayerLogoById,
@@ -26,9 +26,8 @@ export function PlayerLogoPicker({ value, onChange }: PlayerLogoPickerProps) {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <label className="text-xs font-bold text-ink inline-flex items-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5 text-accent" />
-          <span>شعار المشغّل</span>
+        <label className="text-xs font-bold text-ink">
+          شعار المشغّل
         </label>
         <span className="text-[11px] text-ink-muted font-mono tabular-nums">
           #{selectedLogo.code}

@@ -10,7 +10,6 @@ import {
   Music,
   Pause,
   Play,
-  Sparkles,
 } from 'lucide-react';
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
 import { useSiteControl } from '../../contexts/SiteControlContext';
@@ -184,9 +183,8 @@ export const HomeAudioWorksSection = memo(function HomeAudioWorksSection({
 
           <div className="min-w-0 flex-1 text-center sm:text-right space-y-2 w-full">
             <p className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[11px] text-ink-muted">
-              <span className="editorial-kicker inline-flex items-center gap-1">
-                <Sparkles className="w-3 h-3" />
-                <span>عمل مميز</span>
+              <span className="editorial-kicker">
+                عمل مميز
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-medium text-ink-secondary">
@@ -466,9 +464,8 @@ export const HomePodcastsSection = memo(function HomePodcastsSection({
             )}
           </div>
           <div className="min-w-0 flex-1 text-center sm:text-right space-y-1.5 w-full">
-            <p className="editorial-kicker inline-flex items-center gap-1">
-              <Sparkles className="w-3 h-3" />
-              <span>حلقة مميزة</span>
+            <p className="editorial-kicker">
+              حلقة مميزة
             </p>
             <Link to={`/podcast/${featuredEpisode.slug}`} className="block group">
               <h3 className="text-lg font-bold text-ink group-hover:text-accent transition-colors">
@@ -727,9 +724,8 @@ export const HomeVideosSection = memo(function HomeVideosSection({
             </div>
             <div className="sm:col-span-7 p-5 sm:p-7 flex flex-col justify-center space-y-2.5">
               <p className="flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
-                <span className="editorial-kicker inline-flex items-center gap-1">
-                  <Sparkles className="w-3 h-3" />
-                  <span>فيديو مميز</span>
+                <span className="editorial-kicker">
+                  فيديو مميز
                 </span>
                 {featuredVideo.category?.name_ar && (
                   <>

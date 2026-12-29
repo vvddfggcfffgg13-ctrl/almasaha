@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { MessageSquare, Sparkles } from 'lucide-react';
+import { MessageSquare } from 'lucide-react';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
 import { useAiStatus } from '../../contexts/AiStatusContext';
@@ -20,7 +20,7 @@ const AskAlmasahaDrawer = React.lazy(() =>
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
   const { currentEpisode, isExternalOnly } = useAudioPlayer();
-  const { askAlmasahaEnabled, showAiBadge, loaded } = useAiStatus();
+  const { askAlmasahaEnabled, loaded } = useAiStatus();
   const { showButton } = useSiteControl();
   const { pathname } = useLocation();
   const isAdminRoute = pathname.startsWith('/admin');
@@ -108,11 +108,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
             title="اسأل المساحة"
             className={`ios-tap fixed left-4 lg:left-6 ${askButtonBottomClass} z-30 h-11 px-4 rounded-full glass-strong hairline shadow-lg inline-flex items-center gap-2 text-xs font-bold text-ink hover:text-accent hover:border-accent/40 transition-all cursor-pointer`}
           >
-            {showAiBadge ? (
-              <Sparkles className="w-4 h-4 text-accent shrink-0" />
-            ) : (
-              <MessageSquare className="w-4 h-4 text-accent shrink-0" />
-            )}
+            <MessageSquare className="w-4 h-4 text-accent shrink-0" />
             <span className="hidden sm:inline">اسأل المساحة</span>
           </button>
 

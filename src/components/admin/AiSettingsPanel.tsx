@@ -17,7 +17,6 @@ import {
   RefreshCw,
   Server,
   ShieldCheck,
-  Sparkles,
   Trash2,
   Wifi,
   X,
@@ -702,7 +701,7 @@ export function AiSettingsPanel() {
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
                 <h2 className="text-sm font-bold text-ink flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-accent shrink-0" />
+                  <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
                   <span>إظهار علامة الذكاء الاصطناعي</span>
                 </h2>
                 <p className="text-xs text-ink-secondary leading-relaxed">

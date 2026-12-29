@@ -14,7 +14,7 @@ interface AiStatusContextValue {
 
 const AiStatusContext = createContext<AiStatusContextValue>({
   askAlmasahaEnabled: false,
-  showAiBadge: true,
+  showAiBadge: false,
   loaded: false,
   refreshStatus: async () => {},
   applyLocalStatus: () => {},
@@ -22,14 +22,13 @@ const AiStatusContext = createContext<AiStatusContextValue>({
 
 export function AiStatusProvider({ children }: { children: React.ReactNode }) {
   const [askAlmasahaEnabled, setAskAlmasahaEnabled] = useState(false);
-  const [showAiBadge, setShowAiBadge] = useState(true);
+  const [showAiBadge] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
   const refreshStatus = useCallback(async () => {
     try {
       const data = await fetchPublicAiStatus();
       setAskAlmasahaEnabled(data.askAlmasahaEnabled);
-      setShowAiBadge(data.showAiBadge);
     } catch {
       // Fail closed for public visitor assistant if status endpoint is unreachable
       setAskAlmasahaEnabled(false);
@@ -42,9 +41,6 @@ export function AiStatusProvider({ children }: { children: React.ReactNode }) {
     (next: { askAlmasahaEnabled?: boolean; showAiBadge?: boolean }) => {
       if (typeof next.askAlmasahaEnabled === 'boolean') {
         setAskAlmasahaEnabled(next.askAlmasahaEnabled);
-      }
-      if (typeof next.showAiBadge === 'boolean') {
-        setShowAiBadge(next.showAiBadge);
       }
       setLoaded(true);
     },

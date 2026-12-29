@@ -7,7 +7,6 @@ import {
   Link2,
   Loader2,
   Radio,
-  Sparkles,
   Upload,
   Youtube,
 } from 'lucide-react';
@@ -321,7 +320,7 @@ export function UnifiedMediaSourcePanel({
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-3.5 h-3.5" />
+                    <Link2 className="w-3.5 h-3.5" />
                     <span>جلب البيانات</span>
                   </>
                 )}

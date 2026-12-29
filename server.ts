@@ -39,7 +39,12 @@ import {
   handlePublicNewsListRequest,
   handleSiteControlRequest,
 } from './functions/_shared/news/handlers.ts';
-import type { NewsGeminiCaller } from './functions/_shared/news/newsAIService.ts';
+import {
+  extractHttpStatusFromError,
+  isRetryableGeminiStatus,
+  NewsGeminiError,
+  type NewsGeminiCaller,
+} from './functions/_shared/news/newsAIService.ts';
 import type { NewsRuntimeEnv } from './functions/_shared/news/vault.ts';
 
 dotenv.config();
@@ -59,6 +64,9 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     VITE_SITE_URL: process.env.VITE_SITE_URL,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    NEWS_GEMINI_API_KEY: process.env.NEWS_GEMINI_API_KEY,
+    GNEWS_API_KEY: process.env.GNEWS_API_KEY,
+    NEWS_API_KEY: process.env.NEWS_API_KEY,
     OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
     AI_KEY_ENCRYPTION_SECRET: process.env.AI_KEY_ENCRYPTION_SECRET,
     NEWS_CRON_SECRET: process.env.NEWS_CRON_SECRET,
@@ -112,7 +120,11 @@ const newsGeminiNodeCaller: NewsGeminiCaller = async ({
       steps?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
     };
     if (interaction?.status === 'failed' || interaction?.status === 'incomplete') {
-      throw new Error(`Google Gemini interaction status: ${interaction.status}.`);
+      throw new NewsGeminiError(`Google Gemini interaction status: ${interaction.status}.`, {
+        httpStatus: 502,
+        retryable: true,
+        model,
+      });
     }
     if (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) {
       return interaction.output_text.trim();
@@ -124,9 +136,22 @@ const newsGeminiNodeCaller: NewsGeminiCaller = async ({
       .join('\n')
       .trim();
     if (!text) {
-      throw new Error('أعاد Google Gemini استجابة فارغة.');
+      throw new NewsGeminiError('أعاد Google Gemini استجابة فارغة.', {
+        httpStatus: 502,
+        retryable: true,
+        model,
+      });
     }
     return text;
+  } catch (err) {
+    if (err instanceof NewsGeminiError) throw err;
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const status = extractHttpStatusFromError(err);
+    throw new NewsGeminiError(rawMsg, {
+      httpStatus: status,
+      retryable: isRetryableGeminiStatus(status, rawMsg),
+      model,
+    });
   } finally {
     clearTimeout(timer);
   }

@@ -34,7 +34,6 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   TrendingUp,
   Upload,
@@ -1440,7 +1439,7 @@ export function AdminDashboard() {
     {
       id: 'player-logos',
       label: 'شعارات المشغّل الصوتي',
-      icon: Sparkles,
+      icon: SlidersHorizontal,
       group: 'audio-works',
       staffOnly: true,
     },
@@ -1499,7 +1498,7 @@ export function AdminDashboard() {
     { id: 'settings', label: 'الإعدادات', icon: Settings, group: 'system', adminOnly: true },
     { id: 'newsroom', label: 'غرفة أخبار المساحة', icon: Newspaper, group: 'system', founderOnly: true },
     { id: 'site-control', label: 'إدارة الأزرار والأقسام', icon: SlidersHorizontal, group: 'system', founderOnly: true },
-    { id: 'smart-editor', label: 'المحرر الذكي', icon: Sparkles, group: 'ai', founderOnly: true },
+    { id: 'smart-editor', label: 'المحرر الذكي', icon: FileEdit, group: 'ai', founderOnly: true },
     { id: 'ai-settings', label: 'إعدادات الذكاء الاصطناعي', icon: ShieldCheck, group: 'ai', founderOnly: true },
   ];
 
@@ -3162,7 +3161,7 @@ export function AdminDashboard() {
                           : 'bg-surface text-ink-secondary border-divider hover:text-ink'
                       }`}
                     >
-                      {group.id === 'smart_editor' && <Sparkles className="w-3.5 h-3.5" />}
+                      {group.id === 'smart_editor' && <FileEdit className="w-3.5 h-3.5" />}
                       <span>{group.label}</span>
                       {isSectionLoaded('articles') && (
                         <span

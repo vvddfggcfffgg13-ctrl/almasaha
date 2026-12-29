@@ -24,7 +24,6 @@ import {
   Search,
   Send,
   ShieldCheck,
-  Sparkles,
   User,
   UserRound,
   Users,
@@ -71,7 +70,7 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
   const { user, profile, role, unreadNotifications, signOut } = useAuth();
   const { settings, contactEmail } = useSiteSettings();
   const { showButton } = useSiteControl();
-  const { askAlmasahaEnabled, showAiBadge, loaded } = useAiStatus();
+  const { askAlmasahaEnabled, loaded } = useAiStatus();
   const { toast } = useToast();
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -369,11 +368,7 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
                 اسأل المساحة
               </p>
               <NavLink to="/ask" onClick={onClose} className={linkClass}>
-                {showAiBadge ? (
-                  <Sparkles className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-                ) : (
-                  <MessageSquare className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-                )}
+                <MessageSquare className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
                 <span>اسأل المساحة</span>
               </NavLink>
             </section>

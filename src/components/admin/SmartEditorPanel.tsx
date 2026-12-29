@@ -22,7 +22,6 @@ import {
   Save,
   Send,
   ShieldCheck,
-  Sparkles,
   Square,
   Trash2,
   Undo2,
@@ -898,7 +897,7 @@ export function SmartEditorPanel({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <h2 className="text-lg font-bold text-ink flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-accent" />
+              <Edit3 className="w-5 h-5 text-accent" />
               <span>المحرر الذكي للمؤسس الأعلى</span>
             </h2>
             <p className="text-xs text-ink-secondary leading-relaxed max-w-2xl">
@@ -1060,7 +1059,7 @@ export function SmartEditorPanel({
               {generating ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Sparkles className="w-4 h-4" />
+                <Edit3 className="w-4 h-4" />
               )}
               <span>
                 {generating

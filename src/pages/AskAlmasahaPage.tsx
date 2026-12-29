@@ -8,18 +8,18 @@ import { useSiteControl } from '../contexts/SiteControlContext';
 import { applyPageSeo } from '../lib/seo';
 
 export function AskAlmasahaPage() {
-  const { askAlmasahaEnabled, showAiBadge, loaded } = useAiStatus();
+  const { askAlmasahaEnabled, loaded } = useAiStatus();
   const { showButton } = useSiteControl();
 
   useEffect(() => {
     applyPageSeo({
-      title: showAiBadge ? 'اسأل المساحة | المساعد الذكي للقراء' : 'اسأل المساحة',
+      title: 'اسأل المساحة',
       description:
         'ابحث باللغة العربية عن المقالات والقصائد والكتّاب والموضوعات المنشورة فعلياً داخل مجلة المساحة واحصل على روابط مباشرة.',
       path: '/ask',
       noindex: loaded && !askAlmasahaEnabled,
     });
-  }, [showAiBadge, loaded, askAlmasahaEnabled]);
+  }, [loaded, askAlmasahaEnabled]);
 
   if (!loaded) {
     return (
@@ -67,7 +67,7 @@ export function AskAlmasahaPage() {
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6 animate-soft-enter">
       <EditorialPageHeader
-        kicker={showAiBadge ? 'المساعد الذكي للقراء' : 'البحث في أرشيف المجلة'}
+        kicker="البحث في أرشيف المجلة"
         title="اسأل المساحة"
         description="ابحث باللغة العربية الطبيعية داخل المواد والقصائد المنشورة فعلياً في مجلة المساحة، دون الحاجة لتسجيل الدخول."
       />

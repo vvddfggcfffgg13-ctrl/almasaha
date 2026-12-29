@@ -7,7 +7,6 @@ import {
   Palette,
   Plus,
   Search,
-  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -337,7 +336,7 @@ export function SmartEditorMediaStudio({
       <div className="p-4 rounded-2xl bg-surface/65 hairline space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-bold text-ink flex items-center gap-1.5">
-            <Sparkles className="w-4 h-4 text-accent" />
+            <Palette className="w-4 h-4 text-accent" />
             <span>الغلاف التحريري (16:9 — مستقل عن الصور الداخلية)</span>
           </h3>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -447,7 +446,7 @@ export function SmartEditorMediaStudio({
                 onClick={() => void handleGenerateDesignedCover()}
                 className="px-3 py-1.5 rounded-lg bg-accent text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
-                {designingCover ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                {designingCover ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Palette className="w-3.5 h-3.5" />}
                 <span>إعادة توليد التصميم</span>
               </button>
             </div>

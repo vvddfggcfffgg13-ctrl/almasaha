@@ -3,7 +3,7 @@
  * Uses ONLY existing Supabase tables (zero new tables created!):
  *   - public.site_settings (public read, admin write):
  *       * key = 'site_control'   -> Site Control button/section visibility
- *       * key = 'news_config'    -> News Coverage Control, RSS sources, auto-publish & public AI meta
+ *       * key = 'news_config'    -> News Coverage Control, time cutoff, RSS sources, metrics & public AI meta
  *       * key = 'news_items'     -> Published news items (100% isolated from public.articles)
  *   - public.audit_logs (admin-only RLS):
  *       * entity_type = 'news_ai_vault_snapshot', entity_id = 'news_ai_vault_v1'
@@ -12,8 +12,14 @@
  *       * entity_type = 'news_draft_queue', entity_id = 'news_queue_v1'
  *         -> Admin-only review/pending_ai/rejected/archived news queue + logs.
  *
- * Also mirrors to Cloudflare KV when AI_CONFIG_KV or NEWS_CONFIG_KV is bound
- * under dedicated `almasaha:news_*` keys so it never collides with Smart Editor.
+ * Also mirrors to Cloudflare KV when AI_CONFIG_KV or NEWS_CONFIG_KV is bound.
+ *
+ * KEY RESOLUTION PRIORITY (Root-cause fix):
+ *   1. Dedicated encrypted Newsroom vault key (if present)
+ *   2. env.NEWS_GEMINI_API_KEY (server secret env var)
+ *   3. env.GEMINI_API_KEY (server secret env var fallback)
+ * Never leaks raw keys to browser responses or error logs.
+ * Never falsely claims "key missing" when a valid server env key is configured.
  */
 
 import {
@@ -25,12 +31,15 @@ import type { AiRuntimeEnv } from '../ai/types.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
 import {
   createDefaultNewsConfig,
+  DEFAULT_NEWS_FALLBACK_MODELS,
   NEWS_GEMINI_MODELS,
   normalizeNewsConfig,
   type NewsAiConfigResponse,
+  type NewsAiKeySource,
   type NewsConfig,
   type NewsItem,
   type NewsLogEntry,
+  type NewsSearchProviderConfig,
 } from '../../../src/lib/newsTypes.ts';
 import {
   createDefaultSiteControlConfig,
@@ -45,6 +54,9 @@ export interface NewsRuntimeEnv extends AiRuntimeEnv {
     delete?: (key: string) => Promise<void>;
   };
   NEWS_CRON_SECRET?: string;
+  NEWS_GEMINI_API_KEY?: string;
+  GNEWS_API_KEY?: string;
+  NEWS_API_KEY?: string;
 }
 
 const SITE_CONTROL_KEY = 'site_control';
@@ -66,9 +78,9 @@ const AUDIT_NEWS_QUEUE_ID = 'news_queue_v1';
 const AUDIT_NEWS_QUEUE_ACTION = 'news_queue_sync';
 
 const SUPABASE_TIMEOUT_MS = 10_000;
-const MAX_PUBLISHED_ITEMS = 120;
-const MAX_QUEUE_ITEMS = 150;
-const MAX_LOGS = 80;
+const MAX_PUBLISHED_ITEMS = 160;
+const MAX_QUEUE_ITEMS = 220;
+const MAX_LOGS = 120;
 
 export interface NewsQueuePayload {
   items: NewsItem[];
@@ -82,6 +94,7 @@ interface NewsAiVaultPayload {
   maskedKey: string | null;
   enabled: boolean;
   model: string;
+  fallbackModels: string[];
   lastTestedAt: string | null;
   lastTestStatus: 'untested' | 'ok' | 'error';
   lastTestError: string | null;
@@ -102,6 +115,51 @@ function getKv(env: NewsRuntimeEnv) {
 function getEncryptionSecret(env: NewsRuntimeEnv): string | null {
   const s = (env.AI_KEY_ENCRYPTION_SECRET ?? '').trim();
   return s.length >= 16 ? s : null;
+}
+
+function getEnvNewsGeminiKey(env: NewsRuntimeEnv): { apiKey: string; source: NewsAiKeySource } | null {
+  const dedicated = (env.NEWS_GEMINI_API_KEY ?? '').trim();
+  if (dedicated.length >= 15) {
+    return { apiKey: dedicated, source: 'env_news' };
+  }
+  const sharedEnv = (env.GEMINI_API_KEY ?? '').trim();
+  if (sharedEnv.length >= 15) {
+    return { apiKey: sharedEnv, source: 'env_gemini' };
+  }
+  return null;
+}
+
+export function getSearchProviderStatus(
+  env: NewsRuntimeEnv,
+  config: NewsConfig
+): NewsSearchProviderConfig {
+  const hasGnews = Boolean((env.GNEWS_API_KEY ?? '').trim());
+  const hasNewsApi = Boolean((env.NEWS_API_KEY ?? '').trim());
+  const configured = hasGnews || hasNewsApi;
+  const provider: 'none' | 'gnews' | 'newsapi' =
+    config.searchProvider.provider === 'gnews' && hasGnews
+      ? 'gnews'
+      : config.searchProvider.provider === 'newsapi' && hasNewsApi
+      ? 'newsapi'
+      : hasGnews
+      ? 'gnews'
+      : hasNewsApi
+      ? 'newsapi'
+      : config.searchProvider.provider;
+
+  return {
+    ...config.searchProvider,
+    provider,
+    configured,
+    lastStatus: !configured
+      ? 'unconfigured'
+      : config.searchProvider.lastStatus === 'unconfigured'
+      ? 'idle'
+      : config.searchProvider.lastStatus,
+    lastError: !configured
+      ? 'لا يوجد مفتاح API لمزود بحث إخباري خارجي (GNEWS_API_KEY أو NEWS_API_KEY) في متغيرات الخادم.'
+      : config.searchProvider.lastError ?? null,
+  };
 }
 
 function getSupabaseConfig(env: NewsRuntimeEnv): {
@@ -274,28 +332,18 @@ export async function writeSiteControl(
   const next = normalizeSiteControlConfig(rawConfig);
   next.updatedAt = new Date().toISOString();
   const kv = getKv(env);
-  let persisted = false;
   if (getSupabaseConfig(env)) {
-    const ok = await writeSiteSetting(env, SITE_CONTROL_KEY, next, authCtx);
-    if (ok) persisted = true;
+    await writeSiteSetting(env, SITE_CONTROL_KEY, next, authCtx).catch(() => false);
   }
   if (kv) {
-    try {
-      await kv.put(KV_SITE_CONTROL_KEY, JSON.stringify(next));
-      persisted = true;
-    } catch {
-      // Ignore
-    }
+    await kv.put(KV_SITE_CONTROL_KEY, JSON.stringify(next)).catch(() => undefined);
   }
   memSiteControl = next;
-  if (!persisted && getSupabaseConfig(env)) {
-    // Keep in-memory copy updated and return it gracefully
-  }
   return next;
 }
 
 /* ============================================================================
- * 2. NEWS CONFIG STORAGE (coverage, RSS sources, auto-publish, public AI meta)
+ * 2. NEWS CONFIG STORAGE (coverage, time cutoff, RSS sources, metrics, public AI meta)
  * ============================================================================ */
 export async function readNewsConfig(env: NewsRuntimeEnv): Promise<NewsConfig> {
   try {
@@ -381,7 +429,7 @@ export async function writePublishedNewsItems(
 }
 
 /* ============================================================================
- * 4. ADMIN-ONLY NEWS QUEUE & LOGS (review, pending_ai, rejected, archived)
+ * 4. ADMIN-ONLY NEWS QUEUE & LOGS (Gemini Processing Queue, review, rejected, archived)
  * ============================================================================ */
 function emptyQueue(): NewsQueuePayload {
   return { items: [], logs: [], updatedAt: new Date().toISOString() };
@@ -420,7 +468,13 @@ export async function readNewsQueue(
   } catch {
     // Ignore
   }
-  return memNewsQueue ?? emptyQueue();
+  return memNewsQueue
+    ? {
+        items: [...memNewsQueue.items],
+        logs: [...memNewsQueue.logs],
+        updatedAt: memNewsQueue.updatedAt,
+      }
+    : emptyQueue();
 }
 
 export async function writeNewsQueue(
@@ -463,7 +517,7 @@ export function appendNewsLog(
 
 /* ============================================================================
  * 5. ISOLATED NEWSROOM GEMINI AI VAULT (Founder ONLY, AES-256-GCM encrypted)
- *    Completely separate from Smart Editor (ai_vault_v1) — ZERO shared keys!
+ *    + Server Env Var Fallback (NEWS_GEMINI_API_KEY -> GEMINI_API_KEY)
  * ============================================================================ */
 function emptyAiVault(): NewsAiVaultPayload {
   return {
@@ -472,6 +526,7 @@ function emptyAiVault(): NewsAiVaultPayload {
     maskedKey: null,
     enabled: true,
     model: 'gemini-helium',
+    fallbackModels: [...DEFAULT_NEWS_FALLBACK_MODELS],
     lastTestedAt: null,
     lastTestStatus: 'untested',
     lastTestError: null,
@@ -496,14 +551,22 @@ async function readNewsAiVault(
   const backend = resolveVaultBackend(env, authCtx);
   const kv = getKv(env);
   if (backend === 'cloudflare_kv' && kv) {
-    const raw = await kv.get(KV_NEWS_AI_VAULT_KEY);
-    if (raw) {
-      return { ...emptyAiVault(), ...(JSON.parse(raw) as Partial<NewsAiVaultPayload>) };
+    try {
+      const raw = await kv.get(KV_NEWS_AI_VAULT_KEY);
+      if (raw) {
+        return { ...emptyAiVault(), ...(JSON.parse(raw) as Partial<NewsAiVaultPayload>) };
+      }
+    } catch {
+      // Fall through to memory
     }
   } else if (backend === 'supabase_vault') {
-    const snap = await readAuditSnapshot(env, AUDIT_NEWS_VAULT_ENTITY, AUDIT_NEWS_VAULT_ID, authCtx);
-    if (snap.found && snap.details?.vault) {
-      return { ...emptyAiVault(), ...(snap.details.vault as Partial<NewsAiVaultPayload>) };
+    try {
+      const snap = await readAuditSnapshot(env, AUDIT_NEWS_VAULT_ENTITY, AUDIT_NEWS_VAULT_ID, authCtx);
+      if (snap.found && snap.details?.vault) {
+        return { ...emptyAiVault(), ...(snap.details.vault as Partial<NewsAiVaultPayload>) };
+      }
+    } catch {
+      // Fall through to memory
     }
   }
   return memNewsAiVault ? { ...memNewsAiVault } : emptyAiVault();
@@ -542,29 +605,58 @@ export async function getPublicNewsAiConfig(
   const vault = await readNewsAiVault(env, authCtx);
   const backend = resolveVaultBackend(env, authCtx);
   const hasSecret = Boolean(getEncryptionSecret(env));
+  const envKey = getEnvNewsGeminiKey(env);
+
+  let keySource: NewsAiKeySource = 'none';
+  let maskedKey: string | null = null;
+  let hasKey = false;
+
+  if (vault.encryptedKey) {
+    keySource = 'vault';
+    maskedKey = vault.maskedKey;
+    hasKey = true;
+  } else if (envKey) {
+    keySource = envKey.source;
+    maskedKey = maskApiKey(envKey.apiKey);
+    hasKey = true;
+  }
+
   const warnings: string[] = [];
 
-  if (backend === 'supabase_vault' && !hasSecret) {
+  if (backend === 'supabase_vault' && !hasSecret && !envKey) {
     warnings.push(
-      'لحفظ مفتاح Gemini بشكل دائم ومشفّر في Supabase، أضف المتغير AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في إعدادات بيئة الخادم.'
+      'لحفظ مفتاح Gemini بشكل دائم ومشفّر في Supabase، أضف AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) أو عرّف NEWS_GEMINI_API_KEY في متغيرات الخادم.'
     );
   }
-  if (backend === 'server_memory') {
+  if (backend === 'server_memory' && !envKey) {
     warnings.push(
-      'يُحفظ المفتاح حالياً في ذاكرة الخادم المؤقتة المشفّرة (يُفقد بعد إعادة التشغيل). لحفظ دائم، اربط Supabase أو Cloudflare KV مع AI_KEY_ENCRYPTION_SECRET.'
+      'يُحفظ المفتاح حالياً في ذاكرة الخادم المؤقتة المشفّرة. لحفظ دائم دون فقدانه عند إعادة التشغيل، أضف NEWS_GEMINI_API_KEY في الأسرار أو اربط Supabase/KV.'
     );
   }
-  if (!vault.encryptedKey) {
+  if (!hasKey) {
     warnings.push(
-      'لم يُضَف مفتاح Google Gemini الخاص بغرفة الأخبار بعد. أضفه من Google AI Studio لتفعيل إعادة الصياغة والتحليل التلقائي.'
+      'لم يُعثر على مفتاح Google Gemini في خزنة غرفة الأخبار ولا في متغيرات البيئة (NEWS_GEMINI_API_KEY / GEMINI_API_KEY). أضفه لتفعيل المعالجة التلقائية.'
     );
+  } else if (keySource === 'env_news') {
+    warnings.push('يتم استخدام المفتاح المخصّص لغرفة الأخبار من متغير البيئة NEWS_GEMINI_API_KEY.');
+  } else if (keySource === 'env_gemini') {
+    warnings.push('يتم استخدام المفتاح الاحتياطي من متغير البيئة GEMINI_API_KEY. يمكنك إضافة مفتاح مستقل داخل الخزنة أو NEWS_GEMINI_API_KEY.');
   }
 
+  const validModel = NEWS_GEMINI_MODELS.some((m) => m.id === vault.model)
+    ? vault.model
+    : 'gemini-helium';
+
   return {
-    hasKey: Boolean(vault.encryptedKey),
-    maskedKey: vault.maskedKey,
+    hasKey,
+    keySource,
+    maskedKey,
     enabled: vault.enabled,
-    model: vault.model,
+    model: validModel,
+    fallbackModels:
+      Array.isArray(vault.fallbackModels) && vault.fallbackModels.length > 0
+        ? vault.fallbackModels.filter((m) => NEWS_GEMINI_MODELS.some((x) => x.id === m))
+        : [...DEFAULT_NEWS_FALLBACK_MODELS],
     availableModels: NEWS_GEMINI_MODELS.map((m) => ({ ...m })),
     storageBackend: backend,
     encryptionReady: backend === 'server_memory' || hasSecret,
@@ -581,6 +673,7 @@ export async function saveNewsAiConfig(
   input: {
     apiKey?: string;
     model?: string;
+    fallbackModels?: string[];
     enabled?: boolean;
   },
   authCtx?: VaultAuthContext
@@ -618,6 +711,13 @@ export async function saveNewsAiConfig(
     }
   }
 
+  if (Array.isArray(input.fallbackModels)) {
+    const cleaned = Array.from(
+      new Set(input.fallbackModels.filter((m) => NEWS_GEMINI_MODELS.some((x) => x.id === m)))
+    );
+    if (cleaned.length > 0) vault.fallbackModels = cleaned;
+  }
+
   if (typeof input.enabled === 'boolean') {
     vault.enabled = input.enabled;
   }
@@ -629,6 +729,7 @@ export async function saveNewsAiConfig(
   newsCfg.ai = {
     enabled: vault.enabled,
     model: vault.model,
+    fallbackModels: vault.fallbackModels,
     lastTestedAt: vault.lastTestedAt,
     lastTestStatus: vault.lastTestStatus,
     lastTestError: vault.lastTestError,
@@ -663,39 +764,83 @@ export async function recordNewsAiTestResult(
   env: NewsRuntimeEnv,
   status: 'ok' | 'error',
   errorMsg: string | null,
-  authCtx?: VaultAuthContext
+  authCtx?: VaultAuthContext,
+  testedModel?: string
 ): Promise<void> {
   const vault = await readNewsAiVault(env, authCtx);
   const now = new Date().toISOString();
   vault.lastTestedAt = now;
   vault.lastTestStatus = status;
-  vault.lastTestError = errorMsg ? errorMsg.slice(0, 300) : null;
-  await writeNewsAiVault(env, vault, authCtx);
+  vault.lastTestError = errorMsg ? errorMsg.slice(0, 320) : null;
+  if (testedModel && NEWS_GEMINI_MODELS.some((m) => m.id === testedModel)) {
+    // Do not overwrite user primary model; keep test record clean
+  }
+  await writeNewsAiVault(env, vault, authCtx).catch(() => undefined);
 
   const newsCfg = await readNewsConfig(env);
   newsCfg.ai.lastTestedAt = now;
   newsCfg.ai.lastTestStatus = status;
   newsCfg.ai.lastTestError = vault.lastTestError;
-  await writeNewsConfig(env, newsCfg, authCtx);
+  await writeNewsConfig(env, newsCfg, authCtx).catch(() => undefined);
 }
 
 /**
- * Resolves the decrypted Gemini API key strictly on the server for Newsroom AI Engine ONLY.
- * Never returns the key to any browser response or logs it.
- * Note: Does NOT read from Smart Editor vault.
+ * Resolves the server-side Gemini API key with strict priority:
+ *   1. Dedicated encrypted Newsroom vault key (`news_ai_vault_v1`)
+ *   2. env.NEWS_GEMINI_API_KEY
+ *   3. env.GEMINI_API_KEY
+ * Never exposes the raw key to any browser response or logs.
+ * Never reads from Smart Editor vault (`ai_vault_v1`).
  */
 export async function resolveNewsGeminiCredential(
   env: NewsRuntimeEnv,
   authCtx?: VaultAuthContext
-): Promise<{ apiKey: string; model: string; enabled: boolean } | null> {
+): Promise<{
+  apiKey: string;
+  model: string;
+  fallbackModels: string[];
+  enabled: boolean;
+  keySource: NewsAiKeySource;
+} | null> {
   const vault = await readNewsAiVault(env, authCtx);
-  if (!vault.encryptedKey) return null;
-  const secret = getEncryptionSecret(env);
-  const apiKey = (await decryptApiKey(vault.encryptedKey, secret)).trim();
-  if (!apiKey) return null;
-  return {
-    apiKey,
-    model: vault.model || 'gemini-helium',
-    enabled: vault.enabled !== false,
-  };
+  const model = NEWS_GEMINI_MODELS.some((m) => m.id === vault.model)
+    ? vault.model
+    : 'gemini-helium';
+  const fallbackModels =
+    Array.isArray(vault.fallbackModels) && vault.fallbackModels.length > 0
+      ? vault.fallbackModels.filter((m) => NEWS_GEMINI_MODELS.some((x) => x.id === m))
+      : [...DEFAULT_NEWS_FALLBACK_MODELS];
+
+  // Priority 1: Dedicated Newsroom encrypted vault
+  if (vault.encryptedKey) {
+    try {
+      const secret = getEncryptionSecret(env);
+      const apiKey = (await decryptApiKey(vault.encryptedKey, secret)).trim();
+      if (apiKey) {
+        return {
+          apiKey,
+          model,
+          fallbackModels,
+          enabled: vault.enabled !== false,
+          keySource: 'vault',
+        };
+      }
+    } catch {
+      // Fall through cleanly to server env vars if vault decryption fails
+    }
+  }
+
+  // Priority 2 & 3: Server environment secrets
+  const envKey = getEnvNewsGeminiKey(env);
+  if (envKey) {
+    return {
+      apiKey: envKey.apiKey,
+      model,
+      fallbackModels,
+      enabled: vault.enabled !== false,
+      keySource: envKey.source,
+    };
+  }
+
+  return null;
 }

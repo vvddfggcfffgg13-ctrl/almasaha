@@ -9,18 +9,18 @@ import {
   Newspaper,
   RefreshCw,
   Search,
-  Sparkles,
 } from 'lucide-react';
 import { fetchPublicNews } from '../services/newsService';
 import {
+  formatIraqDisplay,
   getNewsCategoryLabel,
+  getNewsSubcategoryLabel,
   IRAQ_GOVERNORATES,
   NEWS_CATEGORIES,
   NEWS_COUNTRIES,
   type NewsItem,
 } from '../lib/newsTypes';
 import { applyPageSeo } from '../lib/seo';
-import { formatArabicDate } from '../lib/utils';
 
 export function NewsPage() {
   const [items, setItems] = useState<NewsItem[]>([]);
@@ -70,8 +70,10 @@ export function NewsPage() {
 
   const categoryTabs = useMemo(() => {
     const allowed = new Set(enabledCategories.length > 0 ? enabledCategories : NEWS_CATEGORIES.map((c) => c.id));
-    return NEWS_CATEGORIES.filter((c) => allowed.has(c.id));
-  }, [enabledCategories]);
+    if (items.length === 0) return NEWS_CATEGORIES.filter((c) => allowed.has(c.id));
+    const populated = new Set(items.map((i) => i.category));
+    return NEWS_CATEGORIES.filter((c) => allowed.has(c.id) && (populated.has(c.id) || c.id === category));
+  }, [enabledCategories, items, category]);
 
   const availableCountries = useMemo(() => {
     const fromItems = new Set(items.map((i) => i.countryCode).filter(Boolean) as string[]);
@@ -101,7 +103,7 @@ export function NewsPage() {
           {lastRunAt && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface hairline">
               <Clock className="w-3.5 h-3.5 text-accent" />
-              <span>آخر تحديث: {formatArabicDate(lastRunAt)}</span>
+              <span>آخر تحديث: {formatIraqDisplay(lastRunAt)}</span>
             </span>
           )}
           <button
@@ -266,16 +268,20 @@ export function NewsPage() {
                   <div className="pt-3 hairline-t flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                     <span className="inline-flex items-center gap-1.5">
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>المصدر: {lead.sourceName}</span>
+                      <span>
+                        المصدر: {lead.sourceName}
+                        {lead.additionalSources && lead.additionalSources.length > 0
+                          ? ` (+${lead.additionalSources.length} مصادر)`
+                          : ''}
+                      </span>
                     </span>
-                    <span className="inline-flex items-center gap-3">
-                      {lead.aiProcessed && (
-                        <span className="inline-flex items-center gap-1 text-accent">
-                          <Sparkles className="w-3 h-3" />
-                          صياغة محرّرة
+                    <span className="inline-flex items-center gap-2">
+                      {lead.subcategory && (
+                        <span className="text-ink-secondary">
+                          {getNewsSubcategoryLabel(lead.category, lead.subcategory)}
                         </span>
                       )}
-                      <span>{formatArabicDate(lead.publishedAt)}</span>
+                      <span>{formatIraqDisplay(lead.publishedAtIraq || lead.publishedAt)}</span>
                     </span>
                   </div>
                 </div>
@@ -308,6 +314,12 @@ export function NewsPage() {
                       <span className="font-semibold text-accent">
                         {getNewsCategoryLabel(item.category)}
                       </span>
+                      {item.subcategory && (
+                        <>
+                          <span aria-hidden="true">/</span>
+                          <span>{getNewsSubcategoryLabel(item.category, item.subcategory)}</span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span>{item.governorateNameAr || item.countryNameAr}</span>
                     </div>
@@ -318,8 +330,13 @@ export function NewsPage() {
                       {item.summary}
                     </p>
                     <div className="pt-2.5 hairline-t flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-                      <span className="truncate">{item.sourceName}</span>
-                      <span className="shrink-0">{formatArabicDate(item.publishedAt)}</span>
+                      <span className="truncate">
+                        {item.sourceName}
+                        {item.additionalSources && item.additionalSources.length > 0
+                          ? ` (+${item.additionalSources.length})`
+                          : ''}
+                      </span>
+                      <span className="shrink-0">{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
                     </div>
                   </div>
                 </Link>

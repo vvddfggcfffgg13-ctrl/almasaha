@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Film, Headphones, Music, Sparkles } from 'lucide-react';
+import { ArrowDown, ArrowUp, Film, Headphones, Music } from 'lucide-react';
 import {
   ALL_HOME_SECTIONS,
   normalizeHomepageMediaSettings,
@@ -109,9 +109,8 @@ export function HomepageMediaSettingsPanel({
 
       {/* Featured pinned items */}
       <div className="space-y-3.5 pt-2 hairline-t">
-        <h4 className="text-sm font-bold text-ink inline-flex items-center gap-1.5">
-          <Sparkles className="w-4 h-4 text-accent" />
-          <span>تثبيت المحتوى المميز في الصفحة الرئيسية (الأعمال المنشورة فقط)</span>
+        <h4 className="text-sm font-bold text-ink">
+          تثبيت المحتوى المميز في الصفحة الرئيسية (الأعمال المنشورة فقط)
         </h4>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

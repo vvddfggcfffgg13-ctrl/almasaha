@@ -9,7 +9,6 @@ import {
   MessageSquare,
   RotateCcw,
   Send,
-  Sparkles,
   Trash2,
   User,
   Video,
@@ -81,7 +80,7 @@ interface AskAlmasahaContentProps {
 }
 
 export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaContentProps) {
-  const { askAlmasahaEnabled, showAiBadge, loaded, applyLocalStatus } = useAiStatus();
+  const { askAlmasahaEnabled, loaded, applyLocalStatus } = useAiStatus();
   const [question, setQuestion] = useState('');
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -206,14 +205,12 @@ export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaCon
         <div className="shrink-0 px-5 py-4 flex items-center justify-between gap-3 hairline-b">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-9 h-9 rounded-xl bg-accent-soft text-accent inline-flex items-center justify-center shrink-0">
-              {showAiBadge ? <Sparkles className="w-4 h-4" /> : <MessageSquare className="w-4 h-4" />}
+              <MessageSquare className="w-4 h-4" />
             </span>
             <div className="min-w-0">
               <h2 className="text-base font-bold text-ink truncate">اسأل المساحة</h2>
               <p className="text-[11px] text-ink-muted truncate">
-                {showAiBadge
-                  ? 'مساعد ذكي يبحث في المحتوى المنشور فعلياً بالمجلة'
-                  : 'يبحث في المحتوى المنشور فعلياً بالمجلة'}
+                يبحث في المحتوى المنشور فعلياً بالمجلة
               </p>
             </div>
           </div>

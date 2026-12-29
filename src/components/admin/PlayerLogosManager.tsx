@@ -5,7 +5,6 @@ import {
   Info,
   Pause,
   Play,
-  Sparkles,
 } from 'lucide-react';
 import {
   PLAYER_LOGOS,
@@ -50,9 +49,8 @@ export function PlayerLogosManager() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-accent">
-            <Sparkles className="w-4 h-4" />
-            <span>النظام البصري للمشغّل الصوتي المركزي</span>
+          <div className="text-xs font-semibold text-accent">
+            النظام البصري للمشغّل الصوتي المركزي
           </div>
           <h2 className="text-xl sm:text-2xl font-bold text-ink">
             شعارات المشغّل الصوتي

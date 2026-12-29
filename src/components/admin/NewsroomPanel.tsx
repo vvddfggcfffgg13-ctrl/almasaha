@@ -17,7 +17,6 @@ import {
   Rss,
   Save,
   ShieldCheck,
-  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -35,8 +34,11 @@ import {
   testNewsRssSource,
 } from '../../services/newsService';
 import {
+  DEFAULT_TEST_CUTOFF_IRAQ_ISO,
+  formatIraqDisplay,
   getCountryNameAr,
   getNewsCategoryLabel,
+  getNewsSubcategoryLabel,
   IRAQ_GOVERNORATES,
   NEWS_CATEGORIES,
   NEWS_COUNTRIES,
@@ -79,6 +81,10 @@ export function NewsroomPanel() {
   const [geminiEnabled, setGeminiEnabled] = useState(true);
   const [testingGemini, setTestingGemini] = useState(false);
   const [savingGemini, setSavingGemini] = useState(false);
+  const [retryingQueue, setRetryingQueue] = useState(false);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [editCat, setEditCat] = useState<NewsCategoryId>('culture');
+  const [editSub, setEditSub] = useState<string>('');
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -119,16 +125,18 @@ export function NewsroomPanel() {
     }
   };
 
-  const handleRunPipeline = async () => {
-    setRunningPipeline(true);
+  const handleRunPipeline = async (mode: 'full' | 'ingest_only' | 'retry_queue' = 'full') => {
+    if (mode === 'retry_queue') setRetryingQueue(true);
+    else setRunningPipeline(true);
     try {
-      const res = await runNewsPipelineNow();
+      const res = await runNewsPipelineNow({ mode, forceRetryAll: mode === 'retry_queue' });
       toast(res.message, res.errors > 0 ? 'info' : 'success');
       await loadAll();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تشغيل دورة الأخبار.', 'error');
     } finally {
       setRunningPipeline(false);
+      setRetryingQueue(false);
     }
   };
 
@@ -226,10 +234,12 @@ export function NewsroomPanel() {
 
   const handleItemAction = async (
     itemId: string,
-    action: 'publish' | 'reject' | 'archive' | 'retry_ai' | 'delete'
+    action: 'publish' | 'reject' | 'archive' | 'retry_ai' | 'reprocess' | 'edit' | 'delete',
+    patch?: { title?: string; summary?: string; category?: string; subcategory?: string | null }
   ) => {
     try {
-      await performNewsItemAction(itemId, action);
+      await performNewsItemAction(itemId, action, patch);
+      setEditingItemId(null);
       toast('تم تنفيذ الإجراء بنجاح.', 'success');
       await loadAll();
     } catch (err) {
@@ -317,7 +327,16 @@ export function NewsroomPanel() {
           </Link>
           <button
             type="button"
-            onClick={handleRunPipeline}
+            onClick={() => void handleRunPipeline('retry_queue')}
+            disabled={retryingQueue || overview.stats.pendingAi === 0}
+            className="ios-tap h-9 px-3.5 rounded-xl bg-surface hairline text-xs font-semibold text-ink hover:text-accent inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+          >
+            {retryingQueue ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            <span>معالجة الانتظار ({overview.stats.pendingAi})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleRunPipeline('full')}
             disabled={runningPipeline}
             className="ios-tap h-9 px-4 rounded-xl bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer shadow-sm"
           >
@@ -400,6 +419,141 @@ export function NewsroomPanel() {
               <p className="text-[11px] text-ink-muted">مؤرشفة</p>
               <p className="text-lg font-bold text-ink-muted tabular-nums">{overview.stats.archived}</p>
             </div>
+          </div>
+
+          {/* Iraq clock & active cutoff strip */}
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="ios-card p-4 space-y-1">
+              <p className="text-[11px] text-ink-muted">الوقت الحالي في العراق (Asia/Baghdad)</p>
+              <p className="text-sm font-bold text-ink">{overview.stats.iraqNowDisplay}</p>
+            </div>
+            <div className="ios-card p-4 space-y-1">
+              <p className="text-[11px] text-ink-muted">بداية قبول الأخبار المعتمدة</p>
+              <p className="text-sm font-bold text-accent">{overview.stats.cutoffDisplay}</p>
+            </div>
+            <div className="ios-card p-4 space-y-1">
+              <p className="text-[11px] text-ink-muted">مزود البحث الإخباري الاحتياطي</p>
+              <p className={`text-sm font-bold ${overview.searchProviderStatus.configured ? 'text-emerald-600' : 'text-amber-600 dark:text-amber-400'}`}>
+                {overview.searchProviderStatus.configured
+                  ? `مهيأ (${overview.searchProviderStatus.provider.toUpperCase()})`
+                  : 'غير مهيأ (لا يوجد مفتاح API)'}
+              </p>
+            </div>
+          </div>
+
+          {/* Pipeline funnel counters */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="ios-card p-3.5">
+              <p className="text-[11px] text-ink-muted">مكتشف (آخر دورة)</p>
+              <p className="text-lg font-bold text-ink tabular-nums">{overview.stats.discovered}</p>
+            </div>
+            <div className="ios-card p-3.5">
+              <p className="text-[11px] text-ink-muted">مقبول زمنياً</p>
+              <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{overview.stats.timeAccepted}</p>
+            </div>
+            <div className="ios-card p-3.5">
+              <p className="text-[11px] text-ink-muted">مرفوض (قديم)</p>
+              <p className="text-lg font-bold text-rose-600 dark:text-rose-400 tabular-nums">{overview.stats.rejectedOld}</p>
+            </div>
+            <div className="ios-card p-3.5">
+              <p className="text-[11px] text-ink-muted">مرفوض (بلا تاريخ)</p>
+              <p className="text-lg font-bold text-rose-600 dark:text-rose-400 tabular-nums">{overview.stats.rejectedNoDate}</p>
+            </div>
+            <div className="ios-card p-3.5">
+              <p className="text-[11px] text-ink-muted">مكرر مدموج</p>
+              <p className="text-lg font-bold text-amber-600 dark:text-amber-400 tabular-nums">{overview.stats.duplicates}</p>
+            </div>
+            <div className="ios-card p-3.5">
+              <p className="text-[11px] text-ink-muted">عولج بـ Gemini</p>
+              <p className="text-lg font-bold text-accent tabular-nums">{overview.stats.processed}</p>
+            </div>
+          </div>
+
+          {/* Iraq time cutoff control */}
+          <div className="ios-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-ink">ضبط تاريخ ووقت بداية الأخبار (توقيت العراق Asia/Baghdad)</h3>
+                <p className="text-[11px] text-ink-muted">يُرفض تلقائياً أي خبر سابق لهذا التوقيت أو بلا تاريخ نشر أصلي موثوق.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSaveConfig()}
+                disabled={saving}
+                className="ios-tap h-8 px-3.5 rounded-lg bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>حفظ التوقيت</span>
+              </button>
+            </div>
+            <div className="grid sm:grid-cols-3 gap-3 text-xs">
+              <select
+                value={config.timeFilter.mode}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    timeFilter: {
+                      ...config.timeFilter,
+                      mode: e.target.value === 'dynamic_now' ? 'dynamic_now' : 'custom',
+                    },
+                  })
+                }
+                className="h-9 px-3 rounded-lg bg-surface hairline text-ink"
+              >
+                <option value="custom">تاريخ ووقت محدد (اختبار/تغطية)</option>
+                <option value="dynamic_now">نافذة ديناميكية (آخر N ساعة)</option>
+              </select>
+              {config.timeFilter.mode === 'custom' ? (
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={config.timeFilter.customCutoffIso}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      timeFilter: { ...config.timeFilter, customCutoffIso: e.target.value },
+                    })
+                  }
+                  placeholder={DEFAULT_TEST_CUTOFF_IRAQ_ISO}
+                  className="h-9 px-3 rounded-lg bg-surface hairline text-ink sm:col-span-2"
+                />
+              ) : (
+                <div className="flex items-center gap-2 sm:col-span-2">
+                  <span className="text-ink-muted">قبول الأخبار المنشورة خلال آخر:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={168}
+                    value={config.timeFilter.dynamicWindowHours}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        timeFilter: {
+                          ...config.timeFilter,
+                          dynamicWindowHours: Math.max(1, Number(e.target.value) || 24),
+                        },
+                      })
+                    }
+                    className="w-20 h-9 px-2 rounded-lg bg-surface hairline text-center text-ink"
+                  />
+                  <span className="text-ink-muted">ساعة بتوقيت العراق</span>
+                </div>
+              )}
+            </div>
+            <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline text-xs cursor-pointer">
+              <span className="font-semibold text-ink">التوازن التحريري (منع هيمنة الأخبار السياسية على العرض)</span>
+              <input
+                type="checkbox"
+                checked={config.autoPublish.editorialBalance}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    autoPublish: { ...config.autoPublish, editorialBalance: e.target.checked },
+                  })
+                }
+                className="w-4 h-4 accent-[var(--brand-accent)]"
+              />
+            </label>
           </div>
 
           <div className="ios-card p-5 space-y-3">
@@ -856,7 +1010,7 @@ export function NewsroomPanel() {
                         }`}
                       >
                         {src.lastStatus === 'ok'
-                          ? `متصل (${src.lastItemCount} خبر · ${src.lastLatencyMs ?? 0}ms)`
+                          ? `متصل (مستخرج ${src.lastItemCount} · مقبول ${src.lastAcceptedCount ?? 0} · ${src.lastLatencyMs ?? 0}ms)`
                           : src.lastStatus === 'error'
                           ? `خطأ: ${src.lastError}`
                           : 'لم يُختبر بعد'}
@@ -866,7 +1020,10 @@ export function NewsroomPanel() {
                       {src.url}
                     </p>
                     {src.lastFetchedAt && (
-                      <p className="text-[10px] text-ink-muted">آخر جلب: {formatArabicDate(src.lastFetchedAt)}</p>
+                      <p className="text-[10px] text-ink-muted">
+                        آخر جلب: {formatIraqDisplay(src.lastFetchedAt)}
+                        {src.lastSuccessAt ? ` · آخر نجاح: ${formatIraqDisplay(src.lastSuccessAt)}` : ''}
+                      </p>
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -921,8 +1078,8 @@ export function NewsroomPanel() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-2 text-xs font-semibold text-accent">
-                  <Sparkles className="w-4 h-4" />
-                  <span>NEWS AI ENGINE · معزول تماماً عن المحرر الذكي</span>
+                  <KeyRound className="w-4 h-4" />
+                  <span>NEWS AI ENGINE · معالجة معزولة عن المحرر</span>
                 </div>
                 <h3 className="text-lg font-bold text-ink">إعدادات Gemini للأخبار</h3>
                 <p className="text-xs text-ink-muted leading-relaxed">
@@ -958,8 +1115,20 @@ export function NewsroomPanel() {
                   {aiCfg?.hasKey ? `محفوظ ومشفّر (${aiCfg.maskedKey})` : 'لا يوجد مفتاح محفوظ'}
                 </p>
                 <p className="text-[11px] text-ink-muted">
-                  التخزين: {aiCfg?.storageBackend === 'cloudflare_kv' ? 'Cloudflare KV' : aiCfg?.storageBackend === 'supabase_vault' ? 'خزنة Supabase المشفّرة' : 'ذاكرة الخادم المؤقتة'}
+                  المصدر:{' '}
+                  {aiCfg?.keySource === 'vault'
+                    ? 'خزنة غرفة الأخبار المشفّرة'
+                    : aiCfg?.keySource === 'env_news'
+                    ? 'متغير البيئة NEWS_GEMINI_API_KEY'
+                    : aiCfg?.keySource === 'env_gemini'
+                    ? 'متغير البيئة GEMINI_API_KEY'
+                    : 'غير مضبوط'}
                 </p>
+                {aiCfg?.fallbackModels && aiCfg.fallbackModels.length > 0 && (
+                  <p className="text-[10px] text-ink-muted">
+                    النماذج الاحتياطية: {aiCfg.fallbackModels.join(' ← ')}
+                  </p>
+                )}
               </div>
               <div className="p-4 rounded-xl bg-surface-subtle/60 space-y-1">
                 <p className="text-[11px] text-ink-muted">آخر اختبار اتصال</p>
@@ -1089,10 +1258,18 @@ export function NewsroomPanel() {
                     <div className="space-y-1 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
                         <span className="font-semibold text-accent">{getNewsCategoryLabel(item.category)}</span>
+                        {item.subcategory && (
+                          <span>/ {getNewsSubcategoryLabel(item.category, item.subcategory)}</span>
+                        )}
                         <span>·</span>
                         <span>{item.governorateNameAr || item.countryNameAr}</span>
                         <span>·</span>
                         <span>{item.sourceName}</span>
+                        {item.additionalSources && item.additionalSources.length > 0 && (
+                          <span className="text-accent">(+{item.additionalSources.length} مصادر مدموجة)</span>
+                        )}
+                        <span>·</span>
+                        <span>{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
                         {item.isSensitive && <span className="text-amber-700 dark:text-amber-300 font-semibold">حساس</span>}
                       </div>
                       <h4 className="text-sm sm:text-base font-bold text-ink leading-snug">{item.title}</h4>
@@ -1101,7 +1278,54 @@ export function NewsroomPanel() {
                         <p className="text-[11px] text-amber-700 dark:text-amber-300">السبب: {item.reviewReason}</p>
                       )}
                       {item.lastError && (
-                        <p className="text-[11px] text-rose-600 dark:text-rose-400">الخطأ: {item.lastError}</p>
+                        <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                          الخطأ{item.lastHttpStatus ? ` (HTTP ${item.lastHttpStatus})` : ''}: {item.lastError}
+                        </p>
+                      )}
+                      {editingItemId === item.id && (
+                        <div className="pt-2 flex flex-wrap items-center gap-2">
+                          <select
+                            value={editCat}
+                            onChange={(e) => {
+                              setEditCat(e.target.value as NewsCategoryId);
+                              setEditSub('');
+                            }}
+                            className="h-8 px-2.5 rounded-lg bg-surface hairline text-xs text-ink"
+                          >
+                            {NEWS_CATEGORIES.map((c) => (
+                              <option key={c.id} value={c.id}>{c.labelAr}</option>
+                            ))}
+                          </select>
+                          <select
+                            value={editSub}
+                            onChange={(e) => setEditSub(e.target.value)}
+                            className="h-8 px-2.5 rounded-lg bg-surface hairline text-xs text-ink"
+                          >
+                            <option value="">بدون تصنيف فرعي</option>
+                            {(NEWS_CATEGORIES.find((c) => c.id === editCat)?.subcategories ?? []).map((sc) => (
+                              <option key={sc.id} value={sc.id}>{sc.labelAr}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleItemAction(item.id, 'edit', {
+                                category: editCat,
+                                subcategory: editSub || null,
+                              })
+                            }
+                            className="ios-tap h-8 px-3 rounded-lg bg-accent text-white text-xs font-semibold cursor-pointer"
+                          >
+                            حفظ التصنيف
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingItemId(null)}
+                            className="ios-tap h-8 px-3 rounded-lg bg-surface hairline text-xs text-ink-secondary cursor-pointer"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1116,16 +1340,25 @@ export function NewsroomPanel() {
                         <span>اعتماد ونشر</span>
                       </button>
                     )}
-                    {item.status === 'pending_ai' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleItemAction(item.id, 'retry_ai')}
-                        className="ios-tap h-8 px-3 rounded-lg bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>إعادة المعالجة</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingItemId(item.id);
+                        setEditCat(item.category);
+                        setEditSub(item.subcategory || '');
+                      }}
+                      className="ios-tap h-8 px-3 rounded-lg bg-surface hairline text-xs font-semibold text-ink hover:text-accent cursor-pointer"
+                    >
+                      تعديل التصنيف
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleItemAction(item.id, 'reprocess')}
+                      className="ios-tap h-8 px-3 rounded-lg bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>{item.status === 'pending_ai' ? 'معالجة الآن' : 'إعادة المعالجة'}</span>
+                    </button>
                     {item.status !== 'rejected' && (
                       <button
                         type="button"

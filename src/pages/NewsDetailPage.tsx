@@ -11,9 +11,13 @@ import {
   Tag,
 } from 'lucide-react';
 import { fetchPublicNewsDetail } from '../services/newsService';
-import { getNewsCategoryLabel, type NewsItem } from '../lib/newsTypes';
+import {
+  formatIraqDisplay,
+  getNewsCategoryLabel,
+  getNewsSubcategoryLabel,
+  type NewsItem,
+} from '../lib/newsTypes';
 import { applyPageSeo } from '../lib/seo';
-import { formatArabicDate } from '../lib/utils';
 import { ShareButtons } from '../components/ui/ShareButtons';
 
 function isSafeHttpUrl(raw: string): boolean {
@@ -110,6 +114,14 @@ export function NewsDetailPage() {
           <span className="font-semibold text-accent">
             {getNewsCategoryLabel(item.category)}
           </span>
+          {item.subcategory && (
+            <>
+              <span aria-hidden="true">/</span>
+              <span className="text-ink-secondary">
+                {getNewsSubcategoryLabel(item.category, item.subcategory)}
+              </span>
+            </>
+          )}
           <span aria-hidden="true">·</span>
           <span className="inline-flex items-center gap-1">
             <Globe className="w-3.5 h-3.5" />
@@ -127,7 +139,7 @@ export function NewsDetailPage() {
           <span aria-hidden="true">·</span>
           <span className="inline-flex items-center gap-1">
             <Clock className="w-3.5 h-3.5" />
-            {formatArabicDate(item.publishedAt)}
+            {formatIraqDisplay(item.publishedAtIraq || item.publishedAt)} بتوقيت العراق
           </span>
         </div>
 
@@ -179,6 +191,31 @@ export function NewsDetailPage() {
                 {kw}
               </span>
             ))}
+          </div>
+        )}
+        {item.additionalSources && item.additionalSources.length > 0 && (
+          <div className="pt-3 hairline-t space-y-2 text-xs">
+            <p className="font-semibold text-ink-secondary">مصادر إضافية غطّت الخبر ذاته:</p>
+            <div className="flex flex-wrap gap-2">
+              {item.additionalSources.map((src, i) =>
+                isSafeHttpUrl(src.url) ? (
+                  <a
+                    key={i}
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer nofollow"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-subtle text-ink hover:text-accent"
+                  >
+                    <span>{src.name}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                ) : (
+                  <span key={i} className="px-2.5 py-1 rounded-lg bg-surface-subtle text-ink-secondary">
+                    {src.name}
+                  </span>
+                )
+              )}
+            </div>
           </div>
         )}
         <div className="pt-3 hairline-t flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">

@@ -5,7 +5,15 @@
 
 import { verifyFounderRequest } from '../ai/auth.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
-import type { NewsAdminOverview, NewsRssSource } from '../../../src/lib/newsTypes.ts';
+import {
+  getIraqNowInfo,
+  NEWS_CATEGORIES,
+  resolveCutoffMs,
+  roundRobinBalanceByCategory,
+  type NewsAdminOverview,
+  type NewsCategoryId,
+  type NewsRssSource,
+} from '../../../src/lib/newsTypes.ts';
 import {
   processNewsItemWithGemini,
   testNewsGeminiConnection,
@@ -17,6 +25,7 @@ import {
   appendNewsLog,
   deleteNewsAiKey,
   getPublicNewsAiConfig,
+  getSearchProviderStatus,
   readNewsConfig,
   readNewsQueue,
   readPublishedNewsItems,
@@ -103,11 +112,19 @@ export async function handlePublicNewsListRequest(
         i.summary.toLowerCase().includes(q) ||
         i.keywords.some((k) => k.toLowerCase().includes(q)) ||
         i.countryNameAr.toLowerCase().includes(q) ||
-        (i.governorateNameAr || '').toLowerCase().includes(q)
+        (i.governorateNameAr || '').toLowerCase().includes(q) ||
+        (i.subcategory || '').toLowerCase().includes(q)
     );
   }
 
   const config = await readNewsConfig(env);
+  if ((!category || category === 'all') && config.autoPublish.editorialBalance) {
+    items = roundRobinBalanceByCategory(items);
+  }
+
+  const iraqNow = getIraqNowInfo();
+  const cutoffInfo = resolveCutoffMs(config.timeFilter);
+
   return json({
     ok: true,
     items,
@@ -115,6 +132,8 @@ export async function handlePublicNewsListRequest(
     enabledCategories: config.coverage.enabledCategories,
     scopes: config.coverage.scopes,
     lastRunAt: config.lastRunAt,
+    iraqNowDisplay: iraqNow.display,
+    cutoffDisplay: cutoffInfo.cutoffDisplay,
   });
 }
 
@@ -151,6 +170,11 @@ export async function handleNewsAdminOverviewRequest(
     readNewsQueue(env, vaultAuth),
   ]);
 
+  const iraqNow = getIraqNowInfo();
+  const cutoffInfo = resolveCutoffMs(config.timeFilter, iraqNow.ms);
+  const m = config.lastRunMetrics;
+  const searchProviderStatus = getSearchProviderStatus(env, config);
+
   const overview: NewsAdminOverview = {
     config,
     stats: {
@@ -163,7 +187,18 @@ export async function handleNewsAdminOverviewRequest(
       activeSources: config.sources.filter((s) => s.enabled && !s.excluded).length,
       okSources: config.sources.filter((s) => s.lastStatus === 'ok').length,
       errorSources: config.sources.filter((s) => s.lastStatus === 'error').length,
+      discovered: m?.discovered ?? 0,
+      timeAccepted: m?.timeAccepted ?? 0,
+      rejectedOld: m?.rejectedOld ?? 0,
+      rejectedNoDate: m?.rejectedNoDate ?? 0,
+      duplicates: m?.duplicates ?? 0,
+      processed: m?.processed ?? 0,
+      iraqNowIso: iraqNow.iso,
+      iraqNowDisplay: iraqNow.display,
+      cutoffDisplay: cutoffInfo.cutoffDisplay,
+      cutoffIso: cutoffInfo.cutoffIso,
     },
+    searchProviderStatus,
     publishedItems,
     queueItems: queue.items,
     logs: queue.logs,
@@ -197,7 +232,6 @@ export async function handleNewsAdminConfigRequest(
     const current = await readNewsConfig(env);
     const incoming = (body.config ?? body) as Partial<typeof current>;
 
-    // Validate all RSS source URLs strictly for SSRF safety
     const rawSources = Array.isArray(incoming.sources) ? incoming.sources : current.sources;
     const validSources: NewsRssSource[] = [];
     for (const s of rawSources) {
@@ -220,11 +254,16 @@ export async function handleNewsAdminConfigRequest(
       ...current,
       ...incoming,
       coverage: incoming.coverage ? { ...current.coverage, ...incoming.coverage } : current.coverage,
+      timeFilter: incoming.timeFilter
+        ? { ...current.timeFilter, ...incoming.timeFilter }
+        : current.timeFilter,
+      searchProvider: incoming.searchProvider
+        ? { ...current.searchProvider, ...incoming.searchProvider }
+        : current.searchProvider,
       autoPublish: incoming.autoPublish
         ? { ...current.autoPublish, ...incoming.autoPublish }
         : current.autoPublish,
       sources: validSources,
-      // Preserve server-verified AI metadata
       ai: current.ai,
     };
 
@@ -233,7 +272,7 @@ export async function handleNewsAdminConfigRequest(
     const logs = appendNewsLog(queue.logs, {
       level: 'info',
       stage: 'config',
-      message: 'تم تحديث إعدادات نطاق الأخبار والمصادر (تُطبق على الأخبار القادمة دون حذف القديمة).',
+      message: 'تم تحديث إعدادات نطاق الأخبار وتوقيت العراق والمصادر.',
     });
     await writeNewsQueue(env, { ...queue, logs }, vaultAuth);
 
@@ -272,7 +311,9 @@ export async function handleNewsSourceTestRequest(
 
   const result = await fetchRssSource(targetUrl, { maxItems: 5, timeoutMs: 12_000 });
   if (targetSource) {
-    targetSource.lastFetchedAt = new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    targetSource.lastFetchedAt = nowIso;
+    if (result.ok) targetSource.lastSuccessAt = nowIso;
     targetSource.lastStatus = result.ok ? 'ok' : 'error';
     targetSource.lastError = result.error;
     targetSource.lastItemCount = result.items.length;
@@ -285,13 +326,14 @@ export async function handleNewsSourceTestRequest(
     feedTitle: result.feedTitle,
     itemCount: result.items.length,
     latencyMs: result.latencyMs,
+    httpStatus: result.httpStatus,
     sampleTitles: result.items.slice(0, 3).map((i) => i.title),
     error: result.error,
   });
 }
 
 /* ============================================================================
- * PIPELINE RUN (MANUAL & CLOUDFLARE CRON TRIGGER)
+ * PIPELINE RUN (MANUAL, RETRY QUEUE & CLOUDFLARE CRON TRIGGER)
  * ============================================================================ */
 export async function handleNewsPipelineRunRequest(
   request: Request,
@@ -300,9 +342,23 @@ export async function handleNewsPipelineRunRequest(
 ): Promise<Response> {
   const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+
+  let body: { mode?: 'full' | 'ingest_only' | 'retry_queue'; forceRetryAll?: boolean } = {};
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    body = {};
+  }
+
+  const mode =
+    body.mode === 'ingest_only' || body.mode === 'retry_queue' ? body.mode : 'full';
+  const trigger = mode === 'retry_queue' ? 'retry_queue' : 'manual';
+
   const summary = await runNewsPipeline({
     env,
-    trigger: 'manual',
+    trigger,
+    mode,
+    forceRetryAll: Boolean(body.forceRetryAll),
     geminiCaller,
     authCtx: toVaultAuth(auth.session),
   });
@@ -337,7 +393,7 @@ export async function handleNewsPipelineCronRequest(
 }
 
 /* ============================================================================
- * NEWS ITEM ACTIONS (approve/publish, reject, archive, retry_ai, delete)
+ * NEWS ITEM ACTIONS (publish, reject, archive, retry_ai/reprocess, edit, delete)
  * ============================================================================ */
 export async function handleNewsItemActionRequest(
   request: Request,
@@ -349,9 +405,15 @@ export async function handleNewsItemActionRequest(
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = toVaultAuth(auth.session);
 
-  let body: { action?: string };
+  let body: {
+    action?: string;
+    title?: string;
+    summary?: string;
+    category?: string;
+    subcategory?: string | null;
+  };
   try {
-    body = (await request.json()) as { action?: string };
+    body = (await request.json()) as typeof body;
   } catch {
     return json({ ok: false, error: 'بيانات الإجراء غير صالحة.' }, 400);
   }
@@ -373,9 +435,38 @@ export async function handleNewsItemActionRequest(
 
   if (action === 'publish') {
     if (qIdx >= 0) queueItems.splice(qIdx, 1);
-    const updated = { ...item, status: 'published' as const, reviewReason: null, publishedAt: nowIso, updatedAt: nowIso };
+    const updated = {
+      ...item,
+      status: 'published' as const,
+      reviewReason: null,
+      publishedAt: item.publishedAt || nowIso,
+      updatedAt: nowIso,
+    };
     publishedItems = [updated, ...publishedItems.filter((i) => i.id !== item.id)];
-    logs = appendNewsLog(logs, { level: 'info', stage: 'publish', message: `تم اعتماد ونشر الخبر: «${updated.title.slice(0, 60)}»` });
+    logs = appendNewsLog(logs, {
+      level: 'info',
+      stage: 'publish',
+      message: `تم اعتماد ونشر الخبر: «${updated.title.slice(0, 60)}»`,
+    });
+  } else if (action === 'edit') {
+    const validCat = NEWS_CATEGORIES.some((c) => c.id === body.category)
+      ? (body.category as NewsCategoryId)
+      : item.category;
+    const updated = {
+      ...item,
+      title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 220) : item.title,
+      summary: typeof body.summary === 'string' && body.summary.trim() ? body.summary.trim().slice(0, 500) : item.summary,
+      category: validCat,
+      subcategory: body.subcategory !== undefined ? body.subcategory : item.subcategory,
+      updatedAt: nowIso,
+    };
+    if (pubIdx >= 0) publishedItems[pubIdx] = updated;
+    if (qIdx >= 0) queueItems[qIdx] = updated;
+    logs = appendNewsLog(logs, {
+      level: 'info',
+      stage: 'config',
+      message: `تم تعديل تصنيف/بيانات الخبر يدوياً: «${updated.title.slice(0, 50)}»`,
+    });
   } else if (action === 'reject') {
     if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
     const updated = { ...item, status: 'rejected' as const, updatedAt: nowIso };
@@ -387,16 +478,23 @@ export async function handleNewsItemActionRequest(
   } else if (action === 'delete') {
     if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
     if (qIdx >= 0) queueItems.splice(qIdx, 1);
-  } else if (action === 'retry_ai') {
+  } else if (action === 'retry_ai' || action === 'reprocess') {
     const cred = await resolveNewsGeminiCredential(env, vaultAuth);
     if (!cred) {
-      return json({ ok: false, error: 'مفتاح Gemini للأخبار غير مضبوط.' }, 400);
+      return json(
+        {
+          ok: false,
+          error: 'لم يُعثر على مفتاح Gemini في خزنة غرفة الأخبار ولا في متغيرات البيئة (NEWS_GEMINI_API_KEY / GEMINI_API_KEY).',
+        },
+        400
+      );
     }
     try {
       const draft = await processNewsItemWithGemini(
         {
           apiKey: cred.apiKey,
           model: cred.model,
+          fallbackModels: cred.fallbackModels,
           sourceName: item.sourceName,
           originalTitle: item.originalTitle,
           originalText: item.body || item.summary || item.originalTitle,
@@ -411,20 +509,31 @@ export async function handleNewsItemActionRequest(
         summary: draft.summary,
         body: draft.body,
         category: draft.category,
+        subcategory: draft.subcategory,
         keywords: draft.keywords,
         aiProcessed: true,
-        aiModel: cred.model,
+        aiModel: draft.usedModel,
         aiAttempts: item.aiAttempts + 1,
         lastError: null,
-        status: draft.requiresReview || draft.isSensitive ? ('review' as const) : ('review' as const),
+        lastHttpStatus: 200,
+        nextRetryAt: null,
+        status: 'review' as const,
         reviewReason: draft.reviewReason || 'أُعيدت صياغته عبر Gemini وبانتظار الاعتماد.',
         updatedAt: nowIso,
       };
       if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
       queueItems = [updated, ...queueItems.filter((i) => i.id !== item.id)];
     } catch (err) {
+      const updated = {
+        ...item,
+        aiAttempts: item.aiAttempts + 1,
+        lastError: err instanceof Error ? err.message : 'تعذّرت إعادة المعالجة.',
+        updatedAt: nowIso,
+      };
+      if (qIdx >= 0) queueItems[qIdx] = updated;
+      await writeNewsQueue(env, { items: queueItems, logs, updatedAt: nowIso }, vaultAuth);
       return json(
-        { ok: false, error: err instanceof Error ? err.message : 'تعذّرت إعادة المعالجة.' },
+        { ok: false, error: updated.lastError },
         502
       );
     }
@@ -486,7 +595,7 @@ export async function handleNewsArchiveOldRequest(
 }
 
 /* ============================================================================
- * ISOLATED NEWSROOM GEMINI AI SETTINGS (FOUNDER ONLY — NEVER SHARES WITH EDITOR)
+ * ISOLATED NEWSROOM GEMINI AI SETTINGS (FOUNDER ONLY)
  * ============================================================================ */
 export async function handleNewsAiConfigRequest(
   request: Request,
@@ -502,9 +611,9 @@ export async function handleNewsAiConfigRequest(
   }
 
   if (request.method === 'PUT' || request.method === 'POST') {
-    let body: { apiKey?: string; model?: string; enabled?: boolean };
+    let body: { apiKey?: string; model?: string; fallbackModels?: string[]; enabled?: boolean };
     try {
-      body = (await request.json()) as { apiKey?: string; model?: string; enabled?: boolean };
+      body = (await request.json()) as typeof body;
     } catch {
       return json({ ok: false, error: 'صيغة البيانات غير صالحة.' }, 400);
     }
@@ -533,17 +642,36 @@ export async function handleNewsAiTestRequest(
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = toVaultAuth(auth.session);
 
-  let cred: { apiKey: string; model: string; enabled: boolean } | null = null;
+  let cred: Awaited<ReturnType<typeof resolveNewsGeminiCredential>> = null;
   try {
     cred = await resolveNewsGeminiCredential(env, vaultAuth);
   } catch {
-    return json({ ok: false, error: 'تعذّر فك تشفير مفتاح Gemini المحفوظ. أعد إدخاله من جديد.' }, 400);
+    return json({ ok: false, error: 'تعذّر فك تشفير مفتاح Gemini المحفوظ. أعد إدخاله أو أضف NEWS_GEMINI_API_KEY.' }, 400);
   }
   if (!cred) {
-    return json({ ok: false, error: 'لم يتم إدخال مفتاح Google Gemini لغرفة الأخبار بعد.' }, 400);
+    return json(
+      {
+        ok: false,
+        error: 'لم يُعثر على مفتاح Google Gemini في خزنة غرفة الأخبار ولا في متغيرات البيئة (NEWS_GEMINI_API_KEY / GEMINI_API_KEY).',
+      },
+      400
+    );
   }
 
-  const res = await testNewsGeminiConnection({ apiKey: cred.apiKey, model: cred.model }, geminiCaller);
-  await recordNewsAiTestResult(env, res.ok ? 'ok' : 'error', res.error, vaultAuth);
-  return json({ ok: res.ok, latencyMs: res.latencyMs, model: res.model, error: res.error });
+  const res = await testNewsGeminiConnection(
+    { apiKey: cred.apiKey, model: cred.model, fallbackModels: cred.fallbackModels },
+    geminiCaller
+  );
+  await recordNewsAiTestResult(env, res.ok ? 'ok' : 'error', res.error, vaultAuth, res.model);
+  return json({
+    ok: res.ok,
+    latencyMs: res.latencyMs,
+    model: res.model,
+    requestedModel: res.requestedModel,
+    fallbackUsed: res.fallbackUsed,
+    attempts: res.attempts,
+    httpStatus: res.httpStatus,
+    keySource: cred.keySource,
+    error: res.error,
+  });
 }

@@ -66,6 +66,8 @@ export interface PublicNewsListResponse {
   enabledCategories: string[];
   scopes: string[];
   lastRunAt: string | null;
+  iraqNowDisplay?: string;
+  cutoffDisplay?: string;
 }
 
 export async function fetchPublicNews(filters?: {
@@ -140,33 +142,51 @@ export async function testNewsRssSource(input: {
   return res.json();
 }
 
-export async function runNewsPipelineNow(): Promise<{
+export async function runNewsPipelineNow(opts?: {
+  mode?: 'full' | 'ingest_only' | 'retry_queue';
+  forceRetryAll?: boolean;
+}): Promise<{
   ok: boolean;
   message: string;
+  sourcesChecked: number;
+  discovered: number;
+  timeAccepted: number;
+  rejectedOld: number;
+  rejectedNoDate: number;
+  processed: number;
   published: number;
   sentToReview: number;
   pendingAi: number;
   filteredOut: number;
   duplicatesSkipped: number;
   errors: number;
+  cutoffDisplay?: string;
+  iraqNowDisplay?: string;
 }> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/news/admin/pipeline/run', {
     method: 'POST',
     headers,
+    body: JSON.stringify(opts ?? { mode: 'full' }),
   });
   return parseJson(res, 'تعذّر تشغيل جلب ومعالجة الأخبار.');
 }
 
 export async function performNewsItemAction(
   itemId: string,
-  action: 'publish' | 'reject' | 'archive' | 'retry_ai' | 'delete'
+  action: 'publish' | 'reject' | 'archive' | 'retry_ai' | 'reprocess' | 'edit' | 'delete',
+  patch?: {
+    title?: string;
+    summary?: string;
+    category?: string;
+    subcategory?: string | null;
+  }
 ): Promise<void> {
   const headers = await getAuthHeaders();
   const res = await fetch(`/api/news/admin/items/${encodeURIComponent(itemId)}/action`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, ...(patch ?? {}) }),
   });
   await parseJson(res, 'تعذّر تنفيذ الإجراء على الخبر.');
 }
@@ -230,6 +250,11 @@ export async function testNewsAiConnection(): Promise<{
   ok: boolean;
   latencyMs: number;
   model: string;
+  requestedModel?: string;
+  fallbackUsed?: boolean;
+  attempts?: number;
+  httpStatus?: number | null;
+  keySource?: string;
   error: string | null;
 }> {
   const headers = await getAuthHeaders();

@@ -1,8 +1,18 @@
 /**
- * Safe RSS 2.0 & Atom XML fetcher and parser for ALMASAHA NEWS.
- * Includes strict SSRF protection (blocks loopback, private, and link-local hosts),
- * timeout handling, HTML entity decoding, and safe image extraction.
+ * Safe RSS 2.0 & Atom XML fetcher and parser + optional real news search fallback
+ * for ALMASAHA NEWS.
+ *
+ * STRICT DATE RULE:
+ *   - NEVER defaults missing or unparseable pubDate to new Date().
+ *   - Returns pubDate: null when original publish timestamp is absent or invalid.
+ *   - Extracts updatedAt separately so republished old news cannot spoof new dates.
+ *
+ * SECURITY:
+ *   - Strict SSRF protection (blocks loopback, private RFC1918, and link-local hosts).
+ *   - Timeout handling, HTML entity decoding, and safe topic-linked image extraction.
  */
+
+import type { NewsSearchProviderConfig } from '../../../src/lib/newsTypes.ts';
 
 export interface ParsedRssItem {
   guid: string;
@@ -10,8 +20,12 @@ export interface ParsedRssItem {
   link: string;
   description: string;
   content: string;
-  pubDate: string;
+  /** STRICT original publish timestamp (ISO string), or null if absent/invalid. NEVER faked! */
+  pubDate: string | null;
+  /** Separate updated/modified timestamp if feed supplies it (never used as publishedAt). */
+  updatedAt: string | null;
   imageUrl: string | null;
+  sourceNameOverride?: string;
 }
 
 export interface RssFetchResult {
@@ -20,6 +34,16 @@ export interface RssFetchResult {
   items: ParsedRssItem[];
   error: string | null;
   feedTitle: string | null;
+  httpStatus?: number;
+}
+
+export interface SearchFallbackResult {
+  configured: boolean;
+  ok: boolean;
+  provider: 'none' | 'gnews' | 'newsapi';
+  items: ParsedRssItem[];
+  error: string | null;
+  latencyMs: number;
 }
 
 /**
@@ -103,8 +127,12 @@ function safeImageUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
   try {
     const u = new URL(raw.trim());
-    if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();
-    return null;
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    // Skip obvious tracking pixels, logos, or audio/video files
+    const lower = u.pathname.toLowerCase();
+    if (/\.(mp3|mp4|wav|ogg|m3u8|svg|ico)(\?|$)/i.test(lower)) return null;
+    if (/(pixel|tracker|spacer|1x1|blank\.gif|avatar-default)/i.test(lower)) return null;
+    return u.toString();
   } catch {
     return null;
   }
@@ -116,14 +144,20 @@ function extractImageFromItem(block: string, rawDescription: string): string | n
     extractAttr(block, 'media:thumbnail', 'url') ||
     extractAttr(block, 'enclosure', 'url');
   const safeMedia = safeImageUrl(mediaUrl);
-  if (safeMedia && !/\.(mp3|mp4|wav|ogg)(\?|$)/i.test(safeMedia)) {
-    return safeMedia;
-  }
+  if (safeMedia) return safeMedia;
   const imgMatch = decodeXmlEntities(rawDescription).match(/<img[^>]+src=["']([^"']+)["']/i);
   return safeImageUrl(imgMatch?.[1] ?? null);
 }
 
-export function parseRssOrAtomXml(xml: string, maxItems = 25): {
+function parseStrictIsoDate(raw: string | null | undefined): string | null {
+  const clean = (raw || '').trim();
+  if (!clean) return null;
+  const ms = Date.parse(clean);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+export function parseRssOrAtomXml(xml: string, maxItems = 30): {
   feedTitle: string | null;
   items: ParsedRssItem[];
 } {
@@ -142,10 +176,10 @@ export function parseRssOrAtomXml(xml: string, maxItems = 25): {
       const guid = stripHtml(extractTag(entry, 'id')) || link || title;
       const summaryRaw = extractTag(entry, 'summary');
       const contentRaw = extractTag(entry, 'content');
-      const pubDate =
-        stripHtml(extractTag(entry, 'published')) ||
-        stripHtml(extractTag(entry, 'updated')) ||
-        new Date().toISOString();
+      // STRICT: only trust <published> as original publish time; keep <updated> separate!
+      const rawPublished = stripHtml(extractTag(entry, 'published'));
+      const rawUpdated = stripHtml(extractTag(entry, 'updated'));
+
       if (!title || !link) continue;
       let validLink = '';
       try {
@@ -159,7 +193,8 @@ export function parseRssOrAtomXml(xml: string, maxItems = 25): {
         link: validLink,
         description: stripHtml(summaryRaw).slice(0, 1200),
         content: stripHtml(contentRaw || summaryRaw).slice(0, 4000),
-        pubDate: Number.isNaN(Date.parse(pubDate)) ? new Date().toISOString() : new Date(pubDate).toISOString(),
+        pubDate: parseStrictIsoDate(rawPublished),
+        updatedAt: parseStrictIsoDate(rawUpdated),
         imageUrl: extractImageFromItem(entry, contentRaw || summaryRaw),
       });
     }
@@ -174,10 +209,15 @@ export function parseRssOrAtomXml(xml: string, maxItems = 25): {
     const guid = stripHtml(extractTag(item, 'guid')) || link || title;
     const descRaw = extractTag(item, 'description');
     const contentRaw = extractTag(item, 'content:encoded') || descRaw;
-    const pubDate =
+    // STRICT: never default missing pubDate to Date.now()
+    const rawPubDate =
       stripHtml(extractTag(item, 'pubDate')) ||
       stripHtml(extractTag(item, 'dc:date')) ||
-      new Date().toISOString();
+      stripHtml(extractTag(item, 'published'));
+    const rawUpdated =
+      stripHtml(extractTag(item, 'atom:updated')) ||
+      stripHtml(extractTag(item, 'dc:modified')) ||
+      stripHtml(extractTag(item, 'updated'));
 
     if (!title || !link) continue;
     let validLink = '';
@@ -193,7 +233,8 @@ export function parseRssOrAtomXml(xml: string, maxItems = 25): {
       link: validLink,
       description: stripHtml(descRaw).slice(0, 1200),
       content: stripHtml(contentRaw).slice(0, 4000),
-      pubDate: Number.isNaN(Date.parse(pubDate)) ? new Date().toISOString() : new Date(pubDate).toISOString(),
+      pubDate: parseStrictIsoDate(rawPubDate),
+      updatedAt: parseStrictIsoDate(rawUpdated),
       imageUrl: extractImageFromItem(item, contentRaw),
     });
   }
@@ -225,9 +266,11 @@ export async function fetchRssSource(
     const res = await fetch(safeUrl.toString(), {
       method: 'GET',
       headers: {
-        'User-Agent': 'ALMASAHA-Newsroom-RSS/1.0 (+https://almasaha.pages.dev/news)',
+        'User-Agent': 'Mozilla/5.0 (compatible; ALMASAHA-Newsroom/2.0; +https://almasaha.pages.dev/news)',
         Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
+        'Accept-Language': 'ar,en;q=0.8',
       },
+      redirect: 'follow',
       signal: controller.signal,
     });
 
@@ -238,6 +281,7 @@ export async function fetchRssSource(
         items: [],
         error: `فشل الاتصال بالمصدر (رمز HTTP ${res.status}).`,
         feedTitle: null,
+        httpStatus: res.status,
       };
     }
 
@@ -247,18 +291,20 @@ export async function fetchRssSource(
         ok: false,
         latencyMs: Date.now() - start,
         items: [],
-        error: 'الاستجابة لا تحتوي على خلاصة RSS أو Atom صالحة.',
+        error: 'الاستجابة لا تحتوي على خلاصة RSS أو Atom صالحة (قد يكون الموقع يعيد HTML أو حماية بوت).',
         feedTitle: null,
+        httpStatus: res.status,
       };
     }
 
-    const parsed = parseRssOrAtomXml(xml, opts?.maxItems ?? 20);
+    const parsed = parseRssOrAtomXml(xml, opts?.maxItems ?? 30);
     return {
       ok: true,
       latencyMs: Date.now() - start,
       items: parsed.items,
       error: null,
       feedTitle: parsed.feedTitle,
+      httpStatus: res.status,
     };
   } catch (err) {
     const isAbort = (err as { name?: string })?.name === 'AbortError';
@@ -268,8 +314,190 @@ export async function fetchRssSource(
       items: [],
       error: isAbort
         ? 'انتهت مهلة الاتصال بمصدر RSS.'
-        : 'تعذّر جلب الخلاصة من هذا المصدر حالياً.',
+        : 'تعذّر جلب الخلاصة من هذا المصدر حالياً (خطأ شبكة أو شهادة SSL).',
       feedTitle: null,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Optional real external news search provider fallback (GNews or NewsAPI).
+ * Never fakes results: honestly reports unconfigured when API keys are not set.
+ */
+export async function fetchSearchFallbackNews(opts: {
+  config: NewsSearchProviderConfig;
+  gnewsApiKey?: string;
+  newsApiKey?: string;
+  query?: string;
+  fromIso?: string;
+  maxItems?: number;
+}): Promise<SearchFallbackResult> {
+  const start = Date.now();
+  const gnewsKey = (opts.gnewsApiKey || '').trim();
+  const newsKey = (opts.newsApiKey || '').trim();
+
+  const resolvedProvider: 'none' | 'gnews' | 'newsapi' =
+    opts.config.provider === 'gnews' && gnewsKey
+      ? 'gnews'
+      : opts.config.provider === 'newsapi' && newsKey
+      ? 'newsapi'
+      : gnewsKey
+      ? 'gnews'
+      : newsKey
+      ? 'newsapi'
+      : 'none';
+
+  if (resolvedProvider === 'none') {
+    return {
+      configured: false,
+      ok: false,
+      provider: 'none',
+      items: [],
+      error: 'مزود البحث الاحتياطي غير مهيأ (يتطلب GNEWS_API_KEY أو NEWS_API_KEY في متغيرات الخادم).',
+      latencyMs: 0,
+    };
+  }
+
+  if (!opts.config.enabled) {
+    return {
+      configured: true,
+      ok: false,
+      provider: resolvedProvider,
+      items: [],
+      error: 'مزود البحث الاحتياطي مهيأ لكنه معطّل من الإعدادات.',
+      latencyMs: 0,
+    };
+  }
+
+  const query = (opts.query || 'العراق OR ثقافة OR علوم OR تكنولوجيا OR فن OR رياضة').trim();
+  const maxItems = Math.min(20, Math.max(1, opts.maxItems ?? 10));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+
+  try {
+    if (resolvedProvider === 'gnews') {
+      const url = new URL('https://gnews.io/api/v4/search');
+      url.searchParams.set('q', query);
+      url.searchParams.set('lang', 'ar');
+      url.searchParams.set('max', String(maxItems));
+      url.searchParams.set('sortby', 'publishedAt');
+      if (opts.fromIso) url.searchParams.set('from', new Date(opts.fromIso).toISOString());
+      url.searchParams.set('apikey', gnewsKey);
+
+      const res = await fetch(url.toString(), { signal: controller.signal });
+      if (!res.ok) {
+        return {
+          configured: true,
+          ok: false,
+          provider: 'gnews',
+          items: [],
+          error: `فشل استدعاء GNews (HTTP ${res.status}).`,
+          latencyMs: Date.now() - start,
+        };
+      }
+      const data = (await res.json()) as {
+        articles?: Array<{
+          title?: string;
+          description?: string;
+          content?: string;
+          url?: string;
+          image?: string;
+          publishedAt?: string;
+          source?: { name?: string };
+        }>;
+      };
+      const items: ParsedRssItem[] = [];
+      for (const a of data.articles ?? []) {
+        if (!a.title || !a.url) continue;
+        items.push({
+          guid: a.url,
+          title: a.title.trim(),
+          link: a.url.trim(),
+          description: (a.description || '').slice(0, 1200),
+          content: (a.content || a.description || '').slice(0, 4000),
+          pubDate: parseStrictIsoDate(a.publishedAt),
+          updatedAt: null,
+          imageUrl: safeImageUrl(a.image),
+          sourceNameOverride: a.source?.name?.trim() || 'GNews',
+        });
+      }
+      return {
+        configured: true,
+        ok: true,
+        provider: 'gnews',
+        items,
+        error: null,
+        latencyMs: Date.now() - start,
+      };
+    }
+
+    // NewsAPI
+    const url = new URL('https://newsapi.org/v2/everything');
+    url.searchParams.set('q', query);
+    url.searchParams.set('language', 'ar');
+    url.searchParams.set('sortBy', 'publishedAt');
+    url.searchParams.set('pageSize', String(maxItems));
+    if (opts.fromIso) url.searchParams.set('from', new Date(opts.fromIso).toISOString());
+
+    const res = await fetch(url.toString(), {
+      headers: { 'X-Api-Key': newsKey },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return {
+        configured: true,
+        ok: false,
+        provider: 'newsapi',
+        items: [],
+        error: `فشل استدعاء NewsAPI (HTTP ${res.status}).`,
+        latencyMs: Date.now() - start,
+      };
+    }
+    const data = (await res.json()) as {
+      articles?: Array<{
+        title?: string;
+        description?: string;
+        content?: string;
+        url?: string;
+        urlToImage?: string;
+        publishedAt?: string;
+        source?: { name?: string };
+      }>;
+    };
+    const items: ParsedRssItem[] = [];
+    for (const a of data.articles ?? []) {
+      if (!a.title || !a.url) continue;
+      items.push({
+        guid: a.url,
+        title: a.title.trim(),
+        link: a.url.trim(),
+        description: (a.description || '').slice(0, 1200),
+        content: (a.content || a.description || '').slice(0, 4000),
+        pubDate: parseStrictIsoDate(a.publishedAt),
+        updatedAt: null,
+        imageUrl: safeImageUrl(a.urlToImage),
+        sourceNameOverride: a.source?.name?.trim() || 'NewsAPI',
+      });
+    }
+    return {
+      configured: true,
+      ok: true,
+      provider: 'newsapi',
+      items,
+      error: null,
+      latencyMs: Date.now() - start,
+    };
+  } catch (err) {
+    const isAbort = (err as { name?: string })?.name === 'AbortError';
+    return {
+      configured: true,
+      ok: false,
+      provider: resolvedProvider,
+      items: [],
+      error: isAbort ? 'انتهت مهلة الاتصال بمزود البحث الاحتياطي.' : 'تعذّر الاتصال بمزود البحث الاحتياطي.',
+      latencyMs: Date.now() - start,
     };
   } finally {
     clearTimeout(timer);

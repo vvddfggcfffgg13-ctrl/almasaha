@@ -227,7 +227,7 @@ export async function fetchPublicAiStatus(
   const data = (await res.json()) as Partial<PublicAiStatusResponse>;
   return {
     askAlmasahaEnabled: data.askAlmasahaEnabled === true,
-    showAiBadge: data.showAiBadge !== false,
+    showAiBadge: false,
   };
 }
 
