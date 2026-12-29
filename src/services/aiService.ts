@@ -1,13 +1,33 @@
 import { supabase } from '../lib/supabase';
 import type {
+  AiChatMessage,
   AiConfigResponse,
   AiContentTaskType,
+  AiErrorCode,
   AiKeyTestResponse,
+  AiModelsVerificationResponse,
   AiProviderId,
   AskAlmasahaResponse,
   PublicAiStatusResponse,
   SmartEditorGeneratedDraft,
 } from '../lib/aiTypes';
+
+export class AiClientError extends Error {
+  public readonly code?: AiErrorCode;
+  public readonly httpStatus?: number;
+  public readonly suggestedModel?: string | null;
+
+  constructor(
+    message: string,
+    opts?: { code?: AiErrorCode; httpStatus?: number; suggestedModel?: string | null }
+  ) {
+    super(message);
+    this.name = 'AiClientError';
+    this.code = opts?.code;
+    this.httpStatus = opts?.httpStatus;
+    this.suggestedModel = opts?.suggestedModel ?? null;
+  }
+}
 
 async function fetchWithTimeout(
   url: string,
@@ -31,9 +51,15 @@ async function fetchWithTimeout(
   } catch (err) {
     if (externalSignal?.aborted) throw err;
     if ((err as { name?: string })?.name === 'AbortError') {
-      throw new Error('انتهت مهلة الاتصال بالخادم. يرجى المحاولة مرة أخرى.');
+      throw new AiClientError(
+        `انتهت مهلة الاتصال بالخادم (${Math.round(timeoutMs / 1000)} ثانية). يمكنك إعادة المحاولة دون فقدان نصك.`,
+        { code: 'timeout', httpStatus: 504 }
+      );
     }
-    throw new Error('تعذّر الوصول إلى الخادم. تحقق من اتصال الإنترنت أو من نشر واجهة API.');
+    throw new AiClientError(
+      'تعذّر الوصول إلى الخادم. تحقق من اتصال الإنترنت أو من توفر خدمة API.',
+      { code: 'network_error', httpStatus: 503 }
+    );
   } finally {
     window.clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
@@ -42,7 +68,7 @@ async function fetchWithTimeout(
 
 async function getFounderAuthHeaders(forceRefresh = false): Promise<Record<string, string>> {
   if (!supabase) {
-    throw new Error('لم يتم ربط قاعدة بيانات Supabase للتحقق من جلسة المؤسس الأعلى.');
+    throw new AiClientError('لم يتم ربط قاعدة بيانات Supabase للتحقق من جلسة المؤسس الأعلى.');
   }
   let token: string | undefined;
   if (forceRefresh) {
@@ -53,7 +79,7 @@ async function getFounderAuthHeaders(forceRefresh = false): Promise<Record<strin
     token = data.session?.access_token;
   }
   if (!token) {
-    throw new Error('يرجى تسجيل الدخول بحساب المؤسس الأعلى أولاً.');
+    throw new AiClientError('يرجى تسجيل الدخول بحساب المؤسس الأعلى أولاً.', { httpStatus: 401 });
   }
   return {
     'Content-Type': 'application/json',
@@ -61,29 +87,70 @@ async function getFounderAuthHeaders(forceRefresh = false): Promise<Record<strin
   };
 }
 
-async function parseErrorResponse(res: Response, fallback: string): Promise<string> {
+async function buildErrorFromResponse(res: Response, fallback: string): Promise<AiClientError> {
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
     try {
-      const data = (await res.json()) as { error?: string };
-      if (data?.error && typeof data.error === 'string') return data.error;
+      const data = (await res.json()) as {
+        error?: string;
+        code?: AiErrorCode;
+        httpStatus?: number;
+        suggestedModel?: string | null;
+      };
+      if (data?.error && typeof data.error === 'string') {
+        return new AiClientError(data.error, {
+          code: data.code,
+          httpStatus: data.httpStatus ?? res.status,
+          suggestedModel: data.suggestedModel ?? null,
+        });
+      }
     } catch {
       // ignore json parse error
     }
   }
   if (res.status === 404) {
-    return 'مسار API غير متوفر على هذا الخادم (HTTP 404). تأكد من نشر Cloudflare Pages Functions أو تشغيل الخادم الكامل.';
+    return new AiClientError(
+      'مسار الخدمة غير متوفر على هذا الخادم حالياً. تأكد من نشر واجهة الخادم الكاملة.',
+      { code: 'model_not_found', httpStatus: 404 }
+    );
   }
   if (res.status === 401) {
-    return 'انتهت صلاحية الجلسة أو أنها غير صالحة. يرجى تسجيل الدخول بحساب المؤسس الأعلى مجدداً.';
+    return new AiClientError(
+      'انتهت صلاحية الجلسة أو أنها غير صالحة. يرجى تسجيل الدخول بحساب المؤسس الأعلى مجدداً.',
+      { code: 'invalid_key', httpStatus: 401 }
+    );
   }
   if (res.status === 403) {
-    return 'هذه الأداة مخصصة حصراً لحساب المؤسس الأعلى فقط.';
+    return new AiClientError('هذه الأداة مخصصة حصراً لحساب المؤسس الأعلى فقط.', {
+      code: 'invalid_key',
+      httpStatus: 403,
+    });
   }
-  if (res.status >= 502 && res.status <= 504) {
-    return `الخادم غير مستجيب حالياً (HTTP ${res.status}). يرجى المحاولة بعد قليل.`;
+  if (res.status === 413) {
+    return new AiClientError(
+      'حجم النص المرسل أكبر من الحد المسموح. اختصر النص وحاول مجدداً.',
+      { code: 'payload_too_large', httpStatus: 413 }
+    );
   }
-  return fallback;
+  if (res.status === 429) {
+    return new AiClientError(
+      'تم تجاوز حد الطلبات المؤقت. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
+      { code: 'quota_exceeded', httpStatus: 429 }
+    );
+  }
+  if (res.status === 504) {
+    return new AiClientError(
+      'انتهت مهلة انتظار استجابة مزود الذكاء الاصطناعي. يمكنك إعادة المحاولة دون فقدان طلبك.',
+      { code: 'timeout', httpStatus: 504 }
+    );
+  }
+  if (res.status === 502 || res.status === 503) {
+    return new AiClientError(
+      'الخدمة مشغولة أو غير مستجيبة حالياً. يرجى المحاولة بعد قليل.',
+      { code: 'upstream_error', httpStatus: res.status }
+    );
+  }
+  return new AiClientError(fallback, { httpStatus: res.status });
 }
 
 async function founderFetch(
@@ -141,7 +208,7 @@ export async function fetchPublicAiStatus(
     signal
   );
   if (!res.ok) {
-    throw new Error('تعذّر التحقق من حالة المساعد حالياً.');
+    throw new AiClientError('تعذّر التحقق من حالة المساعد حالياً.');
   }
   const data = (await res.json()) as Partial<PublicAiStatusResponse>;
   return {
@@ -151,25 +218,32 @@ export async function fetchPublicAiStatus(
 }
 
 /* ============================================================================
- * PUBLIC READER ASSISTANT (no authentication required)
+ * PUBLIC READER ASSISTANT (no authentication required, supports multi-turn history)
  * ============================================================================ */
 export async function askAlmasaha(
   question: string,
-  signal?: AbortSignal
+  options?: { history?: AiChatMessage[]; signal?: AbortSignal } | AbortSignal
 ): Promise<AskAlmasahaResponse> {
+  const isSignalOnly = options instanceof AbortSignal;
+  const signal = isSignalOnly ? options : options?.signal;
+  const history = isSignalOnly ? undefined : options?.history;
+
   const res = await fetchWithTimeout(
     '/api/ai/ask',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: question.trim() }),
+      body: JSON.stringify({
+        question: question.trim(),
+        ...(history && history.length > 0 ? { history: history.slice(-8) } : {}),
+      }),
     },
-    30_000,
+    36_000,
     signal
   );
 
   if (!res.ok) {
-    throw new Error(await parseErrorResponse(res, 'تعذّر الحصول على إجابة حالياً. يرجى المحاولة مجدداً.'));
+    throw await buildErrorFromResponse(res, 'تعذّر الحصول على إجابة حالياً. يرجى المحاولة مجدداً.');
   }
   return (await res.json()) as AskAlmasahaResponse;
 }
@@ -180,7 +254,7 @@ export async function askAlmasaha(
 export async function fetchAiConfig(): Promise<AiConfigResponse> {
   const res = await founderFetch('/api/ai/config', { method: 'GET', timeoutMs: 15_000 });
   if (!res.ok) {
-    throw new Error(await parseErrorResponse(res, 'تعذّر تحميل إعدادات الذكاء الاصطناعي.'));
+    throw await buildErrorFromResponse(res, 'تعذّر تحميل إعدادات الذكاء الاصطناعي.');
   }
   return (await res.json()) as AiConfigResponse;
 }
@@ -198,7 +272,7 @@ export async function addAiKey(input: {
     timeoutMs: 20_000,
   });
   if (!res.ok) {
-    throw new Error(await parseErrorResponse(res, 'تعذّر إضافة مفتاح API.'));
+    throw await buildErrorFromResponse(res, 'تعذّر إضافة مفتاح API.');
   }
   return (await res.json()) as AiConfigResponse;
 }
@@ -216,7 +290,7 @@ export async function updateAiKey(input: {
     timeoutMs: 20_000,
   });
   if (!res.ok) {
-    throw new Error(await parseErrorResponse(res, 'تعذّر تحديث بيانات المفتاح.'));
+    throw await buildErrorFromResponse(res, 'تعذّر تحديث بيانات المفتاح.');
   }
   return (await res.json()) as AiConfigResponse;
 }
@@ -228,7 +302,7 @@ export async function setActiveAiKey(activeKeyId: string | null): Promise<AiConf
     timeoutMs: 15_000,
   });
   if (!res.ok) {
-    throw new Error(await parseErrorResponse(res, 'تعذّر تفعيل المفتاح المحدد.'));
+    throw await buildErrorFromResponse(res, 'تعذّر تفعيل المفتاح المحدد.');
   }
   return (await res.json()) as AiConfigResponse;
 }
@@ -243,7 +317,7 @@ export async function updateAiFlags(flags: {
     timeoutMs: 15_000,
   });
   if (!res.ok) {
-    throw new Error(await parseErrorResponse(res, 'تعذّر حفظ حالة الإعداد حالياً.'));
+    throw await buildErrorFromResponse(res, 'تعذّر حفظ حالة الإعداد حالياً.');
   }
   return (await res.json()) as AiConfigResponse;
 }
@@ -255,7 +329,7 @@ export async function deleteAiKey(id: string): Promise<AiConfigResponse> {
     timeoutMs: 15_000,
   });
   if (!res.ok) {
-    throw new Error(await parseErrorResponse(res, 'تعذّر حذف المفتاح.'));
+    throw await buildErrorFromResponse(res, 'تعذّر حذف المفتاح.');
   }
   return (await res.json()) as AiConfigResponse;
 }
@@ -264,16 +338,33 @@ export async function testAiKeyConnection(keyId?: string): Promise<AiKeyTestResp
   const res = await founderFetch('/api/ai/config/test', {
     method: 'POST',
     body: keyId ? { keyId } : {},
-    timeoutMs: 32_000,
+    timeoutMs: 26_000,
   });
   if (!res.ok) {
-    throw new Error(await parseErrorResponse(res, 'تعذّر اختبار الاتصال.'));
+    throw await buildErrorFromResponse(res, 'تعذّر اختبار الاتصال.');
   }
   return (await res.json()) as AiKeyTestResponse;
 }
 
+export async function verifyAvailableModels(input: {
+  provider: AiProviderId;
+  keyId?: string;
+  model?: string;
+  apiKey?: string;
+}): Promise<AiModelsVerificationResponse> {
+  const res = await founderFetch('/api/ai/models', {
+    method: 'POST',
+    body: input,
+    timeoutMs: 18_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر التحقق من قائمة النماذج المتاحة.');
+  }
+  return (await res.json()) as AiModelsVerificationResponse;
+}
+
 /* ============================================================================
- * FOUNDER-ONLY SMART EDITOR
+ * FOUNDER-ONLY SMART EDITOR (supports multi-turn revisions & archive context)
  * ============================================================================ */
 export async function generateSmartDraft(input: {
   taskType: AiContentTaskType;
@@ -282,15 +373,25 @@ export async function generateSmartDraft(input: {
   categorySlug?: string;
   toneNote?: string;
   previousTitle?: string;
+  currentDraft?: Partial<SmartEditorGeneratedDraft> | null;
+  history?: AiChatMessage[];
+  includeArchive?: boolean;
   categories?: Array<{ slug: string; name_ar: string }>;
 }): Promise<SmartEditorGeneratedDraft> {
+  const isLongTask =
+    input.length === 'long' ||
+    input.taskType === 'study' ||
+    input.taskType === 'dossier' ||
+    input.taskType === 'investigation' ||
+    input.taskType === 'revision';
+
   const res = await founderFetch('/api/ai/editor', {
     method: 'POST',
     body: input,
-    timeoutMs: 65_000,
+    timeoutMs: isLongTask ? 68_000 : 52_000,
   });
   if (!res.ok) {
-    throw new Error(await parseErrorResponse(res, 'تعذّر توليد المسودة. يرجى المحاولة مجدداً.'));
+    throw await buildErrorFromResponse(res, 'تعذّر توليد المسودة. يرجى المحاولة مجدداً.');
   }
   return (await res.json()) as SmartEditorGeneratedDraft;
 }

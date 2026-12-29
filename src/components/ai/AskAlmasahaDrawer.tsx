@@ -7,15 +7,17 @@ import {
   Headphones,
   Loader2,
   MessageSquare,
+  RotateCcw,
   Send,
   Sparkles,
+  Trash2,
   User,
   Video,
   X,
 } from 'lucide-react';
 import { useAiStatus } from '../../contexts/AiStatusContext';
 import { askAlmasaha } from '../../services/aiService';
-import type { AskAlmasahaResponse } from '../../lib/aiTypes';
+import type { AiChatMessage, AskAlmasahaResponse } from '../../lib/aiTypes';
 
 const SUGGESTED_QUESTIONS = [
   'ماذا كتب مظفر النواب عن العراق؟',
@@ -47,6 +49,28 @@ function itemTypeMeta(type: string) {
       return { label: 'كاتب / شاعر', Icon: User };
     default:
       return { label: 'مقال', Icon: BookOpen };
+  }
+}
+
+function answerOriginMeta(answeredFrom?: AskAlmasahaResponse['answeredFrom']) {
+  switch (answeredFrom) {
+    case 'archive':
+      return {
+        label: 'من أرشيف المجلة',
+        cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+      };
+    case 'archive_and_general':
+      return {
+        label: 'أرشيف المجلة + شرح معرفي',
+        cls: 'bg-accent-soft text-accent',
+      };
+    case 'general':
+      return {
+        label: 'معرفة عامة وتحليل',
+        cls: 'bg-surface-subtle text-ink-secondary',
+      };
+    default:
+      return null;
   }
 }
 
@@ -84,7 +108,26 @@ export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaCon
     };
   }, []);
 
-  const submitQuestion = async (rawQ: string) => {
+  const buildHistory = (sourceTurns: ChatTurn[]): AiChatMessage[] => {
+    const out: AiChatMessage[] = [];
+    for (const t of sourceTurns) {
+      if (t.response?.answer && !t.error) {
+        out.push({ role: 'user', content: t.question });
+        out.push({ role: 'assistant', content: t.response.answer });
+      }
+    }
+    return out.slice(-8);
+  };
+
+  const handleClearChat = () => {
+    abortRef.current?.abort();
+    setTurns([]);
+    setSubmitting(false);
+    setQuestion('');
+    window.setTimeout(() => inputRef.current?.focus(), 60);
+  };
+
+  const submitQuestion = async (rawQ: string, retryTurnId?: string) => {
     const trimmed = rawQ.trim();
     if (!askAlmasahaEnabled || trimmed.length < 2 || submitting) return;
 
@@ -92,15 +135,28 @@ export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaCon
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setQuestion('');
+    const historySnapshot = buildHistory(
+      retryTurnId ? turns.filter((t) => t.id !== retryTurnId) : turns
+    );
+
+    const turnId = retryTurnId ?? `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    if (!retryTurnId) setQuestion('');
     setSubmitting(true);
-    setTurns((prev) => [...prev, { id: turnId, question: trimmed, loading: true }]);
+    setTurns((prev) =>
+      retryTurnId
+        ? prev.map((t) =>
+            t.id === retryTurnId ? { ...t, error: undefined, loading: true } : t
+          )
+        : [...prev, { id: turnId, question: trimmed, loading: true }]
+    );
 
     try {
-      const response = await askAlmasaha(trimmed, controller.signal);
+      const response = await askAlmasaha(trimmed, {
+        history: historySnapshot,
+        signal: controller.signal,
+      });
       setTurns((prev) =>
-        prev.map((t) => (t.id === turnId ? { ...t, response, loading: false } : t))
+        prev.map((t) => (t.id === turnId ? { ...t, response, error: undefined, loading: false } : t))
       );
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') return;
@@ -145,6 +201,17 @@ export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaCon
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {turns.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearChat}
+                aria-label="محادثة جديدة"
+                className="px-2.5 py-1.5 rounded-lg bg-surface-subtle hover:bg-surface text-[11px] font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>محادثة جديدة</span>
+              </button>
+            )}
             <Link
               to="/ask"
               onClick={handleLinkClick}
@@ -163,6 +230,19 @@ export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaCon
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {mode === 'page' && turns.length > 0 && (
+        <div className="flex justify-end pb-2">
+          <button
+            type="button"
+            onClick={handleClearChat}
+            className="px-3 py-1.5 rounded-lg bg-surface-subtle hover:bg-surface text-xs font-medium text-ink-secondary hover:text-ink inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>محادثة جديدة</span>
+          </button>
         </div>
       )}
 
@@ -222,12 +302,31 @@ export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaCon
                     <span>جارٍ تجهيز الرد...</span>
                   </div>
                 ) : turn.error ? (
-                  <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
-                    {turn.error}
+                  <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-700 dark:text-rose-300 leading-relaxed flex flex-wrap items-center justify-between gap-2.5">
+                    <span>{turn.error}</span>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void submitQuestion(turn.question, turn.id)}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>إعادة المحاولة</span>
+                    </button>
                   </div>
                 ) : turn.response ? (
                   <div className="p-4 sm:p-5 rounded-2xl bg-surface hairline space-y-4">
-                    <p className="text-sm text-ink leading-[1.85]">{turn.response.answer}</p>
+                    {(() => {
+                      const origin = answerOriginMeta(turn.response.answeredFrom);
+                      return origin ? (
+                        <div className="flex items-center">
+                          <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${origin.cls}`}>
+                            {origin.label}
+                          </span>
+                        </div>
+                      ) : null;
+                    })()}
+                    <p className="text-sm text-ink leading-[1.85] whitespace-pre-line">{turn.response.answer}</p>
 
                     {turn.response.warning && (
                       <p className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-500/10 px-3 py-2 rounded-xl">

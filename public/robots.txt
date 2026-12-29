@@ -35,7 +35,8 @@ Disallow: /library
 Disallow: /library/
 Disallow: /notifications
 Disallow: /notifications/
-Disallow: /auth
+Disallow: /auth$
+Disallow: /auth?
 Disallow: /auth/
 Disallow: /api/
 
@@ -62,7 +63,8 @@ Disallow: /library
 Disallow: /library/
 Disallow: /notifications
 Disallow: /notifications/
-Disallow: /auth
+Disallow: /auth$
+Disallow: /auth?
 Disallow: /auth/
 Disallow: /api/
 
@@ -99,7 +101,8 @@ Disallow: /library
 Disallow: /library/
 Disallow: /notifications
 Disallow: /notifications/
-Disallow: /auth
+Disallow: /auth$
+Disallow: /auth?
 Disallow: /auth/
 Disallow: /api/
 
@@ -119,7 +122,8 @@ Disallow: /library
 Disallow: /library/
 Disallow: /notifications
 Disallow: /notifications/
-Disallow: /auth
+Disallow: /auth$
+Disallow: /auth?
 Disallow: /auth/
 Disallow: /api/
 

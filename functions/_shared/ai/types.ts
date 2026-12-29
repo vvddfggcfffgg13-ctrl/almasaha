@@ -8,7 +8,30 @@ export type AiContentTaskType =
   | 'dossier'
   | 'dialogue'
   | 'poem'
-  | 'topic_ideas';
+  | 'topic_ideas'
+  | 'edit_text'
+  | 'proofread'
+  | 'critique'
+  | 'revision';
+
+export type AiErrorCode =
+  | 'quota_exceeded'
+  | 'invalid_key'
+  | 'model_not_found'
+  | 'invalid_request'
+  | 'payload_too_large'
+  | 'timeout'
+  | 'rate_limited'
+  | 'upstream_error'
+  | 'network_error'
+  | 'empty_response';
+
+export type AiTaskMode = 'test' | 'ask' | 'editor_short' | 'editor_long';
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
 
 export interface AiModelOption {
   id: string;
@@ -153,6 +176,7 @@ export interface StoredAiKeyRecord {
   updatedAt: string;
   lastTestedAt: string | null;
   lastStatus: 'untested' | 'ok' | 'error' | 'quota_exceeded';
+  lastErrorCode?: AiErrorCode | null;
   lastError: string | null;
 }
 
@@ -182,6 +206,7 @@ export interface PublicAiKeyMetadata {
   updatedAt: string;
   lastTestedAt: string | null;
   lastStatus: 'untested' | 'ok' | 'error' | 'quota_exceeded';
+  lastErrorCode?: AiErrorCode | null;
   lastError: string | null;
   isActive: boolean;
 }
@@ -275,7 +300,8 @@ export interface AskAlmasahaResponse {
   aiUsed: boolean;
   providerLabel: string | null;
   warning: string | null;
-  messageKind?: 'social' | 'knowledge' | 'restricted' | 'error';
+  messageKind?: 'social' | 'knowledge' | 'general' | 'restricted' | 'error';
+  answeredFrom?: 'archive' | 'archive_and_general' | 'general' | 'social' | 'restricted';
 }
 
 export interface SmartEditorBlock {
@@ -321,8 +347,32 @@ export interface SmartEditorGeneratedDraft {
   inlineImageNotes: string[];
   copyrightNotice: string;
   topicIdeas: SmartEditorTopicIdea[];
+  editorialNotes?: string[];
   providerLabel: string;
   modelUsed: string;
+}
+
+export interface LiveVerifiedModel {
+  id: string;
+  label: string;
+  available: boolean;
+  isFree?: boolean;
+  pricingVerified?: boolean;
+  pricingNote: string;
+  contextLength?: number;
+  supportsGeneration?: boolean;
+}
+
+export interface AiModelsVerificationResponse {
+  ok: boolean;
+  provider: AiProviderId;
+  checkedModel?: string | null;
+  checkedModelValid?: boolean | null;
+  suggestedModel?: string | null;
+  models: LiveVerifiedModel[];
+  error?: string;
+  errorCode?: AiErrorCode;
+  checkedAt: string;
 }
 
 export interface GeminiServerCallParams {
@@ -331,6 +381,9 @@ export interface GeminiServerCallParams {
   systemInstruction?: string;
   input: string;
   jsonSchema?: Record<string, unknown>;
+  taskMode?: AiTaskMode;
+  timeoutMs?: number;
+  thinkingLevel?: 'minimal' | 'low' | 'medium';
 }
 
 export type GeminiServerCaller = (params: GeminiServerCallParams) => Promise<string>;

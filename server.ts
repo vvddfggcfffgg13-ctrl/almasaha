@@ -7,10 +7,12 @@ import { GoogleGenAI } from '@google/genai';
 import {
   handleAiConfigRequest,
   handleAiConfigTestRequest,
+  handleAiModelsVerifyRequest,
   handleAiStatusRequest,
   handleAskAlmasahaRequest,
   handleSmartEditorRequest,
 } from './functions/_shared/ai/handlers.ts';
+import { extractGeminiInteractionText } from './functions/_shared/ai/providers.ts';
 import type { AiRuntimeEnv, GeminiServerCaller } from './functions/_shared/ai/types.ts';
 
 dotenv.config();
@@ -43,52 +45,59 @@ const geminiNodeCaller: GeminiServerCaller = async ({
   systemInstruction,
   input,
   jsonSchema,
+  timeoutMs = 28_000,
+  thinkingLevel,
 }) => {
   const ai = new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: {
+      headers: { 'User-Agent': 'aistudio-build' },
+      timeout: timeoutMs,
+    },
   });
 
-  const payload: Parameters<typeof ai.interactions.create>[0] = {
-    model,
-    input,
-    store: false,
-    ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
-    ...(jsonSchema
-      ? {
-          response_format: {
-            type: 'text' as const,
-            mime_type: 'application/json' as const,
-            schema: jsonSchema,
-          },
-        }
-      : {}),
-  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  const interaction = (await ai.interactions.create({
-    ...payload,
-    stream: false,
-  })) as {
-    output_text?: string;
-    steps?: Array<{
-      type?: string;
-      content?: Array<{ type?: string; text?: string }>;
-    }>;
-  };
-  if (typeof interaction.output_text === 'string' && interaction.output_text.trim()) {
-    return interaction.output_text.trim();
-  }
-  const parts: string[] = [];
-  for (const step of interaction.steps ?? []) {
-    if (step?.type === 'model_output' && Array.isArray(step.content)) {
-      for (const c of step.content) {
-        if (c?.type === 'text' && typeof c.text === 'string') {
-          parts.push(c.text);
-        }
-      }
+  try {
+    const payload = {
+      model,
+      input,
+      store: false,
+      ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
+      ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
+      ...(jsonSchema
+        ? {
+            response_format: {
+              type: 'text' as const,
+              mime_type: 'application/json' as const,
+              schema: jsonSchema,
+            },
+          }
+        : {}),
+      stream: false as const,
+    };
+
+    const interaction = (await ai.interactions.create(
+      payload as Parameters<typeof ai.interactions.create>[0],
+      { signal: controller.signal }
+    )) as {
+      status?: string;
+      output_text?: string;
+      steps?: Array<{
+        type?: string;
+        content?: Array<{ type?: string; text?: string }>;
+      }>;
+    };
+
+    if (interaction?.status === 'failed') {
+      throw new Error('Google Gemini interaction status failed.');
     }
+
+    return extractGeminiInteractionText(interaction);
+  } finally {
+    clearTimeout(timer);
   }
-  return parts.join('').trim();
 };
 
 function toWebRequest(req: express.Request): Request {
@@ -192,6 +201,19 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ error: 'تعذّر إتمام اختبار الاتصال.' });
+    }
+  });
+
+  // Founder-only live model verification (Gemini & OpenRouter)
+  app.post('/api/ai/models', async (req, res) => {
+    try {
+      const webRes = await handleAiModelsVerifyRequest(
+        toWebRequest(req),
+        buildRuntimeEnv()
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر التحقق من النماذج المتاحة حالياً.' });
     }
   });
 

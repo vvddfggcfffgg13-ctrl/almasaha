@@ -28,37 +28,74 @@ import {
   testAiKeyConnection,
   updateAiFlags,
   updateAiKey,
+  verifyAvailableModels,
 } from '../../services/aiService';
 import {
   DEFAULT_AI_PROVIDER_CATALOG,
   type AiConfigResponse,
+  type AiErrorCode,
+  type AiModelsVerificationResponse,
   type AiProviderId,
   type PublicAiKeyMetadata,
 } from '../../lib/aiTypes';
 
-function statusMeta(status: PublicAiKeyMetadata['lastStatus']) {
-  switch (status) {
-    case 'ok':
-      return {
-        label: 'متصل بنجاح',
-        cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
-      };
+function errorCodeLabel(code?: AiErrorCode | null): string | null {
+  switch (code) {
+    case 'invalid_key':
+      return 'مفتاح غير صالح أو مرفوض';
+    case 'model_not_found':
+      return 'النموذج غير متوفر';
+    case 'timeout':
+      return 'انتهت مهلة الاستجابة';
     case 'quota_exceeded':
-      return {
-        label: 'تجاوز الحصة / حد الاستخدام',
-        cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
-      };
-    case 'error':
-      return {
-        label: 'خطأ في الاتصال',
-        cls: 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
-      };
+      return 'تجاوز الحصة المتاحة';
+    case 'rate_limited':
+      return 'حد الطلبات المؤقت';
+    case 'network_error':
+      return 'خطأ اتصال شبكي';
+    case 'invalid_request':
+      return 'طلب غير متوافق مع النموذج';
+    case 'payload_too_large':
+      return 'حجم النص كبير جداً';
+    case 'empty_response':
+      return 'استجابة فارغة';
+    case 'upstream_error':
+      return 'عطل مؤقت لدى المزود';
     default:
-      return {
-        label: 'لم يُختبر بعد',
-        cls: 'bg-surface-subtle text-ink-muted',
-      };
+      return null;
   }
+}
+
+function statusMeta(
+  status: PublicAiKeyMetadata['lastStatus'],
+  errorCode?: AiErrorCode | null
+) {
+  if (status === 'ok') {
+    return {
+      label: 'متصل بنجاح',
+      cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+    };
+  }
+  if (status === 'quota_exceeded' || errorCode === 'quota_exceeded' || errorCode === 'rate_limited') {
+    return {
+      label: errorCode === 'rate_limited' ? 'حد الطلبات المؤقت' : 'تجاوز الحصة / حد الاستخدام',
+      cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+    };
+  }
+  if (status === 'error') {
+    const specific = errorCodeLabel(errorCode);
+    return {
+      label: specific ?? 'خطأ في الاتصال',
+      cls:
+        errorCode === 'timeout' || errorCode === 'upstream_error'
+          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+          : 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
+    };
+  }
+  return {
+    label: 'لم يُختبر بعد',
+    cls: 'bg-surface-subtle text-ink-muted',
+  };
 }
 
 export function AiSettingsPanel() {
@@ -91,9 +128,18 @@ export function AiSettingsPanel() {
   const [editLabel, setEditLabel] = useState('');
   const [editProvider, setEditProvider] = useState<AiProviderId>('gemini');
   const [editModel, setEditModel] = useState('');
+  const [editCustomModel, setEditCustomModel] = useState('');
   const [editApiKey, setEditApiKey] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Live model verification & per-key diagnostics
+  const [checkingModels, setCheckingModels] = useState<string | null>(null);
+  const [formModelsResult, setFormModelsResult] = useState<AiModelsVerificationResponse | null>(null);
+  const [keyModelsResults, setKeyModelsResults] = useState<Record<string, AiModelsVerificationResponse>>({});
+  const [keyTestDiagnostics, setKeyTestDiagnostics] = useState<
+    Record<string, { errorCode?: AiErrorCode; httpStatus?: number; suggestedModel?: string | null }>
+  >({});
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -143,9 +189,88 @@ export function AiSettingsPanel() {
     setNewProvider(nextProvider);
     setCustomModel('');
     setSaveFeedback(null);
+    setFormModelsResult(null);
     const meta = providers.find((p) => p.id === nextProvider);
     const recommended = meta?.models.find((m) => m.recommended)?.id ?? meta?.models[0]?.id ?? '';
     setNewModel(recommended);
+  };
+
+  const handleVerifyFormModels = async () => {
+    const modelToCheck = customModel.trim() || newModel;
+    setCheckingModels('form');
+    setFormModelsResult(null);
+    try {
+      const res = await verifyAvailableModels({
+        provider: newProvider,
+        model: modelToCheck || undefined,
+        apiKey: newApiKey.trim() || undefined,
+      });
+      setFormModelsResult(res);
+      if (res.ok) {
+        if (res.checkedModelValid === false) {
+          toast(`النموذج «${res.checkedModel}» غير متاح لهذا المزود.`, 'error');
+        } else {
+          toast(`تم التحقق من ${res.models.length} نموذج متاح.`, 'success');
+        }
+      } else {
+        toast(res.error || 'تعذّر التحقق من النماذج المتاحة.', 'error');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر التحقق من النماذج المتاحة.', 'error');
+    } finally {
+      setCheckingModels(null);
+    }
+  };
+
+  const handleVerifySavedKeyModels = async (k: PublicAiKeyMetadata) => {
+    setCheckingModels(k.id);
+    try {
+      const res = await verifyAvailableModels({
+        provider: k.provider,
+        keyId: k.id,
+        model: k.model,
+      });
+      setKeyModelsResults((prev) => ({ ...prev, [k.id]: res }));
+      if (res.ok) {
+        if (res.checkedModelValid === false) {
+          toast(`النموذج «${k.model}» غير متاح حالياً لهذا المفتاح.`, 'error');
+        } else {
+          toast(`تم التحقق من النماذج المتاحة (${res.models.length}).`, 'success');
+        }
+      } else {
+        toast(res.error || 'تعذّر التحقق من النماذج المتاحة.', 'error');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر التحقق من النماذج المتاحة.', 'error');
+    } finally {
+      setCheckingModels(null);
+    }
+  };
+
+  const handleApplySuggestedModel = async (k: PublicAiKeyMetadata, suggestedModel: string) => {
+    setBusyId(k.id);
+    try {
+      const updated = await updateAiKey({
+        id: k.id,
+        model: suggestedModel,
+      });
+      setConfig(updated);
+      setKeyTestDiagnostics((prev) => {
+        const next = { ...prev };
+        delete next[k.id];
+        return next;
+      });
+      setKeyModelsResults((prev) => {
+        const next = { ...prev };
+        delete next[k.id];
+        return next;
+      });
+      toast(`تم تحديث نموذج «${k.label}» إلى ${suggestedModel}. اضغط «اختبار» للتأكد.`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث النموذج.', 'error');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleAddKey = async (e: React.FormEvent) => {
@@ -223,14 +348,30 @@ export function AiSettingsPanel() {
   };
 
   const handleTest = async (keyId?: string) => {
+    const targetId = keyId ?? config?.activeKeyId ?? 'test-active';
     setBusyId(keyId ?? 'test-active');
     try {
       const res = await testAiKeyConnection(keyId);
       if (res.config) setConfig(res.config);
       if (res.ok) {
+        setKeyTestDiagnostics((prev) => {
+          const next = { ...prev };
+          delete next[targetId];
+          return next;
+        });
         toast(`الاتصال ناجح (${res.latencyMs ?? 0} مللي ثانية).`, 'success');
       } else {
-        toast(res.error || 'فشل اختبار الاتصال.', 'error');
+        setKeyTestDiagnostics((prev) => ({
+          ...prev,
+          [targetId]: {
+            errorCode: res.errorCode,
+            httpStatus: res.httpStatus,
+            suggestedModel: res.suggestedModel ?? null,
+          },
+        }));
+        const codeText = errorCodeLabel(res.errorCode);
+        const msg = res.error || 'فشل اختبار الاتصال.';
+        toast(codeText ? `${codeText}: ${msg}` : msg, 'error');
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر اختبار الاتصال.', 'error');
@@ -254,28 +395,37 @@ export function AiSettingsPanel() {
   };
 
   const openEditModal = (record: PublicAiKeyMetadata) => {
+    const provMeta = providers.find((p) => p.id === record.provider);
+    const inCatalog = provMeta?.models.some((m) => m.id === record.model);
     setEditingKey(record);
     setEditLabel(record.label);
     setEditProvider(record.provider);
-    setEditModel(record.model);
+    setEditModel(inCatalog ? record.model : provMeta?.models[0]?.id ?? record.model);
+    setEditCustomModel(inCatalog ? '' : record.model);
     setEditApiKey('');
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingKey) return;
+    const chosenModel = editCustomModel.trim() || editModel.trim();
+    if (!chosenModel) {
+      toast('يرجى تحديد اسم النموذج.', 'error');
+      return;
+    }
     setSavingEdit(true);
     try {
       const updated = await updateAiKey({
         id: editingKey.id,
         label: editLabel.trim(),
         provider: editProvider,
-        model: editModel.trim(),
+        model: chosenModel,
         apiKey: editApiKey.trim() || undefined,
       });
       setConfig(updated);
       setEditingKey(null);
       setEditApiKey('');
+      setEditCustomModel('');
       toast('تم تحديث إعدادات المفتاح بنجاح.', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تحديث المفتاح.', 'error');
@@ -613,25 +763,124 @@ export function AiSettingsPanel() {
         </div>
 
         {selectedProviderMeta && (
-          <div className="space-y-2">
+          <div className="space-y-3">
             <p className="text-[11px] text-ink-muted leading-relaxed">
               {selectedProviderMeta.description}{' '}
               {!customModel.trim() && selectedProviderMeta.models.find((m) => m.id === newModel)?.freeTierNote}
             </p>
-            {newProvider === 'openrouter' && (
-              <label className="space-y-1 block max-w-md">
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="space-y-1 block flex-1 min-w-[240px] max-w-md">
                 <span className="text-[11px] font-medium text-ink-muted">
-                  نموذج OpenRouter مخصص (اختياري — النماذج غير المنتهية بـ :free قد تكون مدفوعة)
+                  {newProvider === 'openrouter'
+                    ? 'نموذج OpenRouter مخصص (اختياري — النماذج غير المنتهية بـ :free قد تكون مدفوعة)'
+                    : 'نموذج Gemini مخصص (اختياري — يمكنك اختياره بعد فحص النماذج المتاحة)'}
                 </span>
                 <input
                   type="text"
                   dir="ltr"
                   value={customModel}
                   onChange={(e) => setCustomModel(e.target.value)}
-                  placeholder="اتركه فارغاً لاستخدام النموذج المجاني المختار أعلاه"
+                  placeholder={
+                    newProvider === 'openrouter'
+                      ? 'اتركه فارغاً لاستخدام النموذج المجاني المختار أعلاه'
+                      : 'مثال: gemini-helium'
+                  }
                   className="w-full min-h-[38px] px-3 rounded-xl bg-surface hairline text-xs font-mono text-ink outline-none focus:border-accent"
                 />
               </label>
+
+              <button
+                type="button"
+                disabled={checkingModels === 'form'}
+                onClick={() => void handleVerifyFormModels()}
+                className="ios-tap min-h-[38px] px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {checkingModels === 'form' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>التحقق من النماذج المتاحة</span>
+              </button>
+            </div>
+
+            {formModelsResult && (
+              <div className="p-3.5 rounded-xl bg-surface/70 hairline space-y-2.5">
+                {!formModelsResult.ok ? (
+                  <p className="text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
+                    {errorCodeLabel(formModelsResult.errorCode)
+                      ? `${errorCodeLabel(formModelsResult.errorCode)}: `
+                      : ''}
+                    {formModelsResult.error || 'تعذّر التحقق من النماذج المتاحة.'}
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-ink">
+                        النماذج المتاحة فعلياً ({formModelsResult.models.length})
+                      </p>
+                      {formModelsResult.checkedModelValid === false && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                            النموذج «{formModelsResult.checkedModel}» غير متاح
+                          </span>
+                          {formModelsResult.suggestedModel && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const suggested = formModelsResult.suggestedModel!;
+                                const inList = selectedProviderMeta.models.some((m) => m.id === suggested);
+                                if (inList) {
+                                  setNewModel(suggested);
+                                  setCustomModel('');
+                                } else {
+                                  setCustomModel(suggested);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-accent text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              تطبيق النموذج المقترح ({formModelsResult.suggestedModel})
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div className="max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-1">
+                      {formModelsResult.models.slice(0, 40).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            const inCatalog = selectedProviderMeta.models.some((c) => c.id === m.id);
+                            if (inCatalog) {
+                              setNewModel(m.id);
+                              setCustomModel('');
+                            } else {
+                              setCustomModel(m.id);
+                            }
+                          }}
+                          className="p-2 rounded-lg bg-surface hairline hover:border-accent/50 text-right flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                        >
+                          <span className="text-[11px] font-mono text-ink truncate" dir="ltr">
+                            {m.id}
+                          </span>
+                          {formModelsResult.provider === 'openrouter' && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                                m.isFree && m.pricingVerified
+                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              {m.isFree && m.pricingVerified ? 'مجاني (0/0 مُتحقّق)' : 'مدفوع'}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -711,9 +960,16 @@ export function AiSettingsPanel() {
         ) : (
           <div className="space-y-3">
             {config?.keys.map((k) => {
-              const st = statusMeta(k.lastStatus);
+              const diag = keyTestDiagnostics[k.id];
+              const effectiveErrorCode = diag?.errorCode ?? k.lastErrorCode ?? null;
+              const st = statusMeta(k.lastStatus, effectiveErrorCode);
               const provLabel = config.providers.find((p) => p.id === k.provider)?.shortLabel ?? k.provider;
               const isBusy = busyId === k.id;
+              const modelsCheck = keyModelsResults[k.id];
+              const suggestedModel =
+                diag?.suggestedModel ||
+                (modelsCheck?.checkedModelValid === false ? modelsCheck.suggestedModel : null) ||
+                null;
               return (
                 <div
                   key={k.id}
@@ -734,6 +990,11 @@ export function AiSettingsPanel() {
                         <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${st.cls}`}>
                           {st.label}
                         </span>
+                        {diag?.httpStatus && k.lastStatus !== 'ok' && (
+                          <span className="px-2 py-0.5 rounded-md bg-surface-subtle text-ink-muted text-[10px] font-mono" dir="ltr">
+                            HTTP {diag.httpStatus}
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-ink-secondary font-mono" dir="ltr">
                         {provLabel} · {k.model} · {k.maskedKey}
@@ -747,6 +1008,21 @@ export function AiSettingsPanel() {
                         <p className="text-xs text-rose-700 dark:text-rose-300 leading-relaxed pt-0.5">
                           {k.lastError}
                         </p>
+                      )}
+                      {suggestedModel && suggestedModel !== k.model && (
+                        <div className="pt-1 flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] text-ink-muted">
+                            نموذج مقترح متاح: <code className="font-mono text-ink">{suggestedModel}</code>
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleApplySuggestedModel(k, suggestedModel)}
+                            className="px-2.5 py-1 rounded-lg bg-accent text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            تطبيق النموذج المقترح
+                          </button>
+                        </div>
                       )}
                     </div>
 
@@ -769,6 +1045,19 @@ export function AiSettingsPanel() {
                       >
                         {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wifi className="w-3.5 h-3.5" />}
                         <span>اختبار</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={checkingModels === k.id || isBusy}
+                        onClick={() => void handleVerifySavedKeyModels(k)}
+                        className="ios-tap min-h-[34px] px-3 rounded-lg admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {checkingModels === k.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        )}
+                        <span>فحص النماذج</span>
                       </button>
                       <button
                         type="button"
@@ -810,6 +1099,68 @@ export function AiSettingsPanel() {
                       )}
                     </div>
                   </div>
+
+                  {modelsCheck && (
+                    <div className="p-3 rounded-xl bg-surface/80 hairline space-y-2">
+                      {!modelsCheck.ok ? (
+                        <p className="text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
+                          {errorCodeLabel(modelsCheck.errorCode)
+                            ? `${errorCodeLabel(modelsCheck.errorCode)}: `
+                            : ''}
+                          {modelsCheck.error || 'تعذّر التحقق من النماذج المتاحة لهذا المفتاح.'}
+                        </p>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-ink">
+                              النماذج المتاحة فعلياً ({modelsCheck.models.length})
+                            </span>
+                            <span
+                              className={
+                                modelsCheck.checkedModelValid === false
+                                  ? 'font-semibold text-rose-700 dark:text-rose-300'
+                                  : 'font-semibold text-emerald-700 dark:text-emerald-300'
+                              }
+                            >
+                              {modelsCheck.checkedModelValid === false
+                                ? `النموذج الحالي (${k.model}) غير متاح`
+                                : `النموذج الحالي (${k.model}) متاح`}
+                            </span>
+                          </div>
+                          <div className="max-h-36 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                            {modelsCheck.models.slice(0, 30).map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                disabled={isBusy || m.id === k.model}
+                                onClick={() => void handleApplySuggestedModel(k, m.id)}
+                                className={`p-1.5 px-2.5 rounded-lg hairline text-right flex items-center justify-between gap-2 text-[11px] cursor-pointer disabled:cursor-default ${
+                                  m.id === k.model
+                                    ? 'bg-accent-soft border-accent/40'
+                                    : 'bg-surface hover:border-accent/40'
+                                }`}
+                              >
+                                <span className="font-mono text-ink truncate" dir="ltr">
+                                  {m.id}
+                                </span>
+                                {modelsCheck.provider === 'openrouter' && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                                      m.isFree && m.pricingVerified
+                                        ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                        : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                    }`}
+                                  >
+                                    {m.isFree && m.pricingVerified ? 'مجاني (0/0 مُتحقّق)' : 'مدفوع'}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -942,7 +1293,10 @@ export function AiSettingsPanel() {
               <span className="text-xs font-medium text-ink-secondary">النموذج</span>
               <select
                 value={editModel}
-                onChange={(e) => setEditModel(e.target.value)}
+                onChange={(e) => {
+                  setEditModel(e.target.value);
+                  setEditCustomModel('');
+                }}
                 className="w-full min-h-[40px] px-3 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent"
               >
                 {(editProviderMeta?.models ?? []).map((m) => (
@@ -951,6 +1305,20 @@ export function AiSettingsPanel() {
                   </option>
                 ))}
               </select>
+            </label>
+
+            <label className="space-y-1 block">
+              <span className="text-xs font-medium text-ink-secondary">
+                نموذج مخصص (اختياري — يتجاوز الاختيار أعلاه)
+              </span>
+              <input
+                type="text"
+                dir="ltr"
+                value={editCustomModel}
+                onChange={(e) => setEditCustomModel(e.target.value)}
+                placeholder="اتركه فارغاً لاستخدام النموذج المختار"
+                className="w-full min-h-[40px] px-3 rounded-xl bg-surface hairline text-xs text-ink font-mono outline-none focus:border-accent"
+              />
             </label>
 
             <label className="space-y-1 block">

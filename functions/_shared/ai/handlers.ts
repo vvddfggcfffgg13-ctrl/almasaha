@@ -9,14 +9,23 @@ import {
   buildSmartEditorUserPrompt,
   SMART_EDITOR_JSON_SCHEMA,
 } from './prompts';
-import { AiProviderError, extractJsonFromText, runAiCompletion } from './providers';
+import {
+  AiProviderError,
+  extractJsonFromText,
+  runAiCompletion,
+  verifyGeminiModels,
+  verifyOpenRouterModels,
+} from './providers';
 import { checkRateLimit } from './rateLimit';
 import {
   getProviderEntry,
+  isValidProvider,
+  type AiChatMessage,
   type AiContentTaskType,
   type AiRuntimeEnv,
   type AskAlmasahaResponse,
   type GeminiServerCaller,
+  type RetrievedMagazineItem,
   type SmartEditorBlock,
   type SmartEditorGeneratedDraft,
   type SmartEditorSource,
@@ -84,6 +93,10 @@ const VALID_TASK_TYPES = new Set<AiContentTaskType>([
   'dialogue',
   'poem',
   'topic_ideas',
+  'edit_text',
+  'proofread',
+  'critique',
+  'revision',
 ]);
 
 const VALID_BLOCK_TYPES = new Set<SmartEditorBlock['block_type']>([
@@ -145,6 +158,21 @@ function sanitizeStringArray(value: unknown, maxItems: number, maxLen: number): 
     .slice(0, maxItems);
 }
 
+function sanitizeChatHistory(value: unknown, maxMessages = 8, maxLen = 1800): AiChatMessage[] {
+  if (!Array.isArray(value)) return [];
+  const result: AiChatMessage[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue;
+    const obj = raw as { role?: unknown; content?: unknown };
+    const role = obj.role === 'user' || obj.role === 'assistant' ? obj.role : null;
+    const content = sanitizeString(obj.content, maxLen);
+    if (role && content) {
+      result.push({ role, content });
+    }
+  }
+  return result.slice(-maxMessages);
+}
+
 async function readJsonBody(request: Request): Promise<Record<string, unknown> | null> {
   try {
     const raw = await request.json();
@@ -201,7 +229,8 @@ export async function handleAskAlmasahaRequest(
   }
 
   const body = await readJsonBody(request);
-  const question = sanitizeString(body?.question, 500);
+  const question = sanitizeString(body?.question, 1000);
+  const history = sanitizeChatHistory(body?.history, 8, 1600);
   if (question.length < 2) {
     return jsonResponse({ error: 'يرجى كتابة سؤال واضح باللغة العربية.' }, 400);
   }
@@ -220,6 +249,7 @@ export async function handleAskAlmasahaRequest(
       providerLabel: null,
       warning: null,
       messageKind: 'restricted',
+      answeredFrom: 'restricted',
     };
     return jsonResponse(restrictedRes, 200);
   }
@@ -236,29 +266,20 @@ export async function handleAskAlmasahaRequest(
       providerLabel: null,
       warning: null,
       messageKind: 'social',
+      answeredFrom: 'social',
     };
     return jsonResponse(socialRes, 200);
   }
 
-  const searchRes = await searchPublishedMagazine(question, env, 8);
+  // Context-aware archive lookup: if the user asks a short follow-up (e.g. "وضّح أكثر" or "قارن بينهما"),
+  // include the last user message so retrieval stays anchored to the active topic.
+  const lastUserTurn = [...history].reverse().find((h) => h.role === 'user')?.content ?? '';
+  const searchQuery =
+    question.split(/\s+/).filter(Boolean).length <= 5 && lastUserTurn
+      ? `${lastUserTurn} ${question}`
+      : question;
 
-  if (!searchRes.catalogAvailable) {
-    const emptyRes: AskAlmasahaResponse = {
-      answer:
-        'لا يتوفر الاتصال بأرشيف المجلة المنشور حالياً للإجابة عن سؤالك. يرجى المحاولة لاحقاً أو تصفح أقسام المجلة مباشرة.',
-      hasSufficientContent: false,
-      magazineFacts: [],
-      aiNote: null,
-      relatedItems: [],
-      suggestedItems: [],
-      aiUsed: false,
-      providerLabel: null,
-      warning: 'أرشيف قاعدة البيانات غير متصل بالخادم حالياً.',
-      messageKind: 'error',
-    };
-    return jsonResponse(emptyRes, 200);
-  }
-
+  const searchRes = await searchPublishedMagazine(searchQuery, env, 8);
   const matched = searchRes.matched;
   const fallbackSuggested = (matched.length > 0 ? matched.slice(4, 8) : searchRes.recentFallback)
     .slice(0, 4)
@@ -268,24 +289,6 @@ export async function handleAskAlmasahaRequest(
       type: item.type,
       categoryName: item.categoryName,
     }));
-
-  // If no published matches at all, respond honestly without inventing anything
-  if (matched.length === 0) {
-    const res: AskAlmasahaResponse = {
-      answer:
-        'المحتوى المنشور المتاح حالياً في مجلة المساحة لا يكفي للإجابة المباشرة عن هذا السؤال. يمكنك إعادة صياغة سؤالك أو تصفح أقسام المجلة والمواد الحديثة المقترحة أدناه.',
-      hasSufficientContent: false,
-      magazineFacts: [],
-      aiNote: null,
-      relatedItems: [],
-      suggestedItems: fallbackSuggested,
-      aiUsed: false,
-      providerLabel: null,
-      warning: null,
-      messageKind: 'knowledge',
-    };
-    return jsonResponse(res, 200);
-  }
 
   const allowedUrls = new Map(matched.map((item) => [item.url, item]));
   const mapPublicItem = (item: (typeof matched)[number]) => ({
@@ -301,21 +304,60 @@ export async function handleAskAlmasahaRequest(
 
   const credential = await resolveActiveCredential(env);
 
-  // If no AI key is configured yet, still provide honest, grounded published search results
+  // If no AI key is configured yet, return honest grounded search results (never fake AI replies)
   if (!credential) {
+    if (!searchRes.catalogAvailable) {
+      const emptyRes: AskAlmasahaResponse = {
+        answer:
+          'لا يتوفر الاتصال بأرشيف المجلة المنشور ولا مفتاح ذكاء اصطناعي مفعّل حالياً. يرجى المحاولة لاحقاً أو تصفح أقسام المجلة مباشرة.',
+        hasSufficientContent: false,
+        magazineFacts: [],
+        aiNote: null,
+        relatedItems: [],
+        suggestedItems: [],
+        aiUsed: false,
+        providerLabel: null,
+        warning: 'خدمة المساعد الذكي غير مفعّلة على الخادم حالياً.',
+        messageKind: 'error',
+      };
+      return jsonResponse(emptyRes, 200);
+    }
+
+    if (matched.length === 0) {
+      const res: AskAlmasahaResponse = {
+        answer:
+          'لم يُعثر على مواد منشورة مطابقة حرفياً لهذا السؤال في أرشيف مجلة المساحة. جرّب صياغة أخرى أو تصفح المواد المقترحة أدناه.',
+        hasSufficientContent: false,
+        magazineFacts: [],
+        aiNote: null,
+        relatedItems: [],
+        suggestedItems: fallbackSuggested,
+        aiUsed: false,
+        providerLabel: null,
+        warning: 'الرد الذكي للمعرفة العامة يتطلب تفعيل مفتاح ذكاء اصطناعي من إعدادات الإدارة.',
+        messageKind: 'knowledge',
+        answeredFrom: 'archive',
+      };
+      return jsonResponse(res, 200);
+    }
+
     const res: AskAlmasahaResponse = {
-      answer: `عثرنا على ${matched.length} مادة منشورة مرتبطة بسؤالك في أرشيف مجلة المساحة. يمكنك تصفح الروابط المباشرة أدناه (ملاحظة: الملخص الذكي يتطلب تفعيل مفتاح ذكاء اصطناعي من إعدادات الإدارة).`,
+      answer: `عثرنا على ${matched.length} مادة منشورة مرتبطة بسؤالك في أرشيف مجلة المساحة. يمكنك تصفح الروابط المباشرة أدناه.`,
       hasSufficientContent: true,
       magazineFacts: matched
         .slice(0, 3)
-        .map((m) => `«${m.title}»${m.categoryName ? ` (${m.categoryName})` : ''}: ${m.excerpt || m.bodySnippet.slice(0, 120)}`),
+        .map(
+          (m) =>
+            `«${m.title}»${m.categoryName ? ` (${m.categoryName})` : ''}: ${m.excerpt || m.bodySnippet.slice(0, 120)}`
+        ),
       aiNote: null,
       relatedItems: matched.slice(0, 5).map(mapPublicItem),
       suggestedItems: fallbackSuggested,
       aiUsed: false,
       providerLabel: null,
-      warning: 'لم يُفعّل مفتاح ذكاء اصطناعي على الخادم بعد؛ عُرضت النتائج المنشورة المطابقة مباشرة.',
+      warning: 'الملخص الذكي غير مفعّل حالياً؛ عُرضت النتائج المنشورة المطابقة مباشرة.',
       messageKind: 'knowledge',
+      answeredFrom: 'archive',
     };
     return jsonResponse(res, 200);
   }
@@ -329,9 +371,11 @@ export async function handleAskAlmasahaRequest(
       model: credential.model,
       apiKey: credential.apiKey,
       systemInstruction: buildAskAlmasahaSystemInstruction(),
-      prompt: buildAskAlmasahaUserPrompt(question, matched),
+      prompt: buildAskAlmasahaUserPrompt(question, matched, searchRes.catalogAvailable),
+      history,
       jsonSchema: ASK_ALMASHA_JSON_SCHEMA,
       expectJson: true,
+      taskMode: 'ask',
       geminiCaller,
     });
 
@@ -340,13 +384,24 @@ export async function handleAskAlmasahaRequest(
       parsed && typeof parsed.hasSufficientContent === 'boolean'
         ? parsed.hasSufficientContent
         : true;
+    const rawFrom = sanitizeString(parsed?.answeredFrom, 30);
+    const answeredFrom: AskAlmasahaResponse['answeredFrom'] =
+      matched.length === 0
+        ? 'general'
+        : rawFrom === 'archive' || rawFrom === 'archive_and_general' || rawFrom === 'general'
+        ? rawFrom
+        : 'archive_and_general';
+
     const answerText =
-      sanitizeString(parsed?.answer, 2400) ||
-      (hasSufficient
-        ? `وجدنا مواد منشورة ذات صلة بسؤالك في مجلة المساحة، يمكنك الاطلاع عليها عبر الروابط أدناه.`
-        : 'المحتوى المنشور المتاح حالياً في مجلة المساحة لا يكفي للإجابة المباشرة عن هذا السؤال.');
-    const magazineFacts = sanitizeStringArray(parsed?.magazineFacts, 6, 400);
-    const aiNote = sanitizeString(parsed?.aiNote, 600) || null;
+      sanitizeString(parsed?.answer, 4000) ||
+      sanitizeString(rawAiText, 4000) ||
+      (matched.length > 0
+        ? 'وجدنا مواد منشورة ذات صلة بسؤالك في مجلة المساحة، يمكنك الاطلاع عليها عبر الروابط أدناه.'
+        : 'تعذّر صياغة إجابة كاملة في هذه اللحظة. يمكنك إعادة صياغة سؤالك أو المحاولة مجدداً.');
+
+    const magazineFacts =
+      matched.length > 0 ? sanitizeStringArray(parsed?.magazineFacts, 6, 450) : [];
+    const aiNote = sanitizeString(parsed?.aiNote, 900) || null;
 
     // Strictly whitelist returned URLs against actually retrieved published records
     const citedUrls = sanitizeStringArray(parsed?.relevantUrls, 6, 300).filter((u) =>
@@ -359,6 +414,8 @@ export async function handleAskAlmasahaRequest(
     const relatedItems =
       citedUrls.length > 0
         ? citedUrls.map((u) => mapPublicItem(allowedUrls.get(u)!))
+        : answeredFrom === 'general'
+        ? []
         : matched.slice(0, 5).map(mapPublicItem);
 
     const usedSet = new Set(relatedItems.map((i) => i.url));
@@ -387,33 +444,52 @@ export async function handleAskAlmasahaRequest(
       aiUsed: true,
       providerLabel,
       warning: null,
-      messageKind: 'knowledge',
+      messageKind: answeredFrom === 'general' ? 'general' : 'knowledge',
+      answeredFrom,
     };
     return jsonResponse(responsePayload, 200);
   } catch (err) {
-    // Graceful fallback: return real matched published items + clear honest warning (never leak key/internal trace)
-    const msg =
+    const warningMsg =
       err instanceof AiProviderError
         ? err.code === 'quota_exceeded'
-          ? 'خدمة التلخيص الذكي بلغت حد الاستخدام المؤقت؛ عُرضت النتائج المنشورة المطابقة من المجلة مباشرة.'
-          : 'تعذّر توليد الملخص الذكي حالياً؛ عُرضت النتائج المنشورة المطابقة من المجلة مباشرة.'
-        : 'تعذّر توليد الملخص الذكي حالياً؛ عُرضت النتائج المنشورة المطابقة من المجلة مباشرة.';
+          ? 'بلغت خدمة الرد الذكي حد الاستخدام المؤقت؛ يمكنك المحاولة بعد قليل.'
+          : err.code === 'timeout'
+          ? 'انتهت مهلة الرد الذكي؛ يمكنك إعادة المحاولة دون فقدان سؤالك.'
+          : err.code === 'invalid_key'
+          ? 'الرد الذكي غير جاهز حالياً من جهة الإدارة؛ يمكنك تصفح الأرشيف مباشرة.'
+          : 'تعذّر توليد الرد الذكي حالياً؛ يرجى المحاولة بعد قليل.'
+        : 'تعذّر توليد الرد الذكي حالياً؛ يرجى المحاولة بعد قليل.';
 
-    const fallbackPayload: AskAlmasahaResponse = {
-      answer: `عثرنا على ${matched.length} مادة منشورة مرتبطة بسؤالك داخل مجلة المساحة. يمكنك قراءتها عبر الروابط المباشرة أدناه.`,
-      hasSufficientContent: true,
-      magazineFacts: matched
-        .slice(0, 3)
-        .map((m) => `«${m.title}»${m.categoryName ? ` (${m.categoryName})` : ''}: ${m.excerpt || m.bodySnippet.slice(0, 120)}`),
-      aiNote: null,
-      relatedItems: matched.slice(0, 5).map(mapPublicItem),
-      suggestedItems: fallbackSuggested,
-      aiUsed: false,
-      providerLabel: null,
-      warning: msg,
-      messageKind: 'knowledge',
-    };
-    return jsonResponse(fallbackPayload, 200);
+    if (matched.length > 0) {
+      const fallbackPayload: AskAlmasahaResponse = {
+        answer: `عثرنا على ${matched.length} مادة منشورة مرتبطة بسؤالك داخل مجلة المساحة. يمكنك قراءتها عبر الروابط المباشرة أدناه.`,
+        hasSufficientContent: true,
+        magazineFacts: matched
+          .slice(0, 3)
+          .map(
+            (m) =>
+              `«${m.title}»${m.categoryName ? ` (${m.categoryName})` : ''}: ${m.excerpt || m.bodySnippet.slice(0, 120)}`
+          ),
+        aiNote: null,
+        relatedItems: matched.slice(0, 5).map(mapPublicItem),
+        suggestedItems: fallbackSuggested,
+        aiUsed: false,
+        providerLabel: null,
+        warning: warningMsg,
+        messageKind: 'knowledge',
+        answeredFrom: 'archive',
+      };
+      return jsonResponse(fallbackPayload, 200);
+    }
+
+    // No archive hits AND AI failed -> return honest 502 error so user can retry cleanly
+    return jsonResponse(
+      {
+        error: warningMsg,
+        code: err instanceof AiProviderError ? err.code : 'upstream_error',
+      },
+      err instanceof AiProviderError && err.status >= 400 && err.status < 600 ? err.status : 502
+    );
   }
 }
 
@@ -568,12 +644,13 @@ export async function handleAiConfigTestRequest(
       apiKey: credential.apiKey,
       systemInstruction: 'أجب بكلمة واحدة فقط: متصل',
       prompt: 'اختبار اتصال لمجلة المساحة',
+      taskMode: 'test',
       geminiCaller,
     });
     const latencyMs = Date.now() - startedAt;
 
     if (credential.keyId) {
-      await recordKeyTestResult(env, credential.keyId, 'ok', null);
+      await recordKeyTestResult(env, credential.keyId, 'ok', null, null);
     }
     const config = await getPublicAiConfig(env);
     return jsonResponse(
@@ -590,15 +667,21 @@ export async function handleAiConfigTestRequest(
     );
   } catch (err) {
     const latencyMs = Date.now() - startedAt;
-    const isQuota = err instanceof AiProviderError && err.code === 'quota_exceeded';
+    const isProviderErr = err instanceof AiProviderError;
+    const isQuota = isProviderErr && err.code === 'quota_exceeded';
     const message =
       err instanceof Error ? err.message : 'فشل الاتصال بمزود الذكاء الاصطناعي.';
+    const errorCode = isProviderErr ? err.code : 'upstream_error';
+    const httpStatus = isProviderErr ? err.httpStatus : 502;
+    const suggestedModel = isProviderErr ? err.suggestedModel : null;
+
     if (credential.keyId) {
       await recordKeyTestResult(
         env,
         credential.keyId,
         isQuota ? 'quota_exceeded' : 'error',
-        message
+        message,
+        errorCode
       );
     }
     const config = await getPublicAiConfig(env);
@@ -606,13 +689,94 @@ export async function handleAiConfigTestRequest(
       {
         ok: false,
         status: isQuota ? 'quota_exceeded' : 'error',
+        errorCode,
+        httpStatus,
+        suggestedModel,
         latencyMs,
+        provider: credential.provider,
+        model: credential.model,
         error: message,
         config,
       },
       200
     );
   }
+}
+
+/* ============================================================================
+ * 3b. FOUNDER-ONLY LIVE MODEL VERIFICATION: POST /api/ai/models
+ *     Checks actually available models and pricing live (never exposes raw keys).
+ * ============================================================================ */
+export async function handleAiModelsVerifyRequest(
+  request: Request,
+  env: AiRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ error: auth.error }, auth.status);
+  }
+
+  const rl = checkRateLimit(request, `ai-models:${auth.session.userId}`, 15, 60_000);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: `يرجى الانتظار ${rl.retryAfterSec} ثانية قبل إعادة التحقق من النماذج.` },
+      429
+    );
+  }
+
+  const body = await readJsonBody(request);
+  const rawProvider = body?.provider;
+  const keyId = sanitizeString(body?.keyId, 64);
+  const checkedModel = sanitizeString(body?.model, 120) || null;
+  const transientApiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
+
+  let resolvedProvider = isValidProvider(rawProvider) ? rawProvider : null;
+  let apiKey = transientApiKey;
+  let targetModel = checkedModel;
+
+  if (!apiKey) {
+    const cred = keyId
+      ? await resolveCredentialById(env, keyId).catch(() => null)
+      : await resolveActiveCredential(env);
+
+    if (cred && (!resolvedProvider || cred.provider === resolvedProvider)) {
+      resolvedProvider = cred.provider;
+      apiKey = cred.apiKey;
+      if (!targetModel) targetModel = cred.model;
+    } else if (resolvedProvider === 'gemini' && (env.GEMINI_API_KEY ?? '').trim()) {
+      apiKey = (env.GEMINI_API_KEY ?? '').trim();
+    } else if (resolvedProvider === 'openrouter' && (env.OPENROUTER_API_KEY ?? '').trim()) {
+      apiKey = (env.OPENROUTER_API_KEY ?? '').trim();
+    }
+  }
+
+  if (!resolvedProvider) {
+    return jsonResponse({ error: 'يرجى تحديد المزود (Google Gemini أو OpenRouter).' }, 400);
+  }
+
+  if (resolvedProvider === 'gemini') {
+    if (!apiKey) {
+      return jsonResponse(
+        {
+          ok: false,
+          provider: 'gemini',
+          checkedModel: targetModel,
+          checkedModelValid: null,
+          models: [],
+          error: 'يتطلب التحقق من نماذج Google Gemini وجود مفتاح API محفوظ أو مُدخل للتحقق.',
+          errorCode: 'invalid_key',
+          checkedAt: new Date().toISOString(),
+        },
+        200
+      );
+    }
+    const result = await verifyGeminiModels(apiKey, targetModel);
+    return jsonResponse(result, 200);
+  }
+
+  // OpenRouter public catalog works with or without an API key and verifies real pricing
+  const result = await verifyOpenRouterModels(apiKey || null, targetModel);
+  return jsonResponse(result, 200);
 }
 
 /* ============================================================================
@@ -643,7 +807,7 @@ export async function handleSmartEditorRequest(
     return jsonResponse({ error: 'صيغة الطلب غير صالحة.' }, 400);
   }
 
-  const prompt = sanitizeString(body.prompt, 2500);
+  const prompt = sanitizeString(body.prompt, 8000);
   if (prompt.length < 4) {
     return jsonResponse({ error: 'يرجى كتابة طلب تحريري واضح.' }, 400);
   }
@@ -653,8 +817,15 @@ export async function handleSmartEditorRequest(
   const length =
     body.length === 'short' || body.length === 'long' ? body.length : 'medium';
   const preferredCategorySlug = sanitizeString(body.categorySlug, 80);
-  const toneNote = sanitizeString(body.toneNote, 400);
+  const toneNote = sanitizeString(body.toneNote, 600);
   const previousTitle = sanitizeString(body.previousTitle, 200);
+  const history = sanitizeChatHistory(body.history, 10, 2200);
+  const includeArchive = body.includeArchive !== false;
+
+  const currentDraftRaw =
+    body.currentDraft && typeof body.currentDraft === 'object' && !Array.isArray(body.currentDraft)
+      ? (body.currentDraft as Partial<SmartEditorGeneratedDraft>)
+      : null;
 
   const clientCategories = Array.isArray(body.categories)
     ? body.categories
@@ -683,6 +854,26 @@ export async function handleSmartEditorRequest(
     );
   }
 
+  // Optional read-only published archive lookup so the editor can reference real magazine materials
+  let archiveItems: RetrievedMagazineItem[] = [];
+  if (includeArchive && taskType !== 'proofread' && prompt.length >= 6) {
+    try {
+      const archiveSearch = await searchPublishedMagazine(prompt.slice(0, 240), env, 5);
+      archiveItems = archiveSearch.matched;
+    } catch {
+      archiveItems = [];
+    }
+  }
+
+  const taskMode =
+    length === 'long' ||
+    taskType === 'study' ||
+    taskType === 'dossier' ||
+    taskType === 'investigation' ||
+    taskType === 'revision'
+      ? 'editor_long'
+      : 'editor_short';
+
   try {
     const rawOutput = await runAiCompletion({
       provider: credential.provider,
@@ -698,9 +889,13 @@ export async function handleSmartEditorRequest(
           : undefined,
         toneNote,
         previousTitle,
+        currentDraft: currentDraftRaw,
+        archiveItems,
       }),
+      history,
       jsonSchema: SMART_EDITOR_JSON_SCHEMA,
       expectJson: true,
+      taskMode,
       geminiCaller,
     });
 
@@ -709,7 +904,8 @@ export async function handleSmartEditorRequest(
       return jsonResponse(
         {
           error:
-            'أعاد النموذج نصاً غير مطابق للصيغة التحريرية المطلوبة. جرّب إعادة التوليد أو التبديل إلى نموذج آخر.',
+            'أعاد النموذج نصاً غير مطابق للصيغة التحريرية المطلوبة. جرّب إعادة المحاولة أو التبديل إلى نموذج آخر.',
+          code: 'upstream_error',
         },
         502
       );
@@ -724,6 +920,8 @@ export async function handleSmartEditorRequest(
         ? 'dossier'
         : taskType === 'dialogue'
         ? 'dialogue'
+        : taskType === 'revision' && currentDraftRaw?.targetKind && VALID_TARGET_KINDS.has(currentDraftRaw.targetKind)
+        ? currentDraftRaw.targetKind
         : 'article';
 
     const rawKind = sanitizeString(parsed.targetKind, 30) as SmartEditorGeneratedDraft['targetKind'];
@@ -739,6 +937,10 @@ export async function handleSmartEditorRequest(
       ? rawCatSlug
       : categoryMap.has(preferredCategorySlug)
       ? preferredCategorySlug
+      : taskType === 'revision' &&
+        currentDraftRaw?.suggestedCategorySlug &&
+        categoryMap.has(currentDraftRaw.suggestedCategorySlug)
+      ? currentDraftRaw.suggestedCategorySlug
       : taskType === 'poem'
       ? 'poetry'
       : categories[0]?.slug ?? 'literature';
@@ -752,7 +954,7 @@ export async function handleSmartEditorRequest(
         if (!VALID_BLOCK_TYPES.has(bt)) return null;
         const cleanBlock: SmartEditorBlock = { block_type: bt };
         if (typeof b.text === 'string' && b.text.trim()) {
-          cleanBlock.text = b.text.trim().slice(0, 8000);
+          cleanBlock.text = b.text.trim().slice(0, 10000);
         }
         if (typeof b.title === 'string' && b.title.trim()) {
           cleanBlock.title = b.title.trim().slice(0, 200);
@@ -761,13 +963,13 @@ export async function handleSmartEditorRequest(
           cleanBlock.attribution = b.attribution.trim().slice(0, 200);
         }
         if (bt === 'list' && Array.isArray(b.items)) {
-          cleanBlock.items = sanitizeStringArray(b.items, 25, 500);
+          cleanBlock.items = sanitizeStringArray(b.items, 30, 500);
           cleanBlock.ordered = b.ordered === true;
         }
         return cleanBlock;
       })
       .filter((x): x is SmartEditorBlock => Boolean(x))
-      .slice(0, 60);
+      .slice(0, 75);
 
     const rawSources = Array.isArray(parsed.sources) ? parsed.sources : [];
     const sources: SmartEditorSource[] = rawSources
@@ -805,8 +1007,12 @@ export async function handleSmartEditorRequest(
       .filter((x): x is SmartEditorTopicIdea => Boolean(x))
       .slice(0, 12);
 
+    const editorialNotes = sanitizeStringArray(parsed.editorialNotes, 15, 500);
     const providerEntry = getProviderEntry(credential.provider);
-    const title = sanitizeString(parsed.title, 220) || 'مسودة تحريرية جديدة';
+    const title =
+      sanitizeString(parsed.title, 220) ||
+      sanitizeString(currentDraftRaw?.title, 220) ||
+      'مسودة تحريرية جديدة';
 
     const draft: SmartEditorGeneratedDraft = {
       taskType,
@@ -820,7 +1026,7 @@ export async function handleSmartEditorRequest(
       seoDescription: sanitizeString(parsed.seoDescription, 300),
       keywords: sanitizeStringArray(parsed.keywords, 12, 60),
       blocks,
-      poemBody: typeof parsed.poemBody === 'string' ? parsed.poemBody.trim().slice(0, 12000) : '',
+      poemBody: typeof parsed.poemBody === 'string' ? parsed.poemBody.trim().slice(0, 15000) : '',
       poetryType: sanitizeString(parsed.poetryType, 60) || 'قصيدة نثر',
       sources,
       coverSuggestion: sanitizeString(parsed.coverSuggestion, 500),
@@ -828,6 +1034,7 @@ export async function handleSmartEditorRequest(
         CATEGORY_DEFAULT_COVER[resolvedCatSlug] ?? '/editorial-covers/cover-02-literature.jpg',
       coverCaption: sanitizeString(parsed.coverCaption, 300),
       inlineImageNotes: sanitizeStringArray(parsed.inlineImageNotes, 8, 300),
+      editorialNotes,
       copyrightNotice:
         sanitizeString(parsed.copyrightNotice, 400) ||
         'يُرجى التحقق البشري من دقة المراجع والروابط وحقوق النشر قبل الاعتماد النهائي للنشر.',
@@ -839,18 +1046,30 @@ export async function handleSmartEditorRequest(
     return jsonResponse(draft, 200);
   } catch (err) {
     if (err instanceof AiProviderError) {
-      if (credential.keyId && (err.code === 'quota_exceeded' || err.code === 'invalid_key')) {
+      if (
+        credential.keyId &&
+        (err.code === 'quota_exceeded' || err.code === 'invalid_key' || err.code === 'model_not_found' || err.code === 'timeout')
+      ) {
         await recordKeyTestResult(
           env,
           credential.keyId,
           err.code === 'quota_exceeded' ? 'quota_exceeded' : 'error',
-          err.message
+          err.message,
+          err.code
         );
       }
-      return jsonResponse({ error: err.message, code: err.code }, err.status);
+      return jsonResponse(
+        {
+          error: err.message,
+          code: err.code,
+          httpStatus: err.httpStatus,
+          suggestedModel: err.suggestedModel,
+        },
+        err.status
+      );
     }
     return jsonResponse(
-      { error: 'تعذّر توليد المسودة حالياً. يرجى المحاولة مجدداً.' },
+      { error: 'تعذّر توليد المسودة حالياً. يرجى المحاولة مجدداً.', code: 'upstream_error' },
       502
     );
   }

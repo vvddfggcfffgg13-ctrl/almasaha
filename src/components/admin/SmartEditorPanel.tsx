@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  ClipboardCheck,
   Edit3,
   ExternalLink,
   Eye,
@@ -11,8 +12,11 @@ import {
   Image as ImageIcon,
   Lightbulb,
   Loader2,
+  MessageSquarePlus,
   RefreshCw,
+  RotateCcw,
   Save,
+  Send,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -27,6 +31,7 @@ import { sanitizeUrl } from '../../lib/utils';
 import {
   AI_EDITORIAL_COVER_PRESETS,
   AI_TASK_TYPE_OPTIONS,
+  type AiChatMessage,
   type AiContentTaskType,
   type SmartEditorBlock,
   type SmartEditorGeneratedDraft,
@@ -134,10 +139,24 @@ export function SmartEditorPanel({
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastFailedMode, setLastFailedMode] = useState<'new' | 'regenerate' | 'revision' | null>(null);
   const [draft, setDraft] = useState<SmartEditorGeneratedDraft | null>(null);
   const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
   const [selectedAuthorId, setSelectedAuthorId] = useState<string>('');
   const [savedDraftArticle, setSavedDraftArticle] = useState<Article | null>(null);
+  const [history, setHistory] = useState<AiChatMessage[]>([]);
+  const [revisionPrompt, setRevisionPrompt] = useState('');
+  const [includeArchive, setIncludeArchive] = useState(true);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!generating) {
+      setElapsedSec(0);
+      return;
+    }
+    const timer = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [generating]);
 
   const categoryBySlug = useMemo(
     () => new Map(categories.map((c) => [c.slug, c])),
@@ -157,30 +176,72 @@ export function SmartEditorPanel({
     );
   }
 
-  const runGeneration = async (isRegenerate = false) => {
-    if (prompt.trim().length < 4) {
-      toast('يرجى كتابة الطلب التحريري أولاً.', 'error');
+  const handleResetSession = () => {
+    setHistory([]);
+    setDraft(null);
+    setRevisionPrompt('');
+    setSavedDraftArticle(null);
+    setError(null);
+    setLastFailedMode(null);
+    toast('تم بدء جلسة تحرير جديدة.', 'success');
+  };
+
+  const runGeneration = async (mode: 'new' | 'regenerate' | 'revision' = 'new') => {
+    const activePrompt = mode === 'revision' ? revisionPrompt.trim() : prompt.trim();
+    if (activePrompt.length < 4) {
+      toast(
+        mode === 'revision'
+          ? 'يرجى كتابة تعليمات التعديل أو المتابعة أولاً.'
+          : 'يرجى كتابة الطلب التحريري أولاً.',
+        'error'
+      );
       return;
     }
+    if (mode === 'revision' && !draft) return;
+
     setGenerating(true);
     setError(null);
+    setLastFailedMode(null);
     setSavedDraftArticle(null);
     try {
+      const effectiveTaskType: AiContentTaskType = mode === 'revision' ? 'revision' : taskType;
       const result = await generateSmartDraft({
-        taskType,
-        prompt: prompt.trim(),
+        taskType: effectiveTaskType,
+        prompt: activePrompt,
         length,
         categorySlug: preferredCategorySlug || undefined,
         toneNote: toneNote.trim() || undefined,
-        previousTitle: isRegenerate ? draft?.title : undefined,
+        previousTitle: mode === 'regenerate' ? draft?.title : undefined,
+        currentDraft: mode === 'revision' ? draft : undefined,
+        history: history.slice(-10),
+        includeArchive,
         categories: categories.map((c) => ({ slug: c.slug, name_ar: c.name_ar })),
       });
       setDraft(result);
       setViewMode('edit');
-      toast('تم تجهيز المسودة بنجاح — يمكنك المراجعة والمعاينة ثم الحفظ كمسودة.', 'success');
+      const summaryLines = [
+        `تم إعداد: «${result.title}»`,
+        result.subtitle ? `العنوان الفرعي: ${result.subtitle}` : '',
+        result.excerpt ? `الملخص: ${result.excerpt.slice(0, 180)}` : '',
+      ].filter(Boolean);
+      setHistory((prev) =>
+        [
+          ...prev,
+          { role: 'user' as const, content: activePrompt },
+          { role: 'assistant' as const, content: summaryLines.join(' | ') },
+        ].slice(-10)
+      );
+      if (mode === 'revision') setRevisionPrompt('');
+      toast(
+        mode === 'revision'
+          ? 'تم تطبيق التعديل التحريري مع الحفاظ على سياق المسودة.'
+          : 'تم تجهيز المسودة بنجاح — يمكنك المراجعة والمعاينة ثم الحفظ كمسودة.',
+        'success'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذّر توليد المحتوى.';
       setError(msg);
+      setLastFailedMode(mode);
       toast(msg, 'error');
     } finally {
       setGenerating(false);
@@ -288,13 +349,26 @@ export function SmartEditorPanel({
               تُحفظ كل النتائج كمسودات فقط داخل نظام المسودات الحالي ولا تُنشر تلقائياً مطلقاً.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenAiSettings}
-            className="ios-tap min-h-[36px] px-3 rounded-xl admin-glass-subtle-btn text-xs font-medium cursor-pointer"
-          >
-            إعدادات المفاتيح والمزود
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {(history.length > 0 || draft) && (
+              <button
+                type="button"
+                disabled={generating}
+                onClick={handleResetSession}
+                className="ios-tap min-h-[36px] px-3 rounded-xl admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>بدء جلسة جديدة</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenAiSettings}
+              className="ios-tap min-h-[36px] px-3 rounded-xl admin-glass-subtle-btn text-xs font-medium cursor-pointer"
+            >
+              إعدادات المفاتيح والمزود
+            </button>
+          </div>
         </div>
 
         {/* Task Types */}
@@ -393,14 +467,25 @@ export function SmartEditorPanel({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <p className="text-[11px] text-ink-muted inline-flex items-center gap-1.5">
-            <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
-            <span>وضع الأمان التحريري: لا يوجد نشر تلقائي — الحفظ كمسودة فقط.</span>
-          </p>
+          <div className="space-y-1.5">
+            <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeArchive}
+                onChange={(e) => setIncludeArchive(e.target.checked)}
+                className="rounded accent-[var(--brand-accent)]"
+              />
+              <span>الاستفادة من أرشيف المجلة المنشور</span>
+            </label>
+            <p className="text-[11px] text-ink-muted flex items-center gap-1.5">
+              <FileCheck2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>وضع الأمان التحريري: لا يوجد نشر تلقائي — الحفظ كمسودة فقط.</span>
+            </p>
+          </div>
           <button
             type="button"
             disabled={generating}
-            onClick={() => runGeneration(false)}
+            onClick={() => runGeneration('new')}
             className="ios-tap min-h-[44px] px-6 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
           >
             {generating ? (
@@ -408,15 +493,29 @@ export function SmartEditorPanel({
             ) : (
               <Sparkles className="w-4 h-4" />
             )}
-            <span>{generating ? 'جارٍ إعداد المحتوى...' : 'إنشاء المحتوى'}</span>
+            <span>
+              {generating
+                ? `جارٍ إعداد المحتوى... (${elapsedSec} ث)`
+                : 'إنشاء المحتوى'}
+            </span>
           </button>
         </div>
       </section>
 
       {error && (
-        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2 leading-relaxed">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{error}</span>
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex flex-wrap items-start justify-between gap-3 leading-relaxed">
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            disabled={generating}
+            onClick={() => void runGeneration(lastFailedMode ?? 'new')}
+            className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            إعادة المحاولة
+          </button>
         </div>
       )}
 
@@ -479,7 +578,7 @@ export function SmartEditorPanel({
               <button
                 type="button"
                 disabled={generating}
-                onClick={() => runGeneration(true)}
+                onClick={() => runGeneration('regenerate')}
                 className="ios-tap min-h-[38px] px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${generating ? 'animate-spin' : ''}`} />
@@ -548,6 +647,78 @@ export function SmartEditorPanel({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* Follow-up revision bar (multi-turn editing) */}
+          <div className="p-4 rounded-2xl bg-surface/75 hairline space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-ink flex items-center gap-1.5">
+                <MessageSquarePlus className="w-4 h-4 text-accent" />
+                <span>تعديل ومتابعة على المسودة الحالية</span>
+              </span>
+              {history.length > 0 && (
+                <span className="text-[11px] text-ink-muted">
+                  سياق الجلسة: {Math.floor(history.length / 2)} جولة
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={revisionPrompt}
+                onChange={(e) => setRevisionPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void runGeneration('revision');
+                  }
+                }}
+                placeholder="مثال: عدّل الفقرة الثانية لتكون أعمق، اقترح عنواناً أقوى، راجع النحو والإملاء..."
+                className="flex-1 min-h-[40px] px-3.5 rounded-xl bg-surface hairline text-xs sm:text-sm text-ink outline-none focus:border-accent"
+              />
+              <button
+                type="button"
+                disabled={generating || revisionPrompt.trim().length < 4}
+                onClick={() => void runGeneration('revision')}
+                className="ios-tap min-h-[40px] px-4 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                <span>تطبيق التعديل</span>
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                'اقترح عنواناً أقوى وأكثر دقة',
+                'راجع النحو والإملاء وعلامات الترقيم بدقة',
+                'اختصر المقدمة وكثّف الحجج دون حذف المعنى',
+                'أضف محوراً ختامياً يربط الفكرة بالواقع الثقافي',
+              ].map((hint) => (
+                <button
+                  key={hint}
+                  type="button"
+                  disabled={generating}
+                  onClick={() => setRevisionPrompt(hint)}
+                  className="px-2.5 py-1 rounded-lg bg-surface-subtle hover:bg-accent-soft text-[11px] text-ink-secondary hover:text-accent cursor-pointer transition-colors"
+                >
+                  {hint}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Editorial notes (proofread / critique / revision) */}
+          {draft.editorialNotes && draft.editorialNotes.length > 0 && (
+            <div className="p-4 rounded-2xl bg-accent-soft/55 border border-accent/25 space-y-2">
+              <h3 className="text-xs font-bold text-accent flex items-center gap-1.5">
+                <ClipboardCheck className="w-4 h-4" />
+                <span>ملاحظات المحرر الذكي ({draft.editorialNotes.length})</span>
+              </h3>
+              <ul className="space-y-1.5 text-xs text-ink-secondary leading-relaxed list-disc pr-5">
+                {draft.editorialNotes.map((note, idx) => (
+                  <li key={idx}>{note}</li>
+                ))}
+              </ul>
             </div>
           )}
 

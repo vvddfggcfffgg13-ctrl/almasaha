@@ -11,6 +11,7 @@ import {
   isAllowedModelForProvider,
   isValidProvider,
   type AiConfigResponse,
+  type AiErrorCode,
   type AiProviderId,
   type AiRuntimeEnv,
   type AiVaultState,
@@ -88,6 +89,7 @@ function toPublicKey(record: StoredAiKeyRecord, activeKeyId: string | null): Pub
     updatedAt: record.updatedAt,
     lastTestedAt: record.lastTestedAt,
     lastStatus: record.lastStatus,
+    lastErrorCode: record.lastErrorCode ?? null,
     lastError: record.lastError,
     isActive: record.id === activeKeyId,
   };
@@ -149,6 +151,13 @@ export async function getPublicAiConfig(env: AiRuntimeEnv): Promise<AiConfigResp
     activeSource = 'vault';
     activeProvider = activeRecord.provider;
     activeModel = activeRecord.model;
+    try {
+      await decryptApiKey(activeRecord.encryptedKey, getEncryptionSecret(env));
+    } catch {
+      warnings.push(
+        `تعذّر فك تشفير المفتاح النشط «${activeRecord.label}» (قد يكون تم تغيير السر AI_KEY_ENCRYPTION_SECRET). أعد إدخال المفتاح من زر التعديل دون حذفه أو تحقق من قيمة السر.`
+      );
+    }
   } else {
     const firstEnv = envFallbacks.find((f) => f.configured);
     if (firstEnv) {
@@ -482,7 +491,8 @@ export async function recordKeyTestResult(
   env: AiRuntimeEnv,
   keyId: string,
   status: 'ok' | 'error' | 'quota_exceeded',
-  errorMessage: string | null
+  errorMessage: string | null,
+  errorCode: AiErrorCode | null = null
 ): Promise<void> {
   const vault = await readVault(env);
   const idx = vault.keys.findIndex((k) => k.id === keyId);
@@ -491,6 +501,7 @@ export async function recordKeyTestResult(
     ...vault.keys[idx],
     lastTestedAt: new Date().toISOString(),
     lastStatus: status,
+    lastErrorCode: status === 'ok' ? null : errorCode,
     lastError: errorMessage ? errorMessage.slice(0, 400) : null,
     updatedAt: new Date().toISOString(),
   };

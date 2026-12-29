@@ -1,22 +1,33 @@
-import type {
-  AiProviderId,
-  GeminiServerCallParams,
-  GeminiServerCaller,
+import {
+  getDefaultModel,
+  type AiChatMessage,
+  type AiErrorCode,
+  type AiModelsVerificationResponse,
+  type AiProviderId,
+  type AiTaskMode,
+  type GeminiServerCallParams,
+  type GeminiServerCaller,
+  type LiveVerifiedModel,
 } from './types';
 
 export class AiProviderError extends Error {
   public readonly status: number;
-  public readonly code: 'quota_exceeded' | 'invalid_key' | 'model_not_found' | 'rate_limited' | 'upstream_error' | 'network_error';
+  public readonly httpStatus: number;
+  public readonly code: AiErrorCode;
+  public readonly suggestedModel: string | null;
 
   constructor(
     message: string,
     status: number,
-    code: AiProviderError['code']
+    code: AiErrorCode,
+    opts?: { httpStatus?: number; suggestedModel?: string | null }
   ) {
     super(message);
     this.name = 'AiProviderError';
     this.status = status;
+    this.httpStatus = opts?.httpStatus ?? status;
     this.code = code;
+    this.suggestedModel = opts?.suggestedModel ?? null;
   }
 }
 
@@ -26,57 +37,264 @@ export interface UnifiedAiCallParams {
   apiKey: string;
   systemInstruction?: string;
   prompt: string;
+  history?: AiChatMessage[];
   jsonSchema?: Record<string, unknown>;
   expectJson?: boolean;
+  taskMode?: AiTaskMode;
   geminiCaller?: GeminiServerCaller;
 }
 
-function classifyHttpError(providerLabel: string, status: number, rawBody: string): AiProviderError {
-  const lower = rawBody.toLowerCase();
+const DEPRECATED_GEMINI_MODELS = new Set([
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-pro',
+  'gemini-2.0-flash-thinking',
+]);
+
+/**
+ * Resolves safe, model-compatible thinking_level & task-appropriate timeout.
+ * Root-cause fix: gemini-helium and gemini-4-hydrogen default to thinking_level="high",
+ * which caused connection tests and long JSON drafts to exceed the old hardcoded 25s timeout.
+ */
+export function resolveTaskSettings(
+  provider: AiProviderId,
+  model: string,
+  taskMode: AiTaskMode = 'ask'
+): { timeoutMs: number; thinkingLevel?: 'minimal' | 'low' | 'medium' } {
+  const timeoutByMode: Record<AiTaskMode, number> = {
+    test: 18_000,
+    ask: 28_000,
+    editor_short: 42_000,
+    editor_long: 56_000,
+  };
+  const timeoutMs = timeoutByMode[taskMode] ?? 28_000;
+
+  if (provider !== 'gemini') {
+    return { timeoutMs };
+  }
+
+  const m = model.toLowerCase();
+  const supportsMinimal =
+    m === 'gemini-helium' ||
+    m.startsWith('gemini-helium-') ||
+    m.includes('flash-lite');
+  const isGemini4OrHelium =
+    m === 'gemini-helium' ||
+    m.startsWith('gemini-helium-') ||
+    m.startsWith('gemini-4-') ||
+    m.includes('flash-lite');
+
+  if (!isGemini4OrHelium) {
+    return { timeoutMs };
+  }
+
+  if (taskMode === 'test') {
+    return { timeoutMs, thinkingLevel: supportsMinimal ? 'minimal' : 'low' };
+  }
+  if (taskMode === 'ask') {
+    return { timeoutMs, thinkingLevel: 'low' };
+  }
+  if (taskMode === 'editor_short') {
+    return { timeoutMs, thinkingLevel: 'low' };
+  }
+  return { timeoutMs, thinkingLevel: 'medium' };
+}
+
+function suggestAlternativeModel(provider: AiProviderId, failedModel: string): string | null {
+  const fallback = getDefaultModel(provider);
+  if (failedModel.trim().toLowerCase() === fallback.toLowerCase()) {
+    return provider === 'gemini' ? 'gemini-3.5-flash-lite' : 'openrouter/free';
+  }
+  return fallback;
+}
+
+export function classifyHttpError(
+  provider: AiProviderId,
+  providerLabel: string,
+  status: number,
+  rawBody: string,
+  modelName?: string
+): AiProviderError {
+  const lower = (rawBody || '').toLowerCase();
+  const suggestedModel = modelName ? suggestAlternativeModel(provider, modelName) : null;
+
+  // Invalid / expired / malformed API key (Gemini often returns HTTP 400 INVALID_ARGUMENT API_KEY_INVALID)
+  if (
+    status === 401 ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key') ||
+    lower.includes('invalid_api_key') ||
+    lower.includes('unauthorized')
+  ) {
+    return new AiProviderError(
+      `مفتاح API غير صالح أو منتهي الصلاحية لدى ${providerLabel}. يرجى التحقق من المفتاح المحفوظ في الإعدادات.`,
+      401,
+      'invalid_key',
+      { httpStatus: status }
+    );
+  }
+
+  // Permission / billing / region restrictions
+  if (status === 403 || lower.includes('permission_denied')) {
+    return new AiProviderError(
+      `تم رفض الصلاحية لدى ${providerLabel}. تأكد من تفعيل الواجهة البرمجية للمفتاح وعدم تقييده بنطاق أو صلاحيات غير مطابقة.`,
+      403,
+      'invalid_key',
+      { httpStatus: status }
+    );
+  }
+
+  // Quota / Rate limiting
   if (
     status === 429 ||
     lower.includes('resource_exhausted') ||
     lower.includes('quota') ||
-    lower.includes('rate limit')
+    lower.includes('rate limit') ||
+    lower.includes('rate_limit') ||
+    lower.includes('too many requests')
   ) {
     return new AiProviderError(
-      `تم تجاوز حد الاستخدام أو الحصة المتاحة لدى ${providerLabel} (HTTP ${status}). الخطط المجانية محدودة؛ يمكنك الانتظار قليلاً أو التبديل إلى مفتاح/نموذج آخر من إعدادات الذكاء الاصطناعي.`,
+      `تم تجاوز حد الاستخدام أو الحصة المتاحة مؤقتاً لدى ${providerLabel}. انتظر لحظات ثم أعد المحاولة أو بدّل إلى نموذج آخر متاح.`,
       429,
-      'quota_exceeded'
+      'quota_exceeded',
+      { httpStatus: status, suggestedModel }
     );
   }
+
+  // Model not found / deprecated / incompatible endpoint
   if (
-    status === 401 ||
-    status === 403 ||
-    lower.includes('api_key_invalid') ||
-    lower.includes('invalid api key') ||
-    lower.includes('unauthorized') ||
-    lower.includes('permission_denied')
+    status === 404 ||
+    lower.includes('not_found') ||
+    lower.includes('model not found') ||
+    lower.includes('is not found') ||
+    lower.includes('no endpoints found') ||
+    lower.includes('does not exist') ||
+    lower.includes('deprecated') ||
+    (modelName && DEPRECATED_GEMINI_MODELS.has(modelName.toLowerCase()))
   ) {
+    const hint = suggestedModel ? ` يمكنك تجربة النموذج: ${suggestedModel}.` : '';
     return new AiProviderError(
-      `مفتاح API غير صالح أو مرفوض الصلاحية لدى ${providerLabel} (HTTP ${status}). تحقق من صحة المفتاح في إعدادات الذكاء الاصطناعي.`,
-      status === 403 ? 403 : 401,
-      'invalid_key'
-    );
-  }
-  if (status === 404 || lower.includes('not_found') || lower.includes('model not found')) {
-    return new AiProviderError(
-      `النموذج المختار غير متوفر حالياً لدى ${providerLabel} (HTTP 404). جرّب اختيار نموذج آخر من القائمة.`,
+      `النموذج المختار${modelName ? ` (${modelName})` : ''} غير متاح حالياً أو غير متوافق مع هذه الواجهة لدى ${providerLabel}.${hint}`,
       404,
-      'model_not_found'
+      'model_not_found',
+      { httpStatus: status, suggestedModel }
     );
   }
+
+  // Request timeout from upstream
+  if (status === 408 || status === 504 || lower.includes('deadline_exceeded') || lower.includes('timed out')) {
+    return new AiProviderError(
+      `انتهت مهلة انتظار استجابة ${providerLabel}. جرّب إعادة المحاولة أو اختيار نموذج أسرع للمهام القصيرة.`,
+      504,
+      'timeout',
+      { httpStatus: status, suggestedModel }
+    );
+  }
+
+  // Payload too large
+  if (status === 413 || lower.includes('payload too large') || lower.includes('context length')) {
+    return new AiProviderError(
+      `حجم النص أو السياق المرسل أكبر من الحد الذي يقبله النموذج لدى ${providerLabel}. اختصر النص وأعد المحاولة.`,
+      413,
+      'payload_too_large',
+      { httpStatus: status }
+    );
+  }
+
+  // Bad request (schema, unsupported parameter, invalid model format)
+  if (status === 400 || lower.includes('invalid_argument')) {
+    const mentionsModel = lower.includes('model');
+    if (mentionsModel) {
+      const hint = suggestedModel ? ` النموذج المقترح: ${suggestedModel}.` : '';
+      return new AiProviderError(
+        `اسم النموذج أو إعداداته غير متوافقة مع واجهة ${providerLabel}.${hint}`,
+        400,
+        'model_not_found',
+        { httpStatus: status, suggestedModel }
+      );
+    }
+    return new AiProviderError(
+      `تعذّر قبول صيغة الطلب لدى ${providerLabel}. تحقق من توافق النموذج وإعدادات الطلب ثم أعد المحاولة.`,
+      400,
+      'invalid_request',
+      { httpStatus: status, suggestedModel }
+    );
+  }
+
+  // Upstream temporary unavailability / server errors
+  if (status === 500 || status === 502 || status === 503 || lower.includes('overloaded') || lower.includes('unavailable')) {
+    return new AiProviderError(
+      `خادم ${providerLabel} غير مستقر أو مزدحم حالياً. أعد المحاولة بعد قليل أو بدّل إلى نموذج/مزود آخر.`,
+      status === 503 ? 503 : 502,
+      'upstream_error',
+      { httpStatus: status, suggestedModel }
+    );
+  }
+
   return new AiProviderError(
-    `تعذّر الحصول على استجابة من ${providerLabel} (HTTP ${status}). يرجى المحاولة مجدداً.`,
+    `تعذّر الحصول على استجابة مكتملة من ${providerLabel}. يرجى المحاولة مجدداً.`,
     502,
-    'upstream_error'
+    'upstream_error',
+    { httpStatus: status }
   );
+}
+
+/**
+ * Formats multi-turn conversation history for Gemini Interactions API (stateless replay).
+ */
+export function buildGeminiInputWithHistory(
+  prompt: string,
+  history?: AiChatMessage[]
+): GeminiServerCallParams['input'] | string {
+  const cleanHistory = (history ?? [])
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0)
+    .slice(-10);
+
+  if (cleanHistory.length === 0) {
+    return prompt;
+  }
+
+  // Represent history explicitly in a clean stateless transcript so every provider & model
+  // (including strict schema Interactions calls) preserves full conversational context reliably.
+  const transcript = cleanHistory
+    .map((m) => `${m.role === 'user' ? 'المستخدم' : 'المساعد'}: ${m.content.trim().slice(0, 2200)}`)
+    .join('\n\n');
+
+  return `سياق المحادثة السابقة (للفهم والاستمرارية دون فقدان التفاصيل):\n${transcript}\n\nالطلب الحالي:\n${prompt}`;
+}
+
+export function extractGeminiInteractionText(parsed: {
+  status?: string;
+  output_text?: string;
+  steps?: Array<{
+    type?: string;
+    content?: Array<{ type?: string; text?: string }>;
+  }>;
+}): string {
+  if (typeof parsed?.output_text === 'string' && parsed.output_text.trim()) {
+    return parsed.output_text.trim();
+  }
+  const parts: string[] = [];
+  for (const step of parsed?.steps ?? []) {
+    if (step?.type === 'model_output' && Array.isArray(step.content)) {
+      for (const c of step.content) {
+        if (c?.type === 'text' && typeof c.text === 'string') {
+          parts.push(c.text);
+        }
+      }
+    }
+  }
+  return parts.join('').trim();
 }
 
 /**
  * Gemini Interactions API over REST (used on Cloudflare Workers where Node SDK is not loaded).
  */
 async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promise<string> {
+  const timeoutMs = params.timeoutMs ?? 28_000;
   const body: Record<string, unknown> = {
     model: params.model,
     input: params.input,
@@ -84,6 +302,11 @@ async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promi
   };
   if (params.systemInstruction) {
     body.system_instruction = params.systemInstruction;
+  }
+  if (params.thinkingLevel) {
+    body.generation_config = {
+      thinking_level: params.thinkingLevel,
+    };
   }
   if (params.jsonSchema) {
     body.response_format = {
@@ -95,7 +318,7 @@ async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promi
 
   let res: Response;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
       method: 'POST',
@@ -111,10 +334,14 @@ async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promi
     const isTimeout = (err as { name?: string })?.name === 'AbortError';
     throw new AiProviderError(
       isTimeout
-        ? 'انتهت مهلة انتظار استجابة Google Gemini. يرجى المحاولة مجدداً أو اختيار نموذج أسرع.'
-        : 'تعذّر الاتصال بخادم Google Gemini بسبب مشكلة في الشبكة.',
+        ? `انتهت مهلة انتظار استجابة Google Gemini (${Math.round(timeoutMs / 1000)} ثانية). جرّب إعادة المحاولة أو نموذجاً أسرع مثل gemini-3.5-flash-lite.`
+        : 'تعذّر الاتصال بخادم Google Gemini بسبب مشكلة في الشبكة أو الوصول.',
       isTimeout ? 504 : 503,
-      'network_error'
+      isTimeout ? 'timeout' : 'network_error',
+      {
+        httpStatus: isTimeout ? 504 : 503,
+        suggestedModel: suggestAlternativeModel('gemini', params.model),
+      }
     );
   } finally {
     clearTimeout(timer);
@@ -122,35 +349,48 @@ async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promi
 
   const rawText = await res.text();
   if (!res.ok) {
-    throw classifyHttpError('Google Gemini', res.status, rawText);
+    throw classifyHttpError('gemini', 'Google Gemini', res.status, rawText, params.model);
   }
 
+  let parsed: {
+    status?: string;
+    output_text?: string;
+    steps?: Array<{
+      type?: string;
+      content?: Array<{ type?: string; text?: string }>;
+    }>;
+  };
   try {
-    const parsed = JSON.parse(rawText) as {
-      output_text?: string;
-      steps?: Array<{
-        type?: string;
-        content?: Array<{ type?: string; text?: string }>;
-      }>;
-    };
-    if (typeof parsed.output_text === 'string' && parsed.output_text.trim()) {
-      return parsed.output_text.trim();
-    }
-    // Fallback: extract trailing model_output text from steps
-    const parts: string[] = [];
-    for (const step of parsed.steps ?? []) {
-      if (step?.type === 'model_output' && Array.isArray(step.content)) {
-        for (const c of step.content) {
-          if (c?.type === 'text' && typeof c.text === 'string') {
-            parts.push(c.text);
-          }
-        }
-      }
-    }
-    return parts.join('').trim();
+    parsed = JSON.parse(rawText);
   } catch {
-    throw new AiProviderError('تعذّر قراءة استجابة Google Gemini.', 502, 'upstream_error');
+    throw new AiProviderError(
+      'استجابة Google Gemini غير قابلة للقراءة كـ JSON صالح.',
+      502,
+      'upstream_error',
+      { httpStatus: res.status }
+    );
   }
+
+  if (parsed.status === 'failed') {
+    throw new AiProviderError(
+      'توقّفت عملية التوليد لدى Google Gemini قبل إكمال النص. أعد المحاولة أو عدّل الطلب.',
+      502,
+      'upstream_error',
+      { httpStatus: res.status }
+    );
+  }
+
+  const text = extractGeminiInteractionText(parsed);
+  if (!text) {
+    throw new AiProviderError(
+      'عاد Google Gemini باستجابة فارغة دون نص مولّد. قد يكون الطلب مقيداً بسياسات الأمان أو أن النموذج لم يُنتج مخرجات.',
+      502,
+      'empty_response',
+      { httpStatus: res.status }
+    );
+  }
+
+  return text;
 }
 
 /**
@@ -159,20 +399,18 @@ async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promi
 async function callOpenRouter(params: UnifiedAiCallParams): Promise<string> {
   const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
   const label = 'OpenRouter';
+  const { timeoutMs } = resolveTaskSettings('openrouter', params.model, params.taskMode);
 
   const messages: Array<{ role: string; content: string }> = [];
   if (params.systemInstruction) {
     messages.push({ role: 'system', content: params.systemInstruction });
   }
-  messages.push({ role: 'user', content: params.prompt });
-
-  const body: Record<string, unknown> = {
-    model: params.model,
-    messages,
-  };
-  if (params.expectJson) {
-    body.response_format = { type: 'json_object' };
+  for (const h of (params.history ?? []).slice(-10)) {
+    if ((h.role === 'user' || h.role === 'assistant') && h.content.trim()) {
+      messages.push({ role: h.role, content: h.content.trim().slice(0, 2200) });
+    }
   }
+  messages.push({ role: 'user', content: params.prompt });
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -181,73 +419,153 @@ async function callOpenRouter(params: UnifiedAiCallParams): Promise<string> {
     'X-Title': 'ALMASAHA Magazine',
   };
 
-  let res: Response;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25_000);
-  try {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    const isTimeout = (err as { name?: string })?.name === 'AbortError';
-    throw new AiProviderError(
-      isTimeout
-        ? `انتهت مهلة انتظار استجابة ${label}. يرجى المحاولة مجدداً أو اختيار نموذج آخر.`
-        : `تعذّر الاتصال بخادم ${label} بسبب مشكلة في الشبكة.`,
-      isTimeout ? 504 : 503,
-      'network_error'
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-
-  const rawText = await res.text();
-  if (!res.ok) {
-    throw classifyHttpError(label, res.status, rawText);
-  }
-
-  try {
-    const parsed = JSON.parse(rawText) as {
-      error?: { message?: string; code?: number };
-      choices?: Array<{ message?: { content?: string } }>;
+  const executeAttempt = async (withJsonFormat: boolean): Promise<string> => {
+    const body: Record<string, unknown> = {
+      model: params.model,
+      messages,
     };
+    if (withJsonFormat) {
+      body.response_format = { type: 'json_object' };
+    }
+
+    let res: Response;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      const isTimeout = (err as { name?: string })?.name === 'AbortError';
+      throw new AiProviderError(
+        isTimeout
+          ? `انتهت مهلة انتظار استجابة ${label} (${Math.round(timeoutMs / 1000)} ثانية). جرّب إعادة المحاولة أو اختيار نموذج أسرع.`
+          : `تعذّر الاتصال بخادم ${label} بسبب مشكلة في الشبكة.`,
+        isTimeout ? 504 : 503,
+        isTimeout ? 'timeout' : 'network_error',
+        {
+          httpStatus: isTimeout ? 504 : 503,
+          suggestedModel: suggestAlternativeModel('openrouter', params.model),
+        }
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const rawText = await res.text();
+    if (!res.ok) {
+      // Some free OpenRouter models reject response_format: json_object with HTTP 400.
+      // Retry ONCE cleanly without response_format while keeping the JSON prompt instruction.
+      if (withJsonFormat && res.status === 400 && /response_format|json|unsupported/i.test(rawText)) {
+        return executeAttempt(false);
+      }
+      throw classifyHttpError('openrouter', label, res.status, rawText, params.model);
+    }
+
+    let parsed: {
+      error?: { message?: string; code?: number };
+      choices?: Array<{
+        finish_reason?: string;
+        message?: { content?: string | null; reasoning?: string | null };
+      }>;
+    };
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      throw new AiProviderError(`استجابة ${label} غير قابلة للقراءة.`, 502, 'upstream_error', {
+        httpStatus: res.status,
+      });
+    }
+
     if (parsed.error) {
       throw classifyHttpError(
+        'openrouter',
         label,
         typeof parsed.error.code === 'number' ? parsed.error.code : 502,
-        parsed.error.message || rawText
+        parsed.error.message || rawText,
+        params.model
       );
     }
-    const text = parsed.choices?.[0]?.message?.content ?? '';
-    return text.trim();
-  } catch (err) {
-    if (err instanceof AiProviderError) throw err;
-    throw new AiProviderError(`تعذّر قراءة استجابة ${label}.`, 502, 'upstream_error');
-  }
+
+    const text = (parsed.choices?.[0]?.message?.content ?? '').trim();
+    if (!text) {
+      throw new AiProviderError(
+        `عاد ${label} باستجابة فارغة دون نص مولّد. قد يكون النموذج مزدحماً أو أنهى الرموز أثناء التفكير.`,
+        502,
+        'empty_response',
+        {
+          httpStatus: res.status,
+          suggestedModel: suggestAlternativeModel('openrouter', params.model),
+        }
+      );
+    }
+    return text;
+  };
+
+  return executeAttempt(Boolean(params.expectJson));
 }
 
 export async function runAiCompletion(params: UnifiedAiCallParams): Promise<string> {
   if (params.provider === 'gemini') {
+    if (DEPRECATED_GEMINI_MODELS.has(params.model.trim().toLowerCase())) {
+      throw new AiProviderError(
+        `النموذج (${params.model}) قديم أو متوقف عن الدعم في Google Gemini. اختر نموذجاً حديثاً مثل gemini-helium أو gemini-3.5-flash-lite.`,
+        400,
+        'model_not_found',
+        { httpStatus: 400, suggestedModel: 'gemini-helium' }
+      );
+    }
+
+    const { timeoutMs, thinkingLevel } = resolveTaskSettings(
+      'gemini',
+      params.model,
+      params.taskMode
+    );
+    const input = buildGeminiInputWithHistory(params.prompt, params.history) as string;
     const callParams: GeminiServerCallParams = {
       apiKey: params.apiKey,
       model: params.model,
       systemInstruction: params.systemInstruction,
-      input: params.prompt,
+      input,
       jsonSchema: params.expectJson ? params.jsonSchema : undefined,
+      taskMode: params.taskMode,
+      timeoutMs,
+      thinkingLevel,
     };
+
     try {
       if (params.geminiCaller) {
-        return await params.geminiCaller(callParams);
+        const result = await params.geminiCaller(callParams);
+        if (!result || !result.trim()) {
+          throw new AiProviderError(
+            'عاد Google Gemini باستجابة فارغة دون نص مولّد.',
+            502,
+            'empty_response'
+          );
+        }
+        return result.trim();
       }
       return await callGeminiInteractionsRest(callParams);
     } catch (err) {
       if (err instanceof AiProviderError) throw err;
+      const errName = (err as { name?: string })?.name;
+      if (errName === 'AbortError' || /timeout|timed out|aborted/i.test(String(err))) {
+        throw new AiProviderError(
+          `انتهت مهلة انتظار استجابة Google Gemini (${Math.round(timeoutMs / 1000)} ثانية). جرّب إعادة المحاولة أو نموذجاً أسرع مثل gemini-3.5-flash-lite.`,
+          504,
+          'timeout',
+          {
+            httpStatus: 504,
+            suggestedModel: suggestAlternativeModel('gemini', params.model),
+          }
+        );
+      }
       const status = (err as { status?: number })?.status ?? 502;
       const msg = err instanceof Error ? err.message : String(err);
-      throw classifyHttpError('Google Gemini', status, msg);
+      throw classifyHttpError('gemini', 'Google Gemini', status, msg, params.model);
     }
   }
 
@@ -255,7 +573,262 @@ export async function runAiCompletion(params: UnifiedAiCallParams): Promise<stri
     return callOpenRouter(params);
   }
 
-  throw new AiProviderError('مزود الذكاء الاصطناعي غير مدعوم.', 400, 'upstream_error');
+  throw new AiProviderError('مزود الذكاء الاصطناعي غير مدعوم.', 400, 'invalid_request');
+}
+
+/**
+ * Live model verification against Google Gemini API (key passed in header ONLY, never URL).
+ */
+export async function verifyGeminiModels(
+  apiKey: string,
+  checkedModel?: string | null
+): Promise<AiModelsVerificationResponse> {
+  const checkedAt = new Date().toISOString();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  let res: Response;
+  try {
+    res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100', {
+      method: 'GET',
+      headers: {
+        'x-goog-api-key': apiKey,
+        'User-Agent': 'aistudio-build',
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+  } catch (err) {
+    const isTimeout = (err as { name?: string })?.name === 'AbortError';
+    return {
+      ok: false,
+      provider: 'gemini',
+      checkedModel: checkedModel ?? null,
+      checkedModelValid: null,
+      models: [],
+      error: isTimeout
+        ? 'انتهت مهلة جلب قائمة نماذج Google Gemini.'
+        : 'تعذّر الاتصال بخادم Google Gemini لجلب النماذج.',
+      errorCode: isTimeout ? 'timeout' : 'network_error',
+      checkedAt,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const rawText = await res.text();
+  if (!res.ok) {
+    const classified = classifyHttpError('gemini', 'Google Gemini', res.status, rawText, checkedModel ?? undefined);
+    return {
+      ok: false,
+      provider: 'gemini',
+      checkedModel: checkedModel ?? null,
+      checkedModelValid: false,
+      suggestedModel: classified.suggestedModel,
+      models: [],
+      error: classified.message,
+      errorCode: classified.code,
+      checkedAt,
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(rawText) as {
+      models?: Array<{
+        name?: string;
+        displayName?: string;
+        inputTokenLimit?: number;
+        supportedGenerationMethods?: string[];
+      }>;
+    };
+
+    const models: LiveVerifiedModel[] = (parsed.models ?? [])
+      .map((m) => {
+        const rawName = (m.name || '').replace(/^models\//, '').trim();
+        const methods = m.supportedGenerationMethods ?? [];
+        const supportsGeneration =
+          methods.includes('generateContent') || methods.includes('createInteraction') || methods.length === 0;
+        return {
+          id: rawName,
+          label: m.displayName?.trim() || rawName,
+          available: Boolean(rawName) && !DEPRECATED_GEMINI_MODELS.has(rawName.toLowerCase()),
+          pricingVerified: false,
+          pricingNote: 'تخضع الحصة والأسعار لخطة مفتاح Google AI Studio الخاص بك.',
+          contextLength: m.inputTokenLimit,
+          supportsGeneration,
+        };
+      })
+      .filter((m) => m.id.startsWith('gemini-') && m.available && m.supportsGeneration)
+      .slice(0, 60);
+
+    const normalizedChecked = (checkedModel ?? '').trim().replace(/^models\//, '');
+    const exactMatch = normalizedChecked
+      ? models.find((m) => m.id.toLowerCase() === normalizedChecked.toLowerCase())
+      : undefined;
+    const preferredOrder = ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+    const suggestedModel =
+      preferredOrder.find((id) => models.some((m) => m.id === id)) ?? models[0]?.id ?? null;
+
+    return {
+      ok: true,
+      provider: 'gemini',
+      checkedModel: normalizedChecked || null,
+      checkedModelValid: normalizedChecked ? Boolean(exactMatch) : null,
+      suggestedModel: exactMatch ? exactMatch.id : suggestedModel,
+      models,
+      error:
+        normalizedChecked && !exactMatch
+          ? `النموذج (${normalizedChecked}) غير ظاهر ضمن النماذج المتاحة لهذا المفتاح. النموذج المقترح: ${suggestedModel ?? 'راجع القائمة'}.`
+          : undefined,
+      errorCode: normalizedChecked && !exactMatch ? 'model_not_found' : undefined,
+      checkedAt,
+    };
+  } catch {
+    return {
+      ok: false,
+      provider: 'gemini',
+      checkedModel: checkedModel ?? null,
+      checkedModelValid: null,
+      models: [],
+      error: 'تعذّر قراءة قائمة النماذج من Google Gemini.',
+      errorCode: 'upstream_error',
+      checkedAt,
+    };
+  }
+}
+
+/**
+ * Live model verification against OpenRouter catalog + pricing check (never marks paid as free).
+ */
+export async function verifyOpenRouterModels(
+  apiKey?: string | null,
+  checkedModel?: string | null
+): Promise<AiModelsVerificationResponse> {
+  const checkedAt = new Date().toISOString();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  let res: Response;
+  try {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (apiKey && apiKey.trim()) {
+      headers.Authorization = `Bearer ${apiKey.trim()}`;
+    }
+    res = await fetch('https://openrouter.ai/api/v1/models', {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    const isTimeout = (err as { name?: string })?.name === 'AbortError';
+    return {
+      ok: false,
+      provider: 'openrouter',
+      checkedModel: checkedModel ?? null,
+      checkedModelValid: null,
+      models: [],
+      error: isTimeout
+        ? 'انتهت مهلة جلب قائمة نماذج OpenRouter.'
+        : 'تعذّر الاتصال بخادم OpenRouter لجلب النماذج.',
+      errorCode: isTimeout ? 'timeout' : 'network_error',
+      checkedAt,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const rawText = await res.text();
+  if (!res.ok) {
+    const classified = classifyHttpError('openrouter', 'OpenRouter', res.status, rawText, checkedModel ?? undefined);
+    return {
+      ok: false,
+      provider: 'openrouter',
+      checkedModel: checkedModel ?? null,
+      checkedModelValid: false,
+      models: [],
+      error: classified.message,
+      errorCode: classified.code,
+      checkedAt,
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(rawText) as {
+      data?: Array<{
+        id?: string;
+        name?: string;
+        context_length?: number;
+        pricing?: { prompt?: string | number; completion?: string | number };
+      }>;
+    };
+
+    const allModels: LiveVerifiedModel[] = (parsed.data ?? [])
+      .map((m) => {
+        const id = (m.id ?? '').trim();
+        const promptPrice = Number(m.pricing?.prompt);
+        const completionPrice = Number(m.pricing?.completion);
+        const hasPricing =
+          m.pricing !== undefined &&
+          Number.isFinite(promptPrice) &&
+          Number.isFinite(completionPrice);
+        const isFree =
+          id === 'openrouter/free' || (hasPricing && promptPrice === 0 && completionPrice === 0);
+        return {
+          id,
+          label: m.name?.trim() || id,
+          available: Boolean(id),
+          isFree,
+          pricingVerified: hasPricing || id === 'openrouter/free',
+          pricingNote: isFree
+            ? 'مجاني (0/0 — تحقّق حي من OpenRouter) ضمن حدود الاستخدام المجاني.'
+            : hasPricing
+            ? `مدفوع (إدخال: ${m.pricing?.prompt} / إخراج: ${m.pricing?.completion})`
+            : 'السعر غير مؤكد — تحقّق قبل الاستخدام.',
+          contextLength: m.context_length,
+          supportsGeneration: true,
+        };
+      })
+      .filter((m) => m.available);
+
+    // Free models first so founder never confuses paid with free
+    const freeModels = allModels.filter((m) => m.isFree);
+    const normalizedChecked = (checkedModel ?? '').trim();
+    const exactMatch = normalizedChecked
+      ? allModels.find((m) => m.id.toLowerCase() === normalizedChecked.toLowerCase())
+      : undefined;
+    const suggestedModel =
+      freeModels.find((m) => m.id === 'openrouter/free')?.id ?? freeModels[0]?.id ?? null;
+
+    // Return all verified free models plus the checked model if it happens to be paid
+    const displayList = [...freeModels];
+    if (exactMatch && !exactMatch.isFree) {
+      displayList.unshift(exactMatch);
+    }
+
+    return {
+      ok: true,
+      provider: 'openrouter',
+      checkedModel: normalizedChecked || null,
+      checkedModelValid: normalizedChecked ? Boolean(exactMatch) : null,
+      suggestedModel: exactMatch ? exactMatch.id : suggestedModel,
+      models: displayList.slice(0, 40),
+      error:
+        normalizedChecked && !exactMatch
+          ? `النموذج (${normalizedChecked}) غير موجود في قائمة OpenRouter الحية. النموذج المجاني المقترح: ${suggestedModel ?? 'openrouter/free'}.`
+          : undefined,
+      errorCode: normalizedChecked && !exactMatch ? 'model_not_found' : undefined,
+      checkedAt,
+    };
+  } catch {
+    return {
+      ok: false,
+      provider: 'openrouter',
+      checkedModel: checkedModel ?? null,
+      checkedModelValid: null,
+      models: [],
+      error: 'تعذّر قراءة قائمة النماذج من OpenRouter.',
+      errorCode: 'upstream_error',
+      checkedAt,
+    };
+  }
 }
 
 export function extractJsonFromText(raw: string): Record<string, unknown> | null {

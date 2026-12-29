@@ -8,7 +8,28 @@ export type AiContentTaskType =
   | 'dossier'
   | 'dialogue'
   | 'poem'
-  | 'topic_ideas';
+  | 'topic_ideas'
+  | 'edit_text'
+  | 'proofread'
+  | 'critique'
+  | 'revision';
+
+export type AiErrorCode =
+  | 'quota_exceeded'
+  | 'invalid_key'
+  | 'model_not_found'
+  | 'invalid_request'
+  | 'payload_too_large'
+  | 'timeout'
+  | 'rate_limited'
+  | 'upstream_error'
+  | 'network_error'
+  | 'empty_response';
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
 
 export interface AiModelOption {
   id: string;
@@ -38,6 +59,7 @@ export interface PublicAiKeyMetadata {
   updatedAt: string;
   lastTestedAt: string | null;
   lastStatus: 'untested' | 'ok' | 'error' | 'quota_exceeded';
+  lastErrorCode?: AiErrorCode | null;
   lastError: string | null;
   isActive: boolean;
 }
@@ -73,12 +95,38 @@ export interface AiConfigResponse {
 export interface AiKeyTestResponse {
   ok: boolean;
   status: 'ok' | 'error' | 'quota_exceeded' | 'missing_key';
+  errorCode?: AiErrorCode;
+  httpStatus?: number;
+  suggestedModel?: string | null;
   latencyMs?: number;
   sample?: string;
   provider?: AiProviderId;
   model?: string;
   error?: string;
   config?: AiConfigResponse;
+}
+
+export interface LiveVerifiedModel {
+  id: string;
+  label: string;
+  available: boolean;
+  isFree?: boolean;
+  pricingVerified?: boolean;
+  pricingNote: string;
+  contextLength?: number;
+  supportsGeneration?: boolean;
+}
+
+export interface AiModelsVerificationResponse {
+  ok: boolean;
+  provider: AiProviderId;
+  checkedModel?: string | null;
+  checkedModelValid?: boolean | null;
+  suggestedModel?: string | null;
+  models: LiveVerifiedModel[];
+  error?: string;
+  errorCode?: AiErrorCode;
+  checkedAt: string;
 }
 
 export interface AskAlmasahaItem {
@@ -109,7 +157,8 @@ export interface AskAlmasahaResponse {
   aiUsed: boolean;
   providerLabel: string | null;
   warning: string | null;
-  messageKind?: 'social' | 'knowledge' | 'restricted' | 'error';
+  messageKind?: 'social' | 'knowledge' | 'general' | 'restricted' | 'error';
+  answeredFrom?: 'archive' | 'archive_and_general' | 'general' | 'social' | 'restricted';
 }
 
 export interface SmartEditorBlock {
@@ -163,6 +212,7 @@ export interface SmartEditorGeneratedDraft {
   inlineImageNotes: string[];
   copyrightNotice: string;
   topicIdeas: SmartEditorTopicIdea[];
+  editorialNotes?: string[];
   providerLabel: string;
   modelUsed: string;
 }
@@ -179,6 +229,9 @@ export const AI_TASK_TYPE_OPTIONS: Array<{
   { id: 'dossier', label: 'ملف خاص', description: 'ملف شامل متعدد الزوايا والأقسام.' },
   { id: 'dialogue', label: 'حوار تحريري', description: 'أسئلة وأجوبة تحريرية أو محاور حوارية.' },
   { id: 'poem', label: 'قصيدة أصلية', description: 'نص شعري أصلي جديد بالكامل.' },
+  { id: 'edit_text', label: 'تحرير وإعادة صياغة', description: 'تحسين اللغة والأسلوب وبناء النص المرفق.' },
+  { id: 'proofread', label: 'مراجعة نحوية وإملائية', description: 'تصحيح النحو والإملاء وعلامات الترقيم مع ملاحظات.' },
+  { id: 'critique', label: 'تحليل ونقد نص', description: 'كشف التناقضات والثغرات وتقييم الحجج.' },
   { id: 'topic_ideas', label: 'اقتراح موضوعات', description: 'قائمة أفكار وزوايا جديدة للنشر.' },
 ];
 
