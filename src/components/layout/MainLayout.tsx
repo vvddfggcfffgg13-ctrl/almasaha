@@ -4,6 +4,7 @@ import { MessageSquare, Sparkles } from 'lucide-react';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
 import { useAiStatus } from '../../contexts/AiStatusContext';
+import { useSiteControl } from '../../contexts/SiteControlContext';
 import {
   DesktopTopBar,
   MobileBottomNav,
@@ -20,19 +21,20 @@ const AskAlmasahaDrawer = React.lazy(() =>
 export function MainLayout({ children }: { children: React.ReactNode }) {
   const { currentEpisode, isExternalOnly } = useAudioPlayer();
   const { askAlmasahaEnabled, showAiBadge, loaded } = useAiStatus();
+  const { showButton } = useSiteControl();
   const { pathname } = useLocation();
   const isAdminRoute = pathname.startsWith('/admin');
   const isAskPage = pathname === '/ask';
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
 
-  const canShowVisitorAssistant = loaded && askAlmasahaEnabled && !isAskPage;
+  const canShowVisitorAssistant = loaded && askAlmasahaEnabled && showButton('ask') && !isAskPage;
 
   useEffect(() => {
-    if (!askAlmasahaEnabled && askOpen) {
+    if ((!askAlmasahaEnabled || !showButton('ask')) && askOpen) {
       setAskOpen(false);
     }
-  }, [askAlmasahaEnabled, askOpen]);
+  }, [askAlmasahaEnabled, showButton, askOpen]);
 
   const hasOfficialEmbedDock =
     Boolean(currentEpisode) && isExternalOnly && currentEpisode?.allow_official_embed !== false;

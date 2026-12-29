@@ -27,11 +27,13 @@ import {
   Menu,
   MessageSquare,
   Music,
+  Newspaper,
   Plus,
   PlusCircle,
   RefreshCw,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -43,6 +45,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
+import { useSiteControl } from '../contexts/SiteControlContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured, STORAGE_BUCKETS } from '../lib/supabase';
 import { peekCached, setCached } from '../lib/dataCache';
@@ -146,6 +149,12 @@ const SmartEditorPanel = React.lazy(() =>
 const AiSettingsPanel = React.lazy(() =>
   import('../components/admin/AiSettingsPanel').then((m) => ({ default: m.AiSettingsPanel }))
 );
+const NewsroomPanel = React.lazy(() =>
+  import('../components/admin/NewsroomPanel').then((m) => ({ default: m.NewsroomPanel }))
+);
+const SiteControlPanel = React.lazy(() =>
+  import('../components/admin/SiteControlPanel').then((m) => ({ default: m.SiteControlPanel }))
+);
 import type { AudioWork } from '../lib/audioWorksConfig';
 import type {
   AppRole,
@@ -198,7 +207,9 @@ type AdminTab =
   | 'audit-logs'
   | 'settings'
   | 'smart-editor'
-  | 'ai-settings';
+  | 'ai-settings'
+  | 'newsroom'
+  | 'site-control';
 
 const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'overview',
@@ -232,6 +243,8 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'settings',
   'smart-editor',
   'ai-settings',
+  'newsroom',
+  'site-control',
 ];
 
 interface ConfirmState {
@@ -337,6 +350,7 @@ function AdminListSkeleton({ rows = 5 }: { rows?: number }) {
 export function AdminDashboard() {
   const { user, role, loading: authLoading, roleLoading, roleError, refreshProfile } = useAuth();
   const { refreshSettings } = useSiteSettings();
+  const { showButton } = useSiteControl();
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
@@ -1483,6 +1497,8 @@ export function AdminDashboard() {
     { id: 'media', label: 'الوسائط', icon: Upload, group: 'system', adminOnly: true },
     { id: 'audit-logs', label: 'سجل التدقيق', icon: History, group: 'system', adminOnly: true },
     { id: 'settings', label: 'الإعدادات', icon: Settings, group: 'system', adminOnly: true },
+    { id: 'newsroom', label: 'غرفة أخبار المساحة', icon: Newspaper, group: 'system', founderOnly: true },
+    { id: 'site-control', label: 'إدارة الأزرار والأقسام', icon: SlidersHorizontal, group: 'system', founderOnly: true },
     { id: 'smart-editor', label: 'المحرر الذكي', icon: Sparkles, group: 'ai', founderOnly: true },
     { id: 'ai-settings', label: 'إعدادات الذكاء الاصطناعي', icon: ShieldCheck, group: 'ai', founderOnly: true },
   ];
@@ -1501,7 +1517,8 @@ export function AdminDashboard() {
     (t) =>
       (!t.founderOnly || role === 'founder') &&
       (!t.adminOnly || isAdminOrFounder(role)) &&
-      (!t.staffOnly || isEditorOrHigher(role))
+      (!t.staffOnly || isEditorOrHigher(role)) &&
+      (t.id !== 'smart-editor' || showButton('smart_editor'))
   );
   const effectiveTab: AdminTab = visibleTabs.some((t) => t.id === tab) ? tab : 'overview';
   const activeTabMeta = visibleTabs.find((t) => t.id === effectiveTab);
@@ -4079,6 +4096,18 @@ export function AdminDashboard() {
               fallback={<AdminListSkeleton rows={4} />}
             >
               <AiSettingsPanel />
+            </React.Suspense>
+          ) : effectiveTab === 'newsroom' && role === 'founder' ? (
+            <React.Suspense
+              fallback={<AdminListSkeleton rows={4} />}
+            >
+              <NewsroomPanel />
+            </React.Suspense>
+          ) : effectiveTab === 'site-control' && role === 'founder' ? (
+            <React.Suspense
+              fallback={<AdminListSkeleton rows={4} />}
+            >
+              <SiteControlPanel />
             </React.Suspense>
           ) : (
             /* 11. إعدادات المجلة والتواصل والصفحات الرسمية + النشرة البريدية */

@@ -18,6 +18,7 @@ import {
   peekVideos,
 } from '../services/contentService';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
+import { useSiteControl } from '../contexts/SiteControlContext';
 import { useAuth } from '../contexts/AuthContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -104,6 +105,7 @@ const TopicShelf = memo(function TopicShelf({
 
 export function HomePage() {
   const { settings } = useSiteSettings();
+  const { sectionEnabled, showButton } = useSiteControl();
   const { role } = useAuth();
   const isStaff = canAccessAdmin(role);
 
@@ -341,7 +343,7 @@ export function HomePage() {
 
   const renderSection = (key: HomeSectionKey) => {
     if (key === 'audio') {
-      if (!homeConfig.showAudioWorks || audioWorks.length === 0) return null;
+      if (!sectionEnabled('audio') || !homeConfig.showAudioWorks || audioWorks.length === 0) return null;
       return (
         <HomeAudioWorksSection
           key="audio"
@@ -352,7 +354,7 @@ export function HomePage() {
     }
 
     if (key === 'podcasts') {
-      if (!homeConfig.showPodcasts || podcastEpisodes.length === 0) return null;
+      if (!sectionEnabled('podcasts') || !homeConfig.showPodcasts || podcastEpisodes.length === 0) return null;
       return (
         <HomePodcastsSection
           key="podcasts"
@@ -363,7 +365,7 @@ export function HomePage() {
     }
 
     if (key === 'videos') {
-      if (!homeConfig.showVideos || videos.length === 0) return null;
+      if (!sectionEnabled('videos') || !homeConfig.showVideos || videos.length === 0) return null;
       return (
         <HomeVideosSection
           key="videos"
@@ -374,6 +376,7 @@ export function HomePage() {
     }
 
     if (key === 'poetry') {
+      if (!sectionEnabled('iraqi_poetry')) return null;
       return (
         <section
           key="poetry"
@@ -391,26 +394,30 @@ export function HomePage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <Link
-              to="/iraqi-poetry"
-              className="ios-tap inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-amber-700 text-white dark:bg-amber-500 dark:text-black text-xs sm:text-sm font-semibold whitespace-nowrap"
-            >
-              <span>تصفّح الديوان</span>
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </Link>
-            <Link
-              to="/submit-poem?track=iraqi"
-              className="ios-tap inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-surface hairline text-xs sm:text-sm font-medium text-ink hover:border-accent/40 hover:text-accent whitespace-nowrap"
-            >
-              <span>قدّم قصيدة</span>
-            </Link>
+            {showButton('iraqi_poetry') && (
+              <Link
+                to="/iraqi-poetry"
+                className="ios-tap inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-amber-700 text-white dark:bg-amber-500 dark:text-black text-xs sm:text-sm font-semibold whitespace-nowrap"
+              >
+                <span>تصفّح الديوان</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </Link>
+            )}
+            {showButton('submit_poem') && (
+              <Link
+                to="/submit-poem?track=iraqi"
+                className="ios-tap inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-surface hairline text-xs sm:text-sm font-medium text-ink hover:border-accent/40 hover:text-accent whitespace-nowrap"
+              >
+                <span>قدّم قصيدة</span>
+              </Link>
+            )}
           </div>
         </section>
       );
     }
 
     // key === 'articles'
-    if (articles.length === 0) return null;
+    if (!sectionEnabled('articles') || articles.length === 0) return null;
     return (
       <div key="articles" className="space-y-10 sm:space-y-12">
         {/* Balanced Lead Editorial Card (compact cover proportion, never full-screen) */}
@@ -473,8 +480,8 @@ export function HomePage() {
             <EditorialSectionHeader
               kicker="مختارات"
               title="اختيارات هيئة التحرير"
-              to="/search"
-              linkLabel="عرض الكل"
+              to={showButton('search') ? '/search' : undefined}
+              linkLabel={showButton('search') ? 'عرض الكل' : undefined}
             />
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
               {featured.map((art) => (
@@ -491,8 +498,8 @@ export function HomePage() {
               kicker="الأحدث"
               title="أحدث المقالات والمواد"
               subtitle="مرتبة من الأحدث إلى الأقدم"
-              to="/search"
-              linkLabel="الأرشيف والبحث"
+              to={showButton('search') ? '/search' : undefined}
+              linkLabel={showButton('search') ? 'الأرشيف والبحث' : undefined}
             />
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
               {latest.map((art) => (
@@ -528,18 +535,22 @@ export function HomePage() {
           items={shelves.philosophy}
           to="/category/philosophy"
         />
-        <TopicShelf
-          title="الشعر والأدب"
-          subtitle="قصائد فصيحة ونصوص سردية وقراءات في الجماليات العربية والعالمية"
-          items={shelves.poetryAndLit}
-          to="/poetry"
-        />
-        <TopicShelf
-          title="الشعر الشعبي العراقي"
-          subtitle="القصيدة الشعبية العمودية والحرة والأبوذية والدارمي والزهيري والنصاوي والعتابة"
-          items={shelves.iraqiPoetry}
-          to="/iraqi-poetry"
-        />
+        {sectionEnabled('poetry') && (
+          <TopicShelf
+            title="الشعر والأدب"
+            subtitle="قصائد فصيحة ونصوص سردية وقراءات في الجماليات العربية والعالمية"
+            items={shelves.poetryAndLit}
+            to="/poetry"
+          />
+        )}
+        {sectionEnabled('iraqi_poetry') && (
+          <TopicShelf
+            title="الشعر الشعبي العراقي"
+            subtitle="القصيدة الشعبية العمودية والحرة والأبوذية والدارمي والزهيري والنصاوي والعتابة"
+            items={shelves.iraqiPoetry}
+            to="/iraqi-poetry"
+          />
+        )}
         <TopicShelf
           title="المقال والرأي"
           subtitle="مقالات هادئة ومسؤولة تقرأ التحولات الثقافية والعامة"
@@ -578,19 +589,23 @@ export function HomePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-          <Link
-            to="/categories"
-            className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-surface hairline text-xs font-medium text-ink hover:text-accent whitespace-nowrap"
-          >
-            <span>تصفّح الأقسام</span>
-          </Link>
-          <Link
-            to="/join"
-            className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-accent-soft text-xs font-semibold text-accent hover:opacity-90 whitespace-nowrap"
-          >
-            <PenLine className="w-3.5 h-3.5" />
-            <span>انضم إلينا</span>
-          </Link>
+          {showButton('categories') && (
+            <Link
+              to="/categories"
+              className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-surface hairline text-xs font-medium text-ink hover:text-accent whitespace-nowrap"
+            >
+              <span>تصفّح الأقسام</span>
+            </Link>
+          )}
+          {showButton('join') && (
+            <Link
+              to="/join"
+              className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-accent-soft text-xs font-semibold text-accent hover:opacity-90 whitespace-nowrap"
+            >
+              <PenLine className="w-3.5 h-3.5" />
+              <span>انضم إلينا</span>
+            </Link>
+          )}
         </div>
       </header>
 
@@ -668,24 +683,30 @@ export function HomePage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-3 shrink-0">
-              <Link
-                to="/about"
-                className="ios-tap px-5 min-h-[42px] rounded-full bg-surface-subtle text-xs font-semibold text-ink inline-flex items-center"
-              >
-                من نحن
-              </Link>
-              <Link
-                to={FOUNDER_PROFILE_PATH}
-                className="ios-tap px-5 min-h-[42px] rounded-full bg-surface hairline text-xs font-medium text-ink-secondary inline-flex items-center"
-              >
-                المؤسس
-              </Link>
-              <Link
-                to="/editorial-policy"
-                className="ios-tap px-5 min-h-[42px] rounded-full bg-surface hairline text-xs font-medium text-ink-secondary inline-flex items-center"
-              >
-                سياسة النشر
-              </Link>
+              {showButton('about') && (
+                <Link
+                  to="/about"
+                  className="ios-tap px-5 min-h-[42px] rounded-full bg-surface-subtle text-xs font-semibold text-ink inline-flex items-center"
+                >
+                  من نحن
+                </Link>
+              )}
+              {showButton('founder') && (
+                <Link
+                  to={FOUNDER_PROFILE_PATH}
+                  className="ios-tap px-5 min-h-[42px] rounded-full bg-surface hairline text-xs font-medium text-ink-secondary inline-flex items-center"
+                >
+                  المؤسس
+                </Link>
+              )}
+              {showButton('policies') && (
+                <Link
+                  to="/editorial-policy"
+                  className="ios-tap px-5 min-h-[42px] rounded-full bg-surface hairline text-xs font-medium text-ink-secondary inline-flex items-center"
+                >
+                  سياسة النشر
+                </Link>
+              )}
             </div>
           </section>
         </div>
@@ -694,6 +715,7 @@ export function HomePage() {
       )}
 
       {/* All Editorial Categories Showcase */}
+      {sectionEnabled('categories') && (
       <section className="home-section-cv space-y-5">
         <EditorialSectionHeader
           kicker="الهيكل التحريري"
@@ -703,8 +725,8 @@ export function HomePage() {
               ? `${displayCategories.length} قسماً تحريرياً تغطي الفكر والأدب والثقافة والمجتمع`
               : `الهيكل التحريري المعتمد لمجلة المساحة (${EDITORIAL_CATEGORIES.length} قسماً)`
           }
-          to="/categories"
-          linkLabel="جميع الأقسام"
+          to={showButton('categories') ? '/categories' : undefined}
+          linkLabel={showButton('categories') ? 'جميع الأقسام' : undefined}
         />
 
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
@@ -756,15 +778,16 @@ export function HomePage() {
           </p>
         )}
       </section>
+      )}
 
       {/* Editorial Board */}
-      {board.length > 0 && (
+      {sectionEnabled('editorial_board') && board.length > 0 && (
         <section className="home-section-cv space-y-5">
           <EditorialSectionHeader
             kicker="التحرير"
             title="هيئة التحرير"
-            to="/editorial-board"
-            linkLabel="عرض الهيئة"
+            to={showButton('editorial_board') ? '/editorial-board' : undefined}
+            linkLabel={showButton('editorial_board') ? 'عرض الهيئة' : undefined}
           />
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
             {board.slice(0, 6).map((member) => (
@@ -803,13 +826,13 @@ export function HomePage() {
       )}
 
       {/* Writers */}
-      {authors.length > 0 && (
+      {sectionEnabled('authors') && authors.length > 0 && (
         <section className="home-section-cv space-y-5">
           <EditorialSectionHeader
             kicker="الأقلام"
             title="كتّاب المجلة"
-            to="/authors"
-            linkLabel="جميع الكتّاب"
+            to={showButton('authors') ? '/authors' : undefined}
+            linkLabel={showButton('authors') ? 'جميع الكتّاب' : undefined}
           />
           <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
             {authors.slice(0, 10).map((a) => (
@@ -845,7 +868,7 @@ export function HomePage() {
       )}
 
       {/* Newsletter Card */}
-      {settings.general.newsletter_enabled !== false && (
+      {sectionEnabled('newsletter') && settings.general.newsletter_enabled !== false && (
         <section className="home-section-cv ios-card-lg p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-1.5 max-w-lg">
             <p className="text-xs font-semibold text-accent">النشرة الأسبوعية</p>

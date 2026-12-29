@@ -25,6 +25,22 @@ import { advanceEditorJobStep } from './functions/_shared/ai/jobs.ts';
 import type { VaultAuthContext } from './functions/_shared/ai/vault.ts';
 import { extractGeminiInteractionText } from './functions/_shared/ai/providers.ts';
 import type { AiRuntimeEnv, GeminiServerCaller } from './functions/_shared/ai/types.ts';
+import {
+  handleNewsAdminConfigRequest,
+  handleNewsAdminOverviewRequest,
+  handleNewsAiConfigRequest,
+  handleNewsAiTestRequest,
+  handleNewsArchiveOldRequest,
+  handleNewsItemActionRequest,
+  handleNewsPipelineCronRequest,
+  handleNewsPipelineRunRequest,
+  handleNewsSourceTestRequest,
+  handlePublicNewsDetailRequest,
+  handlePublicNewsListRequest,
+  handleSiteControlRequest,
+} from './functions/_shared/news/handlers.ts';
+import type { NewsGeminiCaller } from './functions/_shared/news/newsAIService.ts';
+import type { NewsRuntimeEnv } from './functions/_shared/news/vault.ts';
 
 dotenv.config();
 
@@ -34,7 +50,7 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = '0.0.0.0';
 const isProd = process.env.NODE_ENV === 'production';
 
-function buildRuntimeEnv(): AiRuntimeEnv {
+function buildRuntimeEnv(): NewsRuntimeEnv {
   return {
     VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL,
     SUPABASE_URL: process.env.SUPABASE_URL,
@@ -45,8 +61,76 @@ function buildRuntimeEnv(): AiRuntimeEnv {
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
     AI_KEY_ENCRYPTION_SECRET: process.env.AI_KEY_ENCRYPTION_SECRET,
+    NEWS_CRON_SECRET: process.env.NEWS_CRON_SECRET,
   };
 }
+
+/**
+ * Dedicated Node.js server-side Gemini runner for ALMASAHA NEWS ONLY.
+ * Uses the official @google/genai SDK Interactions API independently from Smart Editor.
+ */
+const newsGeminiNodeCaller: NewsGeminiCaller = async ({
+  apiKey,
+  model,
+  systemInstruction,
+  input,
+  jsonSchema,
+  timeoutMs = 28_000,
+}) => {
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: { 'User-Agent': 'aistudio-build' },
+      timeout: timeoutMs,
+    },
+  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const payload = {
+      model,
+      input,
+      store: false,
+      ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
+      ...(jsonSchema
+        ? {
+            response_format: {
+              type: 'text' as const,
+              mime_type: 'application/json' as const,
+              schema: jsonSchema,
+            },
+          }
+        : {}),
+      stream: false as const,
+    };
+    const interaction = (await ai.interactions.create(
+      payload as Parameters<typeof ai.interactions.create>[0],
+      { signal: controller.signal }
+    )) as {
+      status?: string;
+      output_text?: string;
+      steps?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
+    };
+    if (interaction?.status === 'failed' || interaction?.status === 'incomplete') {
+      throw new Error(`Google Gemini interaction status: ${interaction.status}.`);
+    }
+    if (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) {
+      return interaction.output_text.trim();
+    }
+    const text = (interaction?.steps ?? [])
+      .flatMap((s) => s.content ?? [])
+      .filter((c) => c?.type === 'text' && typeof c.text === 'string')
+      .map((c) => c.text)
+      .join('\n')
+      .trim();
+    if (!text) {
+      throw new Error('أعاد Google Gemini استجابة فارغة.');
+    }
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 /**
  * Node.js server-side Gemini runner using the official @google/genai SDK Interactions API.
@@ -418,6 +502,142 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ error: 'تعذّر إلغاء المهمة.' });
+    }
+  });
+
+  /* ==========================================================================
+   * SITE CONTROL (GET public, PUT Founder-only)
+   * ========================================================================== */
+  app.all('/api/site-control', async (req, res) => {
+    try {
+      const webRes = await handleSiteControlRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر قراءة أو حفظ إعدادات إدارة الأزرار والأقسام.' });
+    }
+  });
+
+  /* ==========================================================================
+   * ALMASAHA NEWSROOM (COMPLETELY INDEPENDENT FROM MAGAZINE & SMART EDITOR)
+   * ========================================================================== */
+  app.get('/api/news', async (req, res) => {
+    try {
+      const webRes = await handlePublicNewsListRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل الأخبار حالياً.' });
+    }
+  });
+
+  app.get('/api/news/admin/overview', async (req, res) => {
+    try {
+      const webRes = await handleNewsAdminOverviewRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل لوحة غرفة الأخبار.' });
+    }
+  });
+
+  app.all('/api/news/admin/config', async (req, res) => {
+    try {
+      const webRes = await handleNewsAdminConfigRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث إعدادات غرفة الأخبار.' });
+    }
+  });
+
+  app.post('/api/news/admin/sources/test', async (req, res) => {
+    try {
+      const webRes = await handleNewsSourceTestRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر اختبار مصدر RSS.' });
+    }
+  });
+
+  app.post('/api/news/admin/pipeline/run', async (req, res) => {
+    try {
+      const webRes = await handleNewsPipelineRunRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        newsGeminiNodeCaller
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تشغيل دورة جلب ومعالجة الأخبار.' });
+    }
+  });
+
+  app.post('/api/news/admin/pipeline/cron', async (req, res) => {
+    try {
+      const webRes = await handleNewsPipelineCronRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        newsGeminiNodeCaller
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تشغيل الجدولة التلقائية لغرفة الأخبار.' });
+    }
+  });
+
+  app.post('/api/news/admin/archive-old', async (req, res) => {
+    try {
+      const webRes = await handleNewsArchiveOldRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت أرشفة الأخبار القديمة.' });
+    }
+  });
+
+  app.post('/api/news/admin/items/:id/action', async (req, res) => {
+    try {
+      const webRes = await handleNewsItemActionRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id,
+        newsGeminiNodeCaller
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تنفيذ الإجراء على الخبر.' });
+    }
+  });
+
+  app.all('/api/news/ai/config', async (req, res) => {
+    try {
+      const webRes = await handleNewsAiConfigRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر قراءة أو حفظ إعدادات Gemini للأخبار.' });
+    }
+  });
+
+  app.post('/api/news/ai/test', async (req, res) => {
+    try {
+      const webRes = await handleNewsAiTestRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        newsGeminiNodeCaller
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر اختبار اتصال Gemini للأخبار.' });
+    }
+  });
+
+  // Public single news item (must stay AFTER /api/news/admin/* and /api/news/ai/*)
+  app.get('/api/news/:slug', async (req, res) => {
+    try {
+      const webRes = await handlePublicNewsDetailRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.slug
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل تفاصيل الخبر.' });
     }
   });
 

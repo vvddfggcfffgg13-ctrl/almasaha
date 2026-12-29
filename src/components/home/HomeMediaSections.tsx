@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
+import { useSiteControl } from '../../contexts/SiteControlContext';
 import {
   AUDIO_WORK_CATEGORIES,
   audioWorkAttribution,
@@ -57,6 +58,7 @@ export const HomeAudioWorksSection = memo(function HomeAudioWorksSection({
   featuredId,
 }: HomeAudioWorksSectionProps) {
   const navigate = useNavigate();
+  const { showButton } = useSiteControl();
   const { currentEpisode, isPlaying, isLoading, playEpisode, playQueue, togglePlay } =
     useAudioPlayer();
   const [activeTab, setActiveTab] = useState<'all' | AudioWorkType>('all');
@@ -126,8 +128,8 @@ export const HomeAudioWorksSection = memo(function HomeAudioWorksSection({
         title="الأغاني والصوتيات"
         subtitle="الأغاني المرخّصة، القصائد الصوتية، الشعر الفصيح المسموع، والشعر الشعبي العراقي."
         headingId="home-audio-heading"
-        to="/audio"
-        linkLabel="عرض الكل"
+        to={showButton('audio') ? '/audio' : undefined}
+        linkLabel={showButton('audio') ? 'عرض الكل' : undefined}
         actions={
           playableFiltered.length > 1 ? (
             <button
@@ -342,6 +344,7 @@ export const HomePodcastsSection = memo(function HomePodcastsSection({
   featuredId,
 }: HomePodcastsSectionProps) {
   const navigate = useNavigate();
+  const { showButton } = useSiteControl();
   const { currentEpisode, isPlaying, isLoading, playEpisode, playQueue, togglePlay } =
     useAudioPlayer();
   const [mode, setMode] = useState<'latest' | 'featured' | 'all'>('latest');
@@ -396,8 +399,8 @@ export const HomePodcastsSection = memo(function HomePodcastsSection({
         title="البودكاست"
         subtitle="حلقات وحوارات مسموعة حول الفكر والأدب والثقافة المعاصرة."
         headingId="home-podcasts-heading"
-        to="/podcasts"
-        linkLabel="عرض الكل"
+        to={showButton('podcasts') ? '/podcasts' : undefined}
+        linkLabel={showButton('podcasts') ? 'عرض الكل' : undefined}
         actions={
           playableEpisodes.length > 1 ? (
             <button
@@ -614,6 +617,7 @@ export const HomeVideosSection = memo(function HomeVideosSection({
   videos,
   featuredId,
 }: HomeVideosSectionProps) {
+  const { showButton } = useSiteControl();
   const [activeCat, setActiveCat] = useState<string>('all');
 
   const categories = useMemo(() => {
@@ -655,8 +659,8 @@ export const HomeVideosSection = memo(function HomeVideosSection({
         title="المرئيات"
         subtitle="الفيديوهات الثقافية والأدبية، الأمسيات واللقاءات المصورة."
         headingId="home-videos-heading"
-        to="/videos"
-        linkLabel="عرض الكل"
+        to={showButton('videos') ? '/videos' : undefined}
+        linkLabel={showButton('videos') ? 'عرض الكل' : undefined}
       />
 
       {/* Real category filters (shown only when videos have multiple categories) */}

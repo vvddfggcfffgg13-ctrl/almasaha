@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Mail, Users } from 'lucide-react';
 import { fetchAuthors, peekAuthors } from '../services/contentService';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
+import { useSiteControl } from '../contexts/SiteControlContext';
 import { formatSupabaseError } from '../lib/supabase';
 import {
   applyPageSeo,
@@ -64,6 +65,7 @@ export function StaticPage({
   page: 'about' | 'editorial-board' | 'privacy' | 'terms' | 'editorial-policy';
 }) {
   const { settings, contactEmail } = useSiteSettings();
+  const { showButton } = useSiteControl();
   const cachedBoard =
     page === 'editorial-board' ? peekAuthors({ editorialBoardOnly: true }) : undefined;
   const [board, setBoard] = useState<Author[]>(() => cachedBoard ?? []);
@@ -349,9 +351,11 @@ export function StaticPage({
             {contactEmail}
           </a>
         </p>
-        <Link to="/contact" className="ios-tap px-5 py-2 rounded-full bg-surface-subtle text-xs font-semibold text-ink shrink-0">
-          صفحة التواصل
-        </Link>
+        {showButton('contact') && (
+          <Link to="/contact" className="ios-tap px-5 py-2 rounded-full bg-surface-subtle text-xs font-semibold text-ink shrink-0">
+            صفحة التواصل
+          </Link>
+        )}
       </div>
     </div>
   );

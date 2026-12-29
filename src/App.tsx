@@ -3,10 +3,12 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { SiteSettingsProvider } from './contexts/SiteSettingsContext';
+import { SiteControlProvider } from './contexts/SiteControlContext';
 import { AudioPlayerProvider } from './contexts/AudioPlayerContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { AiStatusProvider } from './contexts/AiStatusContext';
 import { MainLayout } from './components/layout/MainLayout';
+import { SectionGuard } from './components/layout/SectionGuard';
 import { GlobalAudioDock } from './components/layout/GlobalAudioDock';
 import { HomePage } from './pages/HomePage';
 import { CategoriesPage } from './pages/CategoriesPage';
@@ -33,6 +35,8 @@ import { ContactPage } from './pages/ContactPage';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { FounderPage } from './pages/FounderPage';
 import { NotFoundPage, StaticPage } from './pages/StaticPages';
+import { NewsPage } from './pages/NewsPage';
+import { NewsDetailPage } from './pages/NewsDetailPage';
 
 const AskAlmasahaPage = React.lazy(() => import('./pages/AskAlmasahaPage'));
 
@@ -42,61 +46,249 @@ export default function App() {
       <ToastProvider>
         <AuthProvider>
           <SiteSettingsProvider>
-            <AudioPlayerProvider>
-              <AiStatusProvider>
-                <BrowserRouter>
-                <MainLayout>
-                  <Routes>
-                    <Route path="/" element={<HomePage />} />
-                    <Route path="/categories" element={<CategoriesPage />} />
-                    <Route path="/article/:slug" element={<ArticlePage />} />
-                    <Route path="/category/:slug" element={<CategoryPage />} />
-                    <Route path="/poetry" element={<PoetryPage />} />
-                    <Route path="/iraqi-poetry" element={<IraqiPoetryPage />} />
-                    <Route path="/submit-poem" element={<SubmitPoemPage />} />
-                    <Route path="/authors" element={<AuthorsPage />} />
-                    <Route path="/author/:slug" element={<AuthorProfilePage />} />
-                    <Route path="/podcasts" element={<PodcastsPage />} />
-                    <Route path="/podcast/:slug" element={<PodcastEpisodeDetailPage />} />
-                    <Route path="/audio" element={<AudioWorksPage />} />
-                    <Route path="/audio/:slug" element={<AudioWorkDetailPage />} />
-                    <Route path="/videos" element={<VideosPage />} />
-                    <Route path="/video/:slug" element={<VideoDetailPage />} />
-                    <Route path="/search" element={<SearchPage />} />
-                    <Route
-                      path="/ask"
-                      element={
-                        <React.Suspense
-                          fallback={
-                            <div className="max-w-4xl mx-auto px-4 py-12 text-center text-sm text-ink-muted">
-                              جارٍ تحميل اسأل المساحة...
-                            </div>
+            <SiteControlProvider>
+              <AudioPlayerProvider>
+                <AiStatusProvider>
+                  <BrowserRouter>
+                    <MainLayout>
+                      <Routes>
+                        <Route path="/" element={<HomePage />} />
+                        <Route
+                          path="/news"
+                          element={
+                            <SectionGuard controlId="news" sectionName="أخبار المساحة">
+                              <NewsPage />
+                            </SectionGuard>
                           }
-                        >
-                          <AskAlmasahaPage />
-                        </React.Suspense>
-                      }
-                    />
-                    <Route path="/auth" element={<AuthPage />} />
-                    <Route path="/profile" element={<ProfilePage />} />
-                    <Route path="/library" element={<LibraryPage />} />
-                    <Route path="/notifications" element={<NotificationsPage />} />
-                    <Route path="/join" element={<JoinWritersPage />} />
-                    <Route path="/contact" element={<ContactPage />} />
-                    <Route path="/admin" element={<AdminDashboard />} />
-                    <Route path="/about" element={<StaticPage page="about" />} />
-                    <Route path="/founder" element={<FounderPage />} />
-                    <Route path="/editorial-board" element={<StaticPage page="editorial-board" />} />
-                    <Route path="/privacy" element={<StaticPage page="privacy" />} />
-                    <Route path="/terms" element={<StaticPage page="terms" />} />
-                    <Route path="/editorial-policy" element={<StaticPage page="editorial-policy" />} />
-                    <Route path="*" element={<NotFoundPage />} />
-                  </Routes>
-                </MainLayout>
-                <GlobalAudioDock />
-                </BrowserRouter>
-              </AiStatusProvider>
-            </AudioPlayerProvider>
+                        />
+                        <Route
+                          path="/news/:slug"
+                          element={
+                            <SectionGuard controlId="news" sectionName="أخبار المساحة">
+                              <NewsDetailPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/categories"
+                          element={
+                            <SectionGuard controlId="categories" sectionName="الأقسام">
+                              <CategoriesPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/article/:slug"
+                          element={
+                            <SectionGuard controlId="articles" sectionName="المقالات">
+                              <ArticlePage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/category/:slug"
+                          element={
+                            <SectionGuard controlId="categories" sectionName="الأقسام">
+                              <CategoryPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/poetry"
+                          element={
+                            <SectionGuard controlId="poetry" sectionName="الشعر الفصيح">
+                              <PoetryPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/iraqi-poetry"
+                          element={
+                            <SectionGuard controlId="iraqi_poetry" sectionName="الشعر الشعبي العراقي">
+                              <IraqiPoetryPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/submit-poem"
+                          element={
+                            <SectionGuard controlId="submit_poem" sectionName="قدّم قصيدتك">
+                              <SubmitPoemPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/authors"
+                          element={
+                            <SectionGuard controlId="authors" sectionName="الكتّاب والشعراء">
+                              <AuthorsPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/author/:slug"
+                          element={
+                            <SectionGuard controlId="authors" sectionName="الكتّاب والشعراء">
+                              <AuthorProfilePage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/podcasts"
+                          element={
+                            <SectionGuard controlId="podcasts" sectionName="البودكاست">
+                              <PodcastsPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/podcast/:slug"
+                          element={
+                            <SectionGuard controlId="podcasts" sectionName="البودكاست">
+                              <PodcastEpisodeDetailPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/audio"
+                          element={
+                            <SectionGuard controlId="audio" sectionName="الأغاني والشعر الصوتي">
+                              <AudioWorksPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/audio/:slug"
+                          element={
+                            <SectionGuard controlId="audio" sectionName="الأغاني والشعر الصوتي">
+                              <AudioWorkDetailPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/videos"
+                          element={
+                            <SectionGuard controlId="videos" sectionName="المرئيات">
+                              <VideosPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/video/:slug"
+                          element={
+                            <SectionGuard controlId="videos" sectionName="المرئيات">
+                              <VideoDetailPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/search"
+                          element={
+                            <SectionGuard controlId="search" sectionName="البحث في الأرشيف">
+                              <SearchPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/ask"
+                          element={
+                            <SectionGuard controlId="ask" sectionName="اسأل المساحة">
+                              <React.Suspense
+                                fallback={
+                                  <div className="max-w-4xl mx-auto px-4 py-12 text-center text-sm text-ink-muted">
+                                    جارٍ تحميل اسأل المساحة...
+                                  </div>
+                                }
+                              >
+                                <AskAlmasahaPage />
+                              </React.Suspense>
+                            </SectionGuard>
+                          }
+                        />
+                        <Route path="/auth" element={<AuthPage />} />
+                        <Route path="/profile" element={<ProfilePage />} />
+                        <Route
+                          path="/library"
+                          element={
+                            <SectionGuard controlId="library" sectionName="مكتبتي">
+                              <LibraryPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route path="/notifications" element={<NotificationsPage />} />
+                        <Route
+                          path="/join"
+                          element={
+                            <SectionGuard controlId="join" sectionName="انضم إلى المساحة">
+                              <JoinWritersPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/contact"
+                          element={
+                            <SectionGuard controlId="contact" sectionName="اتصل بنا">
+                              <ContactPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route path="/admin" element={<AdminDashboard />} />
+                        <Route
+                          path="/about"
+                          element={
+                            <SectionGuard controlId="about" sectionName="من نحن">
+                              <StaticPage page="about" />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/founder"
+                          element={
+                            <SectionGuard controlId="founder" sectionName="المؤسس والمدير">
+                              <FounderPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/editorial-board"
+                          element={
+                            <SectionGuard controlId="editorial_board" sectionName="هيئة التحرير">
+                              <StaticPage page="editorial-board" />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/privacy"
+                          element={
+                            <SectionGuard controlId="policies" sectionName="السياسات">
+                              <StaticPage page="privacy" />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/terms"
+                          element={
+                            <SectionGuard controlId="policies" sectionName="السياسات">
+                              <StaticPage page="terms" />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/editorial-policy"
+                          element={
+                            <SectionGuard controlId="policies" sectionName="السياسات">
+                              <StaticPage page="editorial-policy" />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route path="*" element={<NotFoundPage />} />
+                      </Routes>
+                    </MainLayout>
+                    <GlobalAudioDock />
+                  </BrowserRouter>
+                </AiStatusProvider>
+              </AudioPlayerProvider>
+            </SiteControlProvider>
           </SiteSettingsProvider>
         </AuthProvider>
       </ToastProvider>

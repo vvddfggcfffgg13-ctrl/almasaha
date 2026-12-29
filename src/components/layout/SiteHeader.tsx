@@ -17,6 +17,7 @@ import {
   Menu,
   MessageSquare,
   Music,
+  Newspaper,
   PenLine,
   Scale,
   ScrollText,
@@ -32,6 +33,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSiteSettings } from '../../contexts/SiteSettingsContext';
+import { useSiteControl } from '../../contexts/SiteControlContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useAiStatus } from '../../contexts/AiStatusContext';
 import { roleLabel } from '../../lib/utils';
@@ -68,6 +70,7 @@ function BrandSymbol({ sizeClass = 'w-7 h-7' }: { sizeClass?: string }) {
 export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProps) {
   const { user, profile, role, unreadNotifications, signOut } = useAuth();
   const { settings, contactEmail } = useSiteSettings();
+  const { showButton } = useSiteControl();
   const { askAlmasahaEnabled, showAiBadge, loaded } = useAiStatus();
   const { toast } = useToast();
   const { pathname } = useLocation();
@@ -206,81 +209,126 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
               <Home className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
               <span>الصفحة الرئيسية</span>
             </NavLink>
+            {showButton('news') && (
+              <NavLink to="/news" onClick={onClose} className={linkClass}>
+                <Newspaper className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>أخبار المساحة</span>
+              </NavLink>
+            )}
           </section>
 
           {/* 2. استكشف واقرأ */}
-          <section className="space-y-0.5 pt-3 hairline-t">
-            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">
-              استكشف واقرأ
-            </p>
-            <NavLink to="/categories" onClick={onClose} className={linkClass}>
-              <LayoutGrid className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>الأقسام</span>
-            </NavLink>
-            <NavLink to="/poetry" onClick={onClose} className={linkClass}>
-              <Feather className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>الشعر الفصيح</span>
-            </NavLink>
-            <NavLink to="/iraqi-poetry" onClick={onClose} className={linkClass}>
-              <ScrollText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>الشعر الشعبي العراقي</span>
-            </NavLink>
-            <NavLink to="/authors" onClick={onClose} className={linkClass}>
-              <Users className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>الكتّاب والشعراء</span>
-            </NavLink>
-            <NavLink to="/search" onClick={onClose} className={linkClass}>
-              <Search className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>البحث في الأرشيف</span>
-            </NavLink>
-            <NavLink to="/audio" onClick={onClose} className={linkClass}>
-              <Music className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>الأغاني والشعر الصوتي</span>
-            </NavLink>
-            <NavLink to="/podcasts" onClick={onClose} className={linkClass}>
-              <Headphones className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>البودكاست</span>
-            </NavLink>
-            <NavLink to="/videos" onClick={onClose} className={linkClass}>
-              <Video className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>المرئيات</span>
-            </NavLink>
-          </section>
+          {(showButton('categories') ||
+            showButton('poetry') ||
+            showButton('iraqi_poetry') ||
+            showButton('authors') ||
+            showButton('search') ||
+            showButton('audio') ||
+            showButton('podcasts') ||
+            showButton('videos')) && (
+            <section className="space-y-0.5 pt-3 hairline-t">
+              <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">
+                استكشف واقرأ
+              </p>
+              {showButton('categories') && (
+                <NavLink to="/categories" onClick={onClose} className={linkClass}>
+                  <LayoutGrid className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>الأقسام</span>
+                </NavLink>
+              )}
+              {showButton('poetry') && (
+                <NavLink to="/poetry" onClick={onClose} className={linkClass}>
+                  <Feather className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>الشعر الفصيح</span>
+                </NavLink>
+              )}
+              {showButton('iraqi_poetry') && (
+                <NavLink to="/iraqi-poetry" onClick={onClose} className={linkClass}>
+                  <ScrollText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>الشعر الشعبي العراقي</span>
+                </NavLink>
+              )}
+              {showButton('authors') && (
+                <NavLink to="/authors" onClick={onClose} className={linkClass}>
+                  <Users className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>الكتّاب والشعراء</span>
+                </NavLink>
+              )}
+              {showButton('search') && (
+                <NavLink to="/search" onClick={onClose} className={linkClass}>
+                  <Search className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>البحث في الأرشيف</span>
+                </NavLink>
+              )}
+              {showButton('audio') && (
+                <NavLink to="/audio" onClick={onClose} className={linkClass}>
+                  <Music className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>الأغاني والشعر الصوتي</span>
+                </NavLink>
+              )}
+              {showButton('podcasts') && (
+                <NavLink to="/podcasts" onClick={onClose} className={linkClass}>
+                  <Headphones className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>البودكاست</span>
+                </NavLink>
+              )}
+              {showButton('videos') && (
+                <NavLink to="/videos" onClick={onClose} className={linkClass}>
+                  <Video className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>المرئيات</span>
+                </NavLink>
+              )}
+            </section>
+          )}
 
           {/* 3. شارك معنا */}
-          <section className="space-y-0.5 pt-3 hairline-t">
-            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">شارك معنا</p>
-            <NavLink to="/submit-poem" onClick={onClose} className={linkClass}>
-              <Send className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>قدّم قصيدتك</span>
-            </NavLink>
-            <NavLink to="/join" onClick={onClose} className={linkClass}>
-              <PenLine className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>انضم إلى المساحة</span>
-            </NavLink>
-          </section>
+          {(showButton('submit_poem') || showButton('join')) && (
+            <section className="space-y-0.5 pt-3 hairline-t">
+              <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">شارك معنا</p>
+              {showButton('submit_poem') && (
+                <NavLink to="/submit-poem" onClick={onClose} className={linkClass}>
+                  <Send className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>قدّم قصيدتك</span>
+                </NavLink>
+              )}
+              {showButton('join') && (
+                <NavLink to="/join" onClick={onClose} className={linkClass}>
+                  <PenLine className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>انضم إلى المساحة</span>
+                </NavLink>
+              )}
+            </section>
+          )}
 
           {/* 4. المجلة والتواصل */}
           <section className="space-y-0.5 pt-3 hairline-t">
             <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">
               المجلة والتواصل
             </p>
-            <NavLink to="/about" onClick={onClose} className={linkClass}>
-              <Info className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>من نحن</span>
-            </NavLink>
-            <NavLink to={FOUNDER_PROFILE_PATH} onClick={onClose} className={linkClass}>
-              <UserRound className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>المؤسس والمدير</span>
-            </NavLink>
-            <NavLink to="/editorial-board" onClick={onClose} className={linkClass}>
-              <BookOpen className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>هيئة التحرير</span>
-            </NavLink>
-            <NavLink to="/contact" onClick={onClose} className={linkClass}>
-              <Mail className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>اتصل بنا</span>
-            </NavLink>
+            {showButton('about') && (
+              <NavLink to="/about" onClick={onClose} className={linkClass}>
+                <Info className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>من نحن</span>
+              </NavLink>
+            )}
+            {showButton('founder') && (
+              <NavLink to={FOUNDER_PROFILE_PATH} onClick={onClose} className={linkClass}>
+                <UserRound className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>المؤسس والمدير</span>
+              </NavLink>
+            )}
+            {showButton('editorial_board') && (
+              <NavLink to="/editorial-board" onClick={onClose} className={linkClass}>
+                <BookOpen className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>هيئة التحرير</span>
+              </NavLink>
+            )}
+            {showButton('contact') && (
+              <NavLink to="/contact" onClick={onClose} className={linkClass}>
+                <Mail className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>اتصل بنا</span>
+              </NavLink>
+            )}
             <a
               href={`mailto:${contactEmail}`}
               className="ios-tap mt-1.5 flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-surface/75 hover:bg-surface hairline text-xs font-semibold text-accent transition-colors"
@@ -296,24 +344,26 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
           </section>
 
           {/* 5. السياسات */}
-          <section className="space-y-0.5 pt-3 hairline-t">
-            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">السياسات</p>
-            <NavLink to="/editorial-policy" onClick={onClose} className={linkClass}>
-              <FileText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>سياسة النشر</span>
-            </NavLink>
-            <NavLink to="/privacy" onClick={onClose} className={linkClass}>
-              <ShieldCheck className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>سياسة الخصوصية</span>
-            </NavLink>
-            <NavLink to="/terms" onClick={onClose} className={linkClass}>
-              <Scale className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>شروط الاستخدام</span>
-            </NavLink>
-          </section>
+          {showButton('policies') && (
+            <section className="space-y-0.5 pt-3 hairline-t">
+              <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">السياسات</p>
+              <NavLink to="/editorial-policy" onClick={onClose} className={linkClass}>
+                <FileText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>سياسة النشر</span>
+              </NavLink>
+              <NavLink to="/privacy" onClick={onClose} className={linkClass}>
+                <ShieldCheck className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>سياسة الخصوصية</span>
+              </NavLink>
+              <NavLink to="/terms" onClick={onClose} className={linkClass}>
+                <Scale className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                <span>شروط الاستخدام</span>
+              </NavLink>
+            </section>
+          )}
 
           {/* 6. اسأل المساحة (يظهر فقط عند تفعيله من المؤسس الأعلى) */}
-          {loaded && askAlmasahaEnabled && (
+          {loaded && askAlmasahaEnabled && showButton('ask') && (
             <section className="space-y-0.5 pt-3 hairline-t">
               <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">
                 اسأل المساحة
@@ -364,10 +414,12 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
                   <User className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
                   <span>الملف الشخصي</span>
                 </NavLink>
-                <NavLink to="/library" onClick={onClose} className={linkClass}>
-                  <Bookmark className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-                  <span>مكتبتي</span>
-                </NavLink>
+                {showButton('library') && (
+                  <NavLink to="/library" onClick={onClose} className={linkClass}>
+                    <Bookmark className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                    <span>مكتبتي</span>
+                  </NavLink>
+                )}
                 <NavLink to="/notifications" onClick={onClose} className={linkClass}>
                   <Bell className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
                   <span className="flex-1">الإشعارات</span>
@@ -420,6 +472,7 @@ interface TopBarProps {
 export function DesktopTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
   const { user, profile, unreadNotifications } = useAuth();
   const { settings } = useSiteSettings();
+  const { showButton } = useSiteControl();
 
   return (
     <header
@@ -454,35 +507,40 @@ export function DesktopTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
 
         <nav aria-label="أقسام المجلة" className="hidden xl:flex items-center gap-1 shrink-0">
           {[
-            { to: '/categories', label: 'الأقسام' },
-            { to: '/poetry', label: 'الشعر' },
-            { to: '/audio', label: 'الصوتيات' },
-            { to: '/podcasts', label: 'البودكاست' },
-            { to: '/videos', label: 'المرئيات' },
-          ].map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                `whitespace-nowrap px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors ${
-                  isActive
-                    ? 'text-accent bg-accent-soft'
-                    : 'text-ink-secondary hover:text-ink hover:bg-surface-subtle/60'
-                }`
-              }
-            >
-              {item.label}
-            </NavLink>
-          ))}
+            { id: 'news' as const, to: '/news', label: 'الأخبار' },
+            { id: 'categories' as const, to: '/categories', label: 'الأقسام' },
+            { id: 'poetry' as const, to: '/poetry', label: 'الشعر' },
+            { id: 'audio' as const, to: '/audio', label: 'الصوتيات' },
+            { id: 'podcasts' as const, to: '/podcasts', label: 'البودكاست' },
+            { id: 'videos' as const, to: '/videos', label: 'المرئيات' },
+          ]
+            .filter((item) => showButton(item.id))
+            .map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) =>
+                  `whitespace-nowrap px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors ${
+                    isActive
+                      ? 'text-accent bg-accent-soft'
+                      : 'text-ink-secondary hover:text-ink hover:bg-surface-subtle/60'
+                  }`
+                }
+              >
+                {item.label}
+              </NavLink>
+            ))}
         </nav>
 
-        <Link
-          to="/search"
-          className="ios-tap h-9 w-56 xl:w-64 px-3.5 rounded-full bg-surface/75 hairline inline-flex items-center gap-2 text-xs text-ink-muted hover:text-ink hover:bg-surface transition-colors shrink-0"
-        >
-          <Search className="w-4 h-4 shrink-0" />
-          <span className="truncate">ابحث في المساحة...</span>
-        </Link>
+        {showButton('search') && (
+          <Link
+            to="/search"
+            className="ios-tap h-9 w-56 xl:w-64 px-3.5 rounded-full bg-surface/75 hairline inline-flex items-center gap-2 text-xs text-ink-muted hover:text-ink hover:bg-surface transition-colors shrink-0"
+          >
+            <Search className="w-4 h-4 shrink-0" />
+            <span className="truncate">ابحث في المساحة...</span>
+          </Link>
+        )}
 
         <div className="flex items-center gap-2 shrink-0">
           <AppearancePanel variant="desktop" />
@@ -535,6 +593,7 @@ export function DesktopTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
 export function MobileTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
   const { user, profile, unreadNotifications } = useAuth();
   const { settings } = useSiteSettings();
+  const { showButton } = useSiteControl();
 
   return (
     <header className="lg:hidden sticky top-0 z-30 h-14 glass-surface hairline-b">
@@ -561,14 +620,16 @@ export function MobileTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <Link
-            to="/search"
-            aria-label="البحث"
-            title="البحث"
-            className="ios-tap w-9 h-9 rounded-full inline-flex items-center justify-center text-ink-secondary hover:bg-surface-subtle hover:text-ink"
-          >
-            <Search className="w-[17px] h-[17px]" />
-          </Link>
+          {showButton('search') && (
+            <Link
+              to="/search"
+              aria-label="البحث"
+              title="البحث"
+              className="ios-tap w-9 h-9 rounded-full inline-flex items-center justify-center text-ink-secondary hover:bg-surface-subtle hover:text-ink"
+            >
+              <Search className="w-[17px] h-[17px]" />
+            </Link>
+          )}
 
           <AppearancePanel variant="mobile" />
 
@@ -611,24 +672,37 @@ export function MobileTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
 
 export function MobileBottomNav() {
   const { user, role } = useAuth();
+  const { showButton } = useSiteControl();
   const isAdmin = Boolean(user && role === 'founder');
 
-  const items = [
-    { to: '/', label: 'الرئيسية', icon: Home, end: true },
-    { to: '/categories', label: 'الأقسام', icon: LayoutGrid },
-    { to: '/poetry', label: 'الشعر', icon: Feather },
-    { to: '/search', label: 'البحث', icon: Search },
+  const rawItems = [
+    { to: '/', label: 'الرئيسية', icon: Home, end: true, visible: true },
+    { to: '/news', label: 'الأخبار', icon: Newspaper, visible: showButton('news') },
+    { to: '/categories', label: 'الأقسام', icon: LayoutGrid, visible: showButton('categories') },
+    { to: '/poetry', label: 'الشعر', icon: Feather, visible: showButton('poetry') },
+    { to: '/search', label: 'البحث', icon: Search, visible: showButton('search') },
     isAdmin
-      ? { to: '/admin', label: 'الإدارة', icon: LayoutDashboard }
-      : { to: user ? '/profile' : '/auth', label: 'حسابي', icon: User },
+      ? { to: '/admin', label: 'الإدارة', icon: LayoutDashboard, visible: true }
+      : { to: user ? '/profile' : '/auth', label: 'حسابي', icon: User, visible: true },
   ];
+
+  const items = rawItems.filter((item) => item.visible);
+  const gridColsMap: Record<number, string> = {
+    1: 'grid-cols-1',
+    2: 'grid-cols-2',
+    3: 'grid-cols-3',
+    4: 'grid-cols-4',
+    5: 'grid-cols-5',
+    6: 'grid-cols-6',
+  };
+  const gridColsClass = gridColsMap[items.length] ?? 'grid-cols-5';
 
   return (
     <nav
       aria-label="التنقل السفلي"
       className="lg:hidden fixed bottom-0 inset-x-0 z-40 glass-strong hairline-t pb-safe"
     >
-      <div className="grid grid-cols-5 h-16 items-center px-1">
+      <div className={`grid ${gridColsClass} h-16 items-center px-1`}>
         {items.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}

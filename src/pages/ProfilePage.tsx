@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { useSiteControl } from '../contexts/SiteControlContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, requireSupabase } from '../lib/supabase';
 import { validateUsername } from '../lib/username';
@@ -25,6 +26,7 @@ import { canAccessAdmin, roleLabel } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 
 export function ProfilePage() {
+  const { showButton } = useSiteControl();
   const {
     user,
     profile,
@@ -453,9 +455,11 @@ export function ProfilePage() {
 
       {/* Quick iOS Grouped Links */}
       <section className="ios-card overflow-hidden divide-y divide-[var(--border-hairline)]">
-        <Link to="/library" className="ios-tap px-5 py-4 flex items-center justify-between text-sm font-medium text-ink hover:bg-surface-subtle/50">
-          <span className="inline-flex items-center gap-3"><Bookmark className="w-4 h-4 text-accent" /> مكتبتي وقوائم القراءة</span>
-        </Link>
+        {showButton('library') && (
+          <Link to="/library" className="ios-tap px-5 py-4 flex items-center justify-between text-sm font-medium text-ink hover:bg-surface-subtle/50">
+            <span className="inline-flex items-center gap-3"><Bookmark className="w-4 h-4 text-accent" /> مكتبتي وقوائم القراءة</span>
+          </Link>
+        )}
         <Link to="/notifications" className="ios-tap px-5 py-4 flex items-center justify-between text-sm font-medium text-ink hover:bg-surface-subtle/50">
           <span className="inline-flex items-center gap-3"><Bell className="w-4 h-4 text-accent" /> الإشعارات</span>
           {unreadNotifications > 0 && (

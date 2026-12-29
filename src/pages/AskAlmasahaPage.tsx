@@ -4,10 +4,12 @@ import { LayoutGrid, Loader2, Search } from 'lucide-react';
 import { AskAlmasahaContent } from '../components/ai/AskAlmasahaDrawer';
 import { EditorialPageHeader } from '../components/editorial/EditorialCard';
 import { useAiStatus } from '../contexts/AiStatusContext';
+import { useSiteControl } from '../contexts/SiteControlContext';
 import { applyPageSeo } from '../lib/seo';
 
 export function AskAlmasahaPage() {
   const { askAlmasahaEnabled, showAiBadge, loaded } = useAiStatus();
+  const { showButton } = useSiteControl();
 
   useEffect(() => {
     applyPageSeo({
@@ -38,20 +40,24 @@ export function AskAlmasahaPage() {
             المنشورة عبر البحث في الأرشيف أو تصفح أقسام المجلة.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-            <Link
-              to="/search"
-              className="ios-tap min-h-[42px] px-5 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Search className="w-4 h-4" />
-              <span>البحث في الأرشيف</span>
-            </Link>
-            <Link
-              to="/categories"
-              className="ios-tap min-h-[42px] px-5 rounded-full bg-surface hairline text-xs font-medium text-ink inline-flex items-center gap-1.5"
-            >
-              <LayoutGrid className="w-4 h-4" />
-              <span>تصفّح الأقسام</span>
-            </Link>
+            {showButton('search') && (
+              <Link
+                to="/search"
+                className="ios-tap min-h-[42px] px-5 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Search className="w-4 h-4" />
+                <span>البحث في الأرشيف</span>
+              </Link>
+            )}
+            {showButton('categories') && (
+              <Link
+                to="/categories"
+                className="ios-tap min-h-[42px] px-5 rounded-full bg-surface hairline text-xs font-medium text-ink inline-flex items-center gap-1.5"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span>تصفّح الأقسام</span>
+              </Link>
+            )}
           </div>
         </div>
       </div>

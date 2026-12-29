@@ -8,6 +8,7 @@ import {
   peekAuthors,
 } from '../services/contentService';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
+import { useSiteControl } from '../contexts/SiteControlContext';
 import {
   CLASSICAL_POETRY_TYPES,
   isIraqiPopularPoem,
@@ -22,6 +23,7 @@ import { EditorialAuthorCard, EditorialPageHeader } from '../components/editoria
 import type { Article, Author } from '../types/database';
 
 export function PoetryPage() {
+  const { showButton } = useSiteControl();
   const cachedPoems = peekArticles({ kind: 'poem' });
   const seededPoems =
     cachedPoems ??
@@ -95,21 +97,25 @@ export function PoetryPage() {
         description="مساحة أدبية مستقلة تحتفي بالقصيدة العربية الفصيحة، العمودية وشعر التفعيلة (الحر) وقصيدة النثر، بتنسيق يليق بإيقاع البيت والسطر."
         actions={
           <>
-            <Link
-              to="/submit-poem?track=classical"
-              className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-accent text-white text-xs sm:text-sm font-semibold whitespace-nowrap"
-            >
-              <PenLine className="w-4 h-4" />
-              <span>قدّم قصيدة للمراجعة</span>
-            </Link>
-            <Link
-              to="/iraqi-poetry"
-              className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-surface hairline text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200 hover:border-amber-700/50 transition-colors whitespace-nowrap"
-            >
-              <ScrollText className="w-4 h-4" />
-              <span>الشعر الشعبي العراقي</span>
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </Link>
+            {showButton('submit_poem') && (
+              <Link
+                to="/submit-poem?track=classical"
+                className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-accent text-white text-xs sm:text-sm font-semibold whitespace-nowrap"
+              >
+                <PenLine className="w-4 h-4" />
+                <span>قدّم قصيدة للمراجعة</span>
+              </Link>
+            )}
+            {showButton('iraqi_poetry') && (
+              <Link
+                to="/iraqi-poetry"
+                className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-surface hairline text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200 hover:border-amber-700/50 transition-colors whitespace-nowrap"
+              >
+                <ScrollText className="w-4 h-4" />
+                <span>الشعر الشعبي العراقي</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </Link>
+            )}
           </>
         }
       />

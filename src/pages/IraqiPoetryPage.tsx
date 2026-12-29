@@ -8,6 +8,7 @@ import {
   peekAuthors,
 } from '../services/contentService';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
+import { useSiteControl } from '../contexts/SiteControlContext';
 import {
   IRAQI_POETRY_THEMES,
   IRAQI_POETRY_TYPES,
@@ -28,6 +29,7 @@ function getExcerptLines(body: string, maxLines = 4): string[] {
 }
 
 export function IraqiPoetryPage() {
+  const { showButton } = useSiteControl();
   const cachedPoems = peekArticles({ kind: 'poem' });
   const seededPoems =
     cachedPoems ??
@@ -130,21 +132,25 @@ export function IraqiPoetryPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <Link
-            to="/submit-poem?track=iraqi"
-            className="ios-tap inline-flex items-center gap-2 h-10 px-5 rounded-full bg-accent text-white text-xs sm:text-sm font-semibold hover:opacity-95 transition-opacity whitespace-nowrap"
-          >
-            <PenLine className="w-4 h-4" />
-            <span>قدّم قصيدتك للمراجعة</span>
-          </Link>
-          <Link
-            to="/poetry"
-            className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-surface hairline text-xs sm:text-sm font-medium text-ink hover:border-accent/40 hover:text-accent transition-colors whitespace-nowrap"
-          >
-            <Feather className="w-4 h-4" />
-            <span>الشعر الفصيح</span>
-            <ArrowLeft className="w-3.5 h-3.5" />
-          </Link>
+          {showButton('submit_poem') && (
+            <Link
+              to="/submit-poem?track=iraqi"
+              className="ios-tap inline-flex items-center gap-2 h-10 px-5 rounded-full bg-accent text-white text-xs sm:text-sm font-semibold hover:opacity-95 transition-opacity whitespace-nowrap"
+            >
+              <PenLine className="w-4 h-4" />
+              <span>قدّم قصيدتك للمراجعة</span>
+            </Link>
+          )}
+          {showButton('poetry') && (
+            <Link
+              to="/poetry"
+              className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-surface hairline text-xs sm:text-sm font-medium text-ink hover:border-accent/40 hover:text-accent transition-colors whitespace-nowrap"
+            >
+              <Feather className="w-4 h-4" />
+              <span>الشعر الفصيح</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </Link>
+          )}
         </div>
       </header>
 

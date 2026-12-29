@@ -1,0 +1,10 @@
+name = "almasaha-news-cron"
+main = "index.ts"
+compatibility_date = "2026-01-01"
+
+[triggers]
+crons = ["*/12 * * * *"]
+
+[vars]
+SITE_URL = "https://almasaha.pages.dev"
+# Set NEWS_CRON_SECRET via: wrangler secret put NEWS_CRON_SECRET
