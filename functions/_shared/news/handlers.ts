@@ -19,7 +19,7 @@ import {
 import { buildNewsCoverSvg } from './autoCover.ts';
 import {
   applyFoundMediaToItem,
-  findMissingMediaForNewsItem,
+  runBatchedMediaBackfill,
   selectItemsForMediaBackfill,
 } from './missingMediaFinder.ts';
 import { searchNewsMedia, validateNewsImageUrl } from './mediaSearch.ts';
@@ -28,7 +28,12 @@ import {
   testNewsGeminiConnection,
   type NewsGeminiCaller,
 } from './newsAIService.ts';
-import { appendItemRevision, isNewsPipelineLocked, runNewsPipeline } from './pipeline.ts';
+import {
+  appendItemRevision,
+  isNewsPipelineLocked,
+  rediscoverRejectedPoliticalNews,
+  runNewsPipeline,
+} from './pipeline.ts';
 import { fetchRssSource, validateSafeExternalUrl } from './rss.ts';
 import {
   addNewsAiKey,
@@ -231,6 +236,8 @@ export async function handleNewsAdminOverviewRequest(
     schedulerRunning?: boolean;
     lastAutoRunAt?: string | null;
     nextScheduledRunAt?: string | null;
+    consecutiveFailures?: number;
+    schedulerAlert?: string | null;
   }
 ): Promise<Response> {
   const auth = await verifyFounderRequest(request, env);
@@ -257,6 +264,13 @@ export async function handleNewsAdminOverviewRequest(
   ).length;
   const missingImageCount = publishedItems.filter((i) => !i.imageUrl || !i.imageUrl.trim()).length;
   const missingVideoCount = publishedItems.filter((i) => !i.video?.url && !(i.videos && i.videos.length > 0)).length;
+  const mediaCompletedCount = publishedItems.filter(
+    (i) => Boolean(i.imageUrl && i.imageUrl.trim()) && Boolean(i.video?.url || (i.videos && i.videos.length > 0))
+  ).length;
+  const mediaUnmatchedCount = publishedItems.filter((i) => i.mediaSearch?.status === 'no_match').length;
+  const rejectedPoliticalCount = queue.items.filter(
+    (i) => i.status === 'rejected' && i.category === 'politics'
+  ).length;
   const mediaFailedCount = allTrackedItems.filter((i) => Boolean(i.mediaExtractionError)).length;
   const fullTextIncompleteCount = allTrackedItems.filter(
     (i) =>
@@ -316,6 +330,11 @@ export async function handleNewsAdminOverviewRequest(
       missingVideoCount,
       backfilledImagesLastRun: m?.backfilledImages ?? 0,
       backfilledVideosLastRun: m?.backfilledVideos ?? 0,
+      mediaCompletedCount,
+      mediaUnmatchedCount,
+      rejectedPoliticalCount,
+      consecutiveFailures: runtimeMeta?.consecutiveFailures ?? 0,
+      schedulerAlert: runtimeMeta?.schedulerAlert ?? null,
       lastFetchAt: config.lastRunAt ?? m?.at ?? null,
       lastPublishAt,
       pipelineLocked: isNewsPipelineLocked(),
@@ -1154,9 +1173,14 @@ export async function handleNewsAdminMediaBackfillRequest(
   let galleryAdded = 0;
   let noMatch = 0;
 
-  for (const pubItem of targets) {
+  const batchResults = await runBatchedMediaBackfill(targets, env, {
+    nowMs,
+    concurrency: 2,
+    perItemTimeoutMs: 14_000,
+  });
+
+  for (const { pubItem, found } of batchResults) {
     checked += 1;
-    const found = await findMissingMediaForNewsItem(pubItem, env, { nowMs });
     const applied = applyFoundMediaToItem(pubItem, found, nowMs);
     const idx = publishedItems.findIndex((p) => p.id === pubItem.id);
     if (idx === -1) continue;
@@ -1184,6 +1208,14 @@ export async function handleNewsAdminMediaBackfillRequest(
       });
     } else {
       noMatch += 1;
+      if (found.error) {
+        logs = appendNewsLog(logs, {
+          level: 'warning',
+          stage: 'media_search',
+          sourceName: pubItem.sourceName,
+          message: `تعذّر استكمال وسائط «${pubItem.title.slice(0, 42)}»: ${found.error}`,
+        });
+      }
     }
     publishedItems[idx] = applied.item;
   }
@@ -1204,3 +1236,30 @@ export async function handleNewsAdminMediaBackfillRequest(
         : `تم فحص ${checked} خبر: أُضيفت ${imagesAdded} صور، ${videosAdded} فيديوهات، و${galleryAdded} صور معرض (${noMatch} دون تطابق موثوق).`,
   });
 }
+
+/* ============================================================================
+ * CONTROLLED REDISCOVERY OF PREVIOUSLY REJECTED POLITICAL NEWS (FOUNDER ONLY)
+ * ============================================================================ */
+export async function handleNewsPipelineRediscoverRequest(
+  request: Request,
+  env: NewsRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
+
+  let body: { limit?: number } = {};
+  try {
+    body = (await request.json()) as { limit?: number };
+  } catch {
+    body = {};
+  }
+
+  const summary = await rediscoverRejectedPoliticalNews({
+    env,
+    authCtx: toVaultAuth(auth.session),
+    limit: typeof body.limit === 'number' ? body.limit : 15,
+  });
+  return json(summary, 200);
+}
+

@@ -31,6 +31,7 @@ import {
   type NewsVideoInfo,
 } from '../../../src/lib/newsTypes.ts';
 import {
+  analyzeContentForVisualSearch,
   runGlobalImageSearch,
   type GlobalMediaRuntimeEnv,
 } from '../media/globalSearch.ts';
@@ -102,6 +103,79 @@ const EVENT_ACTION_TERMS = [
   'جائزة', 'تكريم', 'وفاة', 'تشييع', 'إصدار', 'عرض', 'أمسية', 'ندوة',
 ];
 
+const BILINGUAL_EVENT_TERMS: Array<{ ar: string[]; en: string[] }> = [
+  { ar: ['رئيس الوزراء', 'رئيس مجلس الوزراء'], en: ['prime minister', 'sudani', 'al-sudani'] },
+  { ar: ['رئيس الجمهورية', 'الرئيس'], en: ['president'] },
+  { ar: ['رئيس البرلمان', 'رئيس مجلس النواب'], en: ['parliament speaker', 'speaker of parliament'] },
+  { ar: ['وزير الخارجية'], en: ['foreign minister'] },
+  { ar: ['وزير الدفاع'], en: ['defense minister', 'defence minister'] },
+  { ar: ['وزير الداخلية'], en: ['interior minister'] },
+  { ar: ['وزير النفط'], en: ['oil minister'] },
+  { ar: ['وزير المالية'], en: ['finance minister'] },
+  { ar: ['مجلس النواب', 'البرلمان'], en: ['parliament', 'council of representatives'] },
+  { ar: ['اجتماع', 'لقاء', 'مباحثات', 'مفاوضات'], en: ['meeting', 'talks', 'negotiations'] },
+  { ar: ['قمة', 'مؤتمر'], en: ['summit', 'conference', 'press conference'] },
+  { ar: ['اتفاقية', 'توقيع'], en: ['agreement', 'signed', 'deal', 'treaty'] },
+  { ar: ['افتتاح', 'تدشين', 'إطلاق', 'اطلاق'], en: ['opening', 'inauguration', 'launch'] },
+  { ar: ['مهرجان', 'معرض'], en: ['festival', 'exhibition', 'fair'] },
+  { ar: ['انتخابات', 'تصويت'], en: ['election', 'elections', 'voting', 'vote'] },
+  { ar: ['تظاهرة', 'احتجاج'], en: ['protest', 'demonstration', 'rally'] },
+  { ar: ['مباراة', 'نهائي', 'بطولة'], en: ['match', 'final', 'championship', 'tournament'] },
+  { ar: ['حادث', 'انفجار', 'حريق', 'زلزال', 'فيضان', 'عاصفة'], en: ['accident', 'explosion', 'fire', 'earthquake', 'flood', 'storm'] },
+  { ar: ['أزمة', 'عقوبات', 'موازنة', 'نفط', 'غاز', 'كهرباء'], en: ['crisis', 'sanctions', 'budget', 'oil', 'gas', 'electricity'] },
+  { ar: ['مطار', 'ميناء', 'الفاو'], en: ['airport', 'port', 'al-faw', 'faw'] },
+  { ar: ['جامعة', 'متحف', 'آثار', 'تراث'], en: ['university', 'museum', 'archaeology', 'heritage'] },
+];
+
+const BILINGUAL_PLACE_NAMES: Record<string, string[]> = {
+  'بغداد': ['baghdad'],
+  'البصرة': ['basra', 'basrah'],
+  'الموصل': ['mosul'],
+  'نينوى': ['nineveh', 'ninawa', 'mosul'],
+  'أربيل': ['erbil', 'arbil', 'hewler'],
+  'اربيل': ['erbil', 'arbil'],
+  'السليمانية': ['sulaymaniyah', 'sulaimaniyah', 'slemani'],
+  'دهوك': ['duhok', 'dohuk'],
+  'كركوك': ['kirkuk'],
+  'النجف': ['najaf'],
+  'كربلاء': ['karbala'],
+  'الأنبار': ['anbar', 'ramadi', 'fallujah'],
+  'بابل': ['babylon', 'babil', 'hillah'],
+  'ذي قار': ['dhi qar', 'nasiriyah', 'ur'],
+  'ميسان': ['maysan', 'amarah'],
+  'المثنى': ['muthanna', 'samawah'],
+  'القادسية': ['qadisiyah', 'diwaniyah'],
+  'واسط': ['wasit', 'kut'],
+  'ديالى': ['diyala', 'baqubah'],
+  'صلاح الدين': ['salah ad din', 'saladin', 'tikrit', 'samarra'],
+  'العراق': ['iraq', 'iraqi'],
+  'مصر': ['egypt', 'cairo'],
+  'السعودية': ['saudi', 'riyadh', 'jeddah'],
+  'الإمارات': ['uae', 'emirates', 'abu dhabi', 'dubai'],
+  'الأردن': ['jordan', 'amman'],
+  'سوريا': ['syria', 'damascus', 'aleppo'],
+  'لبنان': ['lebanon', 'beirut'],
+  'فلسطين': ['palestine', 'gaza', 'jerusalem', 'west bank'],
+  'غزة': ['gaza'],
+  'القدس': ['jerusalem'],
+  'تركيا': ['turkey', 'turkiye', 'ankara', 'istanbul'],
+  'إيران': ['iran', 'tehran'],
+  'قطر': ['qatar', 'doha'],
+  'الكويت': ['kuwait'],
+  'تونس': ['tunisia', 'tunis'],
+  'المغرب': ['morocco', 'rabat'],
+  'الجزائر': ['algeria', 'algiers'],
+  'السودان': ['sudan', 'khartoum'],
+  'اليمن': ['yemen', 'sanaa'],
+  'ليبيا': ['libya', 'tripoli'],
+  'واشنطن': ['washington'],
+  'لندن': ['london'],
+  'باريس': ['paris'],
+  'موسكو': ['moscow'],
+  'بكين': ['beijing'],
+  'الأمم المتحدة': ['united nations', 'un '],
+};
+
 export interface EventSearchSignals {
   itemTitle: string;
   articleDateMs: number | null;
@@ -110,12 +184,15 @@ export interface EventSearchSignals {
   people: string[];
   organizations: string[];
   locations: string[];
+  englishLocations: string[];
   locationIds: string[];
   countryCodes: string[];
   eventTerms: string[];
+  englishEventTerms: string[];
   distinctiveTokens: string[];
   englishTokens: string[];
   queries: string[];
+  englishQueries: string[];
   summaryLabel: string[];
 }
 
@@ -204,6 +281,17 @@ export function extractEventSearchSignals(
   const normFull = normalizeArabicText(fullText);
 
   // 1. Named people (Arabic honorific patterns + capitalized Latin names)
+  const ARABIC_NON_NAME_WORDS = new Set([
+    'يعقد', 'يعلن', 'يلتقي', 'يؤكد', 'يبحث', 'يناقش', 'يستقبل', 'يشارك', 'يشهد', 'يطالب',
+    'يحذر', 'يوقع', 'يجري', 'يدعو', 'يزور', 'يوجه', 'يرفض', 'يوافق', 'يصدر', 'يتابع',
+    'يتوجه', 'يصل', 'يغادر', 'يفتتح', 'يختتم', 'يحضر', 'يكشف', 'يوضح', 'يشير', 'يتحدث',
+    'يشدد', 'يعتبر', 'يرى', 'يقول', 'عقد', 'اعلن', 'أعلن', 'التقى', 'اكد', 'أكد', 'بحث',
+    'ناقش', 'استقبل', 'شارك', 'شهد', 'طالب', 'حذر', 'وقع', 'اجرى', 'أجرى', 'دعا', 'زار',
+    'وجه', 'رفض', 'وافق', 'اصدر', 'أصدر', 'تابع', 'توجه', 'وصل', 'غادر', 'افتتح', 'اختتم',
+    'حضر', 'كشف', 'اوضح', 'أوضح', 'اشار', 'أشار', 'تحدث', 'شدد', 'قال', 'حول', 'بشأن',
+    'خلال', 'بعد', 'قبل', 'اليوم', 'أمس', 'امس', 'غدا', 'غداً', 'في', 'من', 'على', 'عن',
+    'مع', 'إلى', 'الى', 'أن', 'ان', 'الذي', 'التي', 'العراقي', 'العراقية', 'الجديد', 'الجديدة',
+  ].map((w) => normalizeArabicText(w)));
   const rawPeople: string[] = [];
   const personRe = new RegExp(
     `(?:${ARABIC_PERSON_TRIGGERS.join('|')})\\s+([\\u0600-\\u06FF]{2,}(?:\\s+[\\u0600-\\u06FF]{2,}){1,2})`,
@@ -214,7 +302,9 @@ export function extractEventSearchSignals(
       .replace(/^(في|من|على|عن|مع|إلى|الى|أن|ان|الذي|التي|قال|أكد)\s+/i, '')
       .split(/\s+(?:في|من|على|عن|مع|إلى|الى|أن|ان|بعد|قبل|خلال|بأن|لـ|و)/)[0]
       .trim();
-    if (name.split(/\s+/).length >= 2 && name.length >= 6 && name.length <= 42) {
+    const parts = name.split(/\s+/);
+    const hasNonNameWord = parts.some((p) => ARABIC_NON_NAME_WORDS.has(normalizeArabicText(p)));
+    if (!hasNonNameWord && parts.length >= 2 && name.length >= 6 && name.length <= 42) {
       rawPeople.push(name);
     }
   }
@@ -302,7 +392,38 @@ export function extractEventSearchSignals(
   const distinctiveTokens = sortedTokens.slice(0, 18);
   const englishTokens = sortedTokens.filter((t) => /^[a-z0-9]{3,}$/i.test(t)).slice(0, 10);
 
-  // 7. Build focused, event-specific queries (NEVER generic category words!)
+  // 7. Bilingual EN equivalents (so English-indexed archives & video APIs can match real events!)
+  const visualAnalysis = analyzeContentForVisualSearch({
+    query: title,
+    title,
+    content: (item.body || item.summary || '').slice(0, 1500),
+    keywords: [...people, ...organizations, ...eventTerms, ...(item.keywords ?? [])].slice(0, 12),
+    contentType: 'news',
+  });
+  const englishLocations: string[] = [];
+  for (const loc of uniqueLocations) {
+    const cleanLoc = loc.replace(/^(محافظة|مدينة)\s+/i, '').trim();
+    const mapped = BILINGUAL_PLACE_NAMES[loc] || BILINGUAL_PLACE_NAMES[cleanLoc];
+    if (mapped) englishLocations.push(...mapped);
+  }
+  const englishEventTerms: string[] = [];
+  for (const pair of BILINGUAL_EVENT_TERMS) {
+    if (pair.ar.some((a) => normFull.includes(normalizeArabicText(a)))) {
+      englishEventTerms.push(...pair.en);
+    }
+  }
+  const uniqueEnLocations = uniqueNonEmpty(englishLocations, 10);
+  const uniqueEnEventTerms = uniqueNonEmpty(englishEventTerms, 10);
+  const englishQueries = uniqueNonEmpty(
+    [
+      ...visualAnalysis.searchQueries,
+      [uniqueEnLocations[0] || '', uniqueEnEventTerms[0] || '', articleYear || ''].filter(Boolean).join(' '),
+      [...englishTokens.slice(0, 4), uniqueEnLocations[0] || '', articleYear || ''].filter(Boolean).join(' '),
+    ].filter((q) => q.trim().length >= 5),
+    4
+  );
+
+  // 8. Build focused, event-specific queries (NEVER generic category words!)
   const queries: string[] = [];
   const mainPlace = item.governorateNameAr || (item.countryNameAr !== 'غير محدد' ? item.countryNameAr : '') || '';
   const mainEvent = eventTerms[0] || '';
@@ -335,12 +456,15 @@ export function extractEventSearchSignals(
     people,
     organizations,
     locations: uniqueLocations,
+    englishLocations: uniqueEnLocations,
     locationIds,
     countryCodes,
     eventTerms,
+    englishEventTerms: uniqueEnEventTerms,
     distinctiveTokens,
     englishTokens,
     queries: uniqueNonEmpty(queries, 4),
+    englishQueries,
     summaryLabel,
   };
 }
@@ -389,16 +513,23 @@ export function evaluateMediaEventMatch(
 
   let score = 0;
 
-  // 1. Check location consistency (whole-phrase matching + strict governorate/country conflict check)
+  // 1. Check location consistency (bilingual whole-phrase matching + strict governorate/country conflict check)
   const locationsMatched: string[] = [];
   const matchedGovIds = new Set<string>();
+  const candLower = rawCombined.toLowerCase();
   for (const loc of signals.locations) {
     if (containsWholePhrase(candNorm, loc)) {
       locationsMatched.push(loc);
     }
   }
+  for (const enLoc of signals.englishLocations ?? []) {
+    if (containsWholePhrase(candLower, enLoc)) {
+      if (!locationsMatched.includes(enLoc)) locationsMatched.push(enLoc);
+    }
+  }
   for (const gov of IRAQ_GOVERNORATES) {
-    if (containsWholePhrase(candNorm, gov.nameAr)) {
+    const enVariants = BILINGUAL_PLACE_NAMES[gov.nameAr] ?? [];
+    if (containsWholePhrase(candNorm, gov.nameAr) || enVariants.some((v) => containsWholePhrase(candLower, v))) {
       matchedGovIds.add(gov.id);
     }
   }
@@ -416,7 +547,8 @@ export function evaluateMediaEventMatch(
   if (signals.countryCodes.length > 0 && locationsMatched.length === 0) {
     for (const c of NEWS_COUNTRIES) {
       if (c.code === 'GLOBAL' || c.code === 'UN' || signals.countryCodes.includes(c.code)) continue;
-      if (containsWholePhrase(candNorm, c.nameAr)) {
+      const enVariants = BILINGUAL_PLACE_NAMES[c.nameAr] ?? [];
+      if (containsWholePhrase(candNorm, c.nameAr) || enVariants.some((v) => containsWholePhrase(candLower, v))) {
         return reject(`الدولة في الوسيط (${c.nameAr}) لا تطابق دولة الخبر.`);
       }
     }
@@ -453,14 +585,23 @@ export function evaluateMediaEventMatch(
     score += Math.min(24, orgsMatched * 16);
   }
 
-  // 4. Check event action terms
+  // 4. Check event action terms (Arabic + bilingual English equivalents)
   const eventTermsMatched = signals.eventTerms.filter((term) => candNorm.includes(normalizeArabicText(term)));
+  const enEventMatched = (signals.englishEventTerms ?? []).filter((term) => containsWholePhrase(candLower, term));
+  for (const enTerm of enEventMatched) {
+    if (!eventTermsMatched.includes(enTerm)) eventTermsMatched.push(enTerm);
+  }
   if (eventTermsMatched.length > 0) {
-    score += Math.min(22, eventTermsMatched.length * 14);
+    score += Math.min(30, eventTermsMatched.length * 14);
   }
 
-  // 5. Check distinctive content token overlap (from full article)
+  // 5. Check distinctive content token overlap (from full article + English tokens)
   const matchedDistinctive = signals.distinctiveTokens.filter((t) => candTokens.has(t));
+  for (const enTok of signals.englishTokens ?? []) {
+    if (candTokens.has(enTok.toLowerCase()) && !matchedDistinctive.includes(enTok)) {
+      matchedDistinctive.push(enTok);
+    }
+  }
   const overlapRatio = signals.distinctiveTokens.length > 0
     ? matchedDistinctive.length / Math.min(8, signals.distinctiveTokens.length)
     : 0;
@@ -1008,21 +1149,25 @@ export async function findMissingMediaForNewsItem(
 
   // PRIORITY 3: Official embeddable Video Search (YouTube Data API v3, Dailymotion Public API, Internet Archive)
   if ((needsVideo && addedVideos.length === 0) && !opts?.skipRemoteVideoSearch) {
-    const query = signals.queries[0] || item.title;
+    const arQuery = signals.queries[0] || item.title;
+    const enQuery = signals.englishQueries?.[0] || '';
     const rawVideoCandidates: Array<MediaMatchCandidate & { _thumb?: string; _duration?: number }> = [];
 
     const tasks: Array<Promise<Array<MediaMatchCandidate & { _thumb?: string; _duration?: number }>>> = [];
 
     if (env.YOUTUBE_API_KEY?.trim()) {
       providersChecked.push('youtube_api');
-      tasks.push(searchYouTubeOfficialVideos(query, env.YOUTUBE_API_KEY.trim(), signals.articleDateMs, fetcher));
+      tasks.push(searchYouTubeOfficialVideos(arQuery, env.YOUTUBE_API_KEY.trim(), signals.articleDateMs, fetcher));
     }
 
     providersChecked.push('dailymotion_api');
-    tasks.push(searchDailymotionVideos(query, fetcher));
+    tasks.push(searchDailymotionVideos(arQuery, fetcher));
+    if (enQuery && enQuery !== arQuery) {
+      tasks.push(searchDailymotionVideos(enQuery, fetcher));
+    }
 
     providersChecked.push('internet_archive_video');
-    tasks.push(searchInternetArchiveVideos(query, fetcher));
+    tasks.push(searchInternetArchiveVideos(enQuery || arQuery, fetcher));
 
     const settled = await Promise.allSettled(tasks);
     for (const s of settled) {
@@ -1095,7 +1240,7 @@ export async function findMissingMediaForNewsItem(
     addedGalleryImages,
     addedVideos,
     providersChecked: uniqueNonEmpty(providersChecked, 12),
-    queriesUsed: signals.queries,
+    queriesUsed: uniqueNonEmpty([...signals.queries, ...(signals.englishQueries ?? [])], 6),
     entitiesExtracted: signals.summaryLabel,
     status,
     error: warnings.length > 0 && !foundImg && !foundVid ? warnings.slice(0, 2).join(' | ') : null,
@@ -1212,3 +1357,78 @@ export function selectItemsForMediaBackfill(
     })
     .slice(0, limit);
 }
+
+/**
+ * Runs missing-media discovery in small bounded-timeout batches so a slow CDN
+ * or single failing item NEVER blocks or times out the entire backfill run.
+ */
+export async function runWithTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`انتهت مهلة الفحص (${label})`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function runBatchedMediaBackfill(
+  targets: NewsItem[],
+  env: NewsRuntimeEnv & GlobalMediaRuntimeEnv,
+  opts?: FindMissingMediaOptions & { concurrency?: number; perItemTimeoutMs?: number }
+): Promise<Array<{ pubItem: NewsItem; found: MissingMediaSearchResult }>> {
+  const concurrency = Math.max(1, Math.min(4, opts?.concurrency ?? 2));
+  const perItemTimeoutMs = Math.max(4000, Math.min(25_000, opts?.perItemTimeoutMs ?? 16_000));
+  const nowMs = opts?.nowMs ?? Date.now();
+  const results: Array<{ pubItem: NewsItem; found: MissingMediaSearchResult }> = [];
+
+  for (let i = 0; i < targets.length; i += concurrency) {
+    const batch = targets.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(
+      batch.map(async (pubItem) => {
+        const found = await runWithTimeout(
+          findMissingMediaForNewsItem(pubItem, env, { ...opts, nowMs }),
+          perItemTimeoutMs,
+          pubItem.sourceName || 'news'
+        );
+        return { pubItem, found };
+      })
+    );
+
+    for (let j = 0; j < settled.length; j += 1) {
+      const s = settled[j];
+      const pubItem = batch[j];
+      if (s.status === 'fulfilled') {
+        results.push(s.value);
+      } else {
+        results.push({
+          pubItem,
+          found: {
+            imageUrl: null,
+            imageAlt: null,
+            imageSourceName: null,
+            imageLicense: null,
+            imageOriginUrl: null,
+            imageAttribution: null,
+            imageIsIllustrative: false,
+            imageMatchReason: null,
+            addedGalleryImages: [],
+            addedVideos: [],
+            providersChecked: [],
+            queriesUsed: [],
+            entitiesExtracted: [],
+            status: 'error',
+            error: s.reason instanceof Error ? s.reason.message : 'تعذّر فحص الوسائط لهذا الخبر.',
+          },
+        });
+      }
+    }
+  }
+
+  return results;
+}
+

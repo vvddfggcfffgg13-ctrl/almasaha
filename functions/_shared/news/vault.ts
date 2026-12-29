@@ -58,10 +58,13 @@ export interface NewsRuntimeEnv extends AiRuntimeEnv {
   GNEWS_API_KEY?: string;
   NEWS_API_KEY?: string;
   EUROPEANA_API_KEY?: string;
+  SMITHSONIAN_API_KEY?: string;
+  DPLA_API_KEY?: string;
   FLICKR_API_KEY?: string;
   GOOGLE_CSE_API_KEY?: string;
   GOOGLE_CSE_CX?: string;
   BING_SEARCH_API_KEY?: string;
+  PINTEREST_ACCESS_TOKEN?: string;
   YOUTUBE_API_KEY?: string;
 }
 

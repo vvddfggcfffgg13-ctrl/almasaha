@@ -287,6 +287,29 @@ export async function runNewsMediaBackfillNow(opts?: {
   return parseJson(res, 'تعذّر استكمال الوسائط الناقصة للأخبار المنشورة.');
 }
 
+export async function rediscoverRejectedPoliticalNews(opts?: {
+  limit?: number;
+}): Promise<{
+  ok: boolean;
+  checked: number;
+  rediscovered: number;
+  queuedPendingAi: number;
+  queuedReview: number;
+  alreadyPublished: number;
+  expired: number;
+  blockedByCoverage: number;
+  unreachable: number;
+  message: string;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/pipeline/rediscover', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(opts ?? { limit: 15 }),
+  });
+  return parseJson(res, 'تعذّرت إعادة اكتشاف الأخبار السياسية المرفوضة سابقاً.');
+}
+
 export async function fetchCoverTemplates(): Promise<SavedCoverTemplate[]> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/news/admin/covers/templates', { headers, cache: 'no-store' });

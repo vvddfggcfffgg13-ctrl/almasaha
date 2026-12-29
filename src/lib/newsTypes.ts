@@ -594,7 +594,8 @@ export interface NewsItemRevision {
     | 'media_extracted'
     | 'media_backfilled'
     | 'full_text_fetched'
-    | 'source_merged';
+    | 'source_merged'
+    | 'rediscovered';
   summary: string;
 }
 
@@ -834,6 +835,11 @@ export interface NewsAdminOverview {
     missingVideoCount?: number;
     backfilledImagesLastRun?: number;
     backfilledVideosLastRun?: number;
+    mediaCompletedCount?: number;
+    mediaUnmatchedCount?: number;
+    rejectedPoliticalCount?: number;
+    consecutiveFailures?: number;
+    schedulerAlert?: string | null;
     lastFetchAt?: string | null;
     lastPublishAt?: string | null;
     pipelineLocked: boolean;

@@ -14,6 +14,7 @@ import { validateSafeExternalUrl } from '../news/rss.ts';
 import {
   getGlobalImageProviderCatalog,
   runGlobalImageSearch,
+  testGlobalImageProviders,
   type GlobalMediaRuntimeEnv,
 } from './globalSearch.ts';
 import {
@@ -104,6 +105,21 @@ export async function handleGlobalMediaValidateRequest(
     return json({ ok: false, error: safety.reason || 'رابط غير آمن.' }, 400);
   }
   return json({ ok: true, url: rawUrl });
+}
+
+export async function handleGlobalMediaTestRequest(
+  request: Request,
+  env: MediaStudioEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
+
+  const body = await readJsonBody<{ query?: string }>(request);
+  const query = typeof body?.query === 'string' && body.query.trim() ? body.query.trim().slice(0, 120) : 'Baghdad Iraq';
+
+  const result = await testGlobalImageProviders(env, query);
+  return json(result, 200);
 }
 
 export async function handleAiImageConfigRequest(

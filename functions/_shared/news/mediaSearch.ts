@@ -128,29 +128,79 @@ export async function validateNewsImageUrl(
     };
   }
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 7000);
+  const probe = async (method: 'HEAD' | 'GET'): Promise<Response> => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), method === 'HEAD' ? 6000 : 8000);
+    try {
+      const headers: Record<string, string> = {
+        'User-Agent': 'Mozilla/5.0 (compatible; AlmasahaNewsroom/2.2; +https://almasaha.media)',
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      };
+      if (method === 'GET') {
+        headers.Range = 'bytes=0-1023';
+      }
+      return await fetch(trimmed, {
+        method,
+        redirect: 'follow',
+        signal: ctrl.signal,
+        headers,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   try {
-    const res = await fetch(trimmed, {
-      method: 'HEAD',
-      redirect: 'follow',
-      signal: ctrl.signal,
-      headers: { 'User-Agent': 'AlmasahaNewsroom/2.0' },
-    });
-    if (!res.ok) {
+    let res = await probe('HEAD');
+    // Many news CDNs and archives reject HEAD with 403/405/501 even though the image loads via GET
+    if (!res.ok && (res.status === 403 || res.status === 405 || res.status === 501 || res.status === 400)) {
+      res = await probe('GET');
+    }
+    if (!res.ok && res.status !== 206) {
       return { ok: false, error: `تعذّر الوصول إلى الصورة (HTTP ${res.status}).` };
     }
+    // Verify redirected final URL is still safe
+    if (res.url && res.url !== trimmed) {
+      try {
+        validateSafeExternalUrl(res.url);
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'رابط التحويل غير آمن.' };
+      }
+    }
     const ct = (res.headers.get('content-type') || '').toLowerCase();
-    if (ct && !ct.startsWith('image/')) {
+    // Cancel body stream promptly so we don't download full images
+    try {
+      await res.body?.cancel();
+    } catch {
+      // ignore stream cancel errors
+    }
+    const isImageMime = ct.startsWith('image/');
+    const looksLikeImagePath = /\.(jpe?g|png|webp|gif|avif|tiff?)(\?|$)/i.test(res.url || trimmed);
+    if (ct && !isImageMime && !(ct.includes('octet-stream') && looksLikeImagePath)) {
       return { ok: false, error: `الرابط لا يعيد صورة صالحة (${ct}).` };
     }
-    return { ok: true, url: trimmed, contentType: ct || 'image/*' };
+    return { ok: true, url: trimmed, contentType: isImageMime ? ct : 'image/*' };
   } catch (err) {
+    // Some servers abruptly reset HEAD sockets; try a single GET Range probe before failing
+    try {
+      const res = await probe('GET');
+      if (res.ok || res.status === 206) {
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        try {
+          await res.body?.cancel();
+        } catch {
+          // ignore
+        }
+        if (!ct || ct.startsWith('image/')) {
+          return { ok: true, url: trimmed, contentType: ct || 'image/*' };
+        }
+      }
+    } catch {
+      // fall through to original error
+    }
     return {
       ok: false,
       error: err instanceof Error ? `تعذّر التحقق من الصورة: ${err.message}` : 'تعذّر التحقق من رابط الصورة.',
     };
-  } finally {
-    clearTimeout(timer);
   }
 }

@@ -10,6 +10,7 @@ import type {
   AiImageGenerationResponse,
   FounderMediaLibraryItem,
   GlobalImageProviderStatus,
+  GlobalImageProviderTestResponse,
   GlobalImageSearchRequest,
   GlobalImageSearchResponse,
   ImageAdjustments,
@@ -51,6 +52,19 @@ export async function fetchGlobalMediaProviders(): Promise<GlobalImageProviderSt
   const data = await parseJson<{ ok: boolean; providers?: GlobalImageProviderStatus[]; error?: string }>(res);
   if (!res.ok) throw new Error(data.error || 'تعذّر تحميل مصادر الصور.');
   return data.providers || [];
+}
+
+export async function testGlobalMediaProviders(
+  query?: string
+): Promise<GlobalImageProviderTestResponse> {
+  const res = await fetch('/api/media/global/test', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ query: query?.trim() || undefined }),
+  });
+  const data = await parseJson<GlobalImageProviderTestResponse & { error?: string }>(res);
+  if (!res.ok) throw new Error(data.error || 'تعذّر اختبار مصادر الصور.');
+  return data;
 }
 
 export async function searchGlobalImages(

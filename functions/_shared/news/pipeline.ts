@@ -55,6 +55,7 @@ import {
   applyFoundMediaToItem,
   findMissingMediaForNewsItem,
   itemNeedsMediaSearch,
+  runBatchedMediaBackfill,
   selectItemsForMediaBackfill,
 } from './missingMediaFinder.ts';
 import {
@@ -65,6 +66,7 @@ import {
 import {
   fetchRssSource,
   fetchSearchFallbackNews,
+  validateSafeExternalUrl,
   type ParsedRssItem,
 } from './rss.ts';
 import {
@@ -1152,10 +1154,23 @@ export async function runNewsPipeline(opts: {
         nowMs,
       });
 
-      for (const pubItem of candidatesForBackfill) {
+      const backfillBatch =
+        mediaFinderFn === findMissingMediaForNewsItem
+          ? await runBatchedMediaBackfill(candidatesForBackfill, env, {
+              nowMs,
+              concurrency: 2,
+              perItemTimeoutMs: 14_000,
+            })
+          : await Promise.all(
+              candidatesForBackfill.map(async (pubItem) => ({
+                pubItem,
+                found: await mediaFinderFn(pubItem, env, { nowMs }),
+              }))
+            );
+
+      for (const { pubItem, found } of backfillBatch) {
         backfillChecked += 1;
         try {
-          const found = await mediaFinderFn(pubItem, env, { nowMs });
           const applied = applyFoundMediaToItem(pubItem, found, nowMs);
 
           const idx = publishedItems.findIndex((p) => p.id === pubItem.id);
@@ -1342,3 +1357,183 @@ export async function runNewsPipeline(opts: {
     }
   }
 }
+
+export interface PoliticalRediscoverySummary {
+  ok: boolean;
+  checked: number;
+  rediscovered: number;
+  queuedPendingAi: number;
+  queuedReview: number;
+  alreadyPublished: number;
+  expired: number;
+  blockedByCoverage: number;
+  unreachable: number;
+  message: string;
+}
+
+async function verifySourceUrlAlive(rawUrl: string, fetcher: typeof fetch): Promise<boolean> {
+  try {
+    validateSafeExternalUrl(rawUrl);
+  } catch {
+    return false;
+  }
+  const probe = async (method: 'HEAD' | 'GET') => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    try {
+      return await fetcher(rawUrl, {
+        method,
+        redirect: 'follow',
+        signal: ctrl.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; AlmasahaNewsroom/2.2)',
+          ...(method === 'GET' ? { Range: 'bytes=0-512' } : {}),
+        },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    let res = await probe('HEAD');
+    if (!res.ok && (res.status === 403 || res.status === 405 || res.status === 501)) {
+      res = await probe('GET');
+    }
+    try {
+      await res.body?.cancel();
+    } catch {
+      // ignore
+    }
+    return res.ok || res.status === 206;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Controlled rediscovery of previously rejected political news items.
+ * - NEVER deletes rejection logs or bypasses editorial review rules.
+ * - Re-checks freshness against current Iraq cutoff, current coverage settings,
+ *   absence from publishedItems, and live reachability of the original source URL.
+ * - Already-processed items return to `review` (respecting sensitive-news review);
+ *   unprocessed items return to `pending_ai` for standard editorial processing.
+ */
+export async function rediscoverRejectedPoliticalNews(opts: {
+  env: NewsRuntimeEnv;
+  authCtx?: VaultAuthContext;
+  limit?: number;
+  nowMs?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<PoliticalRediscoverySummary> {
+  const { env, authCtx, nowMs = Date.now(), fetchImpl = fetch } = opts;
+  const limit = Math.max(1, Math.min(30, opts.limit ?? 15));
+  const nowIso = new Date(nowMs).toISOString();
+
+  const [config, publishedItems, queue] = await Promise.all([
+    readNewsConfig(env),
+    readPublishedNewsItems(env),
+    readNewsQueue(env, authCtx),
+  ]);
+
+  const queueItems = [...queue.items];
+  let logs = queue.logs;
+
+  const rejectedPolitical = queueItems
+    .filter((item) => item.status === 'rejected' && item.category === 'politics')
+    .sort((a, b) => Date.parse(b.publishedAt || b.fetchedAt) - Date.parse(a.publishedAt || a.fetchedAt))
+    .slice(0, limit);
+
+  let checked = 0;
+  let rediscovered = 0;
+  let queuedPendingAi = 0;
+  let queuedReview = 0;
+  let alreadyPublished = 0;
+  let expired = 0;
+  let blockedByCoverage = 0;
+  let unreachable = 0;
+
+  for (const item of rejectedPolitical) {
+    checked += 1;
+
+    if (isDuplicateOfPublished(item, publishedItems)) {
+      alreadyPublished += 1;
+      continue;
+    }
+
+    const timeDecision = evaluateIraqPublishTime(item.publishedAt, config.timeFilter, nowMs);
+    if (!timeDecision.accepted) {
+      expired += 1;
+      continue;
+    }
+
+    const covDecision = evaluateNewsCoverage(config, {
+      countryCode: item.countryCode,
+      region: item.region,
+      governorateId: item.governorateId,
+      category: item.category,
+    });
+    if (covDecision.decision === 'reject') {
+      blockedByCoverage += 1;
+      continue;
+    }
+
+    const alive = await verifySourceUrlAlive(item.sourceUrl, fetchImpl);
+    if (!alive) {
+      unreachable += 1;
+      continue;
+    }
+
+    const idx = queueItems.findIndex((q) => q.id === item.id);
+    if (idx === -1) continue;
+
+    // Keep prior rejection revisions untouched; append a new 'rediscovered' entry
+    const sendToReview = Boolean(item.aiProcessed || config.autoPublish.requireReviewForSensitive || covDecision.decision === 'review');
+    queueItems[idx] = {
+      ...item,
+      status: sendToReview ? 'review' : 'pending_ai',
+      reviewReason: sendToReview
+        ? 'أُعيد اكتشاف الخبر السياسي المرفوض سابقاً بعد التحقق من حداثته وتوفّر رابط المصدر الأصلي وبانتظار المراجعة التحريرية.'
+        : null,
+      lastError: null,
+      nextRetryAt: null,
+      updatedAt: nowIso,
+      revisions: appendItemRevision(item, {
+        at: nowIso,
+        actor: 'system',
+        action: 'rediscovered',
+        summary: `إعادة اكتشاف خبر سياسي مرفوض سابقاً (${sendToReview ? 'أُرسل للمراجعة' : 'أُعيد لقائمة المعالجة'}) مع الاحتفاظ بسجل الرفض السابق.`,
+      }),
+    };
+
+    rediscovered += 1;
+    if (sendToReview) queuedReview += 1;
+    else queuedPendingAi += 1;
+  }
+
+  const message =
+    checked === 0
+      ? 'لا توجد أخبار سياسية مرفوضة حالياً ضمن قائمة الانتظار.'
+      : `فُحص ${checked} خبر سياسي مرفوض سابقاً: أُعيد اكتشاف ${rediscovered} (${queuedReview} للمراجعة · ${queuedPendingAi} للمعالجة) · منشور مسبقاً ${alreadyPublished} · خارج النطاق الزمني ${expired} · مرفوض من التغطية ${blockedByCoverage} · رابط غير متاح ${unreachable}.`;
+
+  logs = appendNewsLog(logs, {
+    level: rediscovered > 0 ? 'info' : 'warning',
+    stage: 'config',
+    message,
+  });
+
+  await writeNewsQueue(env, { ...queue, items: queueItems, logs, updatedAt: nowIso }, authCtx);
+
+  return {
+    ok: true,
+    checked,
+    rediscovered,
+    queuedPendingAi,
+    queuedReview,
+    alreadyPublished,
+    expired,
+    blockedByCoverage,
+    unreachable,
+    message,
+  };
+}
+

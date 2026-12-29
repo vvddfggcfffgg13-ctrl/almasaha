@@ -8,20 +8,61 @@
 
 export type GlobalImageProviderId =
   | 'wikimedia'
+  | 'wikipedia_ar'
+  | 'wikipedia_en'
   | 'openverse'
+  | 'cleveland'
+  | 'vam'
+  | 'wellcome'
+  | 'artic'
+  | 'smithsonian'
+  | 'europeana'
+  | 'nasa'
+  | 'internet_archive'
+  | 'inaturalist'
+  | 'flickr_public'
+  | 'rijksmuseum'
   | 'loc'
   | 'met'
-  | 'artic'
-  | 'internet_archive'
-  | 'europeana'
+  | 'dpla'
   | 'flickr'
   | 'google_cse'
-  | 'bing';
+  | 'bing'
+  | 'pinterest';
 
 export type MediaOrientationFilter = 'all' | 'landscape' | 'portrait' | 'square' | 'wide_news';
 export type MediaStyleFilter = 'all' | 'photographic' | 'documentary' | 'artistic';
+export type MediaImageTypeFilter =
+  | 'all'
+  | 'photo'
+  | 'historical'
+  | 'artwork'
+  | 'documentary'
+  | 'nature'
+  | 'satellite'
+  | 'editorial';
 export type MediaQualityFilter = 'relevance' | 'highest_quality' | 'highest_resolution';
-export type MediaLicenseFilter = 'all' | 'public_domain' | 'cc_free' | 'attribution_required' | 'check_rights';
+export type MediaLicenseFilter =
+  | 'all'
+  | 'public_domain'
+  | 'cc0'
+  | 'cc_free'
+  | 'attribution_required'
+  | 'check_rights'
+  | 'unknown';
+
+export type MediaEditorialVerificationStatus =
+  | 'open_verified'
+  | 'attribution_required'
+  | 'needs_rights_review'
+  | 'unknown';
+
+export type MediaProviderStatusKind =
+  | 'connected'
+  | 'key_required'
+  | 'external_handoff'
+  | 'rate_limited'
+  | 'unreachable';
 
 export type MediaRightsCategory =
   | 'external_licensed'
@@ -34,11 +75,17 @@ export interface GlobalImageProviderStatus {
   id: GlobalImageProviderId;
   label: string;
   description: string;
-  category: 'open_no_key' | 'api_key_optional';
+  category: 'open_no_key' | 'api_key_optional' | 'external_handoff';
   configured: boolean;
   requiresEnvKeys: string[];
   defaultEnabled: boolean;
   count?: number;
+  latencyMs?: number;
+  httpStatus?: number;
+  lastTestedAt?: string;
+  statusKind?: MediaProviderStatusKind;
+  externalSearchUrl?: string;
+  rightsNote?: string;
   error?: string;
 }
 
@@ -54,9 +101,21 @@ export interface GlobalImageCandidate {
   sourceName: string;
   photographer?: string;
   license: string;
-  licenseCode: 'public_domain' | 'cc_by' | 'cc_by_sa' | 'cc0' | 'open_access' | 'check_rights';
+  licenseUrl?: string;
+  licenseCode:
+    | 'public_domain'
+    | 'cc_by'
+    | 'cc_by_sa'
+    | 'cc_by_nc'
+    | 'cc0'
+    | 'open_access'
+    | 'check_rights'
+    | 'unknown';
   attributionText: string;
   rightsCategory: MediaRightsCategory;
+  editorialVerificationStatus?: MediaEditorialVerificationStatus;
+  imageType?: Exclude<MediaImageTypeFilter, 'all'>;
+  queryMatched?: string;
   width?: number;
   height?: number;
   fileSizeBytes?: number;
@@ -69,6 +128,22 @@ export interface GlobalImageCandidate {
   fetchedAt: string;
 }
 
+export interface PinterestSearchLink {
+  id: string;
+  label: string;
+  query: string;
+  url: string;
+}
+
+export interface PinterestSearchHandoff {
+  mode: 'official_api_and_handoff' | 'external_handoff_only';
+  configured: boolean;
+  apiStatusNote: string;
+  rightsWarning: string;
+  directSearchUrl: string;
+  links: PinterestSearchLink[];
+}
+
 export interface ContentVisualAnalysis {
   primaryTopic: string;
   subTopics: string[];
@@ -77,6 +152,10 @@ export interface ContentVisualAnalysis {
   contentType: 'news' | 'article' | 'study' | 'investigation' | 'poem' | 'history' | 'science';
   visualStyle: string;
   searchQueries: string[];
+  bilingualQueries?: {
+    ar: string[];
+    en: string[];
+  };
 }
 
 export interface GlobalImageSearchRequest {
@@ -88,9 +167,12 @@ export interface GlobalImageSearchRequest {
   mode?: 'cover' | 'inline' | 'news';
   orientation?: MediaOrientationFilter;
   style?: MediaStyleFilter;
+  imageType?: MediaImageTypeFilter;
   sortBy?: MediaQualityFilter;
   license?: MediaLicenseFilter;
   providers?: GlobalImageProviderId[];
+  excludeProviders?: GlobalImageProviderId[];
+  minWidth?: number;
   excludeUrls?: string[];
   page?: number;
   limit?: number;
@@ -100,13 +182,34 @@ export interface GlobalImageSearchResponse {
   ok: boolean;
   analysis: ContentVisualAnalysis;
   queriesUsed: string[];
+  bilingualQueries?: {
+    ar: string[];
+    en: string[];
+  };
   results: GlobalImageCandidate[];
   totalBeforeDedup: number;
   dedupRemoved: number;
   hasMore: boolean;
   page: number;
   providers: GlobalImageProviderStatus[];
+  pinterestHandoff?: PinterestSearchHandoff;
   warnings: string[];
+}
+
+export interface GlobalImageProviderTestResponse {
+  ok: boolean;
+  testedAt: string;
+  sampleQueryEn: string;
+  sampleQueryAr: string;
+  summary: {
+    total: number;
+    connected: number;
+    keyRequired: number;
+    externalHandoff: number;
+    rateLimited: number;
+    unreachable: number;
+  };
+  providers: GlobalImageProviderStatus[];
 }
 
 /* -------------------------------------------------------------------------- */

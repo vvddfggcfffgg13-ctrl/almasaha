@@ -41,6 +41,7 @@ import {
   handleNewsMediaSearchRequest,
   handleNewsMediaValidateRequest,
   handleNewsPipelineCronRequest,
+  handleNewsPipelineRediscoverRequest,
   handleNewsPipelineRunRequest,
   handleNewsSourceTestRequest,
   handlePublicNewsCoverSvgRequest,
@@ -63,6 +64,7 @@ import {
   handleFounderMediaLibraryRequest,
   handleGlobalMediaProvidersRequest,
   handleGlobalMediaSearchRequest,
+  handleGlobalMediaTestRequest,
   handleGlobalMediaValidateRequest,
 } from './functions/_shared/media/handlers.ts';
 import {
@@ -97,10 +99,13 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     GNEWS_API_KEY: process.env.GNEWS_API_KEY,
     NEWS_API_KEY: process.env.NEWS_API_KEY,
     EUROPEANA_API_KEY: process.env.EUROPEANA_API_KEY,
+    SMITHSONIAN_API_KEY: process.env.SMITHSONIAN_API_KEY,
+    DPLA_API_KEY: process.env.DPLA_API_KEY,
     FLICKR_API_KEY: process.env.FLICKR_API_KEY,
     GOOGLE_CSE_API_KEY: process.env.GOOGLE_CSE_API_KEY,
     GOOGLE_CSE_CX: process.env.GOOGLE_CSE_CX,
     BING_SEARCH_API_KEY: process.env.BING_SEARCH_API_KEY,
+    PINTEREST_ACCESS_TOKEN: process.env.PINTEREST_ACCESS_TOKEN,
     YOUTUBE_API_KEY: process.env.YOUTUBE_API_KEY,
     OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
     AI_KEY_ENCRYPTION_SECRET: process.env.AI_KEY_ENCRYPTION_SECRET,
@@ -593,6 +598,8 @@ async function startServer() {
   let lastNewsAutoRunMs = 0;
   let lastNewsAutoRunIso: string | null = null;
   let nextNewsAutoRunIso: string | null = null;
+  let consecutiveNewsFailures = 0;
+  let newsSchedulerAlert: string | null = null;
 
   app.get('/api/news/admin/overview', async (req, res) => {
     try {
@@ -603,6 +610,8 @@ async function startServer() {
           schedulerRunning: newsSchedulerActive,
           lastAutoRunAt: lastNewsAutoRunIso,
           nextScheduledRunAt: nextNewsAutoRunIso,
+          consecutiveFailures: consecutiveNewsFailures,
+          schedulerAlert: newsSchedulerAlert,
         }
       );
       await sendWebResponse(res, webRes);
@@ -652,6 +661,18 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر تشغيل الجدولة التلقائية لغرفة الأخبار.' });
+    }
+  });
+
+  app.post('/api/news/admin/pipeline/rediscover', async (req, res) => {
+    try {
+      const webRes = await handleNewsPipelineRediscoverRequest(
+        toWebRequest(req),
+        buildRuntimeEnv()
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إعادة اكتشاف الأخبار السياسية المرفوضة سابقاً.' });
     }
   });
 
@@ -852,6 +873,15 @@ async function startServer() {
     }
   });
 
+  app.post('/api/media/global/test', async (req, res) => {
+    try {
+      const webRes = await handleGlobalMediaTestRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر اختبار مصادر الصور العالمية.' });
+    }
+  });
+
   app.get('/api/media/ai/config', async (req, res) => {
     try {
       const webRes = await handleAiImageConfigRequest(toWebRequest(req), buildRuntimeEnv());
@@ -1034,13 +1064,28 @@ async function startServer() {
       lastNewsAutoRunIso = new Date(now).toISOString();
       nextNewsAutoRunIso = new Date(now + intervalMs).toISOString();
 
-      await runNewsPipeline({
+      const summary = await runNewsPipeline({
         env,
         trigger: 'cron',
         mode: 'full',
         geminiCaller: newsGeminiNodeCaller,
       });
+      if (summary.skippedLocked) {
+        return;
+      }
+      if (!summary.ok || (summary.sourcesChecked > 0 && summary.errors >= summary.sourcesChecked)) {
+        consecutiveNewsFailures += 1;
+        newsSchedulerAlert =
+          consecutiveNewsFailures >= 2
+            ? `تنبيه: تكرر تعثّر دورة الأخبار التلقائية (${consecutiveNewsFailures} مرات متتالية). راجع سجل الأخطاء وحالة المصادر.`
+            : summary.message;
+      } else {
+        consecutiveNewsFailures = 0;
+        newsSchedulerAlert = null;
+      }
     } catch (err) {
+      consecutiveNewsFailures += 1;
+      newsSchedulerAlert = `تعثرت دورة الجدولة التلقائية (${consecutiveNewsFailures} مرات): ${err instanceof Error ? err.message : 'خطأ غير متوقع'}`;
       console.error('Newsroom background scheduler tick error:', err);
     }
   };

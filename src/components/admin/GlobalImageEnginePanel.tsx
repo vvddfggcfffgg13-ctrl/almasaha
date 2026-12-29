@@ -18,6 +18,7 @@ import {
   Trash2,
   Wand2,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
 import {
@@ -29,6 +30,7 @@ import {
   generateAiImages,
   saveToFounderMediaLibrary,
   searchGlobalImages,
+  testGlobalMediaProviders,
   updateMediaLibraryRecord,
 } from '../../services/mediaStudioService';
 import { NonDestructiveImageEditor } from './NonDestructiveImageEditor';
@@ -43,12 +45,17 @@ import type {
   GlobalImageCandidate,
   GlobalImageProviderId,
   GlobalImageProviderStatus,
+  GlobalImageProviderTestResponse,
   ImageAdjustments,
+  MediaEditorialVerificationStatus,
+  MediaImageTypeFilter,
   MediaLicenseFilter,
   MediaOrientationFilter,
+  MediaProviderStatusKind,
   MediaQualityFilter,
   MediaRightsCategory,
   MediaStyleFilter,
+  PinterestSearchHandoff,
 } from '../../lib/mediaStudioTypes';
 
 export interface SelectedMediaPayload {
@@ -125,6 +132,58 @@ const RIGHTS_LABEL_MAP: Record<MediaRightsCategory, { label: string; tone: strin
   },
 };
 
+function isSafeHttpUrl(url?: string | null): url is string {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const VERIFICATION_LABEL_MAP: Record<MediaEditorialVerificationStatus, { label: string; tone: string }> = {
+  open_verified: {
+    label: 'موثّق للاستخدام المفتوح',
+    tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  },
+  attribution_required: {
+    label: 'يتطلب إسناد المصدر',
+    tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+  },
+  needs_rights_review: {
+    label: 'يحتاج مراجعة حقوق',
+    tone: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+  },
+  unknown: {
+    label: 'حقوق غير مؤكدة',
+    tone: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  },
+};
+
+const PROVIDER_STATUS_MAP: Record<MediaProviderStatusKind, { label: string; tone: string }> = {
+  connected: {
+    label: 'متصل ويعمل',
+    tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  },
+  external_handoff: {
+    label: 'انتقال مباشر للبحث',
+    tone: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
+  },
+  key_required: {
+    label: 'يتطلب مفتاح API',
+    tone: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  },
+  rate_limited: {
+    label: 'مقيّد بالطلبات (429)',
+    tone: 'bg-orange-500/15 text-orange-800 dark:text-orange-300',
+  },
+  unreachable: {
+    label: 'غير متاح / محظور',
+    tone: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+  },
+};
+
 type EngineTab = 'search' | 'generate' | 'library' | 'sources';
 
 export function GlobalImageEnginePanel({
@@ -155,12 +214,18 @@ export function GlobalImageEnginePanel({
     mode === 'cover' || mode === 'news' ? 'landscape' : 'all'
   );
   const [styleFilter, setStyleFilter] = useState<MediaStyleFilter>('all');
+  const [imageTypeFilter, setImageTypeFilter] = useState<MediaImageTypeFilter>('all');
   const [licenseFilter, setLicenseFilter] = useState<MediaLicenseFilter>('all');
+  const [minWidth, setMinWidth] = useState<number>(0);
   const [sortBy, setSortBy] = useState<MediaQualityFilter>('highest_quality');
+  const [excludedProviders, setExcludedProviders] = useState<GlobalImageProviderId[]>([]);
+  const [resultSourceFilter, setResultSourceFilter] = useState<string>('all');
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [searchResults, setSearchResults] = useState<GlobalImageCandidate[]>([]);
   const [searchAnalysis, setSearchAnalysis] = useState<ContentVisualAnalysis | null>(null);
+  const [bilingualQueries, setBilingualQueries] = useState<{ ar: string[]; en: string[] } | null>(null);
+  const [pinterestHandoff, setPinterestHandoff] = useState<PinterestSearchHandoff | null>(null);
   const [searchWarnings, setSearchWarnings] = useState<string[]>([]);
   const [dedupStats, setDedupStats] = useState<{ totalBefore: number; removed: number } | null>(
     null
@@ -168,6 +233,13 @@ export function GlobalImageEnginePanel({
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [savingUrl, setSavingUrl] = useState<string | null>(null);
+  const [lightboxItem, setLightboxItem] = useState<GlobalImageCandidate | null>(null);
+
+  // Live provider testing state
+  const [testingProviders, setTestingProviders] = useState(false);
+  const [testQuery, setTestQuery] = useState('Baghdad Iraq');
+  const [providerTestSummary, setProviderTestSummary] = useState<GlobalImageProviderTestResponse['summary'] | null>(null);
+  const [lastTestedAt, setLastTestedAt] = useState<string | null>(null);
 
   // AI Image Generation state
   const [aiConfig, setAiConfig] = useState<AiImageConfigStatus | null>(null);
@@ -279,17 +351,23 @@ export function GlobalImageEnginePanel({
         mode,
         orientation,
         style: styleFilter,
+        imageType: imageTypeFilter,
         license: licenseFilter,
+        minWidth: minWidth > 0 ? minWidth : undefined,
         sortBy,
         providers: enabledProviders.length > 0 ? enabledProviders : undefined,
+        excludeProviders: excludedProviders.length > 0 ? excludedProviders : undefined,
         page: targetPage,
-        limit: 18,
+        limit: 24,
       });
       setSearchAnalysis(res.analysis);
+      setBilingualQueries(res.bilingualQueries || null);
+      setPinterestHandoff(res.pinterestHandoff || null);
       setSearchWarnings(res.warnings || []);
       setDedupStats({ totalBefore: res.totalBeforeDedup, removed: res.dedupRemoved });
       setPage(res.page);
       setHasMore(res.hasMore);
+      if (!append) setResultSourceFilter('all');
       if (res.providers?.length) setProviders(res.providers);
       setSearchResults((prev) => {
         if (!append) return res.results;
@@ -307,8 +385,34 @@ export function GlobalImageEnginePanel({
     }
   };
 
+  const runLiveProviderTest = async () => {
+    setTestingProviders(true);
+    try {
+      const q = (testQuery || searchQuery || 'Baghdad Iraq').trim();
+      const res = await testGlobalMediaProviders(q);
+      setProviders(res.providers);
+      setProviderTestSummary(res.summary);
+      setLastTestedAt(res.testedAt);
+      toast(
+        `اكتمل الاختبار الفعلي: ${res.summary.connected} متصل ويعمل، ${res.summary.externalHandoff} انتقال مباشر، ${res.summary.keyRequired} يحتاج مفتاحاً، ${res.summary.rateLimited} مقيّد، ${res.summary.unreachable} غير متاح/محظور.`,
+        'success'
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تنفيذ الاختبار الفعلي للمصادر.', 'error');
+    } finally {
+      setTestingProviders(false);
+    }
+  };
+
   const toggleProvider = (id: GlobalImageProviderId) => {
+    setExcludedProviders((prev) => prev.filter((p) => p !== id));
     setEnabledProviders((prev) =>
+      prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]
+    );
+  };
+
+  const toggleExcludeProvider = (id: GlobalImageProviderId) => {
+    setExcludedProviders((prev) =>
       prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]
     );
   };
@@ -552,6 +656,21 @@ export function GlobalImageEnginePanel({
     [searchResults]
   );
 
+  const availableResultSources = useMemo(() => {
+    const map = new Map<string, { id: string; label: string; count: number }>();
+    for (const r of searchResults) {
+      const existing = map.get(r.provider);
+      if (existing) existing.count += 1;
+      else map.set(r.provider, { id: r.provider, label: r.sourceName, count: 1 });
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [searchResults]);
+
+  const displayedResults = useMemo(() => {
+    if (resultSourceFilter === 'all') return searchResults;
+    return searchResults.filter((r) => r.provider === resultSourceFilter);
+  }, [searchResults, resultSourceFilter]);
+
   return (
     <div className={compact ? 'space-y-4' : 'space-y-5'} dir="rtl">
       {/* Header */}
@@ -638,10 +757,20 @@ export function GlobalImageEnginePanel({
                 {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
                 <span>{searching ? 'جارٍ البحث...' : 'بحث عالمي'}</span>
               </button>
+              <button
+                type="button"
+                disabled={searching || !searchQuery.trim()}
+                onClick={() => void runSearch(1, false)}
+                title="تحديث النتائج"
+                className="min-h-[42px] px-3.5 rounded-xl bg-surface-subtle hover:bg-accent-soft text-ink hover:text-accent text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 shrink-0"
+              >
+                <RefreshCw className={`w-4 h-4 ${searching ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">تحديث</span>
+              </button>
             </div>
 
             {/* Filters */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
               <label className="space-y-1">
                 <span className="text-[11px] text-ink-muted block">الاتجاه والأبعاد</span>
                 <select
@@ -654,6 +783,24 @@ export function GlobalImageEnginePanel({
                   <option value="wide_news">عريض للأخبار/الأغلفة</option>
                   <option value="portrait">عمودي (Portrait)</option>
                   <option value="square">مربع (Square)</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[11px] text-ink-muted block">نوع الصورة</span>
+                <select
+                  value={imageTypeFilter}
+                  onChange={(e) => setImageTypeFilter(e.target.value as MediaImageTypeFilter)}
+                  className="w-full min-h-[36px] px-2.5 rounded-xl bg-canvas hairline text-xs text-ink"
+                >
+                  <option value="all">كل الأنواع</option>
+                  <option value="photo">فوتوغرافية</option>
+                  <option value="historical">تاريخية وأرشيفية</option>
+                  <option value="documentary">وثائقية وصحفية</option>
+                  <option value="artwork">فنية ومتحفية</option>
+                  <option value="nature">طبيعة وبيئة</option>
+                  <option value="satellite">فضائية وجوية</option>
+                  <option value="editorial">تحريرية</option>
                 </select>
               </label>
 
@@ -678,11 +825,27 @@ export function GlobalImageEnginePanel({
                   onChange={(e) => setLicenseFilter(e.target.value as MediaLicenseFilter)}
                   className="w-full min-h-[36px] px-2.5 rounded-xl bg-canvas hairline text-xs text-ink"
                 >
-                  <option value="all">جميع التراخيص المفتوحة</option>
+                  <option value="all">جميع التراخيص</option>
+                  <option value="cc0">CC0 (حر تماماً)</option>
                   <option value="public_domain">ملكية عامة (Public Domain / CC0)</option>
                   <option value="cc_free">رخص المشاع الإبداعي الحرة</option>
                   <option value="attribution_required">تتطلب إسناد المصدر</option>
                   <option value="check_rights">تحتاج مراجعة حقوق</option>
+                  <option value="unknown">حقوق غير واضحة</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[11px] text-ink-muted block">الحد الأدنى للدقة</span>
+                <select
+                  value={minWidth}
+                  onChange={(e) => setMinWidth(Number(e.target.value))}
+                  className="w-full min-h-[36px] px-2.5 rounded-xl bg-canvas hairline text-xs text-ink"
+                >
+                  <option value={0}>أي دقة</option>
+                  <option value={800}>≥ 800px</option>
+                  <option value={1200}>≥ 1200px</option>
+                  <option value={1600}>≥ 1600px (عالية الدقة)</option>
                 </select>
               </label>
 
@@ -719,67 +882,162 @@ export function GlobalImageEnginePanel({
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {providers.map((p) => {
-                    const active = enabledProviders.includes(p.id);
+                    const active = enabledProviders.includes(p.id) && !excludedProviders.includes(p.id);
+                    const isExcluded = excludedProviders.includes(p.id);
                     const hasError = Boolean(p.error);
                     return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        disabled={!p.configured}
-                        onClick={() => toggleProvider(p.id)}
-                        title={
-                          p.error
-                            ? `${p.label}: ${p.error}`
-                            : p.configured
-                            ? p.description
-                            : `يتطلب مفاتيح بيئة: ${p.requiresEnvKeys.join(', ')}`
-                        }
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                          !p.configured
-                            ? 'opacity-45 cursor-not-allowed bg-surface-subtle border-border text-ink-muted'
-                            : hasError
-                            ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-300 cursor-pointer'
-                            : active
-                            ? 'bg-accent-soft border-accent text-accent cursor-pointer'
-                            : 'bg-canvas border-border text-ink-secondary hover:text-ink cursor-pointer'
-                        }`}
-                      >
-                        {p.label}
-                        {typeof p.count === 'number' && !hasError && p.count > 0 ? ` (${p.count})` : ''}
-                        {hasError ? ' ⚠' : ''}
-                        {!p.configured ? ' — يحتاج مفتاحاً' : ''}
-                      </button>
+                      <div key={p.id} className="inline-flex items-center">
+                        <button
+                          type="button"
+                          disabled={!p.configured && p.statusKind !== 'external_handoff'}
+                          onClick={() => toggleProvider(p.id)}
+                          title={
+                            p.error
+                              ? `${p.label}: ${p.error}`
+                              : p.configured
+                              ? p.description
+                              : p.statusKind === 'external_handoff'
+                              ? p.description
+                              : `يتطلب مفاتيح بيئة: ${p.requiresEnvKeys.join(', ')}`
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                            !p.configured && p.statusKind !== 'external_handoff'
+                              ? 'opacity-45 cursor-not-allowed bg-surface-subtle border-border text-ink-muted'
+                              : isExcluded
+                              ? 'opacity-50 line-through bg-surface-subtle border-border text-ink-muted cursor-pointer'
+                              : hasError
+                              ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-300 cursor-pointer'
+                              : active
+                              ? 'bg-accent-soft border-accent text-accent cursor-pointer'
+                              : 'bg-canvas border-border text-ink-secondary hover:text-ink cursor-pointer'
+                          }`}
+                        >
+                          {p.label}
+                          {typeof p.count === 'number' && !hasError && p.count > 0 ? ` (${p.count})` : ''}
+                          {typeof p.latencyMs === 'number' ? ` · ${p.latencyMs}ms` : ''}
+                          {hasError ? ' ⚠' : ''}
+                          {!p.configured && p.statusKind !== 'external_handoff' ? ' — مفتاح' : ''}
+                        </button>
+                        {p.configured && active && (
+                          <button
+                            type="button"
+                            onClick={() => toggleExcludeProvider(p.id)}
+                            title={`استبعاد ${p.label} من هذا البحث`}
+                            className="mr-0.5 text-[10px] text-ink-muted hover:text-rose-600 cursor-pointer px-1"
+                            aria-label={`استبعاد ${p.label}`}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
+                {excludedProviders.length > 0 && (
+                  <div className="flex items-center gap-2 text-[11px] text-ink-muted">
+                    <span>مصادر مستبعدة مؤقتاً: {excludedProviders.join('، ')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setExcludedProviders([])}
+                      className="text-accent hover:underline cursor-pointer"
+                    >
+                      إلغاء الاستبعاد
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* Analysis & Dedup Summary */}
+          {/* Analysis, Bilingual Queries & Source Filter */}
           {searchAnalysis && (
-            <div className="p-3 rounded-xl bg-surface-subtle hairline text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span>
-                  <strong className="text-ink">تحليل البحث:</strong> {searchAnalysis.primaryTopic}
-                </span>
-                {searchAnalysis.searchQueries.length > 0 && (
-                  <span className="text-ink-muted">
-                    ({searchAnalysis.searchQueries.slice(0, 3).join(' · ')})
+            <div className="p-3 rounded-xl bg-surface-subtle hairline text-xs text-ink-secondary space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    <strong className="text-ink">تحليل البحث:</strong> {searchAnalysis.primaryTopic}
                   </span>
-                )}
+                  {bilingualQueries && (bilingualQueries.ar.length > 0 || bilingualQueries.en.length > 0) && (
+                    <span className="text-ink-muted text-[11px]">
+                      (عربي: {bilingualQueries.ar.slice(0, 2).join(' · ') || '—'} | EN: {bilingualQueries.en.slice(0, 2).join(' · ') || '—'})
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                  <span className="font-semibold text-ink">{displayedResults.length} / {searchResults.length} نتيجة</span>
+                  {highResCount > 0 && (
+                    <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
+                      {highResCount} عالية الدقة (≥1600px)
+                    </span>
+                  )}
+                  {dedupStats && dedupStats.removed > 0 && (
+                    <span className="text-ink-muted">أُزيل {dedupStats.removed} مكرر</span>
+                  )}
+                </div>
               </div>
-              <div className="flex items-center gap-3 text-[11px]">
-                <span className="font-semibold text-ink">{searchResults.length} نتيجة</span>
-                {highResCount > 0 && (
-                  <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
-                    {highResCount} عالية الدقة (≥1600px)
-                  </span>
-                )}
-                {dedupStats && dedupStats.removed > 0 && (
-                  <span className="text-ink-muted">أُزيل {dedupStats.removed} مكرر</span>
-                )}
+              {availableResultSources.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/50">
+                  <span className="text-[11px] text-ink-muted">تصفية النتائج حسب المصدر:</span>
+                  <button
+                    type="button"
+                    onClick={() => setResultSourceFilter('all')}
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold cursor-pointer ${
+                      resultSourceFilter === 'all' ? 'bg-accent text-white' : 'bg-canvas text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    الكل ({searchResults.length})
+                  </button>
+                  {availableResultSources.map((src) => (
+                    <button
+                      key={src.id}
+                      type="button"
+                      onClick={() => setResultSourceFilter(src.id)}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold cursor-pointer ${
+                        resultSourceFilter === src.id ? 'bg-accent text-white' : 'bg-canvas text-ink-secondary hover:text-ink'
+                      }`}
+                    >
+                      {src.label} ({src.count})
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Compliant Pinterest Integration Panel */}
+          {pinterestHandoff && pinterestHandoff.links.length > 0 && (
+            <div className="ios-card p-4 border border-rose-500/20 bg-rose-500/5 space-y-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <h3 className="text-xs font-bold text-ink flex items-center gap-1.5">
+                    <span>Pinterest — انتقال رسمي وآمن للبحث الخارجي</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300">
+                      {pinterestHandoff.mode === 'official_api_and_handoff' ? 'واجهة API رسمية + انتقال مباشر' : 'انتقال خارجي (لا كشط غير مصرح)'}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-ink-secondary leading-relaxed">
+                    {pinterestHandoff.apiStatusNote}
+                  </p>
+                </div>
               </div>
+              <div className="flex flex-wrap gap-1.5">
+                {pinterestHandoff.links.filter((l) => isSafeHttpUrl(l.url)).map((link, idx) => (
+                  <a
+                    key={idx}
+                    href={link.url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="px-3 py-1.5 rounded-xl bg-canvas hover:bg-rose-500/10 hairline text-xs font-semibold text-ink inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-rose-600" />
+                    <span>{link.label}</span>
+                  </a>
+                ))}
+              </div>
+              <p className="text-[11px] text-rose-800 dark:text-rose-200 flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{pinterestHandoff.rightsWarning}</span>
+              </p>
             </div>
           )}
 
@@ -799,25 +1057,41 @@ export function GlobalImageEnginePanel({
           )}
 
           {/* Results Grid */}
-          {searchResults.length > 0 ? (
+          {displayedResults.length > 0 ? (
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {searchResults.map((item) => {
+                {displayedResults.map((item) => {
                   const rBadge = RIGHTS_LABEL_MAP[item.rightsCategory];
+                  const vBadge = item.editorialVerificationStatus
+                    ? VERIFICATION_LABEL_MAP[item.editorialVerificationStatus]
+                    : null;
+                  const safeImgUrl = isSafeHttpUrl(item.thumbUrl) ? item.thumbUrl : isSafeHttpUrl(item.url) ? item.url : '';
                   return (
                     <div
                       key={item.id}
                       className="ios-card overflow-hidden flex flex-col justify-between"
                     >
                       <div>
-                        <div className="relative aspect-[16/10] bg-surface-subtle overflow-hidden">
-                          <img
-                            src={item.thumbUrl || item.url}
-                            alt={item.alt}
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
+                        <div className="relative aspect-[16/10] bg-surface-subtle overflow-hidden group">
+                          {safeImgUrl && (
+                            <img
+                              src={safeImgUrl}
+                              alt={item.alt}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              onClick={() => setLightboxItem(item)}
+                              className="w-full h-full object-cover cursor-zoom-in transition-transform duration-300 group-hover:scale-[1.02]"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setLightboxItem(item)}
+                            title="معاينة بالحجم الكامل"
+                            className="absolute bottom-2 right-2 p-1.5 rounded-lg bg-black/65 hover:bg-black/85 text-white cursor-pointer opacity-85 hover:opacity-100"
+                            aria-label="معاينة بالحجم الكامل"
+                          >
+                            <ZoomIn className="w-3.5 h-3.5" />
+                          </button>
                           <div className="absolute top-2 right-2 flex flex-wrap gap-1">
                             <span className="px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-semibold">
                               {item.sourceName}
@@ -837,9 +1111,25 @@ export function GlobalImageEnginePanel({
                         <div className="p-3 space-y-1.5">
                           <p className="text-xs font-bold text-ink line-clamp-2">{item.title}</p>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${rBadge.tone}`}>
-                              {item.license}
-                            </span>
+                            {isSafeHttpUrl(item.licenseUrl) ? (
+                              <a
+                                href={item.licenseUrl}
+                                target="_blank"
+                                rel="noreferrer noopener"
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold hover:underline ${rBadge.tone}`}
+                              >
+                                {item.license}
+                              </a>
+                            ) : (
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${rBadge.tone}`}>
+                                {item.license}
+                              </span>
+                            )}
+                            {vBadge && (
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${vBadge.tone}`}>
+                                {vBadge.label}
+                              </span>
+                            )}
                             <span className="text-[10px] text-ink-muted">
                               تطابق {item.matchScore}%
                             </span>
@@ -847,6 +1137,11 @@ export function GlobalImageEnginePanel({
                           {item.photographer && (
                             <p className="text-[11px] text-ink-secondary line-clamp-1">
                               المصوّر/المصدر: {item.photographer}
+                            </p>
+                          )}
+                          {item.attributionText && (
+                            <p className="text-[10px] text-ink-muted line-clamp-1">
+                              {item.attributionText}
                             </p>
                           )}
                         </div>
@@ -912,11 +1207,11 @@ export function GlobalImageEnginePanel({
                           )}
                           <span>حفظ</span>
                         </button>
-                        {item.originalPageUrl && (
+                        {isSafeHttpUrl(item.originalPageUrl) && (
                           <a
                             href={item.originalPageUrl}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noreferrer noopener"
                             className="min-h-[34px] px-2 rounded-lg bg-surface-subtle text-ink-secondary hover:text-ink inline-flex items-center justify-center"
                             title="عرض الصفحة الأصلية والتحقق من الترخيص"
                           >
@@ -929,7 +1224,7 @@ export function GlobalImageEnginePanel({
                 })}
               </div>
 
-              {hasMore && (
+              {hasMore && resultSourceFilter === 'all' && (
                 <div className="flex justify-center">
                   <button
                     type="button"
@@ -948,10 +1243,10 @@ export function GlobalImageEnginePanel({
               <div className="ios-card p-8 text-center space-y-2">
                 <Search className="w-7 h-7 text-ink-muted mx-auto" />
                 <p className="text-sm font-semibold text-ink">
-                  ابحث عبر المصادر العالمية المفتوحة والمرخّصة
+                  ابحث عبر المصادر العالمية المفتوحة والمتاحف والأرشيفات الرسمية
                 </p>
-                <p className="text-xs text-ink-muted max-w-lg mx-auto leading-relaxed">
-                  يحلّل المحرك العنوان والموضوع ويستدعي Wikimedia Commons وOpenverse ومكتبة الكونغرس ومتحف المتروبوليتان ومعهد شيكاغو للفنون وأرشيف الإنترنت مباشرةً، دون استخدام Pexels أو Unsplash أو إعادة تدوير أغلفة المجلة.
+                <p className="text-xs text-ink-muted max-w-xl mx-auto leading-relaxed">
+                  يبحث المحرك بالتوازي بالعربية والإنجليزية عبر Wikimedia Commons، ويكيبيديا العربية والإنجليزية، Cleveland Museum of Art، V&A، Wellcome Collection، معهد شيكاغو للفنون، Smithsonian، Europeana، NASA، أرشيف الإنترنت، iNaturalist، ويوفر انتقالاً رسمياً آمناً إلى Pinterest مع تحذير واضح للحقوق.
                 </p>
               </div>
             )
@@ -1517,51 +1812,273 @@ export function GlobalImageEnginePanel({
 
       {/* ==================== TAB 4: PROVIDERS STATUS ==================== */}
       {activeTab === 'sources' && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <p className="text-xs text-ink-muted">
-              جميع المصادر رسمية ومفتوحة أو مرخّصة. تم استبعاد Pexels وUnsplash وإعادة استخدام أغلفة المجلة بشكل كامل.
-            </p>
-            <button
-              type="button"
-              onClick={() => void loadProviders()}
-              disabled={providersLoading}
-              className="px-3 py-1.5 rounded-lg admin-glass-subtle-btn text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-            >
-              {providersLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              <span>إعادة الفحص</span>
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {providers.map((p) => (
-              <div key={p.id} className="ios-card p-4 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-bold text-ink">{p.label}</p>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                      p.configured
-                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                    }`}
-                  >
-                    {p.configured
-                      ? p.category === 'open_no_key'
-                        ? 'مفتوح بدون مفتاح'
-                        : 'مفعّل بمفتاح'
-                      : 'بانتظار مفتاح API'}
+        <div className="space-y-4">
+          <div className="ios-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="text-sm font-bold text-ink">فحص حقيقي ومستقل لكل مصدر صور</p>
+                <p className="text-xs text-ink-muted">
+                  يعرض هذا الفحص الاستجابة الفعلية لكل واجهة API (الحالة، زمن الاستجابة، رمز HTTP، وعدد النتائج أو سبب التعذّر). تم استبعاد Pexels وUnsplash وإعادة استخدام أغلفة المجلة.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadProviders()}
+                disabled={providersLoading}
+                className="px-3 py-1.5 rounded-lg admin-glass-subtle-btn text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                {providersLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                <span>تحديث القائمة</span>
+              </button>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={testQuery}
+                onChange={(e) => setTestQuery(e.target.value)}
+                placeholder="عبارة الاختبار (مثال: Baghdad Iraq أو الجواهري)..."
+                className="flex-1 min-h-[38px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
+              />
+              <button
+                type="button"
+                disabled={testingProviders}
+                onClick={() => void runLiveProviderTest()}
+                className="min-h-[38px] px-4 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {testingProviders ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                <span>{testingProviders ? 'جارٍ اختبار المصادر...' : 'اختبار جميع المصادر فعلياً'}</span>
+              </button>
+            </div>
+            {providerTestSummary && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] pt-1">
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">
+                  متصل ويعمل: {providerTestSummary.connected}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold">
+                  انتقال خارجي: {providerTestSummary.externalHandoff}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold">
+                  يحتاج مفتاح: {providerTestSummary.keyRequired}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-800 dark:text-orange-300 font-semibold">
+                  مقيّد (429): {providerTestSummary.rateLimited}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 font-semibold">
+                  غير متاح/محظور: {providerTestSummary.unreachable}
+                </span>
+                {lastTestedAt && (
+                  <span className="text-ink-muted mr-auto">
+                    آخر اختبار: {new Date(lastTestedAt).toLocaleTimeString('ar-IQ')}
                   </span>
-                </div>
-                <p className="text-xs text-ink-secondary leading-relaxed">{p.description}</p>
-                {p.requiresEnvKeys.length > 0 && (
-                  <p className="text-[11px] text-ink-muted font-mono" dir="ltr">
-                    {p.requiresEnvKeys.join(' , ')}
-                  </p>
-                )}
-                {p.error && (
-                  <p className="text-[11px] text-rose-700 dark:text-rose-300">{p.error}</p>
                 )}
               </div>
-            ))}
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {providers.map((p) => {
+              const sBadge = p.statusKind ? PROVIDER_STATUS_MAP[p.statusKind] : null;
+              return (
+                <div key={p.id} className="ios-card p-4 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-bold text-ink">{p.label}</p>
+                      <p className="text-[10px] text-ink-muted font-mono" dir="ltr">
+                        {p.id}
+                        {typeof p.httpStatus === 'number' ? ` · HTTP ${p.httpStatus}` : ''}
+                        {typeof p.latencyMs === 'number' ? ` · ${p.latencyMs}ms` : ''}
+                        {typeof p.count === 'number' ? ` · ${p.count} results` : ''}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                        sBadge
+                          ? sBadge.tone
+                          : p.configured
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      {sBadge
+                        ? sBadge.label
+                        : p.configured
+                        ? p.category === 'open_no_key'
+                          ? 'مفتوح بدون مفتاح'
+                          : 'مفعّل بمفتاح'
+                        : 'بانتظار مفتاح API'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-ink-secondary leading-relaxed">{p.description}</p>
+                  {p.rightsNote && (
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300">{p.rightsNote}</p>
+                  )}
+                  {p.requiresEnvKeys.length > 0 && (
+                    <p className="text-[11px] text-ink-muted font-mono" dir="ltr">
+                      المفتاح المطلوب: {p.requiresEnvKeys.join(' , ')}
+                    </p>
+                  )}
+                  {p.error && (
+                    <p className="text-[11px] text-rose-700 dark:text-rose-300">{p.error}</p>
+                  )}
+                  {isSafeHttpUrl(p.externalSearchUrl) && (
+                    <a
+                      href={p.externalSearchUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>فتح البحث المباشر في المصدر</span>
+                    </a>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Full-size Lightbox Preview Modal */}
+      {lightboxItem && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+          dir="rtl"
+          onClick={() => setLightboxItem(null)}
+        >
+          <div
+            className="w-full max-w-4xl rounded-2xl bg-surface overflow-hidden shadow-2xl my-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 p-3 sm:p-4 border-b border-border/50">
+              <p className="text-sm font-bold text-ink line-clamp-1">{lightboxItem.title}</p>
+              <button
+                type="button"
+                onClick={() => setLightboxItem(null)}
+                className="p-1.5 rounded-full bg-surface-subtle hover:bg-accent-soft text-ink cursor-pointer"
+                aria-label="إغلاق المعاينة"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-black/90 flex items-center justify-center max-h-[60vh] overflow-hidden">
+              {isSafeHttpUrl(lightboxItem.url) && (
+                <img
+                  src={lightboxItem.url}
+                  alt={lightboxItem.alt}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[60vh] w-auto object-contain"
+                />
+              )}
+            </div>
+            <div className="p-4 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full bg-surface-subtle text-ink font-semibold">
+                  {lightboxItem.sourceName}
+                </span>
+                {(lightboxItem.width || lightboxItem.height) && (
+                  <span className="px-2 py-0.5 rounded-full bg-surface-subtle text-ink-secondary font-mono">
+                    {lightboxItem.width || '?'} × {lightboxItem.height || '?'} px
+                  </span>
+                )}
+                {isSafeHttpUrl(lightboxItem.licenseUrl) ? (
+                  <a
+                    href={lightboxItem.licenseUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className={`px-2 py-0.5 rounded-full font-semibold hover:underline ${RIGHTS_LABEL_MAP[lightboxItem.rightsCategory].tone}`}
+                  >
+                    {lightboxItem.license}
+                  </a>
+                ) : (
+                  <span className={`px-2 py-0.5 rounded-full font-semibold ${RIGHTS_LABEL_MAP[lightboxItem.rightsCategory].tone}`}>
+                    {lightboxItem.license}
+                  </span>
+                )}
+                {lightboxItem.editorialVerificationStatus && (
+                  <span className={`px-2 py-0.5 rounded-full font-semibold ${VERIFICATION_LABEL_MAP[lightboxItem.editorialVerificationStatus].tone}`}>
+                    {VERIFICATION_LABEL_MAP[lightboxItem.editorialVerificationStatus].label}
+                  </span>
+                )}
+              </div>
+              {lightboxItem.photographer && (
+                <p className="text-ink-secondary">
+                  <strong>المصوّر / الجهة:</strong> {lightboxItem.photographer}
+                </p>
+              )}
+              {lightboxItem.attributionText && (
+                <p className="text-ink-secondary">
+                  <strong>الإسناد:</strong> {lightboxItem.attributionText}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                {onSelectImage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectImage({
+                        url: lightboxItem.url,
+                        alt: lightboxItem.alt,
+                        caption: lightboxItem.caption || lightboxItem.title,
+                        license: lightboxItem.license,
+                        attribution: lightboxItem.attributionText,
+                        rightsCategory: lightboxItem.rightsCategory,
+                        sourceName: lightboxItem.sourceName,
+                        width: lightboxItem.width,
+                        height: lightboxItem.height,
+                      });
+                      setLightboxItem(null);
+                      toast('تم اختيار الصورة مع بياناتها وحقوقها.', 'success');
+                    }}
+                    className="min-h-[36px] px-4 rounded-xl bg-accent hover:bg-accent-hover text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>اعتماد هذه الصورة</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = lightboxItem;
+                    setLightboxItem(null);
+                    setEditorTarget({
+                      url: target.url,
+                      title: target.title,
+                      rightsCategory: target.rightsCategory,
+                      sourceName: target.sourceName,
+                      license: target.license,
+                      attributionText: target.attributionText,
+                      sourceType: 'external_search',
+                      provider: target.provider,
+                      sourcePageUrl: target.originalPageUrl,
+                      photographer: target.photographer,
+                    });
+                  }}
+                  className="min-h-[36px] px-3.5 rounded-xl admin-glass-subtle-btn font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Sliders className="w-4 h-4" />
+                  <span>تحرير</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void saveCandidateToLibrary(lightboxItem)}
+                  className="min-h-[36px] px-3.5 rounded-xl bg-surface-subtle hover:bg-accent-soft text-ink font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>حفظ في المكتبة</span>
+                </button>
+                {isSafeHttpUrl(lightboxItem.originalPageUrl) && (
+                  <a
+                    href={lightboxItem.originalPageUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="min-h-[36px] px-3.5 rounded-xl bg-surface-subtle hover:bg-accent-soft text-ink font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>الصفحة الأصلية</span>
+                  </a>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

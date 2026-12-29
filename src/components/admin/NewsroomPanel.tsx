@@ -38,6 +38,7 @@ import {
   fetchNewsAdminOverview,
   fetchNewsAiConfig,
   performNewsItemAction,
+  rediscoverRejectedPoliticalNews,
   reorderNewsAiKeys,
   runNewsMediaBackfillNow,
   runNewsPipelineNow,
@@ -121,6 +122,7 @@ export function NewsroomPanel() {
   const [saving, setSaving] = useState(false);
   const [runningPipeline, setRunningPipeline] = useState(false);
   const [backfillingMedia, setBackfillingMedia] = useState(false);
+  const [rediscoveringPolitical, setRediscoveringPolitical] = useState(false);
   const [testingSourceId, setTestingSourceId] = useState<string | null>(null);
   const [archiveDays, setArchiveDays] = useState(30);
   const [itemsFilter, setItemsFilter] = useState<'published' | 'review' | 'pending_ai' | 'rejected' | 'archived'>('review');
@@ -656,6 +658,16 @@ export function NewsroomPanel() {
             </div>
           </div>
 
+          {overview.stats.schedulerAlert && (
+            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-bold">تنبيه الجدولة التلقائية لغرفة الأخبار</p>
+                <p>{overview.stats.schedulerAlert}</p>
+              </div>
+            </div>
+          )}
+
           {/* Iraq clock & cutoff strip */}
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div className="ios-card p-4 space-y-1">
@@ -739,9 +751,29 @@ export function NewsroomPanel() {
                   {backfillingMedia ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
                   <span>استكمال الوسائط الناقصة</span>
                 </button>
+                <button
+                  type="button"
+                  disabled={rediscoveringPolitical}
+                  onClick={async () => {
+                    setRediscoveringPolitical(true);
+                    try {
+                      const res = await rediscoverRejectedPoliticalNews({ limit: 15 });
+                      toast(res.message, res.rediscovered > 0 ? 'success' : 'info');
+                      await loadAll();
+                    } catch (err) {
+                      toast(err instanceof Error ? err.message : 'تعذّرت إعادة اكتشاف الأخبار السياسية المرفوضة سابقاً.', 'error');
+                    } finally {
+                      setRediscoveringPolitical(false);
+                    }
+                  }}
+                  className="ios-tap h-7 px-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {rediscoveringPolitical ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                  <span>إعادة اكتشاف السياسة ({overview.stats.rejectedPoliticalCount ?? 0})</span>
+                </button>
               </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-xs">
               <div className="p-3 rounded-xl bg-surface-subtle hairline">
                 <p className="text-[11px] text-ink-muted">منشور بصور</p>
                 <p className="text-base font-bold text-sky-600 dark:text-sky-400 tabular-nums">
@@ -782,6 +814,12 @@ export function NewsroomPanel() {
                 <p className="text-[11px] text-ink-muted">نصوص غير مكتملة</p>
                 <p className="text-base font-bold text-amber-600 dark:text-amber-400 tabular-nums">
                   {overview.stats.fullTextIncompleteCount ?? 0}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">بلا تطابق موثّق</p>
+                <p className="text-base font-bold text-ink-secondary tabular-nums">
+                  {overview.stats.mediaUnmatchedCount ?? 0}
                 </p>
               </div>
             </div>

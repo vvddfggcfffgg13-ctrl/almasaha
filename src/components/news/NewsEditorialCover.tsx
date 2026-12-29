@@ -69,8 +69,42 @@ export function NewsEditorialCover({
   const isCompact = variant === 'compact';
   const isDetail = variant === 'detail';
   const isHero = variant === 'hero';
-  const showHeadlineOverlay = (isDetail || isHero || !photoUrl) && !isCompact;
 
+  // Prefer a clean, unobstructed real photograph whenever one is available (no text/frame overlays).
+  if (photoUrl) {
+    return (
+      <div
+        dir="rtl"
+        className={`relative w-full h-full overflow-hidden bg-surface-subtle ${className}`}
+      >
+        <img
+          src={photoUrl}
+          alt={item.imageAlt || item.title}
+          loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover"
+        />
+        {!isCompact && (item.isBreaking || item.imageIsIllustrative) && (
+          <div className="absolute top-2.5 right-2.5 flex flex-wrap items-center gap-1.5 pointer-events-none">
+            {item.isBreaking && (
+              <span className="px-2 py-0.5 rounded bg-rose-600/95 text-white text-[10px] font-bold shadow-sm">
+                عاجل
+              </span>
+            )}
+            {item.imageIsIllustrative && (
+              <span className="px-2 py-0.5 rounded bg-black/70 text-white text-[10px] font-medium">
+                صورة توضيحية
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Fallback typographic broadsheet cover ONLY when no real photo is available
   return (
     <div
       dir="rtl"
@@ -81,32 +115,13 @@ export function NewsEditorialCover({
         fontFamily,
       }}
     >
-      {/* Verified real photo layer when available */}
-      {photoUrl && (
-        <img
-          src={photoUrl}
-          alt={item.imageAlt || item.title}
-          loading={priority ? 'eager' : 'lazy'}
-          decoding="async"
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-          className="absolute inset-0 w-full h-full object-cover"
-        />
-      )}
-
-      {/* Editorial gradient scrim honoring Cover Studio opacity */}
       <div
         className="absolute inset-0"
         style={{
-          background: photoUrl
-            ? showHeadlineOverlay
-              ? `linear-gradient(180deg, rgba(10,14,22,0.18) 0%, rgba(10,14,22,${(overlayOpacity * 0.65).toFixed(2)}) 50%, rgba(10,14,22,${overlayOpacity.toFixed(2)}) 100%)`
-              : `linear-gradient(180deg, rgba(10,14,22,0.28) 0%, rgba(10,14,22,0.06) 45%, rgba(10,14,22,0.62) 100%)`
-            : `radial-gradient(circle at 18% 22%, ${accent}33 0%, transparent 56%)`,
+          background: `radial-gradient(circle at 18% 22%, ${accent}33 0%, transparent 56%)`,
         }}
       />
 
-      {/* Subtle broadsheet frame */}
       {showFrame && !isCompact && (
         <div
           className="absolute inset-2.5 sm:inset-3 rounded-lg pointer-events-none"
@@ -115,7 +130,6 @@ export function NewsEditorialCover({
         />
       )}
 
-      {/* Brand mark & category strip */}
       <div
         className={`relative z-10 h-full flex flex-col justify-between ${
           isCompact ? 'p-2.5' : isDetail || isHero ? 'p-5 sm:p-7' : 'p-3.5 sm:p-4'
@@ -140,8 +154,7 @@ export function NewsEditorialCover({
           )}
         </div>
 
-        {/* Center/bottom headline & editorial info */}
-        {showHeadlineOverlay ? (
+        {!isCompact && (
           <div className="space-y-2 mt-auto">
             <h3
               className={`font-extrabold leading-[1.3] drop-shadow-sm ${
@@ -155,7 +168,7 @@ export function NewsEditorialCover({
             >
               {meta?.headline || item.title}
             </h3>
-            {isDetail && !photoUrl && (meta?.subtitle || item.summary) && (
+            {isDetail && (meta?.subtitle || item.summary) && (
               <p
                 className="text-xs sm:text-sm leading-relaxed line-clamp-2 opacity-80"
                 style={{ color: fg }}
@@ -176,20 +189,9 @@ export function NewsEditorialCover({
               <span className="shrink-0">{dateLabel}</span>
             </div>
           </div>
-        ) : (
-          !isCompact && (
-            <div className="flex items-center justify-between gap-2 text-[10px] opacity-90 mt-auto">
-              <span className="truncate font-medium" style={{ color: fg }}>
-                {item.imageIsIllustrative ? 'صورة توضيحية · ' : ''}
-                {meta?.sourceLabel || item.sourceName}
-              </span>
-              <span className="shrink-0" style={{ color: fg }}>
-                {dateLabel}
-              </span>
-            </div>
-          )
         )}
       </div>
     </div>
   );
 }
+
