@@ -5,35 +5,45 @@
 
 import { verifyFounderRequest } from '../ai/auth.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
+import type { SavedCoverTemplate } from '../../../src/lib/newsCoverConfig.ts';
 import {
+  getIraqDateKey,
   getIraqNowInfo,
   NEWS_CATEGORIES,
+  prioritizeNewsQueue,
   resolveCutoffMs,
-  roundRobinBalanceByCategory,
   type NewsAdminOverview,
   type NewsCategoryId,
   type NewsRssSource,
 } from '../../../src/lib/newsTypes.ts';
+import { searchNewsMedia, validateNewsImageUrl } from './mediaSearch.ts';
 import {
   processNewsItemWithGemini,
   testNewsGeminiConnection,
   type NewsGeminiCaller,
 } from './newsAIService.ts';
-import { runNewsPipeline } from './pipeline.ts';
+import { appendItemRevision, isNewsPipelineLocked, runNewsPipeline } from './pipeline.ts';
 import { fetchRssSource, validateSafeExternalUrl } from './rss.ts';
 import {
+  addNewsAiKey,
   appendNewsLog,
   deleteNewsAiKey,
+  deleteNewsAiKeyById,
   getPublicNewsAiConfig,
   getSearchProviderStatus,
   readNewsConfig,
+  readNewsCoverTemplates,
   readNewsQueue,
   readPublishedNewsItems,
   readSiteControl,
-  recordNewsAiTestResult,
-  resolveNewsGeminiCredential,
+  recordNewsKeyOutcome,
+  reorderNewsAiKeys,
+  resolveNewsGeminiCredentialChain,
   saveNewsAiConfig,
+  setPrimaryNewsAiKey,
+  updateNewsAiKey,
   writeNewsConfig,
+  writeNewsCoverTemplates,
   writeNewsQueue,
   writePublishedNewsItems,
   writeSiteControl,
@@ -90,12 +100,29 @@ export async function handlePublicNewsListRequest(
   env: NewsRuntimeEnv
 ): Promise<Response> {
   const url = new URL(request.url);
-  const category = (url.searchParams.get('category') || '').trim();
+  const section = (url.searchParams.get('section') || '').trim().toLowerCase();
+  const category = (url.searchParams.get('category') || '').trim().toLowerCase();
   const country = (url.searchParams.get('country') || '').trim().toUpperCase();
   const gov = (url.searchParams.get('governorate') || '').trim().toLowerCase();
   const q = (url.searchParams.get('q') || '').trim().toLowerCase();
 
   let items = await readPublishedNewsItems(env);
+
+  // Unified section tabs support (12 core views + all)
+  if (section && section !== 'all') {
+    if (section === 'breaking') {
+      items = items.filter((i) => Boolean(i.isBreaking));
+    } else if (section === 'iraq') {
+      items = items.filter((i) => i.region === 'iraq' || (i.countryCode || '').toUpperCase() === 'IQ');
+    } else if (section === 'arab') {
+      items = items.filter((i) => i.region === 'arab');
+    } else if (section === 'world' || section === 'global') {
+      items = items.filter((i) => i.region === 'global');
+    } else {
+      items = items.filter((i) => i.category === section);
+    }
+  }
+
   if (category && category !== 'all') {
     items = items.filter((i) => i.category === category);
   }
@@ -118,9 +145,11 @@ export async function handlePublicNewsListRequest(
   }
 
   const config = await readNewsConfig(env);
-  if ((!category || category === 'all') && config.autoPublish.editorialBalance) {
-    items = roundRobinBalanceByCategory(items);
-  }
+  items = prioritizeNewsQueue(
+    items,
+    config.autoPublish.iraqPriority !== false,
+    (!section || section === 'all') && (!category || category === 'all') && config.autoPublish.editorialBalance
+  );
 
   const iraqNow = getIraqNowInfo();
   const cutoffInfo = resolveCutoffMs(config.timeFilter);
@@ -158,7 +187,8 @@ export async function handlePublicNewsDetailRequest(
  * ============================================================================ */
 export async function handleNewsAdminOverviewRequest(
   request: Request,
-  env: NewsRuntimeEnv
+  env: NewsRuntimeEnv,
+  runtimeMeta?: { schedulerRunning?: boolean }
 ): Promise<Response> {
   const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
@@ -171,6 +201,7 @@ export async function handleNewsAdminOverviewRequest(
   ]);
 
   const iraqNow = getIraqNowInfo();
+  const todayKey = iraqNow.dateKey;
   const cutoffInfo = resolveCutoffMs(config.timeFilter, iraqNow.ms);
   const m = config.lastRunMetrics;
   const searchProviderStatus = getSearchProviderStatus(env, config);
@@ -179,6 +210,7 @@ export async function handleNewsAdminOverviewRequest(
     config,
     stats: {
       published: publishedItems.length,
+      todayPublished: publishedItems.filter((i) => getIraqDateKey(i.publishedAt || i.fetchedAt) === todayKey).length,
       review: queue.items.filter((i) => i.status === 'review').length,
       pendingAi: queue.items.filter((i) => i.status === 'pending_ai').length,
       rejected: queue.items.filter((i) => i.status === 'rejected').length,
@@ -193,6 +225,12 @@ export async function handleNewsAdminOverviewRequest(
       rejectedNoDate: m?.rejectedNoDate ?? 0,
       duplicates: m?.duplicates ?? 0,
       processed: m?.processed ?? 0,
+      breakingCount: publishedItems.filter((i) => i.isBreaking).length,
+      iraqCount: publishedItems.filter((i) => i.region === 'iraq').length,
+      arabCount: publishedItems.filter((i) => i.region === 'arab').length,
+      globalCount: publishedItems.filter((i) => i.region === 'global').length,
+      schedulerRunning: Boolean(runtimeMeta?.schedulerRunning && config.autoPublish.serverSchedulerEnabled),
+      pipelineLocked: isNewsPipelineLocked(),
       iraqNowIso: iraqNow.iso,
       iraqNowDisplay: iraqNow.display,
       cutoffDisplay: cutoffInfo.cutoffDisplay,
@@ -236,18 +274,20 @@ export async function handleNewsAdminConfigRequest(
     const validSources: NewsRssSource[] = [];
     for (const s of rawSources) {
       if (!s || typeof s.url !== 'string') continue;
-      try {
-        validateSafeExternalUrl(s.url);
-        validSources.push(s);
-      } catch (err) {
-        return json(
-          {
-            ok: false,
-            error: `رابط المصدر «${s.name || s.url}» غير صالح: ${err instanceof Error ? err.message : ''}`,
-          },
-          400
-        );
+      if (s.url.startsWith('http')) {
+        try {
+          validateSafeExternalUrl(s.url);
+        } catch (err) {
+          return json(
+            {
+              ok: false,
+              error: `رابط المصدر «${s.name || s.url}» غير صالح: ${err instanceof Error ? err.message : ''}`,
+            },
+            400
+          );
+        }
       }
+      validSources.push(s);
     }
 
     const merged = {
@@ -272,7 +312,7 @@ export async function handleNewsAdminConfigRequest(
     const logs = appendNewsLog(queue.logs, {
       level: 'info',
       stage: 'config',
-      message: 'تم تحديث إعدادات نطاق الأخبار وتوقيت العراق والمصادر.',
+      message: 'تم تحديث إعدادات نطاق الأخبار وتوقيت العراق والجدولة والمصادر.',
     });
     await writeNewsQueue(env, { ...queue, logs }, vaultAuth);
 
@@ -305,15 +345,18 @@ export async function handleNewsSourceTestRequest(
     ? config.sources.find((s) => s.id === body.sourceId)
     : undefined;
   const targetUrl = (body.url || targetSource?.url || '').trim();
-  if (!targetUrl) {
-    return json({ ok: false, error: 'يرجى تحديد رابط RSS للاختبار.' }, 400);
+  if (!targetUrl || !targetUrl.startsWith('http')) {
+    return json({ ok: false, error: 'يرجى تحديد رابط RSS صالح للاختبار.' }, 400);
   }
 
   const result = await fetchRssSource(targetUrl, { maxItems: 5, timeoutMs: 12_000 });
   if (targetSource) {
     const nowIso = new Date().toISOString();
     targetSource.lastFetchedAt = nowIso;
-    if (result.ok) targetSource.lastSuccessAt = nowIso;
+    if (result.ok) {
+      targetSource.lastSuccessAt = nowIso;
+      targetSource.verificationStatus = 'verified_ok';
+    }
     targetSource.lastStatus = result.ok ? 'ok' : 'error';
     targetSource.lastError = result.error;
     targetSource.lastItemCount = result.items.length;
@@ -330,6 +373,105 @@ export async function handleNewsSourceTestRequest(
     sampleTitles: result.items.slice(0, 3).map((i) => i.title),
     error: result.error,
   });
+}
+
+/* ============================================================================
+ * INDEPENDENT NEWS MEDIA SEARCH & SAFE URL VALIDATION (FOUNDER ONLY)
+ * ============================================================================ */
+export async function handleNewsMediaSearchRequest(
+  request: Request,
+  env: NewsRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+
+  let body: { query?: string; category?: string; limit?: number };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return json({ ok: false, error: 'بيانات البحث غير صالحة.' }, 400);
+  }
+
+  const res = await searchNewsMedia({
+    query: String(body.query || '').trim(),
+    category: typeof body.category === 'string' ? body.category : undefined,
+    env,
+    limit: typeof body.limit === 'number' ? body.limit : 8,
+  });
+  return json(res);
+}
+
+export async function handleNewsMediaValidateRequest(
+  request: Request,
+  env: NewsRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+
+  let body: { url?: string };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return json({ ok: false, error: 'البيانات غير صالحة.' }, 400);
+  }
+  const url = String(body.url || '').trim();
+  if (!url) return json({ ok: false, error: 'أدخل رابط صورة.' }, 400);
+  const res = await validateNewsImageUrl(url);
+  return json(res, res.ok ? 200 : 400);
+}
+
+/* ============================================================================
+ * COVER STUDIO SAVED TEMPLATES (FOUNDER ONLY)
+ * ============================================================================ */
+export async function handleNewsCoverTemplatesRequest(
+  request: Request,
+  env: NewsRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = toVaultAuth(auth.session);
+
+  if (request.method === 'GET') {
+    const templates = await readNewsCoverTemplates(env);
+    return json({ ok: true, templates });
+  }
+
+  if (request.method === 'POST') {
+    let body: { name?: string; settings?: SavedCoverTemplate['settings'] };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return json({ ok: false, error: 'بيانات القالب غير صالحة.' }, 400);
+    }
+    const name = String(body.name || '').trim().slice(0, 60);
+    if (!name || !body.settings) {
+      return json({ ok: false, error: 'اسم القالب وإعداداته مطلوبة.' }, 400);
+    }
+    const current = await readNewsCoverTemplates(env);
+    const tpl: SavedCoverTemplate = {
+      id: `tpl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      settings: body.settings,
+      createdAt: new Date().toISOString(),
+    };
+    const saved = await writeNewsCoverTemplates(env, [tpl, ...current], vaultAuth);
+    return json({ ok: true, template: tpl, templates: saved });
+  }
+
+  if (request.method === 'DELETE') {
+    const url = new URL(request.url);
+    const id = url.searchParams.get('id') || '';
+    if (!id) return json({ ok: false, error: 'معرف القالب مطلوب.' }, 400);
+    const current = await readNewsCoverTemplates(env);
+    const saved = await writeNewsCoverTemplates(
+      env,
+      current.filter((t) => t.id !== id),
+      vaultAuth
+    );
+    return json({ ok: true, templates: saved });
+  }
+
+  return json({ ok: false, error: 'Method not allowed' }, 405);
 }
 
 /* ============================================================================
@@ -393,7 +535,7 @@ export async function handleNewsPipelineCronRequest(
 }
 
 /* ============================================================================
- * NEWS ITEM ACTIONS (publish, reject, archive, retry_ai/reprocess, edit, delete)
+ * NEWS ITEM ACTIONS (publish, unpublish, reject, archive, retry_ai/reprocess, edit, delete)
  * ============================================================================ */
 export async function handleNewsItemActionRequest(
   request: Request,
@@ -409,8 +551,16 @@ export async function handleNewsItemActionRequest(
     action?: string;
     title?: string;
     summary?: string;
+    body?: string;
     category?: string;
     subcategory?: string | null;
+    imageUrl?: string | null;
+    imageAlt?: string | null;
+    imageSourceName?: string | null;
+    imageLicense?: string | null;
+    imageIsIllustrative?: boolean;
+    coverUrl?: string | null;
+    isBreaking?: boolean;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -441,6 +591,12 @@ export async function handleNewsItemActionRequest(
       reviewReason: null,
       publishedAt: item.publishedAt || nowIso,
       updatedAt: nowIso,
+      revisions: appendItemRevision(item, {
+        at: nowIso,
+        actor: 'editor',
+        action: 'published',
+        summary: 'اعتماد ونشر الخبر يدوياً من غرفة الأخبار.',
+      }),
     };
     publishedItems = [updated, ...publishedItems.filter((i) => i.id !== item.id)];
     logs = appendNewsLog(logs, {
@@ -448,43 +604,101 @@ export async function handleNewsItemActionRequest(
       stage: 'publish',
       message: `تم اعتماد ونشر الخبر: «${updated.title.slice(0, 60)}»`,
     });
+  } else if (action === 'unpublish') {
+    if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
+    const updated = {
+      ...item,
+      status: 'review' as const,
+      reviewReason: 'أُعيد إلى قائمة المراجعة بطلب من المحرر.',
+      updatedAt: nowIso,
+      revisions: appendItemRevision(item, {
+        at: nowIso,
+        actor: 'editor',
+        action: 'unpublished',
+        summary: 'إلغاء نشر الخبر وإعادته إلى المراجعة.',
+      }),
+    };
+    queueItems = [updated, ...queueItems.filter((i) => i.id !== item.id)];
+    logs = appendNewsLog(logs, {
+      level: 'info',
+      stage: 'publish',
+      message: `تم إلغاء نشر الخبر وإعادته للمراجعة: «${updated.title.slice(0, 55)}»`,
+    });
   } else if (action === 'edit') {
     const validCat = NEWS_CATEGORIES.some((c) => c.id === body.category)
       ? (body.category as NewsCategoryId)
       : item.category;
+    const isCoverOnly = body.coverUrl !== undefined && body.title === undefined && body.body === undefined;
     const updated = {
       ...item,
       title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 220) : item.title,
-      summary: typeof body.summary === 'string' && body.summary.trim() ? body.summary.trim().slice(0, 500) : item.summary,
+      summary: typeof body.summary === 'string' && body.summary.trim() ? body.summary.trim().slice(0, 600) : item.summary,
+      body: typeof body.body === 'string' && body.body.trim() ? body.body.trim().slice(0, 8000) : item.body,
       category: validCat,
       subcategory: body.subcategory !== undefined ? body.subcategory : item.subcategory,
+      imageUrl: body.imageUrl !== undefined ? body.imageUrl : item.imageUrl,
+      imageAlt: body.imageAlt !== undefined ? body.imageAlt : item.imageAlt,
+      imageSourceName: body.imageSourceName !== undefined ? body.imageSourceName : item.imageSourceName,
+      imageLicense: body.imageLicense !== undefined ? body.imageLicense : item.imageLicense,
+      imageIsIllustrative:
+        typeof body.imageIsIllustrative === 'boolean' ? body.imageIsIllustrative : item.imageIsIllustrative,
+      coverUrl: body.coverUrl !== undefined ? body.coverUrl : item.coverUrl,
+      isBreaking: typeof body.isBreaking === 'boolean' ? body.isBreaking : item.isBreaking,
       updatedAt: nowIso,
+      revisions: appendItemRevision(item, {
+        at: nowIso,
+        actor: 'editor',
+        action: isCoverOnly ? 'cover_updated' : 'edited',
+        summary: isCoverOnly ? 'تحديث غلاف الخبر من استوديو الأغلفة.' : 'تعديل يدوي لمحتوى أو بيانات الخبر.',
+      }),
     };
     if (pubIdx >= 0) publishedItems[pubIdx] = updated;
     if (qIdx >= 0) queueItems[qIdx] = updated;
     logs = appendNewsLog(logs, {
       level: 'info',
-      stage: 'config',
-      message: `تم تعديل تصنيف/بيانات الخبر يدوياً: «${updated.title.slice(0, 50)}»`,
+      stage: isCoverOnly ? 'cover' : 'config',
+      message: isCoverOnly
+        ? `تم حفظ غلاف جديد للخبر: «${updated.title.slice(0, 50)}»`
+        : `تم تعديل الخبر يدوياً: «${updated.title.slice(0, 50)}»`,
     });
   } else if (action === 'reject') {
     if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
-    const updated = { ...item, status: 'rejected' as const, updatedAt: nowIso };
+    const updated = {
+      ...item,
+      status: 'rejected' as const,
+      updatedAt: nowIso,
+      revisions: appendItemRevision(item, {
+        at: nowIso,
+        actor: 'editor',
+        action: 'rejected',
+        summary: 'رفض الخبر يدوياً.',
+      }),
+    };
     queueItems = [updated, ...queueItems.filter((i) => i.id !== item.id)];
   } else if (action === 'archive') {
     if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
-    const updated = { ...item, status: 'archived' as const, updatedAt: nowIso };
+    const updated = {
+      ...item,
+      status: 'archived' as const,
+      updatedAt: nowIso,
+      revisions: appendItemRevision(item, {
+        at: nowIso,
+        actor: 'editor',
+        action: 'archived',
+        summary: 'أرشفة الخبر.',
+      }),
+    };
     queueItems = [updated, ...queueItems.filter((i) => i.id !== item.id)];
   } else if (action === 'delete') {
     if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
     if (qIdx >= 0) queueItems.splice(qIdx, 1);
   } else if (action === 'retry_ai' || action === 'reprocess') {
-    const cred = await resolveNewsGeminiCredential(env, vaultAuth);
-    if (!cred) {
+    const chain = await resolveNewsGeminiCredentialChain(env, vaultAuth, { includeCooldown: true });
+    if (!chain.keys.length) {
       return json(
         {
           ok: false,
-          error: 'لم يُعثر على مفتاح Gemini في خزنة غرفة الأخبار ولا في متغيرات البيئة (NEWS_GEMINI_API_KEY / GEMINI_API_KEY).',
+          error: 'لم يُعثر على مفتاح Gemini مفعّل في خزنة غرفة الأخبار ولا في متغيرات البيئة (NEWS_GEMINI_API_KEY / GEMINI_API_KEY).',
         },
         400
       );
@@ -492,14 +706,20 @@ export async function handleNewsItemActionRequest(
     try {
       const draft = await processNewsItemWithGemini(
         {
-          apiKey: cred.apiKey,
-          model: cred.model,
-          fallbackModels: cred.fallbackModels,
+          keys: chain.keys,
+          autoFailover: chain.autoFailoverEnabled,
+          model: chain.model,
+          fallbackModels: chain.fallbackModels,
           sourceName: item.sourceName,
+          sourceUrl: item.sourceUrl,
           originalTitle: item.originalTitle,
           originalText: item.body || item.summary || item.originalTitle,
           sourceCountryCode: item.countryCode || 'GLOBAL',
           sourceRegion: item.region === 'unknown' ? 'global' : item.region,
+          additionalSources: item.additionalSources,
+          onKeyOutcome: async (keyId, outcome) => {
+            await recordNewsKeyOutcome(env, keyId, outcome, vaultAuth).catch(() => undefined);
+          },
         },
         geminiCaller
       );
@@ -511,6 +731,8 @@ export async function handleNewsItemActionRequest(
         category: draft.category,
         subcategory: draft.subcategory,
         keywords: draft.keywords,
+        factAttributions: draft.factAttributions.length > 0 ? draft.factAttributions : item.factAttributions,
+        isBreaking: Boolean(item.isBreaking || draft.isBreaking),
         aiProcessed: true,
         aiModel: draft.usedModel,
         aiAttempts: item.aiAttempts + 1,
@@ -520,6 +742,14 @@ export async function handleNewsItemActionRequest(
         status: 'review' as const,
         reviewReason: draft.reviewReason || 'أُعيدت صياغته عبر Gemini وبانتظار الاعتماد.',
         updatedAt: nowIso,
+        revisions: appendItemRevision(item, {
+          at: nowIso,
+          actor: 'ai',
+          action: 'ai_processed',
+          summary: draft.keyFailoverUsed
+            ? `إعادة معالجة عبر ${draft.usedModel} (تبديل إلى ${draft.usedKeyLabel}).`
+            : `إعادة معالجة عبر ${draft.usedModel}.`,
+        }),
       };
       if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
       queueItems = [updated, ...queueItems.filter((i) => i.id !== item.id)];
@@ -532,10 +762,7 @@ export async function handleNewsItemActionRequest(
       };
       if (qIdx >= 0) queueItems[qIdx] = updated;
       await writeNewsQueue(env, { items: queueItems, logs, updatedAt: nowIso }, vaultAuth);
-      return json(
-        { ok: false, error: updated.lastError },
-        502
-      );
+      return json({ ok: false, error: updated.lastError }, 502);
     }
   } else {
     return json({ ok: false, error: 'إجراء غير معروف.' }, 400);
@@ -595,7 +822,7 @@ export async function handleNewsArchiveOldRequest(
 }
 
 /* ============================================================================
- * ISOLATED NEWSROOM GEMINI AI SETTINGS (FOUNDER ONLY)
+ * ISOLATED NEWSROOM MULTI-KEY GEMINI AI SETTINGS (FOUNDER ONLY)
  * ============================================================================ */
 export async function handleNewsAiConfigRequest(
   request: Request,
@@ -611,7 +838,15 @@ export async function handleNewsAiConfigRequest(
   }
 
   if (request.method === 'PUT' || request.method === 'POST') {
-    let body: { apiKey?: string; model?: string; fallbackModels?: string[]; enabled?: boolean };
+    let body: {
+      apiKey?: string;
+      label?: string;
+      model?: string;
+      fallbackModels?: string[];
+      enabled?: boolean;
+      autoFailoverEnabled?: boolean;
+      preferPrimary?: boolean;
+    };
     try {
       body = (await request.json()) as typeof body;
     } catch {
@@ -633,45 +868,159 @@ export async function handleNewsAiConfigRequest(
   return json({ ok: false, error: 'Method not allowed' }, 405);
 }
 
-export async function handleNewsAiTestRequest(
+export async function handleNewsAiKeysRequest(
   request: Request,
-  env: NewsRuntimeEnv,
-  geminiCaller?: NewsGeminiCaller
+  env: NewsRuntimeEnv
 ): Promise<Response> {
   const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = toVaultAuth(auth.session);
 
-  let cred: Awaited<ReturnType<typeof resolveNewsGeminiCredential>> = null;
-  try {
-    cred = await resolveNewsGeminiCredential(env, vaultAuth);
-  } catch {
-    return json({ ok: false, error: 'تعذّر فك تشفير مفتاح Gemini المحفوظ. أعد إدخاله أو أضف NEWS_GEMINI_API_KEY.' }, 400);
+  if (request.method === 'GET') {
+    const config = await getPublicNewsAiConfig(env, vaultAuth);
+    return json({ ok: true, config });
   }
-  if (!cred) {
+
+  if (request.method === 'POST') {
+    let body: { label?: string; apiKey?: string; makePrimary?: boolean; enabled?: boolean };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return json({ ok: false, error: 'صيغة البيانات غير صالحة.' }, 400);
+    }
+    try {
+      const config = await addNewsAiKey(
+        env,
+        {
+          label: body.label,
+          apiKey: body.apiKey || '',
+          makePrimary: body.makePrimary,
+          enabled: body.enabled,
+        },
+        vaultAuth
+      );
+      return json({ ok: true, config });
+    } catch (err) {
+      return json({ ok: false, error: err instanceof Error ? err.message : 'تعذّر إضافة المفتاح.' }, 400);
+    }
+  }
+
+  return json({ ok: false, error: 'Method not allowed' }, 405);
+}
+
+export async function handleNewsAiKeyItemRequest(
+  request: Request,
+  env: NewsRuntimeEnv,
+  keyId: string
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = toVaultAuth(auth.session);
+
+  if (request.method === 'PUT' || request.method === 'PATCH') {
+    let body: { label?: string; enabled?: boolean; apiKey?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return json({ ok: false, error: 'صيغة البيانات غير صالحة.' }, 400);
+    }
+    try {
+      const config = await updateNewsAiKey(env, keyId, body, vaultAuth);
+      return json({ ok: true, config });
+    } catch (err) {
+      return json({ ok: false, error: err instanceof Error ? err.message : 'تعذّر تحديث المفتاح.' }, 400);
+    }
+  }
+
+  if (request.method === 'DELETE') {
+    try {
+      const config = await deleteNewsAiKeyById(env, keyId, vaultAuth);
+      return json({ ok: true, config });
+    } catch (err) {
+      return json({ ok: false, error: err instanceof Error ? err.message : 'تعذّر حذف المفتاح.' }, 400);
+    }
+  }
+
+  return json({ ok: false, error: 'Method not allowed' }, 405);
+}
+
+export async function handleNewsAiKeyPrimaryRequest(
+  request: Request,
+  env: NewsRuntimeEnv,
+  keyId: string
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  try {
+    const config = await setPrimaryNewsAiKey(env, keyId, toVaultAuth(auth.session));
+    return json({ ok: true, config });
+  } catch (err) {
+    return json({ ok: false, error: err instanceof Error ? err.message : 'تعذّر تعيين المفتاح الأساسي.' }, 400);
+  }
+}
+
+export async function handleNewsAiKeyReorderRequest(
+  request: Request,
+  env: NewsRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  let body: { orderedIds?: string[] };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return json({ ok: false, error: 'بيانات غير صالحة.' }, 400);
+  }
+  if (!Array.isArray(body.orderedIds)) {
+    return json({ ok: false, error: 'قائمة الترتيب مطلوبة.' }, 400);
+  }
+  const config = await reorderNewsAiKeys(env, body.orderedIds, toVaultAuth(auth.session));
+  return json({ ok: true, config });
+}
+
+export async function handleNewsAiTestRequest(
+  request: Request,
+  env: NewsRuntimeEnv,
+  geminiCaller?: NewsGeminiCaller,
+  specificKeyId?: string
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = toVaultAuth(auth.session);
+
+  const chain = await resolveNewsGeminiCredentialChain(env, vaultAuth, {
+    specificKeyId,
+    includeCooldown: true,
+  });
+
+  if (!chain.keys.length) {
     return json(
       {
         ok: false,
-        error: 'لم يُعثر على مفتاح Google Gemini في خزنة غرفة الأخبار ولا في متغيرات البيئة (NEWS_GEMINI_API_KEY / GEMINI_API_KEY).',
+        error: specificKeyId
+          ? 'المفتاح المحدد غير موجود أو تعذّر فك تشفيره.'
+          : 'لم يُعثر على أي مفتاح Google Gemini مفعّل في الخزنة ولا في متغيرات البيئة (NEWS_GEMINI_API_KEY / GEMINI_API_KEY).',
       },
       400
     );
   }
 
   const res = await testNewsGeminiConnection(
-    { apiKey: cred.apiKey, model: cred.model, fallbackModels: cred.fallbackModels },
+    {
+      keys: chain.keys,
+      autoFailover: specificKeyId ? false : chain.autoFailoverEnabled,
+      model: chain.model,
+      fallbackModels: chain.fallbackModels,
+      onKeyOutcome: async (keyId, outcome) => {
+        await recordNewsKeyOutcome(env, keyId, { ...outcome, tested: true }, vaultAuth).catch(() => undefined);
+      },
+    },
     geminiCaller
   );
-  await recordNewsAiTestResult(env, res.ok ? 'ok' : 'error', res.error, vaultAuth, res.model);
+
+  const updatedConfig = await getPublicNewsAiConfig(env, vaultAuth);
   return json({
-    ok: res.ok,
-    latencyMs: res.latencyMs,
-    model: res.model,
-    requestedModel: res.requestedModel,
-    fallbackUsed: res.fallbackUsed,
-    attempts: res.attempts,
-    httpStatus: res.httpStatus,
-    keySource: cred.keySource,
-    error: res.error,
+    ...res,
+    config: updatedConfig,
   });
 }

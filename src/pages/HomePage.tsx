@@ -77,16 +77,23 @@ const TopicShelf = memo(function TopicShelf({
   subtitle,
   items,
   to,
+  featuredLayout = false,
+  toneClass = '',
 }: {
   kicker?: string;
   title: string;
   subtitle: string;
   items: Article[];
   to: string;
+  featuredLayout?: boolean;
+  toneClass?: string;
 }) {
   if (items.length === 0) return null;
+  const displayItems = items.slice(0, 3);
+  const useSplitLayout = featuredLayout && displayItems.length >= 3;
+
   return (
-    <section className="home-section-cv space-y-5">
+    <section className={`home-section-cv space-y-6 ${toneClass}`}>
       <EditorialSectionHeader
         kicker={kicker}
         title={title}
@@ -94,11 +101,62 @@ const TopicShelf = memo(function TopicShelf({
         to={to}
         linkLabel="المزيد"
       />
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
-        {items.slice(0, 3).map((art) => (
-          <EditorialCard key={art.id} article={art} />
-        ))}
-      </div>
+      {useSplitLayout ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch">
+          <div className="lg:col-span-7">
+            <EditorialCard article={displayItems[0]} aspectClass="aspect-[16/10]" />
+          </div>
+          <div className="lg:col-span-5 flex flex-col gap-4 justify-between">
+            {displayItems.slice(1, 3).map((art) => {
+              const isPoem = art.kind === 'poem';
+              const byline = isPoem
+                ? resolvePoemPoetName(art) || art.author?.display_name || 'مجلة المساحة'
+                : art.author?.display_name || 'هيئة التحرير';
+              return (
+                <Link
+                  key={art.id}
+                  to={`/article/${art.slug}`}
+                  className="ios-tap editorial-card-hover ios-card group flex flex-row items-stretch overflow-hidden flex-1"
+                >
+                  <div className="w-36 sm:w-44 lg:w-40 xl:w-44 shrink-0 overflow-hidden bg-surface-subtle">
+                    <EditorialCardCover
+                      article={art}
+                      aspectClass="aspect-[16/10] sm:h-full"
+                      className="h-full"
+                      poemVariant="compact"
+                    />
+                  </div>
+                  <div className="p-3.5 sm:p-4 flex flex-col justify-center gap-1.5 min-w-0 flex-1">
+                    <p className="text-[11px] font-semibold text-accent truncate">
+                      {isPoem
+                        ? isIraqiPopularPoem(art)
+                          ? 'شعر شعبي عراقي'
+                          : art.poetry_type?.trim() || 'قصيدة'
+                        : art.category?.name_ar || kindLabel(art.kind)}
+                    </p>
+                    <h3
+                      className={`text-sm sm:text-[15px] font-bold text-ink leading-[1.45] line-clamp-2 group-hover:text-accent transition-colors ${
+                        isPoem ? 'font-poetry sm:text-base' : ''
+                      }`}
+                    >
+                      {art.title}
+                    </h3>
+                    <p className="mt-auto pt-1 text-[11px] text-ink-muted truncate">
+                      {byline}
+                    </p>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 lg:gap-6">
+          {displayItems.map((art) => (
+            <EditorialCard key={art.id} article={art} aspectClass="aspect-[16/10]" />
+          ))}
+        </div>
+      )}
     </section>
   );
 });
@@ -419,54 +477,62 @@ export function HomePage() {
     // key === 'articles'
     if (!sectionEnabled('articles') || articles.length === 0) return null;
     return (
-      <div key="articles" className="space-y-10 sm:space-y-12">
-        {/* Balanced Lead Editorial Card (compact cover proportion, never full-screen) */}
+      <div key="articles" className="space-y-12 sm:space-y-16">
+        {/* Hero Broadsheet Lead Editorial Card (balanced 16:10 visual + strong Arabic headline) */}
         {lead && (
           <section>
             <Link
               to={`/article/${lead.slug}`}
-              className="ios-tap group block editorial-lead-card ios-card-lg overflow-hidden"
+              className="ios-tap group block editorial-lead-card ios-card-lg overflow-hidden hairline"
             >
-              <div className="grid sm:grid-cols-12 items-stretch">
-                <div className="sm:col-span-6 lg:col-span-5">
+              <div className="grid lg:grid-cols-12 items-stretch">
+                <div className="lg:col-span-7 bg-surface-subtle overflow-hidden">
                   <EditorialCardCover
                     article={lead}
-                    aspectClass="aspect-[16/10] sm:aspect-[4/3]"
-                    className="h-full"
+                    aspectClass="aspect-[16/10] lg:aspect-[16/10]"
+                    className="h-full transition-transform duration-500 group-hover:scale-[1.02]"
                     poemVariant="card"
                     priority
                   />
                 </div>
-                <div className="sm:col-span-6 lg:col-span-7 p-5 sm:p-7 lg:p-10 flex flex-col justify-center space-y-3 sm:space-y-4">
-                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-ink-muted">
-                    <span className="editorial-kicker">
-                      {lead.category?.name_ar || 'المقال الافتتاحي'}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{kindLabel(lead.kind)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">{lead.reading_time_minutes} د قراءة</span>
+                <div className="lg:col-span-5 p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-5">
+                  <div className="space-y-3.5 sm:space-y-4">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                      <span className="editorial-kicker">
+                        {lead.category?.name_ar || 'المقال الافتتاحي'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{kindLabel(lead.kind)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">{lead.reading_time_minutes} د قراءة</span>
+                    </div>
+                    <h2
+                      className={`text-2xl sm:text-3xl lg:text-[2.1rem] font-bold text-ink leading-[1.3] group-hover:text-accent transition-colors line-clamp-3 ${
+                        lead.kind === 'poem' ? 'font-poetry' : ''
+                      }`}
+                    >
+                      {lead.title}
+                    </h2>
+                    {(lead.subtitle || lead.excerpt) && (
+                      <p className="text-sm sm:text-[15px] text-ink-secondary leading-[1.9] line-clamp-3 sm:line-clamp-4">
+                        {lead.subtitle || lead.excerpt}
+                      </p>
+                    )}
                   </div>
-                  <h2
-                    className={`text-xl sm:text-2xl lg:text-[1.95rem] font-bold text-ink leading-[1.32] group-hover:text-accent transition-colors line-clamp-3 ${
-                      lead.kind === 'poem' ? 'font-poetry' : ''
-                    }`}
-                  >
-                    {lead.title}
-                  </h2>
-                  {(lead.subtitle || lead.excerpt) && (
-                    <p className="text-xs sm:text-sm lg:text-[15px] text-ink-secondary leading-[1.85] line-clamp-2 sm:line-clamp-3">
-                      {lead.subtitle || lead.excerpt}
-                    </p>
-                  )}
-                  <div className="pt-3 hairline-t text-[11px] sm:text-xs text-ink-muted flex items-center gap-2">
-                    <span className="font-semibold text-ink">
-                      {lead.kind === 'poem'
-                        ? resolvePoemPoetName(lead) || lead.author?.display_name || 'مجلة المساحة'
-                        : lead.author?.display_name || 'هيئة التحرير'}
+                  <div className="pt-4 hairline-t text-xs text-ink-muted flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-semibold text-ink truncate">
+                        {lead.kind === 'poem'
+                          ? resolvePoemPoetName(lead) || lead.author?.display_name || 'مجلة المساحة'
+                          : lead.author?.display_name || 'هيئة التحرير'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="shrink-0">{formatArabicDate(lead.published_at)}</span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-accent font-semibold shrink-0 group-hover:-translate-x-0.5 transition-transform">
+                      <span>اقرأ</span>
+                      <ArrowLeft className="w-3.5 h-3.5" />
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{formatArabicDate(lead.published_at)}</span>
                   </div>
                 </div>
               </div>
@@ -474,26 +540,74 @@ export function HomePage() {
           </section>
         )}
 
-        {/* Editors' Picks — Responsive Grid (2 mobile/tablet, 3 desktop) */}
+        {/* Editors' Picks — Numbered Broadsheet Strip with varied rhythm */}
         {featured.length > 0 && (
-          <section className="space-y-5">
+          <section className="space-y-6">
             <EditorialSectionHeader
               kicker="مختارات"
               title="اختيارات هيئة التحرير"
               to={showButton('search') ? '/search' : undefined}
               linkLabel={showButton('search') ? 'عرض الكل' : undefined}
             />
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
-              {featured.map((art) => (
-                <EditorialCard key={art.id} article={art} />
-              ))}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6">
+              {featured.map((art, idx) => {
+                const isPoem = art.kind === 'poem';
+                const byline = isPoem
+                  ? resolvePoemPoetName(art) || art.author?.display_name || 'مجلة المساحة'
+                  : art.author?.display_name || 'هيئة التحرير';
+                return (
+                  <Link
+                    key={art.id}
+                    to={`/article/${art.slug}`}
+                    className="ios-tap editorial-card-hover ios-card group flex flex-col overflow-hidden h-full"
+                  >
+                    <div className="overflow-hidden bg-surface-subtle">
+                      <EditorialCardCover
+                        article={art}
+                        aspectClass="aspect-[16/10]"
+                        poemVariant="compact"
+                      />
+                    </div>
+                    <div className="p-4 sm:p-5 flex-1 flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+                        <span className="font-semibold text-accent truncate">
+                          {isPoem
+                            ? isIraqiPopularPoem(art)
+                              ? 'شعر شعبي عراقي'
+                              : art.poetry_type?.trim() || 'قصيدة'
+                            : art.category?.name_ar || kindLabel(art.kind)}
+                        </span>
+                        <span className="font-mono text-[11px] text-ink-muted/75 tabular-nums shrink-0">
+                          0{idx + 1}
+                        </span>
+                      </div>
+                      <h3
+                        className={`text-base sm:text-[17px] font-bold text-ink leading-[1.48] line-clamp-2 group-hover:text-accent transition-colors ${
+                          isPoem ? 'font-poetry sm:text-lg' : ''
+                        }`}
+                      >
+                        {art.title}
+                      </h3>
+                      {art.excerpt && (
+                        <p className="text-xs sm:text-[13px] text-ink-secondary leading-[1.8] line-clamp-2">
+                          {art.excerpt}
+                        </p>
+                      )}
+                      <div className="mt-auto pt-3 hairline-t text-[11px] text-ink-muted flex items-center justify-between gap-2">
+                        <span className="font-medium text-ink-secondary truncate">{byline}</span>
+                        <span className="shrink-0">{formatArabicDate(art.published_at)}</span>
+                      </div>
+                    </div>
+                  </Link>
+                );
+              })}
             </div>
           </section>
         )}
 
-        {/* Latest Articles — Responsive Grid (2 mobile/tablet, 3 desktop, newest first) */}
+        {/* Latest Articles — Uniform 16:10 Editorial Grid */}
         {latest.length > 0 && (
-          <section className="space-y-5">
+          <section className="space-y-6">
             <EditorialSectionHeader
               kicker="الأحدث"
               title="أحدث المقالات والمواد"
@@ -501,18 +615,18 @@ export function HomePage() {
               to={showButton('search') ? '/search' : undefined}
               linkLabel={showButton('search') ? 'الأرشيف والبحث' : undefined}
             />
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 lg:gap-6">
               {latest.map((art) => (
-                <EditorialCard key={art.id} article={art} />
+                <EditorialCard key={art.id} article={art} aspectClass="aspect-[16/10]" />
               ))}
             </div>
             {canLoadMoreLatest && (
-              <div className="pt-2 flex justify-center">
+              <div className="pt-3 flex justify-center">
                 <button
                   type="button"
                   onClick={handleLoadMoreArticles}
                   disabled={loadingMore}
-                  className="ios-tap inline-flex items-center gap-2 h-10 px-6 rounded-full bg-surface hairline text-xs sm:text-sm font-semibold text-ink hover:text-accent hover:border-accent/40 disabled:opacity-60 cursor-pointer"
+                  className="ios-tap inline-flex items-center gap-2 h-11 px-7 rounded-full bg-surface hairline text-xs sm:text-sm font-semibold text-ink hover:text-accent hover:border-accent/40 disabled:opacity-60 cursor-pointer"
                 >
                   {loadingMore ? (
                     <>
@@ -528,42 +642,53 @@ export function HomePage() {
           </section>
         )}
 
-        {/* Dynamic Editorial Topic Shelves */}
+        {/* Dynamic Editorial Topic Shelves — alternating rhythm for magazine depth */}
         <TopicShelf
+          kicker="فكر"
           title="الفكر والفلسفة"
           subtitle="قراءات تأملية وأسئلة المعنى في الفكر المعاصر"
           items={shelves.philosophy}
           to="/category/philosophy"
+          featuredLayout
         />
         {sectionEnabled('poetry') && (
           <TopicShelf
+            kicker="أدب"
             title="الشعر والأدب"
             subtitle="قصائد فصيحة ونصوص سردية وقراءات في الجماليات العربية والعالمية"
             items={shelves.poetryAndLit}
             to="/poetry"
+            featuredLayout
+            toneClass="rounded-3xl bg-surface-subtle/50 p-5 sm:p-7 hairline"
           />
         )}
         {sectionEnabled('iraqi_poetry') && (
           <TopicShelf
+            kicker="تراث عراقي"
             title="الشعر الشعبي العراقي"
             subtitle="القصيدة الشعبية العمودية والحرة والأبوذية والدارمي والزهيري والنصاوي والعتابة"
             items={shelves.iraqiPoetry}
             to="/iraqi-poetry"
+            toneClass="rounded-3xl bg-amber-50/40 dark:bg-amber-950/10 p-5 sm:p-7 border border-amber-700/15 dark:border-amber-400/15"
           />
         )}
         <TopicShelf
+          kicker="رأي"
           title="المقال والرأي"
           subtitle="مقالات هادئة ومسؤولة تقرأ التحولات الثقافية والعامة"
           items={shelves.opinion}
           to="/category/opinion"
         />
         <TopicShelf
+          kicker="لقاءات"
           title="الحوارات"
           subtitle="لقاءات فكرية وأدبية معمّقة مع الكتّاب والمفكرين"
           items={shelves.dialogues}
           to="/category/dialogues"
+          featuredLayout
         />
         <TopicShelf
+          kicker="تحرير"
           title="ملفات خاصة"
           subtitle="ملفات تحريرية جامعة لقضايا فكرية وأدبية وتاريخية"
           items={shelves.dossiers}
@@ -574,17 +699,21 @@ export function HomePage() {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-12 sm:space-y-14 animate-soft-enter">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-11 space-y-14 sm:space-y-16 animate-soft-enter">
       {/* Editorial Masthead Header */}
-      <header className="pb-6 editorial-rule-subtle flex flex-col sm:flex-row sm:items-end justify-between gap-5">
-        <div className="space-y-1.5 max-w-2xl">
-          <p className="editorial-kicker">
-            {settings.general.identity || 'عراقية المنشأ · عربية الأفق · عالمية الاهتمامات'}
-          </p>
-          <h1 className="text-3xl sm:text-4xl lg:text-[2.6rem] font-bold tracking-tight text-ink leading-[1.2]">
+      <header className="pb-7 editorial-rule-subtle flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+        <div className="space-y-2 max-w-2xl">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+            <span className="editorial-kicker">
+              {settings.general.identity || 'عراقية المنشأ · عربية الأفق · عالمية الاهتمامات'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{formatArabicDate(new Date().toISOString())}</span>
+          </div>
+          <h1 className="text-3xl sm:text-4xl lg:text-[2.85rem] font-bold tracking-tight text-ink leading-[1.18]">
             مجلة {settings.general.site_name || 'المساحة'}
           </h1>
-          <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
+          <p className="text-sm sm:text-base text-ink-secondary leading-[1.8]">
             {settings.general.tagline || 'مجلة ثقافية فكرية معاصرة'}
           </p>
         </div>
@@ -592,7 +721,7 @@ export function HomePage() {
           {showButton('categories') && (
             <Link
               to="/categories"
-              className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-surface hairline text-xs font-medium text-ink hover:text-accent whitespace-nowrap"
+              className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[42px] rounded-full bg-surface hairline text-xs font-medium text-ink hover:text-accent hover:border-accent/35 whitespace-nowrap"
             >
               <span>تصفّح الأقسام</span>
             </Link>
@@ -600,7 +729,7 @@ export function HomePage() {
           {showButton('join') && (
             <Link
               to="/join"
-              className="ios-tap inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-full bg-accent-soft text-xs font-semibold text-accent hover:opacity-90 whitespace-nowrap"
+              className="ios-tap inline-flex items-center gap-1.5 px-5 min-h-[42px] rounded-full bg-accent-soft text-xs font-semibold text-accent hover:opacity-90 whitespace-nowrap"
             >
               <PenLine className="w-3.5 h-3.5" />
               <span>انضم إلينا</span>

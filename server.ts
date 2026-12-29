@@ -29,9 +29,16 @@ import {
   handleNewsAdminConfigRequest,
   handleNewsAdminOverviewRequest,
   handleNewsAiConfigRequest,
+  handleNewsAiKeyItemRequest,
+  handleNewsAiKeyPrimaryRequest,
+  handleNewsAiKeyReorderRequest,
+  handleNewsAiKeysRequest,
   handleNewsAiTestRequest,
   handleNewsArchiveOldRequest,
+  handleNewsCoverTemplatesRequest,
   handleNewsItemActionRequest,
+  handleNewsMediaSearchRequest,
+  handleNewsMediaValidateRequest,
   handleNewsPipelineCronRequest,
   handleNewsPipelineRunRequest,
   handleNewsSourceTestRequest,
@@ -45,7 +52,8 @@ import {
   NewsGeminiError,
   type NewsGeminiCaller,
 } from './functions/_shared/news/newsAIService.ts';
-import type { NewsRuntimeEnv } from './functions/_shared/news/vault.ts';
+import { runNewsPipeline } from './functions/_shared/news/pipeline.ts';
+import { readNewsConfig, type NewsRuntimeEnv } from './functions/_shared/news/vault.ts';
 
 dotenv.config();
 
@@ -67,6 +75,8 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     NEWS_GEMINI_API_KEY: process.env.NEWS_GEMINI_API_KEY,
     GNEWS_API_KEY: process.env.GNEWS_API_KEY,
     NEWS_API_KEY: process.env.NEWS_API_KEY,
+    PEXELS_API_KEY: process.env.PEXELS_API_KEY,
+    UNSPLASH_ACCESS_KEY: process.env.UNSPLASH_ACCESS_KEY,
     OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
     AI_KEY_ENCRYPTION_SECRET: process.env.AI_KEY_ENCRYPTION_SECRET,
     NEWS_CRON_SECRET: process.env.NEWS_CRON_SECRET,
@@ -554,9 +564,15 @@ async function startServer() {
     }
   });
 
+  let newsSchedulerActive = false;
+
   app.get('/api/news/admin/overview', async (req, res) => {
     try {
-      const webRes = await handleNewsAdminOverviewRequest(toWebRequest(req), buildRuntimeEnv());
+      const webRes = await handleNewsAdminOverviewRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        { schedulerRunning: newsSchedulerActive }
+      );
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر تحميل لوحة غرفة الأخبار.' });
@@ -630,12 +646,97 @@ async function startServer() {
     }
   });
 
+  app.post('/api/news/admin/media/search', async (req, res) => {
+    try {
+      const webRes = await handleNewsMediaSearchRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر البحث عن صور الأخبار حالياً.' });
+    }
+  });
+
+  app.post('/api/news/admin/media/validate', async (req, res) => {
+    try {
+      const webRes = await handleNewsMediaValidateRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر التحقق من رابط الصورة.' });
+    }
+  });
+
+  app.all('/api/news/admin/covers/templates', async (req, res) => {
+    try {
+      const webRes = await handleNewsCoverTemplatesRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة قوالب استوديو الأغلفة.' });
+    }
+  });
+
   app.all('/api/news/ai/config', async (req, res) => {
     try {
       const webRes = await handleNewsAiConfigRequest(toWebRequest(req), buildRuntimeEnv());
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر قراءة أو حفظ إعدادات Gemini للأخبار.' });
+    }
+  });
+
+  app.all('/api/news/ai/keys', async (req, res) => {
+    try {
+      const webRes = await handleNewsAiKeysRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة مفاتيح Gemini للأخبار.' });
+    }
+  });
+
+  app.all('/api/news/ai/keys/order', async (req, res) => {
+    try {
+      const webRes = await handleNewsAiKeyReorderRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر إعادة ترتيب المفاتيح.' });
+    }
+  });
+
+  app.post('/api/news/ai/keys/:id/primary', async (req, res) => {
+    try {
+      const webRes = await handleNewsAiKeyPrimaryRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تعيين المفتاح الأساسي.' });
+    }
+  });
+
+  app.post('/api/news/ai/keys/:id/test', async (req, res) => {
+    try {
+      const webRes = await handleNewsAiTestRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        newsGeminiNodeCaller,
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر اختبار المفتاح المحدد.' });
+    }
+  });
+
+  app.all('/api/news/ai/keys/:id', async (req, res) => {
+    try {
+      const webRes = await handleNewsAiKeyItemRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث أو حذف المفتاح.' });
     }
   });
 
@@ -684,6 +785,29 @@ async function startServer() {
       });
     }
   }
+
+  // Toggleable, lock-guarded Express background Newsroom scheduler
+  let lastAutoRunMs = 0;
+  newsSchedulerActive = true;
+  setInterval(async () => {
+    try {
+      const env = buildRuntimeEnv();
+      const cfg = await readNewsConfig(env);
+      if (!cfg.engineEnabled || !cfg.autoPublish.serverSchedulerEnabled) return;
+      const intervalMs = Math.max(5, Math.min(180, cfg.autoPublish.intervalMinutes || 12)) * 60_000;
+      const now = Date.now();
+      if (now - lastAutoRunMs < intervalMs) return;
+      lastAutoRunMs = now;
+      await runNewsPipeline({
+        env,
+        trigger: 'cron',
+        mode: 'full',
+        geminiCaller: newsGeminiNodeCaller,
+      });
+    } catch (err) {
+      console.error('Newsroom background scheduler tick error:', err);
+    }
+  }, 60_000).unref();
 
   app.listen(PORT, HOST, () => {
     console.log(`ALMASAHA server listening on http://${HOST}:${PORT}`);

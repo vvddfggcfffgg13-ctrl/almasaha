@@ -7,7 +7,41 @@
  * Completely independent from magazine articles, poetry, podcasts, Smart Editor, and Ask Almasaha.
  */
 
+import { buildDefaultNewsSourcesCatalog, type NewsFeedType, type NewsSourceVerification } from './newsSourcesCatalog.ts';
+export { buildDefaultNewsSourcesCatalog, CATALOG_SUMMARY_STATS, type NewsFeedType, type NewsSourceVerification } from './newsSourcesCatalog.ts';
+
 export type NewsGeoScope = 'iraq' | 'arab' | 'global';
+
+export type NewsSectionViewId =
+  | 'all'
+  | 'breaking'
+  | 'iraq'
+  | 'politics'
+  | 'security'
+  | 'economy'
+  | 'society'
+  | 'education'
+  | 'culture'
+  | 'technology'
+  | 'sports'
+  | 'arab'
+  | 'world';
+
+export const NEWS_SECTION_TABS: ReadonlyArray<{ id: NewsSectionViewId; labelAr: string }> = [
+  { id: 'all', labelAr: 'الكل' },
+  { id: 'breaking', labelAr: 'عاجل' },
+  { id: 'iraq', labelAr: 'العراق' },
+  { id: 'politics', labelAr: 'السياسة' },
+  { id: 'security', labelAr: 'الأمن' },
+  { id: 'economy', labelAr: 'الاقتصاد' },
+  { id: 'society', labelAr: 'المجتمع' },
+  { id: 'education', labelAr: 'التعليم' },
+  { id: 'culture', labelAr: 'الثقافة' },
+  { id: 'technology', labelAr: 'التكنولوجيا' },
+  { id: 'sports', labelAr: 'الرياضة' },
+  { id: 'arab', labelAr: 'عربي' },
+  { id: 'world', labelAr: 'دولي' },
+];
 
 export type NewsCategoryId =
   | 'politics'
@@ -354,6 +388,10 @@ export interface NewsRssSource {
   categories: NewsCategoryId[];
   enabled: boolean;
   excluded: boolean;
+  priority?: number; // 1 = highest (Iraq official/primary), 2 = major, 3 = secondary
+  feedType?: NewsFeedType;
+  verificationStatus?: NewsSourceVerification;
+  providerNote?: string;
   lastFetchedAt: string | null;
   lastSuccessAt?: string | null;
   lastStatus: 'untested' | 'ok' | 'error';
@@ -400,8 +438,15 @@ export interface NewsSearchProviderConfig {
 
 export interface NewsAutoPublishConfig {
   enabled: boolean;
+  serverSchedulerEnabled?: boolean;
   intervalMinutes: number;
   maxItemsPerRun: number;
+  dailyPublishCap?: number;
+  iraqPriority?: boolean;
+  ratioIraq?: number; // e.g. 50
+  ratioArab?: number; // e.g. 30
+  ratioGlobal?: number; // e.g. 20
+  allowedAutoPublishCategories?: NewsCategoryId[];
   autoPublishNormal: boolean;
   requireReviewForSensitive: boolean;
   retryOnAiFailure: boolean;
@@ -462,6 +507,19 @@ export interface NewsAdditionalSource {
   publishedAt: string | null;
 }
 
+export interface NewsItemRevision {
+  at: string;
+  actor: 'system' | 'ai' | 'editor';
+  action: 'ingested' | 'ai_processed' | 'edited' | 'published' | 'unpublished' | 'rejected' | 'archived' | 'cover_updated' | 'source_merged';
+  summary: string;
+}
+
+export interface NewsFactAttribution {
+  claim: string;
+  sourceName: string;
+  sourceUrl?: string;
+}
+
 export interface NewsItem {
   id: string;
   slug: string;
@@ -483,7 +541,15 @@ export interface NewsItem {
   sourceId: string;
   originalTitle: string;
   additionalSources?: NewsAdditionalSource[];
+  factAttributions?: NewsFactAttribution[];
   imageUrl: string | null;
+  imageAlt?: string | null;
+  imageSourceName?: string | null;
+  imageLicense?: string | null;
+  imageIsIllustrative?: boolean;
+  coverUrl?: string | null;
+  isBreaking?: boolean;
+  importanceScore?: number;
   status: NewsItemStatus;
   reviewReason: string | null;
   isSensitive: boolean;
@@ -498,19 +564,41 @@ export interface NewsItem {
   sourceUpdatedAt?: string | null;
   fetchedAt: string;
   updatedAt: string;
+  revisions?: NewsItemRevision[];
 }
 
 export interface NewsLogEntry {
   id: string;
   at: string;
   level: 'info' | 'warning' | 'error';
-  stage: 'rss' | 'time' | 'filter' | 'dedup' | 'ai' | 'publish' | 'config' | 'cron' | 'search';
+  stage: 'rss' | 'time' | 'filter' | 'dedup' | 'ai' | 'publish' | 'config' | 'cron' | 'search' | 'media' | 'cover';
   message: string;
   sourceName?: string;
   httpStatus?: number;
 }
 
 export type NewsAiKeySource = 'vault' | 'env_news' | 'env_gemini' | 'none';
+
+export type NewsApiKeyStatus = 'untested' | 'active' | 'invalid' | 'quota_exceeded' | 'cooldown' | 'error';
+
+export interface PublicNewsApiKeyEntry {
+  id: string;
+  label: string;
+  maskedKey: string;
+  enabled: boolean;
+  isPrimary: boolean;
+  priority: number; // lower runs first (0 = primary)
+  status: NewsApiKeyStatus;
+  lastUsedAt: string | null;
+  lastTestedAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  lastHttpStatus: number | null;
+  consecutiveFailures: number;
+  cooldownUntil: string | null;
+  totalCalls: number;
+  totalFailures: number;
+}
 
 export interface NewsAiConfigResponse {
   hasKey: boolean;
@@ -520,6 +608,10 @@ export interface NewsAiConfigResponse {
   model: string;
   fallbackModels: string[];
   availableModels: Array<{ id: string; label: string; note: string; recommended?: boolean }>;
+  keys: PublicNewsApiKeyEntry[];
+  activeKeyId: string | null;
+  autoFailoverEnabled: boolean;
+  preferPrimary: boolean;
   storageBackend: 'cloudflare_kv' | 'supabase_vault' | 'server_memory';
   encryptionReady: boolean;
   encryptionSecretConfigured: boolean;
@@ -533,6 +625,7 @@ export interface NewsAdminOverview {
   config: NewsConfig;
   stats: {
     published: number;
+    todayPublished: number;
     review: number;
     pendingAi: number;
     rejected: number;
@@ -547,6 +640,12 @@ export interface NewsAdminOverview {
     rejectedNoDate: number;
     duplicates: number;
     processed: number;
+    breakingCount: number;
+    iraqCount: number;
+    arabCount: number;
+    globalCount: number;
+    schedulerRunning: boolean;
+    pipelineLocked: boolean;
     iraqNowIso: string;
     iraqNowDisplay: string;
     cutoffDisplay: string;
@@ -589,206 +688,7 @@ export const DEFAULT_NEWS_FALLBACK_MODELS: string[] = [
  * Science/Technology, Sports, and Economy.
  * Each source operates independently; one failing source never halts the pipeline.
  */
-export const DEFAULT_RSS_SOURCES: NewsRssSource[] = [
-  {
-    id: 'rss-ina',
-    name: 'وكالة الأنباء العراقية (واع)',
-    url: 'https://www.ina.iq/rss.xml',
-    countryCode: 'IQ',
-    region: 'iraq',
-    language: 'ar',
-    categories: ['politics', 'economy', 'culture', 'society', 'sports', 'education', 'health'],
-    enabled: true,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-  {
-    id: 'rss-shafaq',
-    name: 'شفق نيوز - العراق (يُعاد HTML حالياً)',
-    url: 'https://shafaq.com/ar/rss',
-    countryCode: 'IQ',
-    region: 'iraq',
-    language: 'ar',
-    categories: ['politics', 'economy', 'society', 'culture', 'security', 'sports', 'environment'],
-    enabled: false,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-  {
-    id: 'rss-baghdad-today',
-    name: 'بغداد اليوم',
-    url: 'https://baghdadtoday.news/rss.xml',
-    countryCode: 'IQ',
-    region: 'iraq',
-    language: 'ar',
-    categories: ['politics', 'society', 'economy', 'culture', 'education', 'health'],
-    enabled: true,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-  {
-    id: 'rss-bbc-ar',
-    name: 'بي بي سي عربي',
-    url: 'https://feeds.bbci.co.uk/arabic/rss.xml',
-    countryCode: 'GLOBAL',
-    region: 'global',
-    language: 'ar',
-    categories: ['politics', 'economy', 'culture', 'science', 'technology', 'health', 'society', 'art'],
-    enabled: true,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-  {
-    id: 'rss-aj-ar',
-    name: 'الجزيرة نت',
-    url: 'https://www.aljazeera.net/aljazeerarss/a7c186be-1baa-4bd4-9d80-a84db769f779/73d0e1b4-532f-45ef-b135-bfdff8b8cab9',
-    countryCode: 'QA',
-    region: 'arab',
-    language: 'ar',
-    categories: ['politics', 'economy', 'culture', 'science', 'technology', 'sports', 'society', 'environment'],
-    enabled: true,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-  {
-    id: 'rss-dw-ar',
-    name: 'DW عربية',
-    url: 'https://rss.dw.com/xml/rss-ar-all',
-    countryCode: 'DE',
-    region: 'global',
-    language: 'ar',
-    categories: ['politics', 'economy', 'culture', 'science', 'technology', 'environment', 'health', 'art'],
-    enabled: true,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-  {
-    id: 'rss-france24-ar',
-    name: 'فرانس 24 عربية',
-    url: 'https://www.france24.com/ar/rss',
-    countryCode: 'FR',
-    region: 'global',
-    language: 'ar',
-    categories: ['culture', 'art', 'literature', 'sports', 'science', 'technology', 'economy', 'politics'],
-    enabled: true,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-  {
-    id: 'rss-bbc-ar-tech',
-    name: 'بي بي سي عربي — علوم وتكنولوجيا',
-    url: 'https://feeds.bbci.co.uk/arabic/scienceandtech/rss.xml',
-    countryCode: 'GLOBAL',
-    region: 'global',
-    language: 'ar',
-    categories: ['science', 'technology', 'environment', 'health'],
-    enabled: true,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-  {
-    id: 'rss-bbc-ar-sport',
-    name: 'بي بي سي عربي — رياضة',
-    url: 'https://feeds.bbci.co.uk/arabic/sports/rss.xml',
-    countryCode: 'GLOBAL',
-    region: 'global',
-    language: 'ar',
-    categories: ['sports'],
-    enabled: true,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-  {
-    id: 'rss-alaraby-culture',
-    name: 'العربي الجديد — ثقافة وفنون',
-    url: 'https://www.alaraby.co.uk/rss',
-    countryCode: 'GLOBAL',
-    region: 'arab',
-    language: 'ar',
-    categories: ['culture', 'literature', 'art', 'society', 'economy', 'sports'],
-    enabled: true,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-  {
-    id: 'rss-skynews-ar',
-    name: 'سكاي نيوز عربية',
-    url: 'https://www.skynewsarabia.com/rss',
-    countryCode: 'AE',
-    region: 'arab',
-    language: 'ar',
-    categories: ['economy', 'technology', 'science', 'sports', 'art', 'lifestyle', 'politics'],
-    enabled: true,
-    excluded: false,
-    lastFetchedAt: null,
-    lastSuccessAt: null,
-    lastStatus: 'untested',
-    lastError: null,
-    lastItemCount: 0,
-    lastAcceptedCount: 0,
-    lastLatencyMs: null,
-  },
-];
+export const DEFAULT_RSS_SOURCES: NewsRssSource[] = buildDefaultNewsSourcesCatalog();
 
 export function createDefaultNewsConfig(): NewsConfig {
   return {
@@ -823,8 +723,15 @@ export function createDefaultNewsConfig(): NewsConfig {
     },
     autoPublish: {
       enabled: false,
+      serverSchedulerEnabled: false,
       intervalMinutes: 12,
       maxItemsPerRun: 12,
+      dailyPublishCap: 60,
+      iraqPriority: true,
+      ratioIraq: 50,
+      ratioArab: 30,
+      ratioGlobal: 20,
+      allowedAutoPublishCategories: NEWS_CATEGORIES.filter((c) => !c.sensitive).map((c) => c.id),
       autoPublishNormal: true,
       requireReviewForSensitive: true,
       retryOnAiFailure: true,
@@ -894,6 +801,23 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
             : ['culture', 'society'],
           enabled: s.enabled !== false,
           excluded: s.excluded === true,
+          priority: typeof s.priority === 'number' && s.priority >= 1 && s.priority <= 5 ? s.priority : 2,
+          feedType:
+            s.feedType === 'rss' ||
+            s.feedType === 'atom' ||
+            s.feedType === 'google_news_rss' ||
+            s.feedType === 'api' ||
+            s.feedType === 'web_only'
+              ? s.feedType
+              : 'rss',
+          verificationStatus:
+            s.verificationStatus === 'verified_ok' ||
+            s.verificationStatus === 'blocked_html' ||
+            s.verificationStatus === 'api_required' ||
+            s.verificationStatus === 'untested'
+              ? s.verificationStatus
+              : 'untested',
+          providerNote: typeof s.providerNote === 'string' ? s.providerNote : undefined,
           lastFetchedAt: typeof s.lastFetchedAt === 'string' ? s.lastFetchedAt : null,
           lastSuccessAt: typeof s.lastSuccessAt === 'string' ? s.lastSuccessAt : null,
           lastStatus: s.lastStatus === 'ok' || s.lastStatus === 'error' ? s.lastStatus : 'untested',
@@ -947,14 +871,26 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
     },
     autoPublish: {
       enabled: typeof auto.enabled === 'boolean' ? auto.enabled : false,
+      serverSchedulerEnabled: typeof auto.serverSchedulerEnabled === 'boolean' ? auto.serverSchedulerEnabled : false,
       intervalMinutes:
         typeof auto.intervalMinutes === 'number' && auto.intervalMinutes >= 5 && auto.intervalMinutes <= 180
           ? Math.round(auto.intervalMinutes)
           : 12,
       maxItemsPerRun:
-        typeof auto.maxItemsPerRun === 'number' && auto.maxItemsPerRun >= 1 && auto.maxItemsPerRun <= 30
+        typeof auto.maxItemsPerRun === 'number' && auto.maxItemsPerRun >= 1 && auto.maxItemsPerRun <= 50
           ? Math.round(auto.maxItemsPerRun)
           : 12,
+      dailyPublishCap:
+        typeof auto.dailyPublishCap === 'number' && auto.dailyPublishCap >= 1 && auto.dailyPublishCap <= 500
+          ? Math.round(auto.dailyPublishCap)
+          : 60,
+      iraqPriority: typeof auto.iraqPriority === 'boolean' ? auto.iraqPriority : true,
+      ratioIraq: typeof auto.ratioIraq === 'number' && auto.ratioIraq >= 0 && auto.ratioIraq <= 100 ? Math.round(auto.ratioIraq) : 50,
+      ratioArab: typeof auto.ratioArab === 'number' && auto.ratioArab >= 0 && auto.ratioArab <= 100 ? Math.round(auto.ratioArab) : 30,
+      ratioGlobal: typeof auto.ratioGlobal === 'number' && auto.ratioGlobal >= 0 && auto.ratioGlobal <= 100 ? Math.round(auto.ratioGlobal) : 20,
+      allowedAutoPublishCategories: Array.isArray(auto.allowedAutoPublishCategories)
+        ? (auto.allowedAutoPublishCategories.filter((c) => validCats.has(c)) as NewsCategoryId[])
+        : def.autoPublish.allowedAutoPublishCategories,
       autoPublishNormal: typeof auto.autoPublishNormal === 'boolean' ? auto.autoPublishNormal : true,
       requireReviewForSensitive:
         typeof auto.requireReviewForSensitive === 'boolean' ? auto.requireReviewForSensitive : true,
@@ -1459,4 +1395,77 @@ export function isSourceMatchingCoverage(config: NewsConfig, source: NewsRssSour
     return false;
   }
   return true;
+}
+
+const BREAKING_KEYWORDS = [
+  'عاجل', 'الآن', 'تحديث عاجل', 'نبأ عاجل', 'انفجار', 'زلزال', 'استهداف',
+  'إعلان رسمي', 'بيان عاجل', 'قرار حكومي عاجل', 'breaking', 'urgent',
+];
+
+export function detectBreakingNews(title: string, summary = ''): boolean {
+  const norm = normalizeArabicText(`${title} ${summary}`);
+  return BREAKING_KEYWORDS.some((kw) => norm.includes(normalizeArabicText(kw)));
+}
+
+export function computeNewsImportanceScore(item: {
+  region: NewsGeoScope | 'unknown';
+  isBreaking?: boolean;
+  publishedAt: string;
+  additionalSourcesCount?: number;
+  sourcePriority?: number;
+  category: NewsCategoryId;
+}, nowMs = Date.now()): number {
+  let score = 0;
+  // Iraq priority bonus
+  if (item.region === 'iraq') score += 45;
+  else if (item.region === 'arab') score += 25;
+  else score += 12;
+
+  // Breaking news boost
+  if (item.isBreaking) score += 40;
+
+  // Multi-source corroboration boost
+  if (item.additionalSourcesCount && item.additionalSourcesCount > 0) {
+    score += Math.min(25, item.additionalSourcesCount * 8);
+  }
+
+  // Source priority bonus (1 = highest)
+  if (item.sourcePriority === 1) score += 12;
+  else if (item.sourcePriority === 2) score += 6;
+
+  // Cultural/literary balance slight bonus for ALMASAHA identity
+  if (item.category === 'culture' || item.category === 'literature' || item.category === 'science') {
+    score += 6;
+  }
+
+  // Recency decay (up to +30 for news in last hour)
+  const pubMs = Date.parse(item.publishedAt) || nowMs;
+  const ageHours = Math.max(0, (nowMs - pubMs) / 3_600_000);
+  score += Math.max(0, Math.round(30 - ageHours * 2));
+
+  return Math.min(160, Math.max(1, score));
+}
+
+export function prioritizeNewsQueue<
+  T extends {
+    region: NewsGeoScope | 'unknown';
+    isBreaking?: boolean;
+    importanceScore?: number;
+    publishedAt: string;
+    category: string;
+  }
+>(items: T[], iraqPriority = true, balanceCategories = true): T[] {
+  const sorted = [...items].sort((a, b) => {
+    const breakDiff = (b.isBreaking ? 1 : 0) - (a.isBreaking ? 1 : 0);
+    if (breakDiff !== 0) return breakDiff;
+    if (iraqPriority) {
+      const regScore = (r: string) => (r === 'iraq' ? 3 : r === 'arab' ? 2 : 1);
+      const rDiff = regScore(b.region) - regScore(a.region);
+      if (rDiff !== 0) return rDiff;
+    }
+    const impDiff = (b.importanceScore ?? 0) - (a.importanceScore ?? 0);
+    if (Math.abs(impDiff) >= 12) return impDiff;
+    return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
+  });
+  return balanceCategories ? roundRobinBalanceByCategory(sorted) : sorted;
 }

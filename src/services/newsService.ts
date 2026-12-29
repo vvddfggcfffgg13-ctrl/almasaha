@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import type { SavedCoverTemplate } from '../lib/newsCoverConfig';
 import type {
   NewsAdminOverview,
   NewsAiConfigResponse,
@@ -71,12 +72,14 @@ export interface PublicNewsListResponse {
 }
 
 export async function fetchPublicNews(filters?: {
+  section?: string;
   category?: string;
   country?: string;
   governorate?: string;
   q?: string;
 }): Promise<PublicNewsListResponse> {
   const params = new URLSearchParams();
+  if (filters?.section && filters.section !== 'all') params.set('section', filters.section);
   if (filters?.category && filters.category !== 'all') params.set('category', filters.category);
   if (filters?.country && filters.country !== 'all') params.set('country', filters.country);
   if (filters?.governorate && filters.governorate !== 'all') {
@@ -147,6 +150,7 @@ export async function runNewsPipelineNow(opts?: {
   forceRetryAll?: boolean;
 }): Promise<{
   ok: boolean;
+  skippedLocked?: boolean;
   message: string;
   sourcesChecked: number;
   discovered: number;
@@ -174,12 +178,20 @@ export async function runNewsPipelineNow(opts?: {
 
 export async function performNewsItemAction(
   itemId: string,
-  action: 'publish' | 'reject' | 'archive' | 'retry_ai' | 'reprocess' | 'edit' | 'delete',
+  action: 'publish' | 'unpublish' | 'reject' | 'archive' | 'retry_ai' | 'reprocess' | 'edit' | 'delete',
   patch?: {
     title?: string;
     summary?: string;
+    body?: string;
     category?: string;
     subcategory?: string | null;
+    imageUrl?: string | null;
+    imageAlt?: string | null;
+    imageSourceName?: string | null;
+    imageLicense?: string | null;
+    imageIsIllustrative?: boolean;
+    coverUrl?: string | null;
+    isBreaking?: boolean;
   }
 ): Promise<void> {
   const headers = await getAuthHeaders();
@@ -203,7 +215,99 @@ export async function archiveOldNewsItems(olderThanDays: number): Promise<number
 }
 
 /* ============================================================================
- * ISOLATED NEWSROOM GEMINI AI SETTINGS (FOUNDER ONLY)
+ * INDEPENDENT NEWS MEDIA SEARCH & COVER TEMPLATES (FOUNDER ONLY)
+ * ============================================================================ */
+export interface NewsMediaCandidate {
+  id: string;
+  url: string;
+  thumbnailUrl: string;
+  alt: string;
+  title: string;
+  sourceName: string;
+  provider: 'wikimedia' | 'pexels' | 'unsplash';
+  license: string;
+  attribution: string;
+  width?: number;
+  height?: number;
+  isIllustrative: boolean;
+}
+
+export async function searchNewsMedia(input: {
+  query: string;
+  category?: string;
+  limit?: number;
+}): Promise<{
+  ok: boolean;
+  englishQuery: string;
+  candidates: NewsMediaCandidate[];
+  providers: Array<{ id: string; label: string; configured: boolean; count: number; note?: string }>;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/media/search', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(input),
+  });
+  return parseJson(res, 'تعذّر البحث عن صور للأخبار.');
+}
+
+export async function validateNewsImageUrl(url: string): Promise<{
+  ok: boolean;
+  url: string;
+  contentType: string | null;
+  error: string | null;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/media/validate', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ url }),
+  });
+  return res.json();
+}
+
+export async function fetchCoverTemplates(): Promise<SavedCoverTemplate[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/covers/templates', { headers, cache: 'no-store' });
+  const data = await parseJson<{ templates: SavedCoverTemplate[] }>(
+    res,
+    'تعذّر تحميل قوالب الأغلفة المحفوظة.'
+  );
+  return data.templates ?? [];
+}
+
+export async function saveCoverTemplate(
+  name: string,
+  settings: SavedCoverTemplate['settings']
+): Promise<SavedCoverTemplate[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/covers/templates', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ name, settings }),
+  });
+  const data = await parseJson<{ templates: SavedCoverTemplate[] }>(
+    res,
+    'تعذّر حفظ قالب الغلاف.'
+  );
+  return data.templates ?? [];
+}
+
+export async function deleteCoverTemplate(id: string): Promise<SavedCoverTemplate[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/news/admin/covers/templates?id=${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers,
+  });
+  const data = await parseJson<{ templates: SavedCoverTemplate[] }>(
+    res,
+    'تعذّر حذف قالب الغلاف.'
+  );
+  return data.templates ?? [];
+}
+
+/* ============================================================================
+ * ISOLATED NEWSROOM MULTI-KEY GEMINI AI SETTINGS (FOUNDER ONLY)
  * ============================================================================ */
 export async function fetchNewsAiConfig(): Promise<NewsAiConfigResponse> {
   const headers = await getAuthHeaders();
@@ -217,8 +321,11 @@ export async function fetchNewsAiConfig(): Promise<NewsAiConfigResponse> {
 
 export async function saveNewsAiSettings(input: {
   apiKey?: string;
+  label?: string;
   model?: string;
   enabled?: boolean;
+  autoFailoverEnabled?: boolean;
+  preferPrimary?: boolean;
 }): Promise<NewsAiConfigResponse> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/news/ai/config', {
@@ -233,6 +340,81 @@ export async function saveNewsAiSettings(input: {
   return data.config;
 }
 
+export async function addNewsAiKey(input: {
+  label: string;
+  apiKey: string;
+  makePrimary?: boolean;
+}): Promise<NewsAiConfigResponse> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/ai/keys', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(input),
+  });
+  const data = await parseJson<{ config: NewsAiConfigResponse }>(
+    res,
+    'تعذّر إضافة مفتاح Gemini الجديد.'
+  );
+  return data.config;
+}
+
+export async function updateNewsAiKey(
+  keyId: string,
+  input: { label?: string; enabled?: boolean; apiKey?: string }
+): Promise<NewsAiConfigResponse> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/news/ai/keys/${encodeURIComponent(keyId)}`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify(input),
+  });
+  const data = await parseJson<{ config: NewsAiConfigResponse }>(
+    res,
+    'تعذّر تحديث المفتاح.'
+  );
+  return data.config;
+}
+
+export async function deleteNewsAiKeyById(keyId: string): Promise<NewsAiConfigResponse> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/news/ai/keys/${encodeURIComponent(keyId)}`, {
+    method: 'DELETE',
+    headers,
+  });
+  const data = await parseJson<{ config: NewsAiConfigResponse }>(
+    res,
+    'تعذّر حذف المفتاح.'
+  );
+  return data.config;
+}
+
+export async function setPrimaryNewsAiKey(keyId: string): Promise<NewsAiConfigResponse> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/news/ai/keys/${encodeURIComponent(keyId)}/primary`, {
+    method: 'POST',
+    headers,
+  });
+  const data = await parseJson<{ config: NewsAiConfigResponse }>(
+    res,
+    'تعذّر تعيين المفتاح الأساسي.'
+  );
+  return data.config;
+}
+
+export async function reorderNewsAiKeys(orderedIds: string[]): Promise<NewsAiConfigResponse> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/ai/keys/order', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ orderedIds }),
+  });
+  const data = await parseJson<{ config: NewsAiConfigResponse }>(
+    res,
+    'تعذّر إعادة ترتيب المفاتيح.'
+  );
+  return data.config;
+}
+
 export async function deleteNewsAiApiKey(): Promise<NewsAiConfigResponse> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/news/ai/config', {
@@ -241,9 +423,25 @@ export async function deleteNewsAiApiKey(): Promise<NewsAiConfigResponse> {
   });
   const data = await parseJson<{ config: NewsAiConfigResponse }>(
     res,
-    'تعذّر حذف مفتاح Gemini للأخبار.'
+    'تعذّر حذف مفاتيح Gemini للأخبار.'
   );
   return data.config;
+}
+
+export async function testNewsAiKey(keyId: string): Promise<{
+  ok: boolean;
+  latencyMs: number;
+  model: string;
+  httpStatus?: number | null;
+  error: string | null;
+  config?: NewsAiConfigResponse;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/news/ai/keys/${encodeURIComponent(keyId)}/test`, {
+    method: 'POST',
+    headers,
+  });
+  return res.json();
 }
 
 export async function testNewsAiConnection(): Promise<{
@@ -252,10 +450,14 @@ export async function testNewsAiConnection(): Promise<{
   model: string;
   requestedModel?: string;
   fallbackUsed?: boolean;
+  keyFailoverUsed?: boolean;
+  usedKeyLabel?: string | null;
+  usedKeyMasked?: string | null;
   attempts?: number;
   httpStatus?: number | null;
   keySource?: string;
   error: string | null;
+  config?: NewsAiConfigResponse;
 }> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/news/ai/test', {

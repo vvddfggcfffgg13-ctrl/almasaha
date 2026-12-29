@@ -1,22 +1,26 @@
 /**
  * newsAIService — Independent Google Gemini AI Engine for ALMASAHA NEWS.
  *
- * RELIABILITY UPGRADE:
- *   - Exponential Backoff + Jitter retry for HTTP 429, 500, 502, 503, 504, and timeouts.
- *   - Automatic model fallback chain across verified active models:
- *       [selectedModel] -> ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']
- *   - Structured NewsGeminiError preserving httpStatus & retryable flag for the queue.
- *   - Strict API key redaction in all error messages.
- *   - Auto-classifies category AND subcategory from the comprehensive taxonomy without fabrication.
+ * RELIABILITY & MULTI-KEY FAILOVER UPGRADE:
+ *   - Multi-key automatic failover chain: Primary -> Backup 2 -> Backup 3 -> Env Fallback.
+ *   - Distinguishes permanent auth errors (401/403 -> mark invalid & switch immediately)
+ *     from temporary quota/overload/timeout errors (429/500/502/503/504 -> cooldown + switch).
+ *   - Exponential Backoff + Jitter retry across verified active models:
+ *       ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']
+ *   - Strict API key redaction in all error messages and logs.
+ *   - Extracts breaking indicator, per-fact source attribution, and English image query.
  */
 
 import {
   DEFAULT_NEWS_FALLBACK_MODELS,
+  detectBreakingNews,
   detectSubcategoryFromText,
   IRAQ_GOVERNORATES,
   NEWS_CATEGORIES,
   NEWS_COUNTRIES,
+  type NewsAiKeySource,
   type NewsCategoryId,
+  type NewsFactAttribution,
   type NewsGeoScope,
 } from '../../../src/lib/newsTypes.ts';
 
@@ -31,17 +35,35 @@ export interface NewsGeminiCallArgs {
 
 export type NewsGeminiCaller = (args: NewsGeminiCallArgs) => Promise<string>;
 
+export interface NewsFailoverKey {
+  id: string;
+  label: string;
+  apiKey: string;
+  maskedKey?: string;
+  keySource?: NewsAiKeySource;
+}
+
+export type NewsKeyOutcomeCallback = (
+  keyId: string,
+  outcome: { ok: boolean; httpStatus: number | null; error?: string | null }
+) => Promise<void> | void;
+
 export class NewsGeminiError extends Error {
   readonly httpStatus: number | null;
   readonly retryable: boolean;
   readonly model: string;
+  readonly keyId: string | null;
 
-  constructor(message: string, opts: { httpStatus?: number | null; retryable?: boolean; model?: string } = {}) {
+  constructor(
+    message: string,
+    opts: { httpStatus?: number | null; retryable?: boolean; model?: string; keyId?: string | null } = {}
+  ) {
     super(message);
     this.name = 'NewsGeminiError';
     this.httpStatus = typeof opts.httpStatus === 'number' ? opts.httpStatus : null;
     this.retryable = Boolean(opts.retryable);
     this.model = opts.model || 'unknown';
+    this.keyId = opts.keyId ?? null;
   }
 }
 
@@ -55,12 +77,20 @@ export interface ProcessedNewsDraft {
   region: NewsGeoScope | 'unknown';
   governorateId: string | null;
   keywords: string[];
+  isBreaking: boolean;
+  factAttributions: NewsFactAttribution[];
+  imageSearchQuery: string | null;
   isSensitive: boolean;
   requiresReview: boolean;
   reviewReason: string | null;
   factualCheckOk: boolean;
   usedModel: string;
+  usedKeyId: string;
+  usedKeyLabel: string;
+  usedKeyMasked: string;
+  usedKeySource: NewsAiKeySource;
   fallbackUsed: boolean;
+  keyFailoverUsed: boolean;
   attempts: number;
 }
 
@@ -107,32 +137,35 @@ export function isModelUnavailableStatus(status: number | null, message: string)
   return /NOT_FOUND|model.*not supported|unknown model|deprecated/i.test(message);
 }
 
-function sanitizeAiError(msg: string, apiKey?: string): string {
+export function sanitizeAiError(msg: string, apiKeys?: string | string[]): string {
   let clean = (msg || 'حدث خطأ غير معروف من مزود Gemini.').trim();
-  if (apiKey && apiKey.length >= 6) {
-    clean = clean.split(apiKey).join('[REDACTED]');
+  const list = Array.isArray(apiKeys) ? apiKeys : apiKeys ? [apiKeys] : [];
+  for (const k of list) {
+    if (k && k.length >= 6) {
+      clean = clean.split(k).join('[REDACTED]');
+    }
   }
   clean = clean.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED]');
   if (/API_KEY_INVALID|invalid api key|key not valid/i.test(clean)) {
-    return 'مفتاح Google Gemini غير صالح. يرجى التحقق منه في Google AI Studio.';
+    return 'مفتاح Google Gemini غير صالح (HTTP 401). يرجى التحقق منه أو استبداله.';
   }
   if (/PERMISSION_DENIED|\b403\b/i.test(clean)) {
     return 'رُفض الوصول من Google Gemini (HTTP 403). تأكد من صلاحية المفتاح.';
   }
   if (/RESOURCE_EXHAUSTED|\b429\b|quota/i.test(clean)) {
-    return 'تم تجاوز حصة استخدام Google Gemini المؤقتة (HTTP 429). سيُعاد المحاولة تلقائياً.';
+    return 'تم تجاوز حصة استخدام المفتاح مؤقتاً (HTTP 429).';
   }
   if (/\b503\b|service_unavailable|high demand|overloaded/i.test(clean)) {
-    return 'نموذج Google Gemini يشهد ضغطاً مؤقتاً (HTTP 503). حُفظ الخبر في قائمة الانتظار لإعادة المعالجة تلقائياً.';
+    return 'نموذج Google Gemini يشهد ضغطاً مؤقتاً (HTTP 503).';
   }
   if (/\b504\b|DEADLINE_EXCEEDED|AbortError|timeout|timed out/i.test(clean)) {
-    return 'انتهت مهلة الاتصال بنموذج Google Gemini (HTTP 504). حُفظ الخبر في قائمة الانتظار.';
+    return 'انتهت مهلة الاتصال بنموذج Google Gemini (HTTP 504).';
   }
   if (/\b500\b|\b502\b/i.test(clean)) {
-    return 'خطأ مؤقت في خادم Google Gemini (HTTP 5xx). حُفظ الخبر في قائمة الانتظار.';
+    return 'خطأ مؤقت في خادم Google Gemini (HTTP 5xx).';
   }
   if (/NOT_FOUND|\b404\b/i.test(clean)) {
-    return 'النموذج المحدد غير متوفر حالياً (HTTP 404). جارٍ التحويل لنموذج احتياطي.';
+    return 'النموذج المحدد غير متوفر حالياً (HTTP 404).';
   }
   return clean.slice(0, 280);
 }
@@ -141,10 +174,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * Default REST runner for Cloudflare Workers where Node SDK isn't injected.
- * Uses Gemini Interactions API (`v1beta/interactions`).
- */
 export const defaultNewsGeminiRestCaller: NewsGeminiCaller = async ({
   apiKey,
   model,
@@ -241,9 +270,7 @@ export const defaultNewsGeminiRestCaller: NewsGeminiCaller = async ({
 };
 
 /**
- * Resilient Gemini invocation with:
- *   1. Exponential Backoff + jitter for transient HTTP 429/500/502/503/504 & timeouts
- *   2. Automatic fallback across verified active models
+ * Single-key resilient invocation with Exponential Backoff + model fallback chain.
  */
 export async function callGeminiWithRetryAndFallback(opts: {
   caller: NewsGeminiCaller;
@@ -261,7 +288,7 @@ export async function callGeminiWithRetryAndFallback(opts: {
     new Set([opts.primaryModel, ...(opts.fallbackModels ?? DEFAULT_NEWS_FALLBACK_MODELS)].filter(Boolean))
   );
   const maxRetries = Math.max(0, Math.min(3, opts.maxRetriesPerModel ?? 2));
-  const baseBackoffMs = Math.max(50, Math.min(4000, opts.baseBackoffMs ?? 800));
+  const baseBackoffMs = Math.max(50, Math.min(4000, opts.baseBackoffMs ?? 700));
 
   let attempts = 0;
   let lastError: NewsGeminiError | null = null;
@@ -298,8 +325,13 @@ export async function callGeminiWithRetryAndFallback(opts: {
           model,
         });
 
-        // Auth/key errors: fail immediately without retrying other models
-        if (status === 401 || status === 403 || /مفتاح Google Gemini غير صالح/.test(cleanMsg)) {
+        // Auth/key errors (401/403): fail immediately so failover switches to next key
+        if (status === 401 || status === 403 || /غير صالح \(HTTP 401\)/.test(cleanMsg)) {
+          throw lastError;
+        }
+
+        // Quota exceeded (429): fail immediately for this key when multiple keys may be queued
+        if (status === 429 && r >= Math.min(1, maxRetries)) {
           throw lastError;
         }
 
@@ -308,15 +340,13 @@ export async function callGeminiWithRetryAndFallback(opts: {
           break;
         }
 
-        // Retry same model with exponential backoff + jitter if transient
         if (retryable && r < maxRetries) {
-          const expDelay = Math.min(4000, baseBackoffMs * Math.pow(2, r));
-          const jitter = Math.floor(Math.random() * Math.min(300, baseBackoffMs));
+          const expDelay = Math.min(3500, baseBackoffMs * Math.pow(2, r));
+          const jitter = Math.floor(Math.random() * Math.min(250, baseBackoffMs));
           await sleep(expDelay + jitter);
           continue;
         }
 
-        // Exhausted retries for this model -> move to next fallback model if retryable
         if (!retryable) {
           throw lastError;
         }
@@ -328,8 +358,104 @@ export async function callGeminiWithRetryAndFallback(opts: {
   throw lastError ?? new NewsGeminiError('تعذّر الاتصال بـ Google Gemini بعد عدة محاولات.', { retryable: true });
 }
 
+/**
+ * Multi-key failover wrapper:
+ *   Tries Primary Key -> Backup Key 2 -> Backup Key 3 ...
+ *   Records outcome per key so invalid keys (401/403) are permanently skipped
+ *   and quota/overload keys enter automatic cooldown while traffic flows seamlessly.
+ */
+export async function callGeminiWithKeyFailover(opts: {
+  caller: NewsGeminiCaller;
+  keys: NewsFailoverKey[];
+  autoFailover?: boolean;
+  primaryModel: string;
+  fallbackModels?: string[];
+  systemInstruction?: string;
+  input: string;
+  jsonSchema?: Record<string, unknown>;
+  timeoutMs?: number;
+  maxRetriesPerModel?: number;
+  baseBackoffMs?: number;
+  onKeyOutcome?: NewsKeyOutcomeCallback;
+}): Promise<{
+  text: string;
+  usedModel: string;
+  usedKey: NewsFailoverKey;
+  fallbackUsed: boolean;
+  keyFailoverUsed: boolean;
+  attempts: number;
+}> {
+  if (!opts.keys || opts.keys.length === 0) {
+    throw new NewsGeminiError('لا يوجد أي مفتاح Gemini مفعّل أو متاح حالياً.', {
+      httpStatus: 401,
+      retryable: false,
+    });
+  }
+
+  const maxKeysToTry = opts.autoFailover === false ? 1 : opts.keys.length;
+  const allSecrets = opts.keys.map((k) => k.apiKey);
+  let totalAttempts = 0;
+  let lastError: NewsGeminiError | null = null;
+
+  for (let kIdx = 0; kIdx < maxKeysToTry; kIdx += 1) {
+    const keyEntry = opts.keys[kIdx];
+    try {
+      const res = await callGeminiWithRetryAndFallback({
+        caller: opts.caller,
+        apiKey: keyEntry.apiKey,
+        primaryModel: opts.primaryModel,
+        fallbackModels: opts.fallbackModels,
+        systemInstruction: opts.systemInstruction,
+        input: opts.input,
+        jsonSchema: opts.jsonSchema,
+        timeoutMs: opts.timeoutMs,
+        maxRetriesPerModel: maxKeysToTry > 1 && kIdx < maxKeysToTry - 1
+          ? Math.min(1, opts.maxRetriesPerModel ?? 1)
+          : opts.maxRetriesPerModel ?? 1,
+        baseBackoffMs: opts.baseBackoffMs ?? 600,
+      });
+      totalAttempts += res.attempts;
+      await opts.onKeyOutcome?.(keyEntry.id, { ok: true, httpStatus: 200, error: null });
+      return {
+        text: res.text,
+        usedModel: res.usedModel,
+        usedKey: keyEntry,
+        fallbackUsed: res.fallbackUsed,
+        keyFailoverUsed: kIdx > 0,
+        attempts: totalAttempts,
+      };
+    } catch (err) {
+      const httpStatus = extractHttpStatusFromError(err);
+      const cleanMsg = sanitizeAiError(err instanceof Error ? err.message : String(err), allSecrets);
+      const retryable = isRetryableGeminiStatus(httpStatus, cleanMsg);
+      totalAttempts += 1;
+      lastError = new NewsGeminiError(cleanMsg, {
+        httpStatus,
+        retryable,
+        keyId: keyEntry.id,
+      });
+      await opts.onKeyOutcome?.(keyEntry.id, {
+        ok: false,
+        httpStatus,
+        error: cleanMsg,
+      });
+      // Continue seamlessly to next backup key for auth/quota/overload/timeout/server errors!
+      continue;
+    }
+  }
+
+  throw lastError ?? new NewsGeminiError('تعذّر الاتصال عبر جميع مفاتيح Gemini المتاحة.', { retryable: true });
+}
+
 export async function testNewsGeminiConnection(
-  args: { apiKey: string; model: string; fallbackModels?: string[] },
+  args: {
+    apiKey?: string;
+    keys?: NewsFailoverKey[];
+    autoFailover?: boolean;
+    model: string;
+    fallbackModels?: string[];
+    onKeyOutcome?: NewsKeyOutcomeCallback;
+  },
   caller?: NewsGeminiCaller
 ): Promise<{
   ok: boolean;
@@ -337,23 +463,55 @@ export async function testNewsGeminiConnection(
   model: string;
   requestedModel: string;
   fallbackUsed: boolean;
+  keyFailoverUsed: boolean;
+  usedKeyId: string | null;
+  usedKeyLabel: string | null;
+  usedKeyMasked: string | null;
+  keySource: NewsAiKeySource;
   attempts: number;
   httpStatus: number | null;
   error: string | null;
 }> {
   const run = caller ?? defaultNewsGeminiRestCaller;
   const start = Date.now();
+  const keyChain: NewsFailoverKey[] =
+    args.keys && args.keys.length > 0
+      ? args.keys
+      : args.apiKey
+      ? [{ id: 'single', label: 'المفتاح المحدد', apiKey: args.apiKey }]
+      : [];
+
+  if (keyChain.length === 0) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      model: args.model,
+      requestedModel: args.model,
+      fallbackUsed: false,
+      keyFailoverUsed: false,
+      usedKeyId: null,
+      usedKeyLabel: null,
+      usedKeyMasked: null,
+      keySource: 'none',
+      attempts: 0,
+      httpStatus: 401,
+      error: 'لا يوجد مفتاح Gemini متاح للاختبار.',
+    };
+  }
+
   try {
-    const res = await callGeminiWithRetryAndFallback({
+    const res = await callGeminiWithKeyFailover({
       caller: run,
-      apiKey: args.apiKey,
+      keys: keyChain,
+      autoFailover: args.autoFailover ?? true,
       primaryModel: args.model,
       fallbackModels: args.fallbackModels,
       systemInstruction: 'أجب بكلمة واحدة فقط: متصل',
       input: 'اختبار اتصال غرفة أخبار مجلة المساحة.',
       timeoutMs: 15_000,
       maxRetriesPerModel: 1,
-      baseBackoffMs: 600,
+      baseBackoffMs: 500,
+      onKeyOutcome: args.onKeyOutcome,
     });
     if (!res.text || !res.text.trim()) {
       throw new NewsGeminiError('استجابة فارغة من Google Gemini.', { retryable: true, model: res.usedModel });
@@ -364,6 +522,11 @@ export async function testNewsGeminiConnection(
       model: res.usedModel,
       requestedModel: args.model,
       fallbackUsed: res.fallbackUsed,
+      keyFailoverUsed: res.keyFailoverUsed,
+      usedKeyId: res.usedKey.id,
+      usedKeyLabel: res.usedKey.label,
+      usedKeyMasked: res.usedKey.maskedKey ?? null,
+      keySource: res.usedKey.keySource ?? 'vault',
       attempts: res.attempts,
       httpStatus: 200,
       error: null,
@@ -376,9 +539,17 @@ export async function testNewsGeminiConnection(
       model: args.model,
       requestedModel: args.model,
       fallbackUsed: false,
-      attempts: 1,
+      keyFailoverUsed: false,
+      usedKeyId: null,
+      usedKeyLabel: null,
+      usedKeyMasked: null,
+      keySource: keyChain[0].keySource ?? 'vault',
+      attempts: keyChain.length,
       httpStatus,
-      error: sanitizeAiError(err instanceof Error ? err.message : String(err), args.apiKey),
+      error: sanitizeAiError(
+        err instanceof Error ? err.message : String(err),
+        keyChain.map((k) => k.apiKey)
+      ),
     };
   }
 }
@@ -403,8 +574,22 @@ const NEWS_PROCESS_SCHEMA: Record<string, unknown> = {
     region: { type: 'string', enum: ['iraq', 'arab', 'global', 'unknown'] },
     governorateId: { type: 'string', description: 'معرف المحافظة العراقية عند وجود خبر عراقي محدد مثل baghdad أو diyala، أو NONE.' },
     keywords: { type: 'array', items: { type: 'string' }, description: 'من 3 إلى 6 كلمات مفتاحية عربية.' },
+    isBreaking: { type: 'boolean', description: 'صحيح فقط إذا كان الخبر عاجلاً فعلياً أو حدثاً طارئاً آنياً.' },
+    imageSearchQuery: { type: 'string', description: 'عبارة بحث فوتوغرافية إنجليزية قصيرة من كلمتين إلى 5 كلمات تمثل موضوع الخبر بدقة.' },
+    factAttributions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          claim: { type: 'string', description: 'الواقعة أو الرقم أو التصريح المنسوب للمصدر.' },
+          sourceName: { type: 'string', description: 'اسم المصدر كما ورد.' },
+        },
+        required: ['claim', 'sourceName'],
+      },
+      description: 'قائمة مختصرة بنسبة أهم الوقائع للمصدر (1 إلى 3 عناصر).',
+    },
     isSensitive: { type: 'boolean', description: 'صحيح للأخبار السياسية أو الأمنية أو النزاعات أو الادعاءات الحساسة.' },
-    requiresReview: { type: 'boolean', description: 'صحيح إذا كان الخبر غير مؤكد أو حساساً أو يحتاج تحققاً بشرياً.' },
+    requiresReview: { type: 'boolean', description: 'صحيح إذا كان الخبر غير مؤكد أو متضارباً أو حساساً أو يحتاج تحققاً بشرياً.' },
     reviewReason: { type: 'string', description: 'سبب طلب المراجعة إن وجد، وإلا نص فارغ.' },
     factualCheckOk: { type: 'boolean', description: 'صحيح إذا كانت الصياغة مستندة كلياً إلى المصدر دون اختلاق أرقام أو تصريحات.' },
   },
@@ -418,6 +603,9 @@ const NEWS_PROCESS_SCHEMA: Record<string, unknown> = {
     'region',
     'governorateId',
     'keywords',
+    'isBreaking',
+    'imageSearchQuery',
+    'factAttributions',
     'isSensitive',
     'requiresReview',
     'reviewReason',
@@ -427,52 +615,73 @@ const NEWS_PROCESS_SCHEMA: Record<string, unknown> = {
 
 export async function processNewsItemWithGemini(
   args: {
-    apiKey: string;
+    apiKey?: string;
+    keys?: NewsFailoverKey[];
+    autoFailover?: boolean;
     model: string;
     fallbackModels?: string[];
     sourceName: string;
+    sourceUrl?: string;
     originalTitle: string;
     originalText: string;
     sourceCountryCode: string;
     sourceRegion: NewsGeoScope;
+    additionalSources?: Array<{ name: string; url: string }>;
     maxRetriesPerModel?: number;
     baseBackoffMs?: number;
+    onKeyOutcome?: NewsKeyOutcomeCallback;
   },
   caller?: NewsGeminiCaller
 ): Promise<ProcessedNewsDraft> {
   const run = caller ?? defaultNewsGeminiRestCaller;
+  const keyChain: NewsFailoverKey[] =
+    args.keys && args.keys.length > 0
+      ? args.keys
+      : args.apiKey
+      ? [{ id: 'single', label: 'المفتاح المحدد', apiKey: args.apiKey }]
+      : [];
+
+  const extraSourcesText =
+    args.additionalSources && args.additionalSources.length > 0
+      ? `\nمصادر إضافية للحدث نفسه: ${args.additionalSources.map((s) => s.name).join('، ')}`
+      : '';
 
   const systemInstruction = `أنت محرر أخبار محترف في غرفة أخبار مجلة «المساحة | ALMASAHA NEWS».
 مهمتك تحليل الخبر الأصلي وإعادة صياغته بأسلوب صحفي عربي رصين ومحايد.
 قواعد صارمة لا تقبل الاستثناء:
 1. ممنوع اختلاق أي معلومة أو رقم أو تصريح أو اسم غير موجود في النص الأصلي.
 2. ممنوع نسخ الخبر الأصلي حرفياً؛ أعد الصياغة بلغة عربية صحفية سليمة ومنظمة بفقرات واضحة.
-3. لا تنسب الخبر لدولة أو محافظة عراقية عشوائياً؛ إن لم يكن الموقع واضحاً اجعل countryCode="UNKNOWN" وregion="unknown" وrequiresReview=true.
-4. لا تنشر ادعاءات غير مؤكدة كحقائق؛ ضع requiresReview=true عند وجود شك أو طابع سياسي/أمني حساس.
-5. حافظ على دقة التصنيف (لا تصنّف الأخبار الثقافية أو الفنية أو العلمية أو الرياضية كسياسة).
-6. التصنيفات الفرعية المسموحة لكل قسم: ${SUBCATEGORY_GUIDE}
-7. قائمة المحافظات العراقية المسموحة فقط: ${VALID_GOV_IDS.join(', ')}. إذا لم تكن محافظة محددة فاجعل governorateId="NONE".
-8. قائمة رموز الدول العربية والعالمية المسموحة: ${VALID_COUNTRY_CODES.join(', ')}.`;
+3. التزم بالموضوع الأصلي فقط دون حشو أو مواضيع جانبية غير مطلوبة.
+4. لا تنسب الخبر لدولة أو محافظة عراقية عشوائياً؛ إن لم يكن الموقع واضحاً اجعل countryCode="UNKNOWN" وregion="unknown" وrequiresReview=true.
+5. لا تنشر ادعاءات غير مؤكدة أو متضاربة كحقائق؛ ضع requiresReview=true عند وجود شك أو طابع سياسي/أمني حساس.
+6. انسب أهم الوقائع والأرقام والتصريحات إلى المصدر داخل factAttributions.
+7. اكتب imageSearchQuery بالإنجليزية (2 إلى 5 كلمات) لوصف صورة فوتوغرافية واقعية مطابقة لموضوع الخبر.
+8. حافظ على دقة التصنيف (لا تصنّف الأخبار الثقافية أو الفنية أو العلمية أو الرياضية كسياسة).
+9. التصنيفات الفرعية المسموحة لكل قسم: ${SUBCATEGORY_GUIDE}
+10. قائمة المحافظات العراقية المسموحة فقط: ${VALID_GOV_IDS.join(', ')}. إذا لم تكن محافظة محددة فاجعل governorateId="NONE".
+11. قائمة رموز الدول العربية والعالمية المسموحة: ${VALID_COUNTRY_CODES.join(', ')}.`;
 
-  const input = `المصدر: ${args.sourceName}
+  const input = `المصدر الأساسي: ${args.sourceName}${extraSourcesText}
 نطاق المصدر الافتراضي: ${args.sourceRegion} (${args.sourceCountryCode})
 العنوان الأصلي: ${args.originalTitle}
 النص الأصلي:
-${(args.originalText || args.originalTitle).slice(0, 3500)}
+${(args.originalText || args.originalTitle).slice(0, 3800)}
 
 أعد النتيجة بصيغة JSON مطابقة للمخطط المطلوب فقط.`;
 
-  const result = await callGeminiWithRetryAndFallback({
+  const result = await callGeminiWithKeyFailover({
     caller: run,
-    apiKey: args.apiKey,
+    keys: keyChain,
+    autoFailover: args.autoFailover ?? true,
     primaryModel: args.model,
     fallbackModels: args.fallbackModels,
     systemInstruction,
     input,
     jsonSchema: NEWS_PROCESS_SCHEMA,
     timeoutMs: 28_000,
-    maxRetriesPerModel: args.maxRetriesPerModel ?? 2,
-    baseBackoffMs: args.baseBackoffMs ?? 800,
+    maxRetriesPerModel: args.maxRetriesPerModel ?? 1,
+    baseBackoffMs: args.baseBackoffMs ?? 600,
+    onKeyOutcome: args.onKeyOutcome,
   });
 
   let parsed: Partial<ProcessedNewsDraft>;
@@ -537,6 +746,24 @@ ${(args.originalText || args.originalTitle).slice(0, 3500)}
         .slice(0, 6)
     : [];
 
+  const factAttributions: NewsFactAttribution[] = Array.isArray(parsed.factAttributions)
+    ? parsed.factAttributions
+        .filter((f): f is { claim: string; sourceName: string } => Boolean(f && f.claim && f.sourceName))
+        .slice(0, 5)
+        .map((f) => ({
+          claim: String(f.claim).trim().slice(0, 260),
+          sourceName: String(f.sourceName).trim().slice(0, 100),
+          sourceUrl: args.sourceUrl,
+        }))
+    : [];
+
+  const imageSearchQuery =
+    typeof parsed.imageSearchQuery === 'string' && parsed.imageSearchQuery.trim().length >= 3
+      ? parsed.imageSearchQuery.trim().slice(0, 90)
+      : null;
+
+  const isBreaking = Boolean(parsed.isBreaking || detectBreakingNews(args.originalTitle, title));
+
   return {
     title,
     summary,
@@ -547,6 +774,9 @@ ${(args.originalText || args.originalTitle).slice(0, 3500)}
     region,
     governorateId,
     keywords,
+    isBreaking,
+    factAttributions,
+    imageSearchQuery,
     isSensitive: Boolean(parsed.isSensitive || category === 'politics' || category === 'security'),
     requiresReview: Boolean(parsed.requiresReview || !parsed.factualCheckOk || region === 'unknown'),
     reviewReason:
@@ -555,7 +785,12 @@ ${(args.originalText || args.originalTitle).slice(0, 3500)}
         : null,
     factualCheckOk: parsed.factualCheckOk !== false,
     usedModel: result.usedModel,
+    usedKeyId: result.usedKey.id,
+    usedKeyLabel: result.usedKey.label,
+    usedKeyMasked: result.usedKey.maskedKey ?? '****',
+    usedKeySource: result.usedKey.keySource ?? 'vault',
     fallbackUsed: result.fallbackUsed,
+    keyFailoverUsed: result.keyFailoverUsed,
     attempts: result.attempts,
   };
 }

@@ -49,7 +49,7 @@ export function NewsDetailPage() {
           title: `${res.item.title} | أخبار المساحة`,
           description: res.item.summary,
           path: `/news/${res.item.slug}`,
-          image: res.item.imageUrl || undefined,
+          image: res.item.coverUrl || res.item.imageUrl || undefined,
         });
       })
       .catch((err) => {
@@ -82,7 +82,7 @@ export function NewsDetailPage() {
         <h1 className="text-xl font-bold text-ink">{error || 'الخبر غير موجود'}</h1>
         <Link
           to="/news"
-          className="ios-tap inline-flex items-center gap-2 h-10 px-5 rounded-full bg-accent text-white text-sm font-semibold"
+          className="ios-tap inline-flex items-center gap-2 h-10 px-5 rounded-lg bg-accent text-white text-sm font-semibold"
         >
           <ArrowRight className="w-4 h-4" />
           <span>العودة إلى أخبار المساحة</span>
@@ -91,6 +91,7 @@ export function NewsDetailPage() {
     );
   }
 
+  const displayMedia = item.coverUrl || item.imageUrl || '';
   const paragraphs = item.body
     .split(/\n{2,}|\r\n\r\n/)
     .map((p) => p.trim())
@@ -106,12 +107,15 @@ export function NewsDetailPage() {
           <ArrowRight className="w-4 h-4" />
           <span>جميع أخبار المساحة</span>
         </Link>
-        <span className="text-xs font-medium text-accent">ALMASAHA NEWS</span>
+        <span className="text-xs font-semibold text-accent">ALMASAHA NEWS</span>
       </div>
 
       <header className="space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-          <span className="font-semibold text-accent">
+          {item.isBreaking && (
+            <span className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold">عاجل</span>
+          )}
+          <span className="font-bold text-accent">
             {getNewsCategoryLabel(item.category)}
           </span>
           {item.subcategory && (
@@ -159,14 +163,24 @@ export function NewsDetailPage() {
         </div>
       </header>
 
-      {item.imageUrl && (
+      {displayMedia && (
         <figure className="rounded-2xl overflow-hidden bg-surface-subtle hairline">
           <img
-            src={item.imageUrl}
-            alt={item.title}
+            src={displayMedia}
+            alt={item.imageAlt || item.title}
             referrerPolicy="no-referrer"
-            className="w-full max-h-[460px] object-cover"
+            className="w-full aspect-[16/9] object-cover"
           />
+          {(item.imageSourceName || item.imageLicense || item.imageIsIllustrative) && (
+            <figcaption className="px-4 py-2 text-[11px] text-ink-muted flex flex-wrap items-center justify-between gap-2 bg-surface">
+              <span>
+                {item.imageIsIllustrative ? 'صورة توضيحية' : ''}
+                {item.imageIsIllustrative && item.imageSourceName ? ' · ' : ''}
+                {item.imageSourceName ? `المصدر: ${item.imageSourceName}` : ''}
+              </span>
+              {item.imageLicense && <span>{item.imageLicense}</span>}
+            </figcaption>
+          )}
         </figure>
       )}
 
@@ -177,6 +191,21 @@ export function NewsDetailPage() {
           <p>{item.body}</p>
         )}
       </div>
+
+      {/* Fact Attributions */}
+      {item.factAttributions && item.factAttributions.length > 0 && (
+        <section className="ios-card p-5 space-y-2.5">
+          <h2 className="text-sm font-bold text-ink">نسبة الوقائع والمصادر</h2>
+          <ul className="space-y-1.5 text-xs text-ink-secondary list-disc pr-5">
+            {item.factAttributions.map((f, i) => (
+              <li key={i}>
+                {f.claim}{' '}
+                <span className="text-ink-muted">({f.sourceName})</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Attribution & keywords */}
       <footer className="ios-card p-5 space-y-4">
@@ -242,12 +271,24 @@ export function NewsDetailPage() {
               <Link
                 key={r.id}
                 to={`/news/${r.slug}`}
-                className="ios-tap ios-card p-4 space-y-1.5 hover:border-accent/35 transition-colors"
+                className="ios-tap ios-card overflow-hidden grid grid-cols-12 hover:border-accent/35 transition-colors"
               >
-                <p className="text-[11px] font-semibold text-accent">
-                  {getNewsCategoryLabel(r.category)} · {r.governorateNameAr || r.countryNameAr}
-                </p>
-                <h3 className="text-sm font-bold text-ink leading-snug line-clamp-2">{r.title}</h3>
+                {(r.coverUrl || r.imageUrl) && (
+                  <div className="col-span-4 aspect-[16/10] sm:aspect-auto bg-surface-subtle overflow-hidden">
+                    <img
+                      src={r.coverUrl || r.imageUrl || ''}
+                      alt={r.imageAlt || r.title}
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  </div>
+                )}
+                <div className={`${r.coverUrl || r.imageUrl ? 'col-span-8' : 'col-span-12'} p-4 space-y-1.5`}>
+                  <p className="text-[11px] font-semibold text-accent">
+                    {getNewsCategoryLabel(r.category)} · {r.governorateNameAr || r.countryNameAr}
+                  </p>
+                  <h3 className="text-sm font-bold text-ink leading-snug line-clamp-2">{r.title}</h3>
+                </div>
               </Link>
             ))}
           </div>

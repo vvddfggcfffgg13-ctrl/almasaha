@@ -180,11 +180,13 @@ export const EditorialCard = memo(function EditorialCard({
   article,
   showExcerpt = true,
   priority = false,
+  aspectClass = 'aspect-[16/10]',
   className = '',
 }: {
   article: Article;
   showExcerpt?: boolean;
   priority?: boolean;
+  aspectClass?: string;
   className?: string;
 }) {
   const isPoem = article.kind === 'poem';
@@ -219,10 +221,10 @@ export const EditorialCard = memo(function EditorialCard({
       to={`/article/${article.slug}`}
       className={`ios-tap editorial-card-hover group ios-card h-full overflow-hidden flex flex-col ${className}`}
     >
-      <div className="relative overflow-hidden">
+      <div className="relative overflow-hidden bg-surface-subtle">
         <EditorialCardCover
           article={article}
-          aspectClass="aspect-[4/3]"
+          aspectClass={aspectClass}
           priority={priority}
           poemVariant="compact"
         />

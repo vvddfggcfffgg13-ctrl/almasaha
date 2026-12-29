@@ -1,39 +1,55 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
   Archive,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Clock,
+  Edit3,
   ExternalLink,
   Globe,
+  History,
   KeyRound,
   Loader2,
   Newspaper,
+  Palette,
   Play,
   Plus,
   RefreshCw,
   Rss,
   Save,
+  Search,
   ShieldCheck,
+  Star,
   Trash2,
+  Undo2,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
 import {
+  addNewsAiKey,
   archiveOldNewsItems,
   deleteNewsAiApiKey,
+  deleteNewsAiKeyById,
   fetchNewsAdminOverview,
   fetchNewsAiConfig,
   performNewsItemAction,
+  reorderNewsAiKeys,
   runNewsPipelineNow,
   saveNewsAdminConfig,
   saveNewsAiSettings,
+  setPrimaryNewsAiKey,
   testNewsAiConnection,
+  testNewsAiKey,
   testNewsRssSource,
+  updateNewsAiKey,
 } from '../../services/newsService';
 import {
+  CATALOG_SUMMARY_STATS,
   DEFAULT_TEST_CUTOFF_IRAQ_ISO,
   formatIraqDisplay,
   getCountryNameAr,
@@ -45,6 +61,7 @@ import {
   NEWS_SCOPE_PRESETS,
   type NewsAdminOverview,
   type NewsAiConfigResponse,
+  type NewsApiKeyStatus,
   type NewsCategoryId,
   type NewsConfig,
   type NewsGeoScope,
@@ -52,8 +69,46 @@ import {
   type NewsRssSource,
 } from '../../lib/newsTypes';
 import { formatArabicDate } from '../../lib/utils';
+import { NewsCoverStudio } from './NewsCoverStudio';
 
-type NewsroomTab = 'overview' | 'coverage' | 'sources' | 'gemini' | 'items' | 'automation';
+type NewsroomTab =
+  | 'overview'
+  | 'coverage'
+  | 'sources'
+  | 'gemini'
+  | 'items'
+  | 'covers'
+  | 'automation';
+
+function getKeyStatusBadge(status: NewsApiKeyStatus): { label: string; cls: string } {
+  switch (status) {
+    case 'active':
+      return { label: 'نشط', cls: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' };
+    case 'invalid':
+      return { label: 'غير صالح (401/403)', cls: 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30' };
+    case 'quota_exceeded':
+      return { label: 'تهدئة حصة (429)', cls: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30' };
+    case 'cooldown':
+      return { label: 'تهدئة مؤقتة (5xx)', cls: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30' };
+    case 'error':
+      return { label: 'خطأ مؤقت', cls: 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30' };
+    default:
+      return { label: 'غير مختبر', cls: 'bg-surface-subtle text-ink-muted border-transparent' };
+  }
+}
+
+function getVerificationBadge(src: NewsRssSource): { label: string; cls: string } {
+  switch (src.verificationStatus) {
+    case 'verified_ok':
+      return { label: 'RSS موثّق', cls: 'text-emerald-700 dark:text-emerald-400 bg-emerald-500/10' };
+    case 'blocked_html':
+      return { label: 'محجوب/HTML', cls: 'text-amber-700 dark:text-amber-400 bg-amber-500/10' };
+    case 'api_required':
+      return { label: 'يتطلب API', cls: 'text-sky-700 dark:text-sky-400 bg-sky-500/10' };
+    default:
+      return { label: 'غير مختبر', cls: 'text-ink-muted bg-surface-subtle' };
+  }
+}
 
 export function NewsroomPanel() {
   const { toast } = useToast();
@@ -67,24 +122,45 @@ export function NewsroomPanel() {
   const [testingSourceId, setTestingSourceId] = useState<string | null>(null);
   const [archiveDays, setArchiveDays] = useState(30);
   const [itemsFilter, setItemsFilter] = useState<'published' | 'review' | 'pending_ai' | 'rejected' | 'archived'>('review');
+  const [coverInitialItem, setCoverInitialItem] = useState<NewsItem | null>(null);
 
-  // New RSS source form
+  // Source filter & add state
+  const [srcQuery, setSrcQuery] = useState('');
+  const [srcRegionFilter, setSrcRegionFilter] = useState<'all' | NewsGeoScope>('all');
+  const [srcVerifyFilter, setSrcVerifyFilter] = useState<'all' | 'verified_ok' | 'blocked_html' | 'api_required'>('all');
   const [newSrcName, setNewSrcName] = useState('');
   const [newSrcUrl, setNewSrcUrl] = useState('');
   const [newSrcCountry, setNewSrcCountry] = useState('IQ');
   const [newSrcRegion, setNewSrcRegion] = useState<NewsGeoScope>('iraq');
+  const [newSrcPriority, setNewSrcPriority] = useState(1);
   const [newSrcCats, setNewSrcCats] = useState<NewsCategoryId[]>(['politics', 'economy', 'culture', 'society']);
 
-  // Isolated Newsroom Gemini key form
-  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  // Multi-key Gemini pool state
+  const [newKeyLabel, setNewKeyLabel] = useState('');
+  const [newKeyInput, setNewKeyInput] = useState('');
+  const [newKeyPrimary, setNewKeyPrimary] = useState(false);
   const [geminiModel, setGeminiModel] = useState('gemini-helium');
   const [geminiEnabled, setGeminiEnabled] = useState(true);
+  const [autoFailover, setAutoFailover] = useState(true);
+  const [preferPrimary, setPreferPrimary] = useState(true);
   const [testingGemini, setTestingGemini] = useState(false);
+  const [testingKeyId, setTestingKeyId] = useState<string | null>(null);
   const [savingGemini, setSavingGemini] = useState(false);
   const [retryingQueue, setRetryingQueue] = useState(false);
-  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+
+  // Full editorial item edit modal & revisions viewer
+  const [editingItem, setEditingItem] = useState<NewsItem | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editSummary, setEditSummary] = useState('');
+  const [editBody, setEditBody] = useState('');
   const [editCat, setEditCat] = useState<NewsCategoryId>('culture');
-  const [editSub, setEditSub] = useState<string>('');
+  const [editSub, setEditSub] = useState('');
+  const [editImageUrl, setEditImageUrl] = useState('');
+  const [editImageAlt, setEditImageAlt] = useState('');
+  const [editImageSource, setEditImageSource] = useState('');
+  const [editImageIllustrative, setEditImageIllustrative] = useState(false);
+  const [editBreaking, setEditBreaking] = useState(false);
+  const [revisionItem, setRevisionItem] = useState<NewsItem | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -98,6 +174,8 @@ export function NewsroomPanel() {
       setAiCfg(ai);
       setGeminiModel(ai.model);
       setGeminiEnabled(ai.enabled);
+      setAutoFailover(ai.autoFailoverEnabled !== false);
+      setPreferPrimary(ai.preferPrimary !== false);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تحميل بيانات غرفة الأخبار.', 'error');
     } finally {
@@ -169,6 +247,9 @@ export function NewsroomPanel() {
       url: newSrcUrl.trim(),
       countryCode: newSrcRegion === 'global' ? 'GLOBAL' : newSrcCountry,
       region: newSrcRegion,
+      priority: newSrcPriority,
+      feedType: 'rss',
+      verificationStatus: 'untested',
       categories: newSrcCats.length > 0 ? newSrcCats : ['society'],
       enabled: true,
       excluded: false,
@@ -182,38 +263,91 @@ export function NewsroomPanel() {
     setConfig(next);
     setNewSrcName('');
     setNewSrcUrl('');
-    toast('تمت إضافة المصدر للمسودة. اضغط حفظ الإعدادات لتثبيته.', 'info');
+    toast('تمت إضافة المصدر للمسودة. اضغط حفظ المصادر لتثبيته.', 'info');
   };
 
-  const handleSaveGemini = async () => {
+  const handleBulkToggleVerified = (enable: boolean) => {
+    if (!config) return;
+    const nextSources = config.sources.map((s) =>
+      s.verificationStatus === 'verified_ok' ? { ...s, enabled: enable, excluded: false } : s
+    );
+    setConfig({ ...config, sources: nextSources });
+    toast(enable ? 'تم تفعيل جميع المصادر الموثّقة في المسودة. اضغط حفظ المصادر.' : 'تم تعطيل المصادر في المسودة.', 'info');
+  };
+
+  const handleAddKey = async () => {
+    if (!newKeyInput.trim()) {
+      toast('أدخل مفتاح Google Gemini أولاً.', 'error');
+      return;
+    }
     setSavingGemini(true);
     try {
-      const saved = await saveNewsAiSettings({
-        apiKey: geminiKeyInput.trim() || undefined,
-        model: geminiModel,
-        enabled: geminiEnabled,
+      const saved = await addNewsAiKey({
+        label: newKeyLabel.trim() || `مفتاح ${((aiCfg?.keys?.length ?? 0) + 1)}`,
+        apiKey: newKeyInput.trim(),
+        makePrimary: newKeyPrimary || (aiCfg?.keys?.length ?? 0) === 0,
       });
       setAiCfg(saved);
-      setGeminiKeyInput('');
-      toast('تم حفظ إعدادات Gemini الخاصة بغرفة الأخبار بأمان وتشفير.', 'success');
+      setNewKeyInput('');
+      setNewKeyLabel('');
+      setNewKeyPrimary(false);
+      toast('تمت إضافة المفتاح المشفّر إلى مجموعة مفاتيح الأخبار.', 'success');
       await loadAll();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حفظ إعدادات Gemini.', 'error');
+      toast(err instanceof Error ? err.message : 'تعذّر إضافة المفتاح.', 'error');
     } finally {
       setSavingGemini(false);
     }
   };
 
-  const handleTestGemini = async () => {
+  const handleSaveGeminiPolicy = async () => {
+    setSavingGemini(true);
+    try {
+      const saved = await saveNewsAiSettings({
+        model: geminiModel,
+        enabled: geminiEnabled,
+        autoFailoverEnabled: autoFailover,
+        preferPrimary,
+      });
+      setAiCfg(saved);
+      toast('تم حفظ سياسة التبديل التلقائي والنموذج بنجاح.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر حفظ الإعدادات.', 'error');
+    } finally {
+      setSavingGemini(false);
+    }
+  };
+
+  const handleTestKey = async (keyId: string) => {
+    setTestingKeyId(keyId);
+    try {
+      const res = await testNewsAiKey(keyId);
+      if (res.config) setAiCfg(res.config);
+      if (res.ok) {
+        toast(`المفتاح يعمل بنجاح (${res.model} · ${res.latencyMs}ms).`, 'success');
+      } else {
+        toast(`فشل اختبار المفتاح: ${res.error || 'خطأ في الاتصال'}`, 'error');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر اختبار المفتاح.', 'error');
+    } finally {
+      setTestingKeyId(null);
+    }
+  };
+
+  const handleTestAllKeys = async () => {
     setTestingGemini(true);
     try {
       const res = await testNewsAiConnection();
+      if (res.config) setAiCfg(res.config);
       if (res.ok) {
-        toast(`اتصال Gemini ناجح (${res.model} · ${res.latencyMs}ms).`, 'success');
+        toast(
+          `اتصال Gemini ناجح (${res.model}${res.keyFailoverUsed ? ` · عبر ${res.usedKeyLabel}` : ''} · ${res.latencyMs}ms).`,
+          'success'
+        );
       } else {
-        toast(`فشل الاتصال بـ Gemini: ${res.error || 'تحقق من المفتاح'}`, 'error');
+        toast(`فشل الاتصال: ${res.error || 'تحقق من المفاتيح'}`, 'error');
       }
-      await loadAll();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر اختبار الاتصال.', 'error');
     } finally {
@@ -221,25 +355,73 @@ export function NewsroomPanel() {
     }
   };
 
-  const handleDeleteGeminiKey = async () => {
+  const handleReorderKey = async (index: number, dir: -1 | 1) => {
+    if (!aiCfg) return;
+    const targetIdx = index + dir;
+    if (targetIdx < 0 || targetIdx >= aiCfg.keys.length) return;
+    const ids = aiCfg.keys.map((k) => k.id);
+    [ids[index], ids[targetIdx]] = [ids[targetIdx], ids[index]];
+    try {
+      const updated = await reorderNewsAiKeys(ids);
+      setAiCfg(updated);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر إعادة ترتيب المفاتيح.', 'error');
+    }
+  };
+
+  const handleDeleteAllKeys = async () => {
     try {
       const next = await deleteNewsAiApiKey();
       setAiCfg(next);
-      toast('تم حذف مفتاح Gemini الخاص بغرفة الأخبار.', 'info');
+      toast('تم حذف جميع المفاتيح المحفوظة في الخزنة.', 'info');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر الحذف.', 'error');
+    }
+  };
+
+  const openEditModal = (item: NewsItem) => {
+    setEditingItem(item);
+    setEditTitle(item.title);
+    setEditSummary(item.summary);
+    setEditBody(item.body);
+    setEditCat(item.category);
+    setEditSub(item.subcategory || '');
+    setEditImageUrl(item.imageUrl || '');
+    setEditImageAlt(item.imageAlt || '');
+    setEditImageSource(item.imageSourceName || '');
+    setEditImageIllustrative(Boolean(item.imageIsIllustrative));
+    setEditBreaking(Boolean(item.isBreaking));
+  };
+
+  const handleSaveItemEdit = async () => {
+    if (!editingItem) return;
+    try {
+      await performNewsItemAction(editingItem.id, 'edit', {
+        title: editTitle.trim(),
+        summary: editSummary.trim(),
+        body: editBody.trim(),
+        category: editCat,
+        subcategory: editSub || null,
+        imageUrl: editImageUrl.trim() || null,
+        imageAlt: editImageAlt.trim() || null,
+        imageSourceName: editImageSource.trim() || null,
+        imageIsIllustrative: editImageIllustrative,
+        isBreaking: editBreaking,
+      });
+      setEditingItem(null);
+      toast('تم حفظ تعديلات الخبر وتسجيلها في سجل التعديلات.', 'success');
       await loadAll();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حذف المفتاح.', 'error');
+      toast(err instanceof Error ? err.message : 'تعذّر حفظ التعديل.', 'error');
     }
   };
 
   const handleItemAction = async (
     itemId: string,
-    action: 'publish' | 'reject' | 'archive' | 'retry_ai' | 'reprocess' | 'edit' | 'delete',
-    patch?: { title?: string; summary?: string; category?: string; subcategory?: string | null }
+    action: 'publish' | 'unpublish' | 'reject' | 'archive' | 'retry_ai' | 'reprocess' | 'delete'
   ) => {
     try {
-      await performNewsItemAction(itemId, action, patch);
-      setEditingItemId(null);
+      await performNewsItemAction(itemId, action);
       toast('تم تنفيذ الإجراء بنجاح.', 'success');
       await loadAll();
     } catch (err) {
@@ -261,6 +443,24 @@ export function NewsroomPanel() {
       toast(err instanceof Error ? err.message : 'تعذّرت أرشفة الأخبار.', 'error');
     }
   };
+
+  const filteredSources = useMemo(() => {
+    if (!config) return [];
+    const q = srcQuery.trim().toLowerCase();
+    return config.sources.filter((s) => {
+      if (srcRegionFilter !== 'all' && s.region !== srcRegionFilter) return false;
+      if (srcVerifyFilter !== 'all' && s.verificationStatus !== srcVerifyFilter) return false;
+      if (
+        q &&
+        !s.name.toLowerCase().includes(q) &&
+        !s.url.toLowerCase().includes(q) &&
+        !s.countryCode.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [config, srcQuery, srcRegionFilter, srcVerifyFilter]);
 
   if (loading && !overview) {
     return (
@@ -303,6 +503,9 @@ export function NewsroomPanel() {
   const toggleListItem = <T extends string>(list: T[], val: T): T[] =>
     list.includes(val) ? list.filter((x) => x !== val) : [...list, val];
 
+  const healthyKeysCount =
+    aiCfg?.keys?.filter((k) => k.enabled && k.status !== 'invalid').length ?? 0;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -310,11 +513,11 @@ export function NewsroomPanel() {
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2 text-xs font-semibold text-accent">
             <Newspaper className="w-4 h-4" />
-            <span>ALMASAHA NEWSROOM · مستقلة عن المحرر الذكي</span>
+            <span>ALMASAHA NEWSROOM · نظام صحفي مستقل</span>
           </div>
           <h2 className="text-xl sm:text-2xl font-bold text-ink">غرفة أخبار المساحة</h2>
           <p className="text-xs sm:text-sm text-ink-muted">
-            تحكم كامل بالنطاق الجغرافي والمحافظات العراقية والتصنيفات ومصادر RSS ومحرك Gemini المستقل للأخبار.
+            جلب متعدد المصادر، تدوير وتبديل تلقائي لمفاتيح Gemini، استوديو أغلفة الأخبار، وجدولة خادم محمية بقفل منع التداخل.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -351,11 +554,12 @@ export function NewsroomPanel() {
         {(
           [
             { id: 'overview', label: 'نظرة عامة', icon: Activity },
-            { id: 'coverage', label: 'نطاق الأخبار والدول', icon: Globe },
-            { id: 'sources', label: 'مصادر RSS', icon: Rss },
-            { id: 'gemini', label: 'إعدادات Gemini للأخبار', icon: KeyRound },
+            { id: 'coverage', label: 'النطاق والدول', icon: Globe },
+            { id: 'sources', label: `مصادر الأخبار (${config.sources.length})`, icon: Rss },
+            { id: 'gemini', label: `مفاتيح Gemini (${aiCfg?.keys?.length ?? 0})`, icon: KeyRound },
             { id: 'items', label: `الأخبار والمراجعة (${overview.stats.review + overview.stats.pendingAi})`, icon: Newspaper },
-            { id: 'automation', label: 'النشر التلقائي والسجل', icon: Clock },
+            { id: 'covers', label: 'استوديو الأغلفة', icon: Palette },
+            { id: 'automation', label: 'الجدولة والسجل', icon: Clock },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
           <button
@@ -377,28 +581,30 @@ export function NewsroomPanel() {
       {/* 1. OVERVIEW */}
       {tab === 'overview' && (
         <div className="space-y-5">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="ios-card p-4 space-y-1">
-              <p className="text-[11px] text-ink-muted">محرك الأخبار</p>
-              <p className={`text-sm font-bold ${config.engineEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600'}`}>
-                {config.engineEnabled ? 'يعمل' : 'متوقف'}
-              </p>
+              <p className="text-[11px] text-ink-muted">منشور اليوم</p>
+              <p className="text-xl font-bold text-accent tabular-nums">{overview.stats.todayPublished}</p>
             </div>
             <div className="ios-card p-4 space-y-1">
-              <p className="text-[11px] text-ink-muted">حالة Gemini للأخبار</p>
-              <p className={`text-sm font-bold ${aiCfg?.hasKey && aiCfg.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                {!aiCfg?.hasKey ? 'بانتظار المفتاح' : !aiCfg.enabled ? 'معطّل' : aiCfg.lastTestStatus === 'ok' ? 'متصل وجاهز' : aiCfg.lastTestStatus === 'error' ? 'خطأ بالاتصال' : 'محفوظ (غير مختبر)'}
-              </p>
+              <p className="text-[11px] text-ink-muted">إجمالي المنشور</p>
+              <p className="text-xl font-bold text-ink tabular-nums">{overview.stats.published}</p>
             </div>
             <div className="ios-card p-4 space-y-1">
-              <p className="text-[11px] text-ink-muted">مصادر RSS النشطة</p>
+              <p className="text-[11px] text-ink-muted">أخبار عاجلة</p>
+              <p className="text-xl font-bold text-rose-600 tabular-nums">{overview.stats.breakingCount}</p>
+            </div>
+            <div className="ios-card p-4 space-y-1">
+              <p className="text-[11px] text-ink-muted">العراق / عربي / دولي</p>
               <p className="text-sm font-bold text-ink tabular-nums">
-                {overview.stats.activeSources} / {overview.stats.totalSources}
+                {overview.stats.iraqCount} / {overview.stats.arabCount} / {overview.stats.globalCount}
               </p>
             </div>
             <div className="ios-card p-4 space-y-1">
-              <p className="text-[11px] text-ink-muted">الأخبار المنشورة</p>
-              <p className="text-xl font-bold text-accent tabular-nums">{overview.stats.published}</p>
+              <p className="text-[11px] text-ink-muted">مفاتيح Gemini الجاهزة</p>
+              <p className={`text-sm font-bold ${healthyKeysCount > 0 || aiCfg?.hasKey ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600'}`}>
+                {aiCfg?.keys?.length ? `${healthyKeysCount} / ${aiCfg.keys.length} مفعّل` : aiCfg?.hasKey ? 'متغير خادم' : 'غير مضاف'}
+              </p>
             </div>
           </div>
 
@@ -408,20 +614,26 @@ export function NewsroomPanel() {
               <p className="text-lg font-bold text-amber-600 dark:text-amber-400 tabular-nums">{overview.stats.review}</p>
             </div>
             <div className="ios-card p-4">
-              <p className="text-[11px] text-ink-muted">انتظار الذكاء</p>
+              <p className="text-[11px] text-ink-muted">انتظار المعالجة</p>
               <p className="text-lg font-bold text-ink tabular-nums">{overview.stats.pendingAi}</p>
             </div>
             <div className="ios-card p-4">
-              <p className="text-[11px] text-ink-muted">مرفوضة</p>
-              <p className="text-lg font-bold text-rose-600 dark:text-rose-400 tabular-nums">{overview.stats.rejected}</p>
+              <p className="text-[11px] text-ink-muted">مصادر سليمة / أخطاء</p>
+              <p className="text-sm font-bold tabular-nums">
+                <span className="text-emerald-600">{overview.stats.okSources}</span> /{' '}
+                <span className="text-rose-600">{overview.stats.errorSources}</span>
+              </p>
             </div>
             <div className="ios-card p-4">
-              <p className="text-[11px] text-ink-muted">مؤرشفة</p>
-              <p className="text-lg font-bold text-ink-muted tabular-nums">{overview.stats.archived}</p>
+              <p className="text-[11px] text-ink-muted">الجدولة / القفل</p>
+              <p className="text-xs font-bold text-ink mt-1">
+                {overview.stats.schedulerRunning ? 'الجدولة مفعّلة' : 'يدوي فقط'} ·{' '}
+                {overview.stats.pipelineLocked ? 'جاري التنفيذ' : 'جاهز'}
+              </p>
             </div>
           </div>
 
-          {/* Iraq clock & active cutoff strip */}
+          {/* Iraq clock & cutoff strip */}
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div className="ios-card p-4 space-y-1">
               <p className="text-[11px] text-ink-muted">الوقت الحالي في العراق (Asia/Baghdad)</p>
@@ -432,36 +644,34 @@ export function NewsroomPanel() {
               <p className="text-sm font-bold text-accent">{overview.stats.cutoffDisplay}</p>
             </div>
             <div className="ios-card p-4 space-y-1">
-              <p className="text-[11px] text-ink-muted">مزود البحث الإخباري الاحتياطي</p>
-              <p className={`text-sm font-bold ${overview.searchProviderStatus.configured ? 'text-emerald-600' : 'text-amber-600 dark:text-amber-400'}`}>
-                {overview.searchProviderStatus.configured
-                  ? `مهيأ (${overview.searchProviderStatus.provider.toUpperCase()})`
-                  : 'غير مهيأ (لا يوجد مفتاح API)'}
+              <p className="text-[11px] text-ink-muted">ملخص المصادر المفحوصة</p>
+              <p className="text-xs font-semibold text-ink-secondary">
+                {CATALOG_SUMMARY_STATS.verifiedOk} RSS موثّق · {CATALOG_SUMMARY_STATS.blockedOrHtml} محجوب · {CATALOG_SUMMARY_STATS.apiRequired} يتطلب API
               </p>
             </div>
           </div>
 
-          {/* Pipeline funnel counters */}
+          {/* Funnel counters */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="ios-card p-3.5">
-              <p className="text-[11px] text-ink-muted">مكتشف (آخر دورة)</p>
+              <p className="text-[11px] text-ink-muted">مكتشف</p>
               <p className="text-lg font-bold text-ink tabular-nums">{overview.stats.discovered}</p>
             </div>
             <div className="ios-card p-3.5">
               <p className="text-[11px] text-ink-muted">مقبول زمنياً</p>
-              <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{overview.stats.timeAccepted}</p>
+              <p className="text-lg font-bold text-emerald-600 tabular-nums">{overview.stats.timeAccepted}</p>
             </div>
             <div className="ios-card p-3.5">
-              <p className="text-[11px] text-ink-muted">مرفوض (قديم)</p>
-              <p className="text-lg font-bold text-rose-600 dark:text-rose-400 tabular-nums">{overview.stats.rejectedOld}</p>
+              <p className="text-[11px] text-ink-muted">مرفوض قديم</p>
+              <p className="text-lg font-bold text-rose-600 tabular-nums">{overview.stats.rejectedOld}</p>
             </div>
             <div className="ios-card p-3.5">
-              <p className="text-[11px] text-ink-muted">مرفوض (بلا تاريخ)</p>
-              <p className="text-lg font-bold text-rose-600 dark:text-rose-400 tabular-nums">{overview.stats.rejectedNoDate}</p>
+              <p className="text-[11px] text-ink-muted">بلا تاريخ</p>
+              <p className="text-lg font-bold text-rose-600 tabular-nums">{overview.stats.rejectedNoDate}</p>
             </div>
             <div className="ios-card p-3.5">
               <p className="text-[11px] text-ink-muted">مكرر مدموج</p>
-              <p className="text-lg font-bold text-amber-600 dark:text-amber-400 tabular-nums">{overview.stats.duplicates}</p>
+              <p className="text-lg font-bold text-amber-600 tabular-nums">{overview.stats.duplicates}</p>
             </div>
             <div className="ios-card p-3.5">
               <p className="text-[11px] text-ink-muted">عولج بـ Gemini</p>
@@ -473,7 +683,7 @@ export function NewsroomPanel() {
           <div className="ios-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-ink">ضبط تاريخ ووقت بداية الأخبار (توقيت العراق Asia/Baghdad)</h3>
+                <h3 className="text-sm font-bold text-ink">توقيت قبول الأخبار (Asia/Baghdad)</h3>
                 <p className="text-[11px] text-ink-muted">يُرفض تلقائياً أي خبر سابق لهذا التوقيت أو بلا تاريخ نشر أصلي موثوق.</p>
               </div>
               <button
@@ -500,8 +710,8 @@ export function NewsroomPanel() {
                 }
                 className="h-9 px-3 rounded-lg bg-surface hairline text-ink"
               >
-                <option value="custom">تاريخ ووقت محدد (اختبار/تغطية)</option>
-                <option value="dynamic_now">نافذة ديناميكية (آخر N ساعة)</option>
+                <option value="custom">تاريخ ووقت محدد (ISO)</option>
+                <option value="dynamic_now">آخر N ساعة (ديناميكي)</option>
               </select>
               {config.timeFilter.mode === 'custom' ? (
                 <input
@@ -519,7 +729,7 @@ export function NewsroomPanel() {
                 />
               ) : (
                 <div className="flex items-center gap-2 sm:col-span-2">
-                  <span className="text-ink-muted">قبول الأخبار المنشورة خلال آخر:</span>
+                  <span className="text-ink-muted">قبول أخبار آخر:</span>
                   <input
                     type="number"
                     min={1}
@@ -540,20 +750,6 @@ export function NewsroomPanel() {
                 </div>
               )}
             </div>
-            <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline text-xs cursor-pointer">
-              <span className="font-semibold text-ink">التوازن التحريري (منع هيمنة الأخبار السياسية على العرض)</span>
-              <input
-                type="checkbox"
-                checked={config.autoPublish.editorialBalance}
-                onChange={(e) =>
-                  setConfig({
-                    ...config,
-                    autoPublish: { ...config.autoPublish, editorialBalance: e.target.checked },
-                  })
-                }
-                className="w-4 h-4 accent-[var(--brand-accent)]"
-              />
-            </label>
           </div>
 
           <div className="ios-card p-5 space-y-3">
@@ -579,80 +775,65 @@ export function NewsroomPanel() {
         </div>
       )}
 
-      {/* 2. NEWS COVERAGE CONTROL */}
+      {/* 2. COVERAGE */}
       {tab === 'coverage' && (
         <div className="space-y-5">
           <div className="ios-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-ink">إعدادات نطاق الأخبار | NEWS COVERAGE CONTROL</h3>
+                <h3 className="text-base font-bold text-ink">إعدادات نطاق الأخبار والدول</h3>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  تُطبّق القواعد على الأخبار القادمة أثناء الجلب والتحليل والنشر، ولا تُحذف الأخبار القديمة تلقائياً.
+                  تُطبّق القواعد على الأخبار القادمة أثناء الجلب والتحليل والنشر.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => void handleSaveConfig()}
                 disabled={saving}
-                className="ios-tap h-9 px-4 rounded-xl bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                className="ios-tap h-9 px-4 rounded-xl bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                <Save className="w-3.5 h-3.5" />
                 <span>حفظ النطاق</span>
               </button>
             </div>
-
-            {/* Scope presets */}
-            <div className="space-y-2">
-              <p className="text-xs font-bold text-ink">اختيار سريع للنطاق الجغرافي</p>
-              <div className="flex flex-wrap gap-1.5">
-                {NEWS_SCOPE_PRESETS.map((preset) => {
-                  const active =
-                    preset.scopes.length === config.coverage.scopes.length &&
-                    preset.scopes.every((s) => config.coverage.scopes.includes(s));
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() =>
-                        setConfig({
-                          ...config,
-                          coverage: { ...config.coverage, scopes: [...preset.scopes] },
-                        })
-                      }
-                      className={`ios-tap h-8 px-3 rounded-lg text-xs font-semibold hairline cursor-pointer ${
-                        active
-                          ? 'bg-accent text-white border-accent'
-                          : 'bg-surface text-ink-secondary hover:text-ink'
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Multi-select scopes */}
-            <div className="flex flex-wrap gap-2 pt-1">
-              {(
-                [
-                  { id: 'iraq', label: 'العراق' },
-                  { id: 'arab', label: 'الدول العربية' },
-                  { id: 'global', label: 'الأخبار العالمية' },
-                ] as const
-              ).map((s) => {
-                const active = config.coverage.scopes.includes(s.id);
+            <div className="flex flex-wrap gap-1.5">
+              {NEWS_SCOPE_PRESETS.map((preset) => {
+                const active =
+                  preset.scopes.length === config.coverage.scopes.length &&
+                  preset.scopes.every((s) => config.coverage.scopes.includes(s));
                 return (
                   <button
-                    key={s.id}
+                    key={preset.id}
                     type="button"
-                    onClick={() => toggleScope(s.id)}
+                    onClick={() =>
+                      setConfig({
+                        ...config,
+                        coverage: { ...config.coverage, scopes: [...preset.scopes] },
+                      })
+                    }
+                    className={`ios-tap h-8 px-3 rounded-lg text-xs font-semibold hairline cursor-pointer ${
+                      active ? 'bg-accent text-white border-accent' : 'bg-surface text-ink-secondary'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(['iraq', 'arab', 'global'] as const).map((s) => {
+                const active = config.coverage.scopes.includes(s);
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => toggleScope(s)}
                     className={`ios-tap h-9 px-4 rounded-xl text-xs font-semibold hairline inline-flex items-center gap-1.5 cursor-pointer ${
                       active ? 'bg-accent-soft text-accent border-accent/30' : 'bg-surface text-ink-muted'
                     }`}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{s.label}</span>
+                    <span>{s === 'iraq' ? 'العراق' : s === 'arab' ? 'الدول العربية' : 'الأخبار العالمية'}</span>
                   </button>
                 );
               })}
@@ -660,14 +841,9 @@ export function NewsroomPanel() {
           </div>
 
           {/* Countries */}
-          <div className="ios-card p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-ink">التحكم بالدول (تفعيل / استبعاد)</h3>
-                <p className="text-[11px] text-ink-muted">
-                  إذا لم تحدد دولاً مسموحة بعينها، تُقبل كل دول النطاق المختار ما لم تُستبعد صراحةً. الدولة المستبعدة لا تُنشر أخبارها أبداً.
-                </p>
-              </div>
+          <div className="ios-card p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-ink">الدول المسموحة والمستبعدة</h3>
               <button
                 type="button"
                 onClick={() =>
@@ -681,28 +857,21 @@ export function NewsroomPanel() {
                 مسح القيود
               </button>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 max-h-80 overflow-y-auto pl-1">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 max-h-72 overflow-y-auto">
               {NEWS_COUNTRIES.map((c) => {
                 const isAllowed = config.coverage.allowedCountries.includes(c.code);
                 const isExcluded = config.coverage.excludedCountries.includes(c.code);
                 return (
                   <div
                     key={c.code}
-                    className={`p-2.5 rounded-xl hairline flex items-center justify-between gap-1.5 text-xs ${
-                      isExcluded
-                        ? 'bg-rose-500/10 border-rose-500/30'
-                        : isAllowed
-                        ? 'bg-emerald-500/10 border-emerald-500/30'
-                        : 'bg-surface'
+                    className={`p-2 rounded-xl hairline flex items-center justify-between gap-1 text-xs ${
+                      isExcluded ? 'bg-rose-500/10' : isAllowed ? 'bg-emerald-500/10' : 'bg-surface'
                     }`}
                   >
-                    <span className="font-medium text-ink truncate" title={c.nameAr}>
-                      {c.nameAr}
-                    </span>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <span className="truncate font-medium text-ink">{c.nameAr}</span>
+                    <div className="flex gap-1">
                       <button
                         type="button"
-                        title="تفعيل هذه الدولة فقط ضمن المسموح"
                         onClick={() =>
                           setConfig({
                             ...config,
@@ -713,15 +882,12 @@ export function NewsroomPanel() {
                             },
                           })
                         }
-                        className={`w-6 h-6 rounded-md text-[10px] font-bold cursor-pointer ${
-                          isAllowed ? 'bg-emerald-600 text-white' : 'bg-surface-subtle text-ink-muted'
-                        }`}
+                        className={`w-6 h-6 rounded text-[10px] font-bold ${isAllowed ? 'bg-emerald-600 text-white' : 'bg-surface-subtle text-ink-muted'}`}
                       >
                         ✓
                       </button>
                       <button
                         type="button"
-                        title="استبعاد الدولة"
                         onClick={() =>
                           setConfig({
                             ...config,
@@ -732,9 +898,7 @@ export function NewsroomPanel() {
                             },
                           })
                         }
-                        className={`w-6 h-6 rounded-md text-[10px] font-bold cursor-pointer ${
-                          isExcluded ? 'bg-rose-600 text-white' : 'bg-surface-subtle text-ink-muted'
-                        }`}
+                        className={`w-6 h-6 rounded text-[10px] font-bold ${isExcluded ? 'bg-rose-600 text-white' : 'bg-surface-subtle text-ink-muted'}`}
                       >
                         ✕
                       </button>
@@ -745,31 +909,19 @@ export function NewsroomPanel() {
             </div>
           </div>
 
-          {/* Iraqi governorates */}
-          <div className="ios-card p-5 space-y-4">
+          {/* 18 Iraqi Governorates */}
+          <div className="ios-card p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-ink">التحكم بالمحافظات والمناطق العراقية (18 محافظة)</h3>
-                <p className="text-[11px] text-ink-muted">
-                  يمكنك تغطية العراق بالكامل أو التركيز على محافظات محددة (مثل ديالى أو بغداد أو البصرة فقط).
-                </p>
-              </div>
+              <h3 className="text-sm font-bold text-ink">المحافظات العراقية (18 محافظة)</h3>
               <button
                 type="button"
                 onClick={() =>
                   setConfig({
                     ...config,
-                    coverage: {
-                      ...config.coverage,
-                      iraqAllGovernorates: !config.coverage.iraqAllGovernorates,
-                    },
+                    coverage: { ...config.coverage, iraqAllGovernorates: !config.coverage.iraqAllGovernorates },
                   })
                 }
-                className={`ios-tap h-8 px-3 rounded-lg text-xs font-semibold hairline cursor-pointer ${
-                  config.coverage.iraqAllGovernorates
-                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
-                    : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25'
-                }`}
+                className="ios-tap h-8 px-3 rounded-lg text-xs font-semibold hairline bg-surface"
               >
                 {config.coverage.iraqAllGovernorates ? 'العراق بالكامل مفعّل' : 'محافظات محددة فقط'}
               </button>
@@ -781,16 +933,12 @@ export function NewsroomPanel() {
                 return (
                   <div
                     key={g.id}
-                    className={`p-2 rounded-xl hairline flex items-center justify-between gap-1 text-xs ${
-                      isExcluded
-                        ? 'bg-rose-500/10 border-rose-500/30'
-                        : isAllowed && !config.coverage.iraqAllGovernorates
-                        ? 'bg-emerald-500/10 border-emerald-500/30'
-                        : 'bg-surface'
+                    className={`p-2 rounded-xl hairline flex items-center justify-between text-xs ${
+                      isExcluded ? 'bg-rose-500/10' : isAllowed && !config.coverage.iraqAllGovernorates ? 'bg-emerald-500/10' : 'bg-surface'
                     }`}
                   >
-                    <span className="truncate font-medium text-ink">{g.nameAr}</span>
-                    <div className="flex gap-0.5 shrink-0">
+                    <span className="truncate font-medium">{g.nameAr}</span>
+                    <div className="flex gap-0.5">
                       <button
                         type="button"
                         onClick={() =>
@@ -804,11 +952,7 @@ export function NewsroomPanel() {
                             },
                           })
                         }
-                        className={`w-5 h-5 rounded text-[10px] font-bold cursor-pointer ${
-                          isAllowed && !config.coverage.iraqAllGovernorates
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-surface-subtle text-ink-muted'
-                        }`}
+                        className={`w-5 h-5 rounded text-[10px] font-bold ${isAllowed && !config.coverage.iraqAllGovernorates ? 'bg-emerald-600 text-white' : 'bg-surface-subtle text-ink-muted'}`}
                       >
                         ✓
                       </button>
@@ -824,9 +968,7 @@ export function NewsroomPanel() {
                             },
                           })
                         }
-                        className={`w-5 h-5 rounded text-[10px] font-bold cursor-pointer ${
-                          isExcluded ? 'bg-rose-600 text-white' : 'bg-surface-subtle text-ink-muted'
-                        }`}
+                        className={`w-5 h-5 rounded text-[10px] font-bold ${isExcluded ? 'bg-rose-600 text-white' : 'bg-surface-subtle text-ink-muted'}`}
                       >
                         ✕
                       </button>
@@ -838,12 +980,11 @@ export function NewsroomPanel() {
           </div>
 
           {/* 14 Categories */}
-          <div className="ios-card p-5 space-y-4">
-            <h3 className="text-sm font-bold text-ink">التحكم بمجالات وتصنيفات الأخبار (14 مجالاً)</h3>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+          <div className="ios-card p-5 space-y-3">
+            <h3 className="text-sm font-bold text-ink">تصنيفات الأخبار المفعّلة (14 مجالاً)</h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
               {NEWS_CATEGORIES.map((cat) => {
                 const enabled = config.coverage.enabledCategories.includes(cat.id);
-                const sensitive = config.coverage.sensitiveCategories.includes(cat.id);
                 return (
                   <button
                     key={cat.id}
@@ -857,60 +998,33 @@ export function NewsroomPanel() {
                         },
                       })
                     }
-                    className={`ios-tap p-3 rounded-xl hairline text-right space-y-1 cursor-pointer transition-colors ${
-                      enabled ? 'bg-accent-soft/60 border-accent/25' : 'bg-surface opacity-60'
+                    className={`p-2.5 rounded-xl hairline text-xs font-bold cursor-pointer ${
+                      enabled ? 'bg-accent-soft text-accent border-accent/25' : 'bg-surface opacity-55'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-bold text-ink">{cat.labelAr}</span>
-                      <span className={`w-2 h-2 rounded-full ${enabled ? 'bg-emerald-500' : 'bg-rose-400'}`} />
-                    </div>
-                    {sensitive && (
-                      <span className="block text-[10px] text-amber-700 dark:text-amber-300">
-                        حساس — للمراجعة
-                      </span>
-                    )}
+                    {cat.labelAr}
                   </button>
                 );
               })}
             </div>
-
-            <div className="pt-3 hairline-t flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-ink-secondary">
-                <span>عند عدم التأكد من موقع الخبر:</span>
-                <select
-                  value={config.coverage.uncertainLocationPolicy}
-                  onChange={(e) =>
-                    setConfig({
-                      ...config,
-                      coverage: {
-                        ...config.coverage,
-                        uncertainLocationPolicy: e.target.value === 'reject' ? 'reject' : 'review',
-                      },
-                    })
-                  }
-                  className="h-8 px-2.5 rounded-lg bg-surface hairline text-xs text-ink"
-                >
-                  <option value="review">إرساله للمراجعة البشرية (موصى به)</option>
-                  <option value="reject">رفضه وعدم نشره</option>
-                </select>
-              </div>
-              <div className="flex items-center gap-2">
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <span>أرشفة الأخبار الأقدم من:</span>
                 <input
                   type="number"
                   min={0}
                   max={365}
                   value={archiveDays}
                   onChange={(e) => setArchiveDays(Number(e.target.value) || 0)}
-                  className="w-16 h-8 px-2 rounded-lg bg-surface hairline text-xs text-center text-ink"
+                  className="w-16 h-8 px-2 rounded-lg bg-surface hairline text-center"
                 />
                 <button
                   type="button"
                   onClick={() => void handleArchiveOld()}
-                  className="ios-tap h-8 px-3 rounded-lg bg-surface hairline text-xs font-semibold text-ink hover:text-accent inline-flex items-center gap-1 cursor-pointer"
+                  className="h-8 px-3 rounded-lg bg-surface hairline text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Archive className="w-3.5 h-3.5" />
-                  <span>أرشفة الأقدم من {archiveDays} يوماً</span>
+                  <span>أرشفة</span>
                 </button>
               </div>
             </div>
@@ -918,18 +1032,18 @@ export function NewsroomPanel() {
         </div>
       )}
 
-      {/* 3. RSS SOURCES */}
+      {/* 3. SCALABLE NEWS SOURCES CATALOG */}
       {tab === 'sources' && (
         <div className="space-y-5">
           <div className="ios-card p-5 space-y-4">
             <h3 className="text-sm font-bold text-ink">إضافة مصدر RSS جديد</h3>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
               <input
                 type="text"
-                placeholder="اسم المصدر (مثال: وكالة الأنباء)"
+                placeholder="اسم المصدر"
                 value={newSrcName}
                 onChange={(e) => setNewSrcName(e.target.value)}
-                className="h-9 px-3 rounded-xl bg-surface hairline text-xs text-ink"
+                className="h-9 px-3 rounded-xl bg-surface hairline text-xs"
               />
               <input
                 type="url"
@@ -937,7 +1051,7 @@ export function NewsroomPanel() {
                 placeholder="https://example.com/rss.xml"
                 value={newSrcUrl}
                 onChange={(e) => setNewSrcUrl(e.target.value)}
-                className="h-9 px-3 rounded-xl bg-surface hairline text-xs text-ink"
+                className="h-9 px-3 rounded-xl bg-surface hairline text-xs lg:col-span-2"
               />
               <select
                 value={newSrcRegion}
@@ -947,29 +1061,39 @@ export function NewsroomPanel() {
                   if (r === 'iraq') setNewSrcCountry('IQ');
                   else if (r === 'global') setNewSrcCountry('GLOBAL');
                 }}
-                className="h-9 px-3 rounded-xl bg-surface hairline text-xs text-ink"
+                className="h-9 px-3 rounded-xl bg-surface hairline text-xs"
               >
                 <option value="iraq">العراق</option>
-                <option value="arab">دولة عربية</option>
+                <option value="arab">عربي</option>
                 <option value="global">عالمي</option>
               </select>
               <button
                 type="button"
                 onClick={handleAddSource}
-                className="ios-tap h-9 px-4 rounded-xl bg-accent text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="h-9 px-4 rounded-xl bg-accent text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>إضافة للمسودة</span>
+                <span>إضافة</span>
               </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {NEWS_CATEGORIES.slice(0, 8).map((c) => (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-ink-muted">الأولوية:</span>
+              <select
+                value={newSrcPriority}
+                onChange={(e) => setNewSrcPriority(Number(e.target.value))}
+                className="h-8 px-2 rounded-lg bg-surface hairline"
+              >
+                <option value={1}>1 — أولوية قصوى (عراقي رسمي)</option>
+                <option value={2}>2 — رئيسي</option>
+                <option value={3}>3 — ثانوي</option>
+              </select>
+              {NEWS_CATEGORIES.slice(0, 7).map((c) => (
                 <button
                   key={c.id}
                   type="button"
                   onClick={() => setNewSrcCats(toggleListItem(newSrcCats, c.id))}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium hairline cursor-pointer ${
-                    newSrcCats.includes(c.id) ? 'bg-accent-soft text-accent border-accent/25' : 'bg-surface text-ink-muted'
+                  className={`h-7 px-2 rounded-lg text-[11px] hairline cursor-pointer ${
+                    newSrcCats.includes(c.id) ? 'bg-accent-soft text-accent' : 'bg-surface text-ink-muted'
                   }`}
                 >
                   {c.labelAr}
@@ -979,256 +1103,372 @@ export function NewsroomPanel() {
           </div>
 
           <div className="ios-card overflow-hidden">
-            <div className="px-5 py-3.5 bg-surface-subtle/60 hairline-b flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-ink">قائمة المصادر ({config.sources.length})</h3>
-              <button
-                type="button"
-                onClick={() => void handleSaveConfig()}
-                disabled={saving}
-                className="ios-tap h-8 px-3.5 rounded-lg bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>حفظ المصادر</span>
-              </button>
-            </div>
-            <div className="divide-y divide-[var(--border-hairline)]">
-              {config.sources.map((src) => (
-                <div key={src.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-ink">{src.name}</span>
-                      <span className="text-[11px] text-ink-muted">
-                        {src.region === 'iraq' ? 'العراق' : src.region === 'arab' ? getCountryNameAr(src.countryCode) : 'عالمي'}
-                      </span>
-                      <span
-                        className={`text-[11px] font-semibold ${
-                          src.lastStatus === 'ok'
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : src.lastStatus === 'error'
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : 'text-ink-muted'
-                        }`}
-                      >
-                        {src.lastStatus === 'ok'
-                          ? `متصل (مستخرج ${src.lastItemCount} · مقبول ${src.lastAcceptedCount ?? 0} · ${src.lastLatencyMs ?? 0}ms)`
-                          : src.lastStatus === 'error'
-                          ? `خطأ: ${src.lastError}`
-                          : 'لم يُختبر بعد'}
-                      </span>
-                    </div>
-                    <p dir="ltr" className="text-[11px] text-ink-muted truncate text-right">
-                      {src.url}
-                    </p>
-                    {src.lastFetchedAt && (
-                      <p className="text-[10px] text-ink-muted">
-                        آخر جلب: {formatIraqDisplay(src.lastFetchedAt)}
-                        {src.lastSuccessAt ? ` · آخر نجاح: ${formatIraqDisplay(src.lastSuccessAt)}` : ''}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void handleTestSource(src)}
-                      disabled={testingSourceId === src.id}
-                      className="ios-tap h-8 px-3 rounded-lg bg-surface hairline text-xs font-semibold text-ink hover:text-accent inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      {testingSourceId === src.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                      <span>اختبار</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConfig({
-                          ...config,
-                          sources: config.sources.map((s) => (s.id === src.id ? { ...s, enabled: !s.enabled } : s)),
-                        })
-                      }
-                      className={`ios-tap h-8 px-3 rounded-lg text-xs font-semibold hairline cursor-pointer ${
-                        src.enabled ? 'bg-emerald-500/10 text-emerald-700' : 'bg-surface text-ink-muted'
-                      }`}
-                    >
-                      {src.enabled ? 'مفعّل' : 'معطّل'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConfig({
-                          ...config,
-                          sources: config.sources.filter((s) => s.id !== src.id),
-                        })
-                      }
-                      aria-label={`حذف ${src.name}`}
-                      className="ios-tap w-8 h-8 rounded-lg bg-rose-500/10 text-rose-600 inline-flex items-center justify-center cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+            <div className="px-5 py-3.5 bg-surface-subtle/60 hairline-b flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+                <div className="relative flex-1 max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-ink-muted absolute right-2.5 top-2.5" />
+                  <input
+                    value={srcQuery}
+                    onChange={(e) => setSrcQuery(e.target.value)}
+                    placeholder="ابحث في المصادر..."
+                    className="w-full h-8 pr-8 pl-2 rounded-lg bg-surface hairline text-xs"
+                  />
                 </div>
-              ))}
+                <select
+                  value={srcRegionFilter}
+                  onChange={(e) => setSrcRegionFilter(e.target.value as 'all' | NewsGeoScope)}
+                  className="h-8 px-2 rounded-lg bg-surface hairline text-xs"
+                >
+                  <option value="all">كل المناطق</option>
+                  <option value="iraq">العراق</option>
+                  <option value="arab">عربي</option>
+                  <option value="global">عالمي</option>
+                </select>
+                <select
+                  value={srcVerifyFilter}
+                  onChange={(e) =>
+                    setSrcVerifyFilter(e.target.value as 'all' | 'verified_ok' | 'blocked_html' | 'api_required')
+                  }
+                  className="h-8 px-2 rounded-lg bg-surface hairline text-xs"
+                >
+                  <option value="all">كل الحالات</option>
+                  <option value="verified_ok">موثّق يعمل</option>
+                  <option value="blocked_html">محجوب / HTML</option>
+                  <option value="api_required">يتطلب API</option>
+                </select>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleBulkToggleVerified(true)}
+                  className="h-8 px-2.5 rounded-lg bg-emerald-500/10 text-emerald-700 text-xs font-semibold cursor-pointer"
+                >
+                  تفعيل الموثّق
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveConfig()}
+                  disabled={saving}
+                  className="h-8 px-3.5 rounded-lg bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>حفظ ({filteredSources.length})</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="divide-y divide-[var(--border-hairline)] max-h-[640px] overflow-y-auto">
+              {filteredSources.map((src) => {
+                const vBadge = getVerificationBadge(src);
+                return (
+                  <div key={src.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-ink">{src.name}</span>
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${vBadge.cls}`}>
+                          {vBadge.label}
+                        </span>
+                        <span className="text-[11px] text-ink-muted">
+                          {src.region === 'iraq' ? 'العراق' : src.region === 'arab' ? getCountryNameAr(src.countryCode) : 'عالمي'} · أولوية {src.priority ?? 2}
+                        </span>
+                        {src.lastStatus === 'ok' && (
+                          <span className="text-[11px] font-semibold text-emerald-600">
+                            آخر فحص: {src.lastItemCount} خبر ({src.lastLatencyMs}ms)
+                          </span>
+                        )}
+                        {src.lastStatus === 'error' && (
+                          <span className="text-[11px] font-semibold text-rose-600">
+                            خطأ
+                          </span>
+                        )}
+                      </div>
+                      <p dir="ltr" className="text-[11px] text-ink-muted truncate text-right">{src.url}</p>
+                      {(src.providerNote || src.lastError) && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                          {src.lastError || src.providerNote}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <label className="inline-flex items-center gap-1 text-xs cursor-pointer px-2">
+                        <input
+                          type="checkbox"
+                          checked={src.enabled}
+                          onChange={(e) => {
+                            const next = config.sources.map((s) =>
+                              s.id === src.id ? { ...s, enabled: e.target.checked } : s
+                            );
+                            setConfig({ ...config, sources: next });
+                          }}
+                        />
+                        <span>مفعّل</span>
+                      </label>
+                      {src.url.startsWith('http') && (
+                        <button
+                          type="button"
+                          onClick={() => void handleTestSource(src)}
+                          disabled={testingSourceId === src.id}
+                          className="h-7 px-2.5 rounded-lg bg-surface hairline text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          {testingSourceId === src.id ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                          <span>اختبار</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfig({
+                            ...config,
+                            sources: config.sources.filter((s) => s.id !== src.id),
+                          });
+                        }}
+                        className="h-7 w-7 rounded-lg bg-rose-500/10 text-rose-600 inline-flex items-center justify-center cursor-pointer"
+                        title="حذف المصدر"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
       )}
 
-      {/* 4. ISOLATED GEMINI SETTINGS FOR NEWSROOM */}
+      {/* 4. MULTI-KEY GEMINI API POOL */}
       {tab === 'gemini' && (
         <div className="space-y-5">
-          <div className="ios-card-lg p-5 sm:p-6 space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-2 text-xs font-semibold text-accent">
-                  <KeyRound className="w-4 h-4" />
-                  <span>NEWS AI ENGINE · معالجة معزولة عن المحرر</span>
-                </div>
-                <h3 className="text-lg font-bold text-ink">إعدادات Gemini للأخبار</h3>
-                <p className="text-xs text-ink-muted leading-relaxed">
-                  أدخل مفتاح Google AI Studio الخاص بغرفة الأخبار فقط. يُشفّر المفتاح بـ AES-256-GCM في خزنة الخادم ولا يُكشف في المتصفح أو السجلات.
+          {aiCfg?.warnings && aiCfg.warnings.length > 0 && (
+            <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 space-y-1">
+              {aiCfg.warnings.map((w, i) => (
+                <p key={i} className="text-xs text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{w}</span>
                 </p>
+              ))}
+            </div>
+          )}
+
+          {/* Add new key card */}
+          <div className="ios-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-ink">إضافة مفتاح Google Gemini جديد (تشفير AES-256-GCM)</h3>
+                <p className="text-[11px] text-ink-muted">لا تُعرض المفاتيح كاملة أبداً بعد الحفظ. عند تعطل أو نفاد حصة المفتاح الأول ينتقل النظام تلقائياً للاحتياطي.</p>
               </div>
-              <a
-                href="https://aistudio.google.com/app/apikey"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ios-tap h-8 px-3 rounded-lg bg-surface hairline text-xs font-semibold text-accent inline-flex items-center gap-1.5"
+              <button
+                type="button"
+                onClick={() => void handleTestAllKeys()}
+                disabled={testingGemini}
+                className="h-8 px-3.5 rounded-lg bg-surface hairline text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <span>Google AI Studio</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+                {testingGemini ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                <span>اختبار سلسلة التبديل</span>
+              </button>
             </div>
-
-            {aiCfg && aiCfg.warnings.length > 0 && (
-              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-1">
-                {aiCfg.warnings.map((w, i) => (
-                  <p key={i} className="text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    <span>{w}</span>
-                  </p>
-                ))}
-              </div>
-            )}
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="p-4 rounded-xl bg-surface-subtle/60 space-y-1">
-                <p className="text-[11px] text-ink-muted">حالة المفتاح المخزّن</p>
-                <p className="text-sm font-bold text-ink">
-                  {aiCfg?.hasKey ? `محفوظ ومشفّر (${aiCfg.maskedKey})` : 'لا يوجد مفتاح محفوظ'}
-                </p>
-                <p className="text-[11px] text-ink-muted">
-                  المصدر:{' '}
-                  {aiCfg?.keySource === 'vault'
-                    ? 'خزنة غرفة الأخبار المشفّرة'
-                    : aiCfg?.keySource === 'env_news'
-                    ? 'متغير البيئة NEWS_GEMINI_API_KEY'
-                    : aiCfg?.keySource === 'env_gemini'
-                    ? 'متغير البيئة GEMINI_API_KEY'
-                    : 'غير مضبوط'}
-                </p>
-                {aiCfg?.fallbackModels && aiCfg.fallbackModels.length > 0 && (
-                  <p className="text-[10px] text-ink-muted">
-                    النماذج الاحتياطية: {aiCfg.fallbackModels.join(' ← ')}
-                  </p>
-                )}
-              </div>
-              <div className="p-4 rounded-xl bg-surface-subtle/60 space-y-1">
-                <p className="text-[11px] text-ink-muted">آخر اختبار اتصال</p>
-                <p className={`text-sm font-bold ${aiCfg?.lastTestStatus === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : aiCfg?.lastTestStatus === 'error' ? 'text-rose-600' : 'text-ink-muted'}`}>
-                  {aiCfg?.lastTestStatus === 'ok' ? 'متصل بنجاح' : aiCfg?.lastTestStatus === 'error' ? `خطأ: ${aiCfg.lastTestError}` : 'لم يُختبر بعد'}
-                </p>
-                {aiCfg?.lastTestedAt && (
-                  <p className="text-[11px] text-ink-muted">{formatArabicDate(aiCfg.lastTestedAt)}</p>
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-4 pt-2">
-              <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-surface hairline cursor-pointer">
-                <div>
-                  <p className="text-sm font-bold text-ink">تفعيل محرك Gemini لغرفة الأخبار</p>
-                  <p className="text-xs text-ink-muted">عند الإيقاف لا تُنشر أخبار ناقصة بل تُحفظ في انتظار المعالجة.</p>
-                </div>
+            <div className="grid sm:grid-cols-12 gap-2.5">
+              <input
+                value={newKeyLabel}
+                onChange={(e) => setNewKeyLabel(e.target.value)}
+                placeholder="التسمية (مثال: مفتاح احتياطي 2)"
+                className="h-9 px-3 rounded-xl bg-surface hairline text-xs sm:col-span-3"
+              />
+              <input
+                type="password"
+                dir="ltr"
+                value={newKeyInput}
+                onChange={(e) => setNewKeyInput(e.target.value)}
+                placeholder="AIza..."
+                className="h-9 px-3 rounded-xl bg-surface hairline text-xs sm:col-span-5"
+              />
+              <label className="flex items-center gap-1.5 text-xs sm:col-span-2 cursor-pointer px-2">
                 <input
                   type="checkbox"
-                  checked={geminiEnabled}
-                  onChange={(e) => setGeminiEnabled(e.target.checked)}
-                  className="w-4 h-4 accent-[var(--brand-accent)]"
+                  checked={newKeyPrimary}
+                  onChange={(e) => setNewKeyPrimary(e.target.checked)}
                 />
+                <span>تعيين كأساسي</span>
               </label>
+              <button
+                type="button"
+                onClick={() => void handleAddKey()}
+                disabled={savingGemini}
+                className="h-9 px-4 rounded-xl bg-accent text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 sm:col-span-2 cursor-pointer disabled:opacity-60"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>إضافة</span>
+              </button>
+            </div>
+          </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-ink">
-                  {aiCfg?.hasKey ? 'استبدال مفتاح Google AI Studio (اختياري)' : 'إدخال مفتاح Google AI Studio'}
-                </label>
-                <input
-                  type="password"
-                  dir="ltr"
-                  autoComplete="new-password"
-                  value={geminiKeyInput}
-                  onChange={(e) => setGeminiKeyInput(e.target.value)}
-                  placeholder="AIza..."
-                  className="w-full h-10 px-3.5 rounded-xl bg-surface hairline text-sm text-ink placeholder:text-ink-muted"
-                />
+          {/* Keys Table */}
+          <div className="ios-card overflow-hidden">
+            <div className="px-5 py-3.5 bg-surface-subtle/60 hairline-b flex items-center justify-between">
+              <h3 className="text-sm font-bold text-ink">مجموعة مفاتيح غرفة الأخبار ({aiCfg?.keys?.length ?? 0})</h3>
+              {(aiCfg?.keys?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteAllKeys()}
+                  className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                >
+                  حذف الكل
+                </button>
+              )}
+            </div>
+            {!aiCfg?.keys || aiCfg.keys.length === 0 ? (
+              <p className="p-6 text-center text-xs text-ink-muted">
+                لا توجد مفاتيح محفوظة في الخزنة بعد. {aiCfg?.hasKey ? `يُستخدم حالياً مفتاح من متغيرات البيئة (${aiCfg.maskedKey}).` : ''}
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {aiCfg.keys.map((k, idx) => {
+                  const badge = getKeyStatusBadge(k.status);
+                  return (
+                    <div key={k.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-ink">{k.label}</span>
+                          {k.isPrimary && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                              أساسي
+                            </span>
+                          )}
+                          <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                          <span dir="ltr" className="font-mono text-xs text-ink-muted">{k.maskedKey}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-3 text-[11px] text-ink-muted">
+                          <span>استدعاءات: {k.totalCalls}</span>
+                          <span>إخفاقات: {k.totalFailures}</span>
+                          {k.lastHttpStatus && <span>آخر HTTP: {k.lastHttpStatus}</span>}
+                          {k.cooldownUntil && Date.parse(k.cooldownUntil) > Date.now() && (
+                            <span className="text-amber-600">تهدئة حتى: {formatIraqDisplay(k.cooldownUntil)}</span>
+                          )}
+                        </div>
+                        {k.lastError && <p className="text-[11px] text-rose-600">{k.lastError}</p>}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleReorderKey(idx, -1)}
+                          disabled={idx === 0}
+                          className="h-7 w-7 rounded-lg bg-surface hairline inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                          title="رفع الأولوية"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleReorderKey(idx, 1)}
+                          disabled={idx === aiCfg.keys.length - 1}
+                          className="h-7 w-7 rounded-lg bg-surface hairline inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                          title="خفض الأولوية"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        {!k.isPrimary && (
+                          <button
+                            type="button"
+                            onClick={() => void setPrimaryNewsAiKey(k.id).then(setAiCfg)}
+                            className="h-7 px-2.5 rounded-lg bg-amber-500/10 text-amber-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Star className="w-3 h-3" />
+                            <span>أساسي</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void updateNewsAiKey(k.id, { enabled: !k.enabled }).then(setAiCfg)}
+                          className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                            k.enabled ? 'bg-emerald-500/10 text-emerald-700' : 'bg-surface-subtle text-ink-muted'
+                          }`}
+                        >
+                          {k.enabled ? 'مفعّل' : 'معطّل'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleTestKey(k.id)}
+                          disabled={testingKeyId === k.id}
+                          className="h-7 px-2.5 rounded-lg bg-surface hairline text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {testingKeyId === k.id ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                          <span>اختبار</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteNewsAiKeyById(k.id).then(setAiCfg)}
+                          className="h-7 w-7 rounded-lg bg-rose-500/10 text-rose-600 inline-flex items-center justify-center cursor-pointer"
+                          title="حذف المفتاح"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
+            )}
+          </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-ink">نموذج Gemini للأخبار</label>
+          {/* Model & Failover Policy */}
+          <div className="ios-card p-5 space-y-4">
+            <h3 className="text-sm font-bold text-ink">النموذج وسياسة التبديل التلقائي</h3>
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block text-ink-muted mb-1">نموذج Gemini الأساسي</label>
                 <select
                   value={geminiModel}
                   onChange={(e) => setGeminiModel(e.target.value)}
-                  className="w-full h-10 px-3.5 rounded-xl bg-surface hairline text-sm text-ink"
+                  className="w-full h-9 px-3 rounded-xl bg-surface hairline text-ink"
                 >
                   {(aiCfg?.availableModels ?? []).map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.label} — {m.note}
+                      {m.label}
                     </option>
                   ))}
                 </select>
               </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={handleSaveGemini}
-                  disabled={savingGemini}
-                  className="ios-tap h-10 px-5 rounded-xl bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-                >
-                  {savingGemini ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                  <span>حفظ الإعدادات والمفتاح</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleTestGemini}
-                  disabled={testingGemini || !aiCfg?.hasKey}
-                  className="ios-tap h-10 px-4 rounded-xl bg-surface hairline text-xs font-semibold text-ink hover:text-accent inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                >
-                  {testingGemini ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-                  <span>اختبار الاتصال</span>
-                </button>
-                {aiCfg?.hasKey && (
-                  <button
-                    type="button"
-                    onClick={handleDeleteGeminiKey}
-                    className="ios-tap h-10 px-4 rounded-xl bg-rose-500/10 text-rose-600 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>حذف المفتاح</span>
-                  </button>
-                )}
+              <div className="space-y-2 pt-1">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={geminiEnabled} onChange={(e) => setGeminiEnabled(e.target.checked)} />
+                  <span>تفعيل معالجة الأخبار بـ Gemini</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={autoFailover} onChange={(e) => setAutoFailover(e.target.checked)} />
+                  <span>التبديل التلقائي بين المفاتيح عند 429/503/401</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={preferPrimary} onChange={(e) => setPreferPrimary(e.target.checked)} />
+                  <span>العودة تلقائياً للمفتاح الأساسي بعد انتهاء التهدئة</span>
+                </label>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => void handleSaveGeminiPolicy()}
+              disabled={savingGemini}
+              className="h-9 px-4 rounded-xl bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>حفظ السياسة</span>
+            </button>
           </div>
         </div>
       )}
 
-      {/* 5. ITEMS & REVIEW QUEUE */}
+      {/* 5. ITEMS & REVIEW */}
       {tab === 'items' && (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                { id: 'review', label: `للمراجعة (${overview.stats.review})` },
-                { id: 'pending_ai', label: `انتظار Gemini (${overview.stats.pendingAi})` },
-                { id: 'published', label: `منشورة (${overview.stats.published})` },
+                { id: 'review', label: `قيد المراجعة (${overview.stats.review})` },
+                { id: 'published', label: `المنشورة (${overview.stats.published})` },
+                { id: 'pending_ai', label: `انتظار الذكاء (${overview.stats.pendingAi})` },
                 { id: 'rejected', label: `مرفوضة (${overview.stats.rejected})` },
                 { id: 'archived', label: `مؤرشفة (${overview.stats.archived})` },
               ] as const
@@ -1237,8 +1477,8 @@ export function NewsroomPanel() {
                 key={f.id}
                 type="button"
                 onClick={() => setItemsFilter(f.id)}
-                className={`ios-tap h-8 px-3.5 rounded-full text-xs font-semibold hairline cursor-pointer ${
-                  itemsFilter === f.id ? 'bg-accent text-white border-accent' : 'bg-surface text-ink-secondary'
+                className={`h-8 px-3 rounded-lg text-xs font-semibold hairline cursor-pointer ${
+                  itemsFilter === f.id ? 'bg-accent text-white' : 'bg-surface text-ink-secondary'
                 }`}
               >
                 {f.label}
@@ -1247,145 +1487,124 @@ export function NewsroomPanel() {
           </div>
 
           {allItemsByFilter.length === 0 ? (
-            <div className="ios-card p-10 text-center text-sm text-ink-muted">
-              لا توجد أخبار في هذه القائمة حالياً.
+            <div className="ios-card p-10 text-center text-xs text-ink-muted">
+              لا توجد أخبار ضمن هذه القائمة حالياً.
             </div>
           ) : (
             <div className="space-y-3">
               {allItemsByFilter.map((item) => (
-                <div key={item.id} className="ios-card p-4 sm:p-5 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
-                        <span className="font-semibold text-accent">{getNewsCategoryLabel(item.category)}</span>
+                <div key={item.id} className="ios-card p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    {(item.coverUrl || item.imageUrl) && (
+                      <img
+                        src={item.coverUrl || item.imageUrl || ''}
+                        alt={item.imageAlt || item.title}
+                        className="w-full sm:w-40 aspect-[16/10] object-cover rounded-lg shrink-0 bg-surface-subtle"
+                      />
+                    )}
+                    <div className="space-y-1.5 flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {item.isBreaking && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold">عاجل</span>
+                        )}
+                        <span className="font-bold text-accent">{getNewsCategoryLabel(item.category)}</span>
                         {item.subcategory && (
-                          <span>/ {getNewsSubcategoryLabel(item.category, item.subcategory)}</span>
+                          <span className="text-ink-muted">/ {getNewsSubcategoryLabel(item.category, item.subcategory)}</span>
                         )}
-                        <span>·</span>
-                        <span>{item.governorateNameAr || item.countryNameAr}</span>
-                        <span>·</span>
-                        <span>{item.sourceName}</span>
-                        {item.additionalSources && item.additionalSources.length > 0 && (
-                          <span className="text-accent">(+{item.additionalSources.length} مصادر مدموجة)</span>
-                        )}
-                        <span>·</span>
-                        <span>{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
-                        {item.isSensitive && <span className="text-amber-700 dark:text-amber-300 font-semibold">حساس</span>}
+                        <span className="text-ink-muted">· {item.countryNameAr}</span>
+                        <span className="text-ink-muted">· {item.sourceName}</span>
+                        <span className="text-ink-muted">· {formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
                       </div>
-                      <h4 className="text-sm sm:text-base font-bold text-ink leading-snug">{item.title}</h4>
-                      <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2">{item.summary}</p>
+                      <h4 className="text-sm font-bold text-ink leading-snug">{item.title}</h4>
+                      <p className="text-xs text-ink-secondary line-clamp-2">{item.summary}</p>
                       {item.reviewReason && (
-                        <p className="text-[11px] text-amber-700 dark:text-amber-300">السبب: {item.reviewReason}</p>
+                        <p className="text-[11px] text-amber-700 dark:text-amber-400">{item.reviewReason}</p>
                       )}
                       {item.lastError && (
-                        <p className="text-[11px] text-rose-600 dark:text-rose-400">
-                          الخطأ{item.lastHttpStatus ? ` (HTTP ${item.lastHttpStatus})` : ''}: {item.lastError}
-                        </p>
+                        <p className="text-[11px] text-rose-600">{item.lastError}</p>
                       )}
-                      {editingItemId === item.id && (
-                        <div className="pt-2 flex flex-wrap items-center gap-2">
-                          <select
-                            value={editCat}
-                            onChange={(e) => {
-                              setEditCat(e.target.value as NewsCategoryId);
-                              setEditSub('');
-                            }}
-                            className="h-8 px-2.5 rounded-lg bg-surface hairline text-xs text-ink"
-                          >
-                            {NEWS_CATEGORIES.map((c) => (
-                              <option key={c.id} value={c.id}>{c.labelAr}</option>
-                            ))}
-                          </select>
-                          <select
-                            value={editSub}
-                            onChange={(e) => setEditSub(e.target.value)}
-                            className="h-8 px-2.5 rounded-lg bg-surface hairline text-xs text-ink"
-                          >
-                            <option value="">بدون تصنيف فرعي</option>
-                            {(NEWS_CATEGORIES.find((c) => c.id === editCat)?.subcategories ?? []).map((sc) => (
-                              <option key={sc.id} value={sc.id}>{sc.labelAr}</option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleItemAction(item.id, 'edit', {
-                                category: editCat,
-                                subcategory: editSub || null,
-                              })
-                            }
-                            className="ios-tap h-8 px-3 rounded-lg bg-accent text-white text-xs font-semibold cursor-pointer"
-                          >
-                            حفظ التصنيف
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingItemId(null)}
-                            className="ios-tap h-8 px-3 rounded-lg bg-surface hairline text-xs text-ink-secondary cursor-pointer"
-                          >
-                            إلغاء
-                          </button>
-                        </div>
+                      {item.additionalSources && item.additionalSources.length > 0 && (
+                        <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                          مصادر إضافية مدموجة ({item.additionalSources.length}):{' '}
+                          {item.additionalSources.map((s) => s.name).join('، ')}
+                        </p>
                       )}
                     </div>
                   </div>
+
                   <div className="flex flex-wrap items-center gap-1.5 pt-2 hairline-t">
                     {item.status !== 'published' && (
                       <button
                         type="button"
                         onClick={() => void handleItemAction(item.id, 'publish')}
-                        className="ios-tap h-8 px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        className="h-7 px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>اعتماد ونشر</span>
+                        <span>نشر</span>
+                      </button>
+                    )}
+                    {item.status === 'published' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleItemAction(item.id, 'unpublish')}
+                        className="h-7 px-3 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                        <span>إلغاء النشر</span>
                       </button>
                     )}
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditingItemId(item.id);
-                        setEditCat(item.category);
-                        setEditSub(item.subcategory || '');
-                      }}
-                      className="ios-tap h-8 px-3 rounded-lg bg-surface hairline text-xs font-semibold text-ink hover:text-accent cursor-pointer"
+                      onClick={() => openEditModal(item)}
+                      className="h-7 px-3 rounded-lg bg-surface hairline text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                     >
-                      تعديل التصنيف
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>تحرير</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleItemAction(item.id, 'reprocess')}
-                      className="ios-tap h-8 px-3 rounded-lg bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      onClick={() => {
+                        setCoverInitialItem(item);
+                        setTab('covers');
+                      }}
+                      className="h-7 px-3 rounded-lg bg-surface hairline text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <Palette className="w-3.5 h-3.5" />
+                      <span>غلاف</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleItemAction(item.id, item.status === 'pending_ai' ? 'retry_ai' : 'reprocess')}
+                      className="h-7 px-3 rounded-lg bg-surface hairline text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      <span>{item.status === 'pending_ai' ? 'معالجة الآن' : 'إعادة المعالجة'}</span>
+                      <span>إعادة معالجة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRevisionItem(item)}
+                      className="h-7 px-3 rounded-lg bg-surface hairline text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>السجل ({item.revisions?.length ?? 0})</span>
                     </button>
                     {item.status !== 'rejected' && (
                       <button
                         type="button"
                         onClick={() => void handleItemAction(item.id, 'reject')}
-                        className="ios-tap h-8 px-3 rounded-lg bg-surface hairline text-xs font-semibold text-rose-600 inline-flex items-center gap-1 cursor-pointer"
+                        className="h-7 px-2.5 rounded-lg bg-rose-500/10 text-rose-600 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                       >
                         <XCircle className="w-3.5 h-3.5" />
                         <span>رفض</span>
                       </button>
                     )}
-                    {item.status !== 'archived' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleItemAction(item.id, 'archive')}
-                        className="ios-tap h-8 px-3 rounded-lg bg-surface hairline text-xs font-semibold text-ink-secondary inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Archive className="w-3.5 h-3.5" />
-                        <span>أرشفة</span>
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={() => void handleItemAction(item.id, 'delete')}
-                      className="ios-tap h-8 px-3 rounded-lg bg-rose-500/10 text-rose-600 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      className="h-7 px-2.5 rounded-lg bg-rose-500/10 text-rose-600 text-xs font-semibold cursor-pointer"
+                      title="حذف نهائي"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>حذف</span>
                     </button>
                   </div>
                 </div>
@@ -1395,25 +1614,146 @@ export function NewsroomPanel() {
         </div>
       )}
 
-      {/* 6. AUTOMATION & LOGS */}
+      {/* 6. ALMASAHA COVER STUDIO */}
+      {tab === 'covers' && (
+        <NewsCoverStudio
+          items={[...overview.publishedItems, ...overview.queueItems]}
+          initialItem={coverInitialItem}
+          onCoverSaved={() => void loadAll()}
+        />
+      )}
+
+      {/* 7. AUTOMATION, SCHEDULER & LOGS */}
       {tab === 'automation' && (
         <div className="space-y-5">
           <div className="ios-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-ink">إعدادات النشر التلقائي والجدولة (Cloudflare Cron)</h3>
+              <div>
+                <h3 className="text-sm font-bold text-ink">الجدولة التلقائية وأولويات النشر</h3>
+                <p className="text-[11px] text-ink-muted">تعمل الجدولة الخلفية بقفل حماية يمنع تداخل الدورات المتزامنة.</p>
+              </div>
               <button
                 type="button"
                 onClick={() => void handleSaveConfig()}
                 disabled={saving}
-                className="ios-tap h-8 px-3.5 rounded-lg bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-4 rounded-xl bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>حفظ</span>
+                <span>حفظ الجدولة</span>
               </button>
             </div>
-            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label className="block text-ink-muted mb-1">الفاصل الزمني (دقيقة)</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={180}
+                  value={config.autoPublish.intervalMinutes}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      autoPublish: { ...config.autoPublish, intervalMinutes: Number(e.target.value) || 12 },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg bg-surface hairline"
+                />
+              </div>
+              <div>
+                <label className="block text-ink-muted mb-1">أقصى عدد بكل دورة</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={config.autoPublish.maxItemsPerRun}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      autoPublish: { ...config.autoPublish, maxItemsPerRun: Number(e.target.value) || 12 },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg bg-surface hairline"
+                />
+              </div>
+              <div>
+                <label className="block text-ink-muted mb-1">الحد اليومي للنشر</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={config.autoPublish.dailyPublishCap ?? 60}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      autoPublish: { ...config.autoPublish, dailyPublishCap: Number(e.target.value) || 60 },
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-lg bg-surface hairline"
+                />
+              </div>
+              <div>
+                <label className="block text-ink-muted mb-1">نسب التغطية (عراق/عربي/دولي %)</label>
+                <div className="grid grid-cols-3 gap-1">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={config.autoPublish.ratioIraq ?? 50}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        autoPublish: { ...config.autoPublish, ratioIraq: Number(e.target.value) || 0 },
+                      })
+                    }
+                    className="h-9 px-1 text-center rounded-lg bg-surface hairline"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={config.autoPublish.ratioArab ?? 30}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        autoPublish: { ...config.autoPublish, ratioArab: Number(e.target.value) || 0 },
+                      })
+                    }
+                    className="h-9 px-1 text-center rounded-lg bg-surface hairline"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={config.autoPublish.ratioGlobal ?? 20}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        autoPublish: { ...config.autoPublish, ratioGlobal: Number(e.target.value) || 0 },
+                      })
+                    }
+                    className="h-9 px-1 text-center rounded-lg bg-surface hairline"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-2 text-xs">
               <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline cursor-pointer">
-                <span className="font-semibold text-ink">تفعيل النشر التلقائي عبر Cron</span>
+                <span className="font-semibold">تشغيل الجدولة التلقائية بالخادم (Express Scheduler)</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.autoPublish.serverSchedulerEnabled)}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      autoPublish: { ...config.autoPublish, serverSchedulerEnabled: e.target.checked },
+                    })
+                  }
+                />
+              </label>
+              <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline cursor-pointer">
+                <span className="font-semibold">تفعيل النشر التلقائي (Cloudflare Cron)</span>
                 <input
                   type="checkbox"
                   checked={config.autoPublish.enabled}
@@ -1423,11 +1763,23 @@ export function NewsroomPanel() {
                       autoPublish: { ...config.autoPublish, enabled: e.target.checked },
                     })
                   }
-                  className="w-4 h-4 accent-[var(--brand-accent)]"
                 />
               </label>
               <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline cursor-pointer">
-                <span className="font-semibold text-ink">إرسال الأخبار الحساسة للمراجعة</span>
+                <span className="font-semibold">أولوية الأخبار العراقية</span>
+                <input
+                  type="checkbox"
+                  checked={config.autoPublish.iraqPriority !== false}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      autoPublish: { ...config.autoPublish, iraqPriority: e.target.checked },
+                    })
+                  }
+                />
+              </label>
+              <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline cursor-pointer">
+                <span className="font-semibold">مراجعة بشرية للأخبار السياسية والأمنية الحساسة</span>
                 <input
                   type="checkbox"
                   checked={config.autoPublish.requireReviewForSensitive}
@@ -1437,78 +1789,167 @@ export function NewsroomPanel() {
                       autoPublish: { ...config.autoPublish, requireReviewForSensitive: e.target.checked },
                     })
                   }
-                  className="w-4 h-4 accent-[var(--brand-accent)]"
                 />
               </label>
-              <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline cursor-pointer">
-                <span className="font-semibold text-ink">نشر الأخبار العادية الموثوقة تلقائياً</span>
-                <input
-                  type="checkbox"
-                  checked={config.autoPublish.autoPublishNormal}
-                  onChange={(e) =>
-                    setConfig({
-                      ...config,
-                      autoPublish: { ...config.autoPublish, autoPublishNormal: e.target.checked },
-                    })
-                  }
-                  className="w-4 h-4 accent-[var(--brand-accent)]"
-                />
-              </label>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-surface hairline">
-                <span className="font-semibold text-ink">الفاصل الافتراضي (دقائق)</span>
-                <input
-                  type="number"
-                  min={5}
-                  max={180}
-                  value={config.autoPublish.intervalMinutes}
-                  onChange={(e) =>
-                    setConfig({
-                      ...config,
-                      autoPublish: {
-                        ...config.autoPublish,
-                        intervalMinutes: Math.max(5, Number(e.target.value) || 12),
-                      },
-                    })
-                  }
-                  className="w-16 h-7 px-2 rounded-lg bg-surface-subtle text-center text-ink"
-                />
-              </div>
             </div>
-            <div className="p-3.5 rounded-xl bg-surface-subtle/60 text-xs text-ink-secondary leading-relaxed space-y-1">
-              <p className="font-bold text-ink">مسار الجدولة الجاهز (كل 12 دقيقة):</p>
-              <p>تم تجهيز Worker مستقل داخل <code>workers/news-cron/</code> مضبوط على <code>*/12 * * * *</code> لاستدعاء <code>POST /api/news/admin/pipeline/cron</code> مع الترويسة السرية <code>x-cron-secret</code>.</p>
+
+            <div className="space-y-2 pt-2">
+              <p className="text-xs font-bold text-ink">الأقسام المسموح نشرها تلقائياً (الباقي يُحال للمراجعة):</p>
+              <div className="flex flex-wrap gap-1.5">
+                {NEWS_CATEGORIES.map((c) => {
+                  const list = config.autoPublish.allowedAutoPublishCategories ?? [];
+                  const active = list.includes(c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() =>
+                        setConfig({
+                          ...config,
+                          autoPublish: {
+                            ...config.autoPublish,
+                            allowedAutoPublishCategories: toggleListItem(list, c.id),
+                          },
+                        })
+                      }
+                      className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold hairline cursor-pointer ${
+                        active ? 'bg-accent-soft text-accent border-accent/25' : 'bg-surface text-ink-muted'
+                      }`}
+                    >
+                      {c.labelAr}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
+          {/* Operation Logs */}
           <div className="ios-card overflow-hidden">
-            <div className="px-5 py-3.5 bg-surface-subtle/60 hairline-b flex items-center justify-between">
-              <h3 className="text-sm font-bold text-ink">سجل العمليات والأخطاء ({overview.logs.length})</h3>
+            <div className="px-5 py-3 bg-surface-subtle/60 hairline-b text-sm font-bold text-ink">
+              سجل العمليات والأخطاء ({overview.logs.length})
             </div>
             <div className="divide-y divide-[var(--border-hairline)] max-h-96 overflow-y-auto">
-              {overview.logs.length === 0 ? (
-                <p className="p-6 text-center text-xs text-ink-muted">لا توجد سجلات بعد.</p>
-              ) : (
-                overview.logs.map((log) => (
-                  <div key={log.id} className="px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                    <div className="flex items-start gap-2 min-w-0">
-                      <span
-                        className={`shrink-0 font-bold ${
-                          log.level === 'error'
-                            ? 'text-rose-600'
-                            : log.level === 'warning'
-                            ? 'text-amber-600'
-                            : 'text-emerald-600'
-                        }`}
-                      >
-                        [{log.stage}]
-                      </span>
-                      <span className="text-ink-secondary leading-relaxed">{log.message}</span>
-                    </div>
-                    <span className="text-[10px] text-ink-muted shrink-0">{formatArabicDate(log.at)}</span>
+              {overview.logs.slice(0, 60).map((log) => (
+                <div key={log.id} className="px-4 py-2.5 flex items-start justify-between gap-3 text-xs">
+                  <div className="space-y-0.5">
+                    <span
+                      className={`font-semibold ${
+                        log.level === 'error'
+                          ? 'text-rose-600'
+                          : log.level === 'warning'
+                          ? 'text-amber-600'
+                          : 'text-ink-secondary'
+                      }`}
+                    >
+                      [{log.stage}] {log.sourceName ? `${log.sourceName}: ` : ''}
+                      {log.message}
+                    </span>
                   </div>
-                ))
-              )}
+                  <span className="text-[10px] text-ink-muted shrink-0">{formatIraqDisplay(log.at)}</span>
+                </div>
+              ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full Edit Modal */}
+      {editingItem && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-surface rounded-2xl border border-[var(--border-hairline)] max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-ink">تحرير الخبر</h3>
+              <button type="button" onClick={() => setEditingItem(null)} className="p-1 text-ink-muted hover:text-ink">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold mb-1">العنوان</label>
+                <input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="w-full h-9 px-3 rounded-lg bg-surface-subtle hairline text-sm" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">الملخص</label>
+                <textarea rows={2} value={editSummary} onChange={(e) => setEditSummary(e.target.value)} className="w-full p-2.5 rounded-lg bg-surface-subtle hairline text-sm" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">النص الكامل</label>
+                <textarea rows={5} value={editBody} onChange={(e) => setEditBody(e.target.value)} className="w-full p-2.5 rounded-lg bg-surface-subtle hairline text-sm" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">التصنيف</label>
+                  <select value={editCat} onChange={(e) => setEditCat(e.target.value as NewsCategoryId)} className="w-full h-9 px-2 rounded-lg bg-surface-subtle hairline">
+                    {NEWS_CATEGORIES.map((c) => (
+                      <option key={c.id} value={c.id}>{c.labelAr}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">التصنيف الفرعي</label>
+                  <input value={editSub} onChange={(e) => setEditSub(e.target.value)} className="w-full h-9 px-2 rounded-lg bg-surface-subtle hairline" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">رابط الصورة</label>
+                  <input dir="ltr" value={editImageUrl} onChange={(e) => setEditImageUrl(e.target.value)} className="w-full h-9 px-2 rounded-lg bg-surface-subtle hairline" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">مصدر الصورة</label>
+                  <input value={editImageSource} onChange={(e) => setEditImageSource(e.target.value)} className="w-full h-9 px-2 rounded-lg bg-surface-subtle hairline" />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">النص البديل للصورة (ALT)</label>
+                <input value={editImageAlt} onChange={(e) => setEditImageAlt(e.target.value)} className="w-full h-9 px-2 rounded-lg bg-surface-subtle hairline" />
+              </div>
+              <div className="flex flex-wrap gap-4 pt-1">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={editBreaking} onChange={(e) => setEditBreaking(e.target.checked)} />
+                  <span className="font-semibold text-rose-600">وسم كخبر عاجل</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={editImageIllustrative} onChange={(e) => setEditImageIllustrative(e.target.checked)} />
+                  <span>صورة توضيحية</span>
+                </label>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingItem(null)} className="h-9 px-4 rounded-xl bg-surface hairline text-xs font-semibold">إلغاء</button>
+              <button type="button" onClick={() => void handleSaveItemEdit()} className="h-9 px-4 rounded-xl bg-accent text-white text-xs font-semibold">حفظ التعديلات</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Revisions History Modal */}
+      {revisionItem && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-surface rounded-2xl border border-[var(--border-hairline)] max-w-lg w-full max-h-[80vh] overflow-y-auto p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-ink">سجل التعديلات والمراجعة</h3>
+              <button type="button" onClick={() => setRevisionItem(null)} className="p-1 text-ink-muted hover:text-ink">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs font-semibold text-ink-secondary">{revisionItem.title}</p>
+            {!revisionItem.revisions || revisionItem.revisions.length === 0 ? (
+              <p className="text-xs text-ink-muted py-4 text-center">لا توجد تعديلات مسجّلة بعد.</p>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {revisionItem.revisions.map((r, i) => (
+                  <div key={i} className="py-2.5 text-xs space-y-0.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-ink">{r.action} · {r.actor}</span>
+                      <span className="text-[10px] text-ink-muted">{formatIraqDisplay(r.at)}</span>
+                    </div>
+                    <p className="text-ink-secondary">{r.summary}</p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

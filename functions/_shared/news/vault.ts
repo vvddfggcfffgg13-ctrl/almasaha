@@ -2,24 +2,20 @@
  * Isolated storage layer for ALMASAHA NEWS & SITE CONTROL.
  * Uses ONLY existing Supabase tables (zero new tables created!):
  *   - public.site_settings (public read, admin write):
- *       * key = 'site_control'   -> Site Control button/section visibility
- *       * key = 'news_config'    -> News Coverage Control, time cutoff, RSS sources, metrics & public AI meta
- *       * key = 'news_items'     -> Published news items (100% isolated from public.articles)
+ *       * key = 'site_control'         -> Site Control button/section visibility
+ *       * key = 'news_config'          -> News Coverage Control, time cutoff, RSS sources, metrics & public AI meta
+ *       * key = 'news_items'           -> Published news items (100% isolated from public.articles)
+ *       * key = 'news_cover_templates' -> Saved ALMASAHA COVER STUDIO favorite templates
  *   - public.audit_logs (admin-only RLS):
  *       * entity_type = 'news_ai_vault_snapshot', entity_id = 'news_ai_vault_v1'
- *         -> AES-256-GCM encrypted Gemini API key exclusively for the Newsroom AI Engine.
+ *         -> Schema v2 multi-key AES-256-GCM encrypted Gemini API key pool exclusively
+ *            for the Newsroom AI Engine. Backwards-compatible with v1 single-key snapshots.
  *            COMPLETELY ISOLATED from Smart Editor (ai_vault_v1).
  *       * entity_type = 'news_draft_queue', entity_id = 'news_queue_v1'
  *         -> Admin-only review/pending_ai/rejected/archived news queue + logs.
  *
  * Also mirrors to Cloudflare KV when AI_CONFIG_KV or NEWS_CONFIG_KV is bound.
- *
- * KEY RESOLUTION PRIORITY (Root-cause fix):
- *   1. Dedicated encrypted Newsroom vault key (if present)
- *   2. env.NEWS_GEMINI_API_KEY (server secret env var)
- *   3. env.GEMINI_API_KEY (server secret env var fallback)
  * Never leaks raw keys to browser responses or error logs.
- * Never falsely claims "key missing" when a valid server env key is configured.
  */
 
 import {
@@ -29,6 +25,7 @@ import {
 } from '../ai/crypto.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
+import type { SavedCoverTemplate } from '../../../src/lib/newsCoverConfig.ts';
 import {
   createDefaultNewsConfig,
   DEFAULT_NEWS_FALLBACK_MODELS,
@@ -36,10 +33,12 @@ import {
   normalizeNewsConfig,
   type NewsAiConfigResponse,
   type NewsAiKeySource,
+  type NewsApiKeyStatus,
   type NewsConfig,
   type NewsItem,
   type NewsLogEntry,
   type NewsSearchProviderConfig,
+  type PublicNewsApiKeyEntry,
 } from '../../../src/lib/newsTypes.ts';
 import {
   createDefaultSiteControlConfig,
@@ -57,17 +56,21 @@ export interface NewsRuntimeEnv extends AiRuntimeEnv {
   NEWS_GEMINI_API_KEY?: string;
   GNEWS_API_KEY?: string;
   NEWS_API_KEY?: string;
+  PEXELS_API_KEY?: string;
+  UNSPLASH_ACCESS_KEY?: string;
 }
 
 const SITE_CONTROL_KEY = 'site_control';
 const NEWS_CONFIG_KEY = 'news_config';
 const NEWS_ITEMS_KEY = 'news_items';
+const NEWS_COVER_TEMPLATES_KEY = 'news_cover_templates';
 
 const KV_SITE_CONTROL_KEY = 'almasaha:site_control:v1';
 const KV_NEWS_CONFIG_KEY = 'almasaha:news_config:v1';
 const KV_NEWS_ITEMS_KEY = 'almasaha:news_items:v1';
 const KV_NEWS_QUEUE_KEY = 'almasaha:news_queue:v1';
 const KV_NEWS_AI_VAULT_KEY = 'almasaha:news_ai_vault:v1';
+const KV_NEWS_COVER_TEMPLATES_KEY = 'almasaha:news_cover_templates:v1';
 
 const AUDIT_NEWS_VAULT_ENTITY = 'news_ai_vault_snapshot';
 const AUDIT_NEWS_VAULT_ID = 'news_ai_vault_v1';
@@ -78,9 +81,10 @@ const AUDIT_NEWS_QUEUE_ID = 'news_queue_v1';
 const AUDIT_NEWS_QUEUE_ACTION = 'news_queue_sync';
 
 const SUPABASE_TIMEOUT_MS = 10_000;
-const MAX_PUBLISHED_ITEMS = 160;
-const MAX_QUEUE_ITEMS = 220;
-const MAX_LOGS = 120;
+const MAX_PUBLISHED_ITEMS = 180;
+const MAX_QUEUE_ITEMS = 240;
+const MAX_LOGS = 160;
+const MAX_KEYS = 12;
 
 export interface NewsQueuePayload {
   items: NewsItem[];
@@ -88,10 +92,37 @@ export interface NewsQueuePayload {
   updatedAt: string;
 }
 
+export interface StoredNewsApiKey {
+  id: string;
+  label: string;
+  encryptedKey: string;
+  maskedKey: string;
+  enabled: boolean;
+  isPrimary: boolean;
+  priority: number; // 0 = highest
+  status: NewsApiKeyStatus;
+  lastUsedAt: string | null;
+  lastTestedAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  lastHttpStatus: number | null;
+  consecutiveFailures: number;
+  cooldownUntil: string | null;
+  totalCalls: number;
+  totalFailures: number;
+  createdAt: string;
+}
+
 interface NewsAiVaultPayload {
-  version: 1;
+  version: 2;
+  // Legacy v1 compatibility fields (kept synced with primary key metadata)
   encryptedKey: string | null;
   maskedKey: string | null;
+  // v2 multi-key pool
+  keys: StoredNewsApiKey[];
+  activeKeyId: string | null;
+  autoFailoverEnabled: boolean;
+  preferPrimary: boolean;
   enabled: boolean;
   model: string;
   fallbackModels: string[];
@@ -101,12 +132,27 @@ interface NewsAiVaultPayload {
   updatedAt: string;
 }
 
+export interface ResolvedNewsGeminiKey {
+  id: string;
+  label: string;
+  apiKey: string;
+  maskedKey: string;
+  isPrimary: boolean;
+  keySource: NewsAiKeySource;
+  model: string;
+  fallbackModels: string[];
+  enabled: boolean;
+  inCooldown: boolean;
+  cooldownUntil: string | null;
+}
+
 // Local dev memory fallbacks (used only when neither KV nor Supabase credentials exist)
 let memSiteControl: SiteControlConfig | null = null;
 let memNewsConfig: NewsConfig | null = null;
 let memNewsItems: NewsItem[] | null = null;
 let memNewsQueue: NewsQueuePayload | null = null;
 let memNewsAiVault: NewsAiVaultPayload | null = null;
+let memCoverTemplates: SavedCoverTemplate[] | null = null;
 
 function getKv(env: NewsRuntimeEnv) {
   return env.NEWS_CONFIG_KV || env.AI_CONFIG_KV || null;
@@ -117,16 +163,27 @@ function getEncryptionSecret(env: NewsRuntimeEnv): string | null {
   return s.length >= 16 ? s : null;
 }
 
-function getEnvNewsGeminiKey(env: NewsRuntimeEnv): { apiKey: string; source: NewsAiKeySource } | null {
+function getEnvNewsGeminiKeys(env: NewsRuntimeEnv): Array<{ id: string; label: string; apiKey: string; source: NewsAiKeySource }> {
+  const list: Array<{ id: string; label: string; apiKey: string; source: NewsAiKeySource }> = [];
   const dedicated = (env.NEWS_GEMINI_API_KEY ?? '').trim();
   if (dedicated.length >= 15) {
-    return { apiKey: dedicated, source: 'env_news' };
+    list.push({
+      id: 'env_news',
+      label: 'متغير الخادم (NEWS_GEMINI_API_KEY)',
+      apiKey: dedicated,
+      source: 'env_news',
+    });
   }
   const sharedEnv = (env.GEMINI_API_KEY ?? '').trim();
-  if (sharedEnv.length >= 15) {
-    return { apiKey: sharedEnv, source: 'env_gemini' };
+  if (sharedEnv.length >= 15 && sharedEnv !== dedicated) {
+    list.push({
+      id: 'env_gemini',
+      label: 'متغير الخادم الاحتياطي (GEMINI_API_KEY)',
+      apiKey: sharedEnv,
+      source: 'env_gemini',
+    });
   }
-  return null;
+  return list;
 }
 
 export function getSearchProviderStatus(
@@ -311,7 +368,7 @@ export async function readSiteControl(env: NewsRuntimeEnv): Promise<SiteControlC
     const dbRes = await readSiteSetting(env, SITE_CONTROL_KEY);
     if (dbRes.found && dbRes.value) return normalizeSiteControlConfig(dbRes.value);
   } catch {
-    // Fall through to KV/memory
+    // Fall through
   }
   if (kv) {
     try {
@@ -343,7 +400,7 @@ export async function writeSiteControl(
 }
 
 /* ============================================================================
- * 2. NEWS CONFIG STORAGE (coverage, time cutoff, RSS sources, metrics, public AI meta)
+ * 2. NEWS CONFIG STORAGE
  * ============================================================================ */
 export async function readNewsConfig(env: NewsRuntimeEnv): Promise<NewsConfig> {
   try {
@@ -381,7 +438,7 @@ export async function writeNewsConfig(
 }
 
 /* ============================================================================
- * 3. PUBLISHED NEWS ITEMS (public read, isolated from public.articles)
+ * 3. PUBLISHED NEWS ITEMS (isolated from public.articles)
  * ============================================================================ */
 export async function readPublishedNewsItems(env: NewsRuntimeEnv): Promise<NewsItem[]> {
   try {
@@ -429,7 +486,51 @@ export async function writePublishedNewsItems(
 }
 
 /* ============================================================================
- * 4. ADMIN-ONLY NEWS QUEUE & LOGS (Gemini Processing Queue, review, rejected, archived)
+ * 4. SAVED COVER STUDIO TEMPLATES
+ * ============================================================================ */
+export async function readNewsCoverTemplates(
+  env: NewsRuntimeEnv
+): Promise<SavedCoverTemplate[]> {
+  try {
+    const dbRes = await readSiteSetting(env, NEWS_COVER_TEMPLATES_KEY);
+    if (dbRes.found && Array.isArray(dbRes.value)) {
+      return dbRes.value as SavedCoverTemplate[];
+    }
+  } catch {
+    // Fall through
+  }
+  const kv = getKv(env);
+  if (kv) {
+    try {
+      const raw = await kv.get(KV_NEWS_COVER_TEMPLATES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed as SavedCoverTemplate[];
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  return memCoverTemplates ? [...memCoverTemplates] : [];
+}
+
+export async function writeNewsCoverTemplates(
+  env: NewsRuntimeEnv,
+  templates: SavedCoverTemplate[],
+  authCtx?: VaultAuthContext
+): Promise<SavedCoverTemplate[]> {
+  const trimmed = templates.slice(0, 24);
+  await writeSiteSetting(env, NEWS_COVER_TEMPLATES_KEY, trimmed, authCtx).catch(() => false);
+  const kv = getKv(env);
+  if (kv) {
+    await kv.put(KV_NEWS_COVER_TEMPLATES_KEY, JSON.stringify(trimmed)).catch(() => undefined);
+  }
+  memCoverTemplates = trimmed;
+  return trimmed;
+}
+
+/* ============================================================================
+ * 5. ADMIN-ONLY NEWS QUEUE & LOGS
  * ============================================================================ */
 function emptyQueue(): NewsQueuePayload {
   return { items: [], logs: [], updatedAt: new Date().toISOString() };
@@ -516,14 +617,17 @@ export function appendNewsLog(
 }
 
 /* ============================================================================
- * 5. ISOLATED NEWSROOM GEMINI AI VAULT (Founder ONLY, AES-256-GCM encrypted)
- *    + Server Env Var Fallback (NEWS_GEMINI_API_KEY -> GEMINI_API_KEY)
+ * 6. ISOLATED NEWSROOM MULTI-KEY GEMINI VAULT (Schema v2, Founder ONLY)
  * ============================================================================ */
 function emptyAiVault(): NewsAiVaultPayload {
   return {
-    version: 1,
+    version: 2,
     encryptedKey: null,
     maskedKey: null,
+    keys: [],
+    activeKeyId: null,
+    autoFailoverEnabled: true,
+    preferPrimary: true,
     enabled: true,
     model: 'gemini-helium',
     fallbackModels: [...DEFAULT_NEWS_FALLBACK_MODELS],
@@ -531,6 +635,108 @@ function emptyAiVault(): NewsAiVaultPayload {
     lastTestStatus: 'untested',
     lastTestError: null,
     updatedAt: new Date().toISOString(),
+  };
+}
+
+function normalizeAiVault(raw: Partial<NewsAiVaultPayload> | null | undefined): NewsAiVaultPayload {
+  const base = emptyAiVault();
+  if (!raw) return base;
+
+  const keys: StoredNewsApiKey[] = Array.isArray(raw.keys)
+    ? raw.keys
+        .filter((k): k is StoredNewsApiKey => Boolean(k && k.id && k.encryptedKey))
+        .map((k, idx) => ({
+          id: String(k.id),
+          label: typeof k.label === 'string' && k.label.trim() ? k.label.trim().slice(0, 60) : `مفتاح ${idx + 1}`,
+          encryptedKey: String(k.encryptedKey),
+          maskedKey: String(k.maskedKey || '****'),
+          enabled: k.enabled !== false,
+          isPrimary: Boolean(k.isPrimary),
+          priority: typeof k.priority === 'number' ? k.priority : idx,
+          status:
+            k.status === 'active' ||
+            k.status === 'invalid' ||
+            k.status === 'quota_exceeded' ||
+            k.status === 'cooldown' ||
+            k.status === 'error'
+              ? k.status
+              : 'untested',
+          lastUsedAt: typeof k.lastUsedAt === 'string' ? k.lastUsedAt : null,
+          lastTestedAt: typeof k.lastTestedAt === 'string' ? k.lastTestedAt : null,
+          lastSuccessAt: typeof k.lastSuccessAt === 'string' ? k.lastSuccessAt : null,
+          lastError: typeof k.lastError === 'string' ? k.lastError : null,
+          lastHttpStatus: typeof k.lastHttpStatus === 'number' ? k.lastHttpStatus : null,
+          consecutiveFailures: typeof k.consecutiveFailures === 'number' ? k.consecutiveFailures : 0,
+          cooldownUntil: typeof k.cooldownUntil === 'string' ? k.cooldownUntil : null,
+          totalCalls: typeof k.totalCalls === 'number' ? k.totalCalls : 0,
+          totalFailures: typeof k.totalFailures === 'number' ? k.totalFailures : 0,
+          createdAt: typeof k.createdAt === 'string' ? k.createdAt : new Date().toISOString(),
+        }))
+    : [];
+
+  // Automatic v1 -> v2 migration if legacy single key exists without keys[]
+  if (keys.length === 0 && raw.encryptedKey) {
+    keys.push({
+      id: 'key-primary-legacy',
+      label: 'المفتاح الأساسي',
+      encryptedKey: String(raw.encryptedKey),
+      maskedKey: String(raw.maskedKey || '****'),
+      enabled: true,
+      isPrimary: true,
+      priority: 0,
+      status: raw.lastTestStatus === 'ok' ? 'active' : raw.lastTestStatus === 'error' ? 'error' : 'untested',
+      lastUsedAt: null,
+      lastTestedAt: raw.lastTestedAt ?? null,
+      lastSuccessAt: raw.lastTestStatus === 'ok' ? raw.lastTestedAt ?? null : null,
+      lastError: raw.lastTestError ?? null,
+      lastHttpStatus: null,
+      consecutiveFailures: 0,
+      cooldownUntil: null,
+      totalCalls: 0,
+      totalFailures: 0,
+      createdAt: raw.updatedAt || new Date().toISOString(),
+    });
+  }
+
+  // Ensure consistent ordering and exactly one primary when keys exist
+  keys.sort((a, b) => (a.isPrimary ? -1 : b.isPrimary ? 1 : a.priority - b.priority));
+  if (keys.length > 0 && !keys.some((k) => k.isPrimary)) {
+    keys[0].isPrimary = true;
+  }
+  keys.forEach((k, idx) => {
+    k.priority = idx;
+  });
+
+  const primary = keys.find((k) => k.isPrimary) ?? keys[0] ?? null;
+  const activeKeyId =
+    raw.activeKeyId && keys.some((k) => k.id === raw.activeKeyId)
+      ? raw.activeKeyId
+      : primary?.id ?? null;
+
+  return {
+    version: 2,
+    encryptedKey: primary?.encryptedKey ?? null,
+    maskedKey: primary?.maskedKey ?? null,
+    keys,
+    activeKeyId,
+    autoFailoverEnabled: raw.autoFailoverEnabled !== false,
+    preferPrimary: raw.preferPrimary !== false,
+    enabled: raw.enabled !== false,
+    model:
+      typeof raw.model === 'string' && NEWS_GEMINI_MODELS.some((m) => m.id === raw.model)
+        ? raw.model
+        : 'gemini-helium',
+    fallbackModels:
+      Array.isArray(raw.fallbackModels) && raw.fallbackModels.length > 0
+        ? raw.fallbackModels.filter((m) => NEWS_GEMINI_MODELS.some((x) => x.id === m))
+        : [...DEFAULT_NEWS_FALLBACK_MODELS],
+    lastTestedAt: raw.lastTestedAt ?? primary?.lastTestedAt ?? null,
+    lastTestStatus:
+      raw.lastTestStatus === 'ok' || raw.lastTestStatus === 'error'
+        ? raw.lastTestStatus
+        : 'untested',
+    lastTestError: raw.lastTestError ?? null,
+    updatedAt: raw.updatedAt || new Date().toISOString(),
   };
 }
 
@@ -554,48 +760,71 @@ async function readNewsAiVault(
     try {
       const raw = await kv.get(KV_NEWS_AI_VAULT_KEY);
       if (raw) {
-        return { ...emptyAiVault(), ...(JSON.parse(raw) as Partial<NewsAiVaultPayload>) };
+        return normalizeAiVault(JSON.parse(raw) as Partial<NewsAiVaultPayload>);
       }
     } catch {
-      // Fall through to memory
+      // Fall through
     }
   } else if (backend === 'supabase_vault') {
     try {
       const snap = await readAuditSnapshot(env, AUDIT_NEWS_VAULT_ENTITY, AUDIT_NEWS_VAULT_ID, authCtx);
       if (snap.found && snap.details?.vault) {
-        return { ...emptyAiVault(), ...(snap.details.vault as Partial<NewsAiVaultPayload>) };
+        return normalizeAiVault(snap.details.vault as Partial<NewsAiVaultPayload>);
       }
     } catch {
-      // Fall through to memory
+      // Fall through
     }
   }
-  return memNewsAiVault ? { ...memNewsAiVault } : emptyAiVault();
+  return memNewsAiVault ? normalizeAiVault(JSON.parse(JSON.stringify(memNewsAiVault))) : emptyAiVault();
 }
 
 async function writeNewsAiVault(
   env: NewsRuntimeEnv,
   vault: NewsAiVaultPayload,
   authCtx?: VaultAuthContext
-): Promise<void> {
-  vault.updatedAt = new Date().toISOString();
+): Promise<NewsAiVaultPayload> {
+  const normalized = normalizeAiVault(vault);
+  normalized.updatedAt = new Date().toISOString();
   const backend = resolveVaultBackend(env, authCtx);
   const kv = getKv(env);
   if (backend === 'cloudflare_kv' && kv) {
-    await kv.put(KV_NEWS_AI_VAULT_KEY, JSON.stringify(vault));
+    await kv.put(KV_NEWS_AI_VAULT_KEY, JSON.stringify(normalized));
   } else if (backend === 'supabase_vault') {
     const ok = await writeAuditSnapshot(
       env,
       AUDIT_NEWS_VAULT_ENTITY,
       AUDIT_NEWS_VAULT_ID,
       AUDIT_NEWS_VAULT_ACTION,
-      { schema: 1, vault },
+      { schema: 2, vault: normalized },
       authCtx
     );
     if (!ok) {
-      throw new Error('تعذّر حفظ مفتاح Gemini المشفّر في خزنة قاعدة البيانات.');
+      throw new Error('تعذّر حفظ مفاتيح Gemini المشفّرة في خزنة قاعدة البيانات.');
     }
   }
-  memNewsAiVault = { ...vault };
+  memNewsAiVault = JSON.parse(JSON.stringify(normalized));
+  return normalized;
+}
+
+function toPublicKeyEntry(k: StoredNewsApiKey): PublicNewsApiKeyEntry {
+  return {
+    id: k.id,
+    label: k.label,
+    maskedKey: k.maskedKey,
+    enabled: k.enabled,
+    isPrimary: k.isPrimary,
+    priority: k.priority,
+    status: k.status,
+    lastUsedAt: k.lastUsedAt,
+    lastTestedAt: k.lastTestedAt,
+    lastSuccessAt: k.lastSuccessAt,
+    lastError: k.lastError,
+    lastHttpStatus: k.lastHttpStatus,
+    consecutiveFailures: k.consecutiveFailures,
+    cooldownUntil: k.cooldownUntil,
+    totalCalls: k.totalCalls,
+    totalFailures: k.totalFailures,
+  };
 }
 
 export async function getPublicNewsAiConfig(
@@ -605,59 +834,63 @@ export async function getPublicNewsAiConfig(
   const vault = await readNewsAiVault(env, authCtx);
   const backend = resolveVaultBackend(env, authCtx);
   const hasSecret = Boolean(getEncryptionSecret(env));
-  const envKey = getEnvNewsGeminiKey(env);
+  const envKeys = getEnvNewsGeminiKeys(env);
+
+  const primaryVaultKey = vault.keys.find((k) => k.isPrimary) ?? vault.keys[0] ?? null;
 
   let keySource: NewsAiKeySource = 'none';
   let maskedKey: string | null = null;
   let hasKey = false;
 
-  if (vault.encryptedKey) {
+  if (vault.keys.some((k) => k.enabled)) {
     keySource = 'vault';
-    maskedKey = vault.maskedKey;
+    maskedKey = primaryVaultKey?.maskedKey ?? vault.keys[0].maskedKey;
     hasKey = true;
-  } else if (envKey) {
-    keySource = envKey.source;
-    maskedKey = maskApiKey(envKey.apiKey);
+  } else if (envKeys.length > 0) {
+    keySource = envKeys[0].source;
+    maskedKey = maskApiKey(envKeys[0].apiKey);
     hasKey = true;
   }
 
   const warnings: string[] = [];
 
-  if (backend === 'supabase_vault' && !hasSecret && !envKey) {
+  if (backend === 'supabase_vault' && !hasSecret && envKeys.length === 0) {
     warnings.push(
-      'لحفظ مفتاح Gemini بشكل دائم ومشفّر في Supabase، أضف AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) أو عرّف NEWS_GEMINI_API_KEY في متغيرات الخادم.'
+      'لحفظ مفاتيح Gemini بشكل دائم ومشفّر في Supabase، أضف AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) أو عرّف NEWS_GEMINI_API_KEY في متغيرات الخادم.'
     );
   }
-  if (backend === 'server_memory' && !envKey) {
+  if (backend === 'server_memory' && envKeys.length === 0) {
     warnings.push(
-      'يُحفظ المفتاح حالياً في ذاكرة الخادم المؤقتة المشفّرة. لحفظ دائم دون فقدانه عند إعادة التشغيل، أضف NEWS_GEMINI_API_KEY في الأسرار أو اربط Supabase/KV.'
+      'تُحفظ المفاتيح حالياً في ذاكرة الخادم المؤقتة المشفّرة. لحفظ دائم دون فقدانها عند إعادة التشغيل، أضف NEWS_GEMINI_API_KEY في الأسرار أو اربط Supabase/KV.'
     );
   }
   if (!hasKey) {
     warnings.push(
-      'لم يُعثر على مفتاح Google Gemini في خزنة غرفة الأخبار ولا في متغيرات البيئة (NEWS_GEMINI_API_KEY / GEMINI_API_KEY). أضفه لتفعيل المعالجة التلقائية.'
+      'لم يُعثر على أي مفتاح Google Gemini مفعّل في خزنة غرفة الأخبار ولا في متغيرات البيئة (NEWS_GEMINI_API_KEY / GEMINI_API_KEY). أضف مفتاحاً واحداً على الأقل لتفعيل المعالجة التلقائية.'
     );
   } else if (keySource === 'env_news') {
-    warnings.push('يتم استخدام المفتاح المخصّص لغرفة الأخبار من متغير البيئة NEWS_GEMINI_API_KEY.');
+    warnings.push('يتم استخدام المفتاح المخصّص من متغير البيئة NEWS_GEMINI_API_KEY.');
   } else if (keySource === 'env_gemini') {
-    warnings.push('يتم استخدام المفتاح الاحتياطي من متغير البيئة GEMINI_API_KEY. يمكنك إضافة مفتاح مستقل داخل الخزنة أو NEWS_GEMINI_API_KEY.');
+    warnings.push('يتم استخدام المفتاح الاحتياطي من متغير البيئة GEMINI_API_KEY. يُنصح بإضافة مفتاح أو أكثر داخل الخزنة للتبديل التلقائي.');
   }
 
-  const validModel = NEWS_GEMINI_MODELS.some((m) => m.id === vault.model)
-    ? vault.model
-    : 'gemini-helium';
+  const invalidCount = vault.keys.filter((k) => k.status === 'invalid').length;
+  if (invalidCount > 0) {
+    warnings.push(`يوجد ${invalidCount} مفتاح غير صالح (401/403) — يُنصح باستبداله أو حذفه.`);
+  }
 
   return {
     hasKey,
     keySource,
     maskedKey,
     enabled: vault.enabled,
-    model: validModel,
-    fallbackModels:
-      Array.isArray(vault.fallbackModels) && vault.fallbackModels.length > 0
-        ? vault.fallbackModels.filter((m) => NEWS_GEMINI_MODELS.some((x) => x.id === m))
-        : [...DEFAULT_NEWS_FALLBACK_MODELS],
+    model: vault.model,
+    fallbackModels: vault.fallbackModels,
     availableModels: NEWS_GEMINI_MODELS.map((m) => ({ ...m })),
+    keys: vault.keys.map(toPublicKeyEntry),
+    activeKeyId: vault.activeKeyId,
+    autoFailoverEnabled: vault.autoFailoverEnabled,
+    preferPrimary: vault.preferPrimary,
     storageBackend: backend,
     encryptionReady: backend === 'server_memory' || hasSecret,
     encryptionSecretConfigured: hasSecret,
@@ -668,40 +901,236 @@ export async function getPublicNewsAiConfig(
   };
 }
 
+async function syncPublicAiMeta(env: NewsRuntimeEnv, vault: NewsAiVaultPayload, authCtx?: VaultAuthContext) {
+  const newsCfg = await readNewsConfig(env);
+  newsCfg.ai = {
+    enabled: vault.enabled,
+    model: vault.model,
+    fallbackModels: vault.fallbackModels,
+    lastTestedAt: vault.lastTestedAt,
+    lastTestStatus: vault.lastTestStatus,
+    lastTestError: vault.lastTestError,
+  };
+  await writeNewsConfig(env, newsCfg, authCtx).catch(() => undefined);
+}
+
+export async function addNewsAiKey(
+  env: NewsRuntimeEnv,
+  input: { label?: string; apiKey: string; makePrimary?: boolean; enabled?: boolean },
+  authCtx?: VaultAuthContext
+): Promise<NewsAiConfigResponse> {
+  const cleanKey = (input.apiKey ?? '').trim();
+  if (cleanKey.length < 15 || cleanKey.length > 512) {
+    throw new Error('مفتاح Google Gemini غير صالح أو قصير جداً.');
+  }
+
+  const vault = await readNewsAiVault(env, authCtx);
+  if (vault.keys.length >= MAX_KEYS) {
+    throw new Error(`تم بلوغ الحد الأقصى لعدد المفاتيح (${MAX_KEYS}).`);
+  }
+
+  const backend = resolveVaultBackend(env, authCtx);
+  const secret = getEncryptionSecret(env);
+  if ((backend === 'cloudflare_kv' || backend === 'supabase_vault') && !secret) {
+    throw new Error(
+      'يتطلب الحفظ الدائم المشفّر إضافة AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في متغيرات الخادم.'
+    );
+  }
+
+  const id = `nk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const isFirst = vault.keys.length === 0;
+  const makePrimary = Boolean(input.makePrimary || isFirst);
+  if (makePrimary) {
+    vault.keys.forEach((k) => {
+      k.isPrimary = false;
+    });
+  }
+
+  const label =
+    typeof input.label === 'string' && input.label.trim()
+      ? input.label.trim().slice(0, 60)
+      : makePrimary
+      ? 'المفتاح الأساسي'
+      : `مفتاح احتياطي ${vault.keys.length + 1}`;
+
+  const entry: StoredNewsApiKey = {
+    id,
+    label,
+    encryptedKey: await encryptApiKey(cleanKey, secret),
+    maskedKey: maskApiKey(cleanKey),
+    enabled: input.enabled !== false,
+    isPrimary: makePrimary,
+    priority: makePrimary ? 0 : vault.keys.length,
+    status: 'untested',
+    lastUsedAt: null,
+    lastTestedAt: null,
+    lastSuccessAt: null,
+    lastError: null,
+    lastHttpStatus: null,
+    consecutiveFailures: 0,
+    cooldownUntil: null,
+    totalCalls: 0,
+    totalFailures: 0,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (makePrimary) {
+    vault.keys.unshift(entry);
+    vault.activeKeyId = entry.id;
+  } else {
+    vault.keys.push(entry);
+  }
+
+  const saved = await writeNewsAiVault(env, vault, authCtx);
+  await syncPublicAiMeta(env, saved, authCtx);
+  return getPublicNewsAiConfig(env, authCtx);
+}
+
+export async function updateNewsAiKey(
+  env: NewsRuntimeEnv,
+  keyId: string,
+  input: { label?: string; enabled?: boolean; apiKey?: string },
+  authCtx?: VaultAuthContext
+): Promise<NewsAiConfigResponse> {
+  const vault = await readNewsAiVault(env, authCtx);
+  const target = vault.keys.find((k) => k.id === keyId);
+  if (!target) throw new Error('المفتاح غير موجود.');
+
+  if (typeof input.label === 'string' && input.label.trim()) {
+    target.label = input.label.trim().slice(0, 60);
+  }
+  if (typeof input.enabled === 'boolean') {
+    target.enabled = input.enabled;
+    if (input.enabled && target.status === 'cooldown') {
+      target.cooldownUntil = null;
+    }
+  }
+  if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
+    const cleanKey = input.apiKey.trim();
+    if (cleanKey.length < 15 || cleanKey.length > 512) {
+      throw new Error('مفتاح Google Gemini الجديد غير صالح.');
+    }
+    const backend = resolveVaultBackend(env, authCtx);
+    const secret = getEncryptionSecret(env);
+    if ((backend === 'cloudflare_kv' || backend === 'supabase_vault') && !secret) {
+      throw new Error('يتطلب الحفظ الدائم المشفّر إضافة AI_KEY_ENCRYPTION_SECRET.');
+    }
+    target.encryptedKey = await encryptApiKey(cleanKey, secret);
+    target.maskedKey = maskApiKey(cleanKey);
+    target.status = 'untested';
+    target.lastError = null;
+    target.lastHttpStatus = null;
+    target.consecutiveFailures = 0;
+    target.cooldownUntil = null;
+  }
+
+  const saved = await writeNewsAiVault(env, vault, authCtx);
+  await syncPublicAiMeta(env, saved, authCtx);
+  return getPublicNewsAiConfig(env, authCtx);
+}
+
+export async function setPrimaryNewsAiKey(
+  env: NewsRuntimeEnv,
+  keyId: string,
+  authCtx?: VaultAuthContext
+): Promise<NewsAiConfigResponse> {
+  const vault = await readNewsAiVault(env, authCtx);
+  const idx = vault.keys.findIndex((k) => k.id === keyId);
+  if (idx < 0) throw new Error('المفتاح غير موجود.');
+  vault.keys.forEach((k) => {
+    k.isPrimary = k.id === keyId;
+  });
+  const [chosen] = vault.keys.splice(idx, 1);
+  chosen.enabled = true;
+  vault.keys.unshift(chosen);
+  vault.activeKeyId = chosen.id;
+  const saved = await writeNewsAiVault(env, vault, authCtx);
+  await syncPublicAiMeta(env, saved, authCtx);
+  return getPublicNewsAiConfig(env, authCtx);
+}
+
+export async function reorderNewsAiKeys(
+  env: NewsRuntimeEnv,
+  orderedIds: string[],
+  authCtx?: VaultAuthContext
+): Promise<NewsAiConfigResponse> {
+  const vault = await readNewsAiVault(env, authCtx);
+  const map = new Map(vault.keys.map((k) => [k.id, k]));
+  const reordered: StoredNewsApiKey[] = [];
+  for (const id of orderedIds) {
+    const found = map.get(id);
+    if (found) {
+      reordered.push(found);
+      map.delete(id);
+    }
+  }
+  for (const rem of map.values()) reordered.push(rem);
+  reordered.forEach((k, idx) => {
+    k.priority = idx;
+    k.isPrimary = idx === 0;
+  });
+  vault.keys = reordered;
+  const saved = await writeNewsAiVault(env, vault, authCtx);
+  await syncPublicAiMeta(env, saved, authCtx);
+  return getPublicNewsAiConfig(env, authCtx);
+}
+
+export async function deleteNewsAiKeyById(
+  env: NewsRuntimeEnv,
+  keyId: string,
+  authCtx?: VaultAuthContext
+): Promise<NewsAiConfigResponse> {
+  const vault = await readNewsAiVault(env, authCtx);
+  const before = vault.keys.length;
+  vault.keys = vault.keys.filter((k) => k.id !== keyId);
+  if (vault.keys.length === before) throw new Error('المفتاح غير موجود.');
+  if (vault.keys.length > 0 && !vault.keys.some((k) => k.isPrimary)) {
+    vault.keys[0].isPrimary = true;
+  }
+  const saved = await writeNewsAiVault(env, vault, authCtx);
+  await syncPublicAiMeta(env, saved, authCtx);
+  return getPublicNewsAiConfig(env, authCtx);
+}
+
 export async function saveNewsAiConfig(
   env: NewsRuntimeEnv,
   input: {
     apiKey?: string;
+    label?: string;
     model?: string;
     fallbackModels?: string[];
     enabled?: boolean;
+    autoFailoverEnabled?: boolean;
+    preferPrimary?: boolean;
   },
   authCtx?: VaultAuthContext
 ): Promise<NewsAiConfigResponse> {
   const vault = await readNewsAiVault(env, authCtx);
-  const backend = resolveVaultBackend(env, authCtx);
-  const secret = getEncryptionSecret(env);
 
   if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
-    const cleanKey = input.apiKey.trim();
-    if (cleanKey.length < 15 || cleanKey.length > 512) {
-      throw new Error('مفتاح Google Gemini غير صالح أو قصير جداً.');
+    // Backwards-compatible single-key save updates/creates primary key
+    const existingPrimary = vault.keys.find((k) => k.isPrimary) ?? vault.keys[0];
+    if (existingPrimary) {
+      await updateNewsAiKey(env, existingPrimary.id, { apiKey: input.apiKey, label: input.label }, authCtx);
+    } else {
+      await addNewsAiKey(env, { apiKey: input.apiKey, label: input.label || 'المفتاح الأساسي', makePrimary: true }, authCtx);
     }
-    if ((backend === 'cloudflare_kv' || backend === 'supabase_vault') && !secret) {
-      throw new Error(
-        'يتطلب الحفظ الدائم المشفّر إضافة AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في متغيرات الخادم.'
-      );
-    }
-    vault.encryptedKey = await encryptApiKey(cleanKey, secret);
-    vault.maskedKey = maskApiKey(cleanKey);
-    vault.lastTestStatus = 'untested';
-    vault.lastTestError = null;
+    return saveNewsAiConfig(
+      env,
+      {
+        model: input.model,
+        fallbackModels: input.fallbackModels,
+        enabled: input.enabled,
+        autoFailoverEnabled: input.autoFailoverEnabled,
+        preferPrimary: input.preferPrimary,
+      },
+      authCtx
+    );
   }
 
   if (typeof input.model === 'string' && input.model.trim()) {
     const modelId = input.model.trim();
-    const allowed = NEWS_GEMINI_MODELS.some((m) => m.id === modelId);
-    if (!allowed) {
+    if (!NEWS_GEMINI_MODELS.some((m) => m.id === modelId)) {
       throw new Error('النموذج المختار غير مدعوم في غرفة الأخبار.');
     }
     if (modelId !== vault.model) {
@@ -718,24 +1147,12 @@ export async function saveNewsAiConfig(
     if (cleaned.length > 0) vault.fallbackModels = cleaned;
   }
 
-  if (typeof input.enabled === 'boolean') {
-    vault.enabled = input.enabled;
-  }
+  if (typeof input.enabled === 'boolean') vault.enabled = input.enabled;
+  if (typeof input.autoFailoverEnabled === 'boolean') vault.autoFailoverEnabled = input.autoFailoverEnabled;
+  if (typeof input.preferPrimary === 'boolean') vault.preferPrimary = input.preferPrimary;
 
-  await writeNewsAiVault(env, vault, authCtx);
-
-  // Sync non-secret public metadata into news_config
-  const newsCfg = await readNewsConfig(env);
-  newsCfg.ai = {
-    enabled: vault.enabled,
-    model: vault.model,
-    fallbackModels: vault.fallbackModels,
-    lastTestedAt: vault.lastTestedAt,
-    lastTestStatus: vault.lastTestStatus,
-    lastTestError: vault.lastTestError,
-  };
-  await writeNewsConfig(env, newsCfg, authCtx);
-
+  const saved = await writeNewsAiVault(env, vault, authCtx);
+  await syncPublicAiMeta(env, saved, authCtx);
   return getPublicNewsAiConfig(env, authCtx);
 }
 
@@ -744,20 +1161,99 @@ export async function deleteNewsAiKey(
   authCtx?: VaultAuthContext
 ): Promise<NewsAiConfigResponse> {
   const vault = await readNewsAiVault(env, authCtx);
+  vault.keys = [];
   vault.encryptedKey = null;
   vault.maskedKey = null;
+  vault.activeKeyId = null;
   vault.lastTestedAt = null;
   vault.lastTestStatus = 'untested';
   vault.lastTestError = null;
-  await writeNewsAiVault(env, vault, authCtx);
-
-  const newsCfg = await readNewsConfig(env);
-  newsCfg.ai.lastTestedAt = null;
-  newsCfg.ai.lastTestStatus = 'untested';
-  newsCfg.ai.lastTestError = null;
-  await writeNewsConfig(env, newsCfg, authCtx);
-
+  const saved = await writeNewsAiVault(env, vault, authCtx);
+  await syncPublicAiMeta(env, saved, authCtx);
   return getPublicNewsAiConfig(env, authCtx);
+}
+
+/**
+ * Updates per-key health metrics after a live API call or test.
+ * Distinguishes invalid keys (401/403 -> permanent skip until replaced)
+ * from temporary quota/overload/timeout errors (exponential cooldown).
+ */
+export async function recordNewsKeyOutcome(
+  env: NewsRuntimeEnv,
+  keyId: string,
+  outcome: {
+    ok: boolean;
+    httpStatus: number | null;
+    error?: string | null;
+    tested?: boolean;
+  },
+  authCtx?: VaultAuthContext
+): Promise<void> {
+  if (keyId.startsWith('env_')) {
+    await recordNewsAiTestResult(
+      env,
+      outcome.ok ? 'ok' : 'error',
+      outcome.error ?? null,
+      authCtx
+    );
+    return;
+  }
+  const vault = await readNewsAiVault(env, authCtx);
+  const target = vault.keys.find((k) => k.id === keyId);
+  if (!target) return;
+
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  target.totalCalls += 1;
+  target.lastUsedAt = nowIso;
+  if (outcome.tested) target.lastTestedAt = nowIso;
+  target.lastHttpStatus = outcome.httpStatus;
+
+  if (outcome.ok) {
+    target.status = 'active';
+    target.lastSuccessAt = nowIso;
+    target.lastError = null;
+    target.consecutiveFailures = 0;
+    target.cooldownUntil = null;
+    vault.activeKeyId = target.id;
+    vault.lastTestStatus = 'ok';
+    vault.lastTestError = null;
+    if (outcome.tested) vault.lastTestedAt = nowIso;
+  } else {
+    target.totalFailures += 1;
+    target.consecutiveFailures += 1;
+    target.lastError = outcome.error ? outcome.error.slice(0, 300) : 'فشل الاتصال بـ Gemini.';
+
+    if (outcome.httpStatus === 401 || outcome.httpStatus === 403) {
+      target.status = 'invalid';
+      target.cooldownUntil = null;
+    } else if (outcome.httpStatus === 429) {
+      target.status = 'quota_exceeded';
+      const minutes = Math.min(30, 3 * Math.pow(2, Math.min(3, target.consecutiveFailures - 1)));
+      target.cooldownUntil = new Date(now + minutes * 60_000).toISOString();
+    } else if (
+      outcome.httpStatus === 503 ||
+      outcome.httpStatus === 504 ||
+      outcome.httpStatus === 502 ||
+      outcome.httpStatus === 500
+    ) {
+      target.status = 'cooldown';
+      const minutes = Math.min(15, 2 * Math.pow(2, Math.min(3, target.consecutiveFailures - 1)));
+      target.cooldownUntil = new Date(now + minutes * 60_000).toISOString();
+    } else {
+      target.status = 'error';
+      target.cooldownUntil = new Date(now + 2 * 60_000).toISOString();
+    }
+
+    if (outcome.tested) {
+      vault.lastTestedAt = nowIso;
+      vault.lastTestStatus = 'error';
+      vault.lastTestError = target.lastError;
+    }
+  }
+
+  const saved = await writeNewsAiVault(env, vault, authCtx).catch(() => vault);
+  await syncPublicAiMeta(env, saved, authCtx);
 }
 
 export async function recordNewsAiTestResult(
@@ -765,82 +1261,141 @@ export async function recordNewsAiTestResult(
   status: 'ok' | 'error',
   errorMsg: string | null,
   authCtx?: VaultAuthContext,
-  testedModel?: string
+  _testedModel?: string
 ): Promise<void> {
   const vault = await readNewsAiVault(env, authCtx);
   const now = new Date().toISOString();
   vault.lastTestedAt = now;
   vault.lastTestStatus = status;
   vault.lastTestError = errorMsg ? errorMsg.slice(0, 320) : null;
-  if (testedModel && NEWS_GEMINI_MODELS.some((m) => m.id === testedModel)) {
-    // Do not overwrite user primary model; keep test record clean
-  }
-  await writeNewsAiVault(env, vault, authCtx).catch(() => undefined);
-
-  const newsCfg = await readNewsConfig(env);
-  newsCfg.ai.lastTestedAt = now;
-  newsCfg.ai.lastTestStatus = status;
-  newsCfg.ai.lastTestError = vault.lastTestError;
-  await writeNewsConfig(env, newsCfg, authCtx).catch(() => undefined);
+  const saved = await writeNewsAiVault(env, vault, authCtx).catch(() => vault);
+  await syncPublicAiMeta(env, saved, authCtx);
 }
 
 /**
- * Resolves the server-side Gemini API key with strict priority:
- *   1. Dedicated encrypted Newsroom vault key (`news_ai_vault_v1`)
- *   2. env.NEWS_GEMINI_API_KEY
- *   3. env.GEMINI_API_KEY
- * Never exposes the raw key to any browser response or logs.
- * Never reads from Smart Editor vault (`ai_vault_v1`).
+ * Resolves the ordered credential failover chain:
+ *   - Enabled vault keys (sorted by priority/primary, respecting preferPrimary & cooldowns)
+ *   - Followed by env secrets (NEWS_GEMINI_API_KEY -> GEMINI_API_KEY)
+ * Automatically skips permanently invalid keys (401/403).
+ */
+export async function resolveNewsGeminiCredentialChain(
+  env: NewsRuntimeEnv,
+  authCtx?: VaultAuthContext,
+  opts?: { specificKeyId?: string; includeCooldown?: boolean; nowMs?: number }
+): Promise<{
+  keys: ResolvedNewsGeminiKey[];
+  autoFailoverEnabled: boolean;
+  enabled: boolean;
+  model: string;
+  fallbackModels: string[];
+}> {
+  const vault = await readNewsAiVault(env, authCtx);
+  const secret = getEncryptionSecret(env);
+  const nowMs = opts?.nowMs ?? Date.now();
+
+  const resolved: ResolvedNewsGeminiKey[] = [];
+  const seenSecrets = new Set<string>();
+
+  const candidateVaultKeys = opts?.specificKeyId
+    ? vault.keys.filter((k) => k.id === opts.specificKeyId)
+    : vault.keys.filter((k) => k.enabled && k.status !== 'invalid');
+
+  // Sort: if preferPrimary is true, primary always leads (once cooldown expires).
+  // Otherwise, keep currently active healthy key first.
+  const ordered = [...candidateVaultKeys].sort((a, b) => {
+    const aCooling = a.cooldownUntil ? Date.parse(a.cooldownUntil) > nowMs : false;
+    const bCooling = b.cooldownUntil ? Date.parse(b.cooldownUntil) > nowMs : false;
+    if (aCooling !== bCooling) return aCooling ? 1 : -1;
+    if (vault.preferPrimary) {
+      if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+    } else if (vault.activeKeyId) {
+      if ((a.id === vault.activeKeyId) !== (b.id === vault.activeKeyId)) {
+        return a.id === vault.activeKeyId ? -1 : 1;
+      }
+    }
+    return a.priority - b.priority;
+  });
+
+  for (const k of ordered) {
+    const inCooldown = k.cooldownUntil ? Date.parse(k.cooldownUntil) > nowMs : false;
+    if (inCooldown && !opts?.includeCooldown && !opts?.specificKeyId) continue;
+    try {
+      const apiKey = (await decryptApiKey(k.encryptedKey, secret)).trim();
+      if (!apiKey || seenSecrets.has(apiKey)) continue;
+      seenSecrets.add(apiKey);
+      resolved.push({
+        id: k.id,
+        label: k.label,
+        apiKey,
+        maskedKey: k.maskedKey,
+        isPrimary: k.isPrimary,
+        keySource: 'vault',
+        model: vault.model,
+        fallbackModels: vault.fallbackModels,
+        enabled: vault.enabled,
+        inCooldown,
+        cooldownUntil: k.cooldownUntil,
+      });
+    } catch {
+      // Skip undecryptable key cleanly
+    }
+  }
+
+  // Append server env secrets as automatic backups unless targeting a specific vault key
+  if (!opts?.specificKeyId) {
+    for (const ek of getEnvNewsGeminiKeys(env)) {
+      if (seenSecrets.has(ek.apiKey)) continue;
+      seenSecrets.add(ek.apiKey);
+      resolved.push({
+        id: ek.id,
+        label: ek.label,
+        apiKey: ek.apiKey,
+        maskedKey: maskApiKey(ek.apiKey),
+        isPrimary: resolved.length === 0,
+        keySource: ek.source,
+        model: vault.model,
+        fallbackModels: vault.fallbackModels,
+        enabled: vault.enabled,
+        inCooldown: false,
+        cooldownUntil: null,
+      });
+    }
+  }
+
+  return {
+    keys: resolved,
+    autoFailoverEnabled: vault.autoFailoverEnabled,
+    enabled: vault.enabled,
+    model: vault.model,
+    fallbackModels: vault.fallbackModels,
+  };
+}
+
+/**
+ * Backwards-compatible helper returning the highest-priority usable credential.
  */
 export async function resolveNewsGeminiCredential(
   env: NewsRuntimeEnv,
   authCtx?: VaultAuthContext
 ): Promise<{
+  id: string;
+  label: string;
   apiKey: string;
   model: string;
   fallbackModels: string[];
   enabled: boolean;
   keySource: NewsAiKeySource;
 } | null> {
-  const vault = await readNewsAiVault(env, authCtx);
-  const model = NEWS_GEMINI_MODELS.some((m) => m.id === vault.model)
-    ? vault.model
-    : 'gemini-helium';
-  const fallbackModels =
-    Array.isArray(vault.fallbackModels) && vault.fallbackModels.length > 0
-      ? vault.fallbackModels.filter((m) => NEWS_GEMINI_MODELS.some((x) => x.id === m))
-      : [...DEFAULT_NEWS_FALLBACK_MODELS];
-
-  // Priority 1: Dedicated Newsroom encrypted vault
-  if (vault.encryptedKey) {
-    try {
-      const secret = getEncryptionSecret(env);
-      const apiKey = (await decryptApiKey(vault.encryptedKey, secret)).trim();
-      if (apiKey) {
-        return {
-          apiKey,
-          model,
-          fallbackModels,
-          enabled: vault.enabled !== false,
-          keySource: 'vault',
-        };
-      }
-    } catch {
-      // Fall through cleanly to server env vars if vault decryption fails
-    }
-  }
-
-  // Priority 2 & 3: Server environment secrets
-  const envKey = getEnvNewsGeminiKey(env);
-  if (envKey) {
-    return {
-      apiKey: envKey.apiKey,
-      model,
-      fallbackModels,
-      enabled: vault.enabled !== false,
-      keySource: envKey.source,
-    };
-  }
-
-  return null;
+  const chain = await resolveNewsGeminiCredentialChain(env, authCtx, { includeCooldown: true });
+  const first = chain.keys[0];
+  if (!first) return null;
+  return {
+    id: first.id,
+    label: first.label,
+    apiKey: first.apiKey,
+    model: chain.model,
+    fallbackModels: chain.fallbackModels,
+    enabled: chain.enabled,
+    keySource: first.keySource,
+  };
 }
