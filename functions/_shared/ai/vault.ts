@@ -4,7 +4,7 @@ import {
   fingerprintApiKey,
   generateKeyId,
   maskApiKey,
-} from './crypto';
+} from './crypto.ts';
 import {
   AI_PROVIDER_CATALOG,
   getDefaultModel,
@@ -20,7 +20,7 @@ import {
   type PublicAiStatusResponse,
   type ResolvedActiveCredential,
   type StoredAiKeyRecord,
-} from './types';
+} from './types.ts';
 
 const KV_VAULT_KEY = 'almasaha:ai_vault:v1';
 

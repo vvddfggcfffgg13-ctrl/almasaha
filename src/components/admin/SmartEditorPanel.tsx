@@ -26,6 +26,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { saveArticle } from '../../services/adminService';
 import { generateSmartDraft } from '../../services/aiService';
 import { mergeSourcesBlock } from '../../lib/articleLinks';
+import { rememberSmartEditorArticleId } from '../../lib/adminContent';
 import { formatSupabaseError } from '../../lib/supabase';
 import { sanitizeUrl } from '../../lib/utils';
 import {
@@ -284,8 +285,10 @@ export function SmartEditorPanel({
         seo_description: `${fullSeoDesc}${keywordsLine}`.slice(0, 320),
         blocks,
         actorId: user.id,
+        creationSource: 'smart_editor',
       });
 
+      rememberSmartEditorArticleId(saved.id);
       setSavedDraftArticle(saved);
       toast('تم حفظ المادة في قسم «المسودات» بنجاح ولن تُنشر تلقائياً.', 'success');
       onDraftSaved(saved, openInEditor);

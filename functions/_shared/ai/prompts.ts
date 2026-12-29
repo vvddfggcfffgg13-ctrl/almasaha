@@ -2,7 +2,7 @@ import type {
   AiContentTaskType,
   RetrievedMagazineItem,
   SmartEditorGeneratedDraft,
-} from './types';
+} from './types.ts';
 
 export const SMART_EDITOR_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',

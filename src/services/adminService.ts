@@ -201,6 +201,8 @@ export interface SaveArticleInput {
   blocks: ArticleBlock[];
   actorId: string;
   slug?: string;
+  /** Optional metadata recorded only in audit_logs.details (no schema change) */
+  creationSource?: 'smart_editor' | 'manual';
 }
 
 export async function saveArticle(input: SaveArticleInput): Promise<Article> {
@@ -330,7 +332,11 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
     input.id ? 'update_article' : 'create_article',
     'articles',
     saved.id,
-    { title: saved.title, status: saved.status }
+    {
+      title: saved.title,
+      status: saved.status,
+      ...(input.creationSource ? { source: input.creationSource } : {}),
+    }
   );
 
   invalidatePublicContentCache();
@@ -1556,6 +1562,24 @@ export async function fetchAuditLogs(): Promise<AuditLog[]> {
     .limit(80);
   if (error) throw error;
   return (data ?? []) as AuditLog[];
+}
+
+export async function fetchSmartEditorArticleIds(): Promise<Set<string>> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('audit_logs')
+    .select('entity_id')
+    .eq('action', 'create_article')
+    .eq('entity_type', 'articles')
+    .contains('details', { source: 'smart_editor' })
+    .limit(500);
+  if (error) return new Set();
+  const ids = new Set<string>();
+  for (const row of data ?? []) {
+    const id = (row as { entity_id?: string | null }).entity_id;
+    if (typeof id === 'string' && id.trim()) ids.add(id);
+  }
+  return ids;
 }
 
 /* ========================= رفع الملفات مع شريط تقدم وتحقق فعلي ========================= */

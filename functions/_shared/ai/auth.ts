@@ -1,4 +1,4 @@
-import type { AiRuntimeEnv } from './types';
+import type { AiRuntimeEnv } from './types.ts';
 
 export interface VerifiedFounderSession {
   userId: string;

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  Archive,
   ArrowDown,
   ArrowRight,
   ArrowUp,
@@ -29,7 +30,6 @@ import {
   Plus,
   PlusCircle,
   RefreshCw,
-  Search,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -70,6 +70,7 @@ import {
   fetchDashboardStats,
   fetchMediaLibrary,
   fetchNewsletterSubscribers,
+  fetchSmartEditorArticleIds,
   fetchSubmissionEmailLogs,
   moderateComment,
   resolveReport,
@@ -108,7 +109,6 @@ import {
   parsePoemMetaSubtitle,
   POETRY_SPECIALTIES,
   resolvePoemPoetName,
-  type PoetrySpecialty,
 } from '../lib/poetryConfig';
 import { ArticleEditor } from '../components/admin/ArticleEditor';
 import { PoemEditor } from '../components/admin/PoemEditor';
@@ -122,6 +122,22 @@ import { PlayerLogosManager } from '../components/admin/PlayerLogosManager';
 import { VideosManager } from '../components/admin/VideosManager';
 import { HomepageMediaSettingsPanel } from '../components/admin/HomepageMediaSettingsPanel';
 import { DEFAULT_HOMEPAGE_MEDIA_SETTINGS } from '../lib/homepageMediaSettings';
+import { ContentFilterBar } from '../components/admin/ContentFilterBar';
+import {
+  contentSourceLabel,
+  createInitialFilterState,
+  detectContentSource,
+  filterAndSortArticles,
+  getArticleWordCount,
+  getImportBatchStatus,
+  readCompletedImportBatches,
+  readLocalSmartEditorIds,
+  rememberSmartEditorArticleId,
+  writeCompletedImportBatches,
+  IMPORT_BATCH_DEFINITIONS,
+  type ContentFilterState,
+  type ImportBatchId,
+} from '../lib/adminContent';
 import { EmptyState } from '../components/ui/EmptyState';
 
 const SmartEditorPanel = React.lazy(() =>
@@ -157,6 +173,7 @@ type AdminTab =
   | 'poems'
   | 'reviews'
   | 'drafts'
+  | 'archive'
   | 'podcasts'
   | 'podcast-new'
   | 'podcasts-published'
@@ -189,6 +206,7 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'poems',
   'reviews',
   'drafts',
+  'archive',
   'podcasts',
   'podcast-new',
   'podcasts-published',
@@ -287,6 +305,7 @@ interface AdminDashboardSnapshot {
   subscribers: NewsletterSubscriber[];
   logs: AuditLog[];
   settings: SiteSettingsMap | null;
+  smartEditorArticleIds?: string[];
 }
 
 const ADMIN_CACHE_TTL_MS = 60_000;
@@ -392,14 +411,38 @@ export function AdminDashboard() {
 
   const [stats, setStats] = useState<DashboardStats | null>(() => initialSnapshot?.stats ?? null);
   const [articles, setArticles] = useState<Article[]>(() => initialSnapshot?.articles ?? []);
-  const [articleFilter, setArticleFilter] = useState<'all' | ArticleStatus>('all');
-  const [articleSearch, setArticleSearch] = useState('');
-  const [poemFilter, setPoemFilter] = useState<'all' | ArticleStatus>('all');
-  const [poemSpecialtyFilter, setPoemSpecialtyFilter] = useState<'all' | PoetrySpecialty>('all');
-  const [poemSearch, setPoemSearch] = useState('');
+  const [articleFilters, setArticleFilters] = useState<ContentFilterState>(() =>
+    createInitialFilterState()
+  );
+  const [poemFilters, setPoemFilters] = useState<ContentFilterState>(() =>
+    createInitialFilterState({ kind: 'poem' })
+  );
+  const [draftFilters, setDraftFilters] = useState<ContentFilterState>(() =>
+    createInitialFilterState({ status: 'draft' })
+  );
+  const [reviewFilters, setReviewFilters] = useState<ContentFilterState>(() =>
+    createInitialFilterState({ status: 'in_review' })
+  );
+  const [archiveFilters, setArchiveFilters] = useState<ContentFilterState>(() =>
+    createInitialFilterState({ status: 'archived' })
+  );
   const [reviewKindTab, setReviewKindTab] = useState<'articles' | 'poems'>('articles');
   const [draftKindTab, setDraftKindTab] = useState<'articles' | 'poems'>('articles');
-  const [importingDraftBatch, setImportingDraftBatch] = useState<'b1' | 'b2' | 'b3' | 'b4' | 'poetry25' | 'poetry100' | null>(null);
+  const [draftSourceTab, setDraftSourceTab] = useState<
+    'all' | 'smart_editor' | 'manual' | 'imported'
+  >('all');
+  const [archiveKindTab, setArchiveKindTab] = useState<'all' | 'articles' | 'poems'>('all');
+  const [completedBatches, setCompletedBatches] = useState<Set<ImportBatchId>>(() =>
+    readCompletedImportBatches()
+  );
+  const [smartEditorArticleIds, setSmartEditorArticleIds] = useState<Set<string>>(() => {
+    const merged = readLocalSmartEditorIds();
+    for (const id of initialSnapshot?.smartEditorArticleIds ?? []) {
+      merged.add(id);
+    }
+    return merged;
+  });
+  const [importingDraftBatch, setImportingDraftBatch] = useState<ImportBatchId | null>(null);
   const [editingArticle, setEditingArticle] = useState<Article | null | 'new'>(null);
   const [editingPoem, setEditingPoem] = useState<Article | null | 'new'>(null);
 
@@ -464,6 +507,36 @@ export function AdminDashboard() {
     }
   }, []);
 
+  const markBatchComplete = (batchId: ImportBatchId) => {
+    setCompletedBatches((prev) => {
+      if (prev.has(batchId)) return prev;
+      const next = new Set(prev);
+      next.add(batchId);
+      writeCompletedImportBatches(next);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!isSectionLoaded('articles') || articles.length === 0) return;
+    setCompletedBatches((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const def of IMPORT_BATCH_DEFINITIONS) {
+        if (next.has(def.id)) continue;
+        const status = getImportBatchStatus(def.id, articles, next);
+        if (status.importedCount >= def.expectedCount) {
+          next.add(def.id);
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      writeCompletedImportBatches(next);
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [articles, hasLoaded, loadedSections.articles]);
+
   /**
    * تحميل أقسام لوحة الإدارة بشكل متوازٍ وتدريجي: كل استعلام يحدّث قسمه فور وصوله
    * دون انتظار بقية الجداول، مع الحفاظ على البيانات المعروضة أثناء التحديث اليدوي.
@@ -508,6 +581,7 @@ export function AdminDashboard() {
       subscribers: cached?.subscribers ?? subscribers,
       logs: cached?.logs ?? logs,
       settings: cached?.settings ?? settings,
+      smartEditorArticleIds: cached?.smartEditorArticleIds ?? Array.from(smartEditorArticleIds),
     };
 
     const runTask = <T,>(
@@ -676,6 +750,14 @@ export function AdminDashboard() {
           },
           'تعذّر تحميل سجل التدقيق.'
         ),
+        fetchSmartEditorArticleIds()
+          .then((ids) => {
+            const merged = readLocalSmartEditorIds();
+            ids.forEach((id) => merged.add(id));
+            setSmartEditorArticleIds(merged);
+            nextSnapshot.smartEditorArticleIds = Array.from(merged);
+          })
+          .catch(() => {}),
         runTask(
           'settings',
           fetchSiteSettings({ forceRefresh: shouldForce }),
@@ -736,6 +818,11 @@ export function AdminDashboard() {
       setSubscribers(cached.subscribers);
       setLogs(cached.logs);
       setSettings(cached.settings);
+      if (cached.smartEditorArticleIds?.length) {
+        const merged = readLocalSmartEditorIds();
+        cached.smartEditorArticleIds.forEach((id) => merged.add(id));
+        setSmartEditorArticleIds(merged);
+      }
       setHasLoaded(true);
       setLoading(false);
     }
@@ -1130,9 +1217,13 @@ export function AdminDashboard() {
   const poemsInReview = onlyPoems.filter((a) => a.status === 'in_review');
   const articleDrafts = onlyArticles.filter((a) => a.status === 'draft');
   const poemDrafts = onlyPoems.filter((a) => a.status === 'draft');
+  const archivedArticles = onlyArticles.filter((a) => a.status === 'archived');
+  const archivedPoems = onlyPoems.filter((a) => a.status === 'archived');
+  const allArchived = articles.filter((a) => a.status === 'archived');
 
   const totalInReview = articlesInReview.length + poemsInReview.length;
   const totalDrafts = articleDrafts.length + poemDrafts.length;
+  const totalArchived = allArchived.length;
   const pendingSubmissionsCount =
     submissions.length > 0
       ? submissions.filter((s) => s.status === 'pending' || s.status === 'under_review').length
@@ -1173,6 +1264,13 @@ export function AdminDashboard() {
       icon: FileEdit,
       group: 'editorial',
       badge: totalDrafts > 0 ? totalDrafts : undefined,
+    },
+    {
+      id: 'archive',
+      label: 'الأرشيف',
+      icon: Archive,
+      group: 'editorial',
+      badge: totalArchived > 0 ? totalArchived : undefined,
     },
     {
       id: 'audio-works',
@@ -1290,35 +1388,79 @@ export function AdminDashboard() {
     users.map((u) => [u.id, u.full_name || u.username || u.id.slice(0, 8)])
   );
 
-  const normalizedArticleSearch = articleSearch.trim().toLowerCase();
-  const filteredArticles = onlyArticles.filter((a) => {
-    if (articleFilter !== 'all' && a.status !== articleFilter) return false;
-    if (normalizedArticleSearch) {
-      const hay = `${a.title} ${a.author?.display_name ?? ''} ${a.category?.name_ar ?? ''}`.toLowerCase();
-      if (!hay.includes(normalizedArticleSearch)) return false;
-    }
-    return true;
+  const filteredArticles = filterAndSortArticles({
+    items: onlyArticles,
+    filters: articleFilters,
+    smartEditorIds: smartEditorArticleIds,
   });
 
-  const normalizedPoemSearch = poemSearch.trim().toLowerCase();
-  const filteredPoems = onlyPoems.filter((p) => {
-    if (poemFilter !== 'all' && p.status !== poemFilter) return false;
-    if (poemSpecialtyFilter !== 'all' && inferPoetrySpecialty(p) !== poemSpecialtyFilter) {
-      return false;
-    }
-    if (normalizedPoemSearch) {
-      const poetLabel = resolvePoemPoetName(p) ?? '';
-      const hay = `${p.title} ${poetLabel} ${p.poetry_type ?? ''} ${p.subtitle ?? ''}`.toLowerCase();
-      if (!hay.includes(normalizedPoemSearch)) return false;
-    }
-    return true;
+  const filteredPoems = filterAndSortArticles({
+    items: onlyPoems,
+    filters: poemFilters,
+    smartEditorIds: smartEditorArticleIds,
   });
+
+  const draftBaseItems = draftKindTab === 'articles' ? articleDrafts : poemDrafts;
+  const draftSourceCounts = {
+    all: draftBaseItems.length,
+    smart_editor: draftBaseItems.filter(
+      (item) => detectContentSource(item, smartEditorArticleIds) === 'smart_editor'
+    ).length,
+    manual: draftBaseItems.filter(
+      (item) => detectContentSource(item, smartEditorArticleIds) === 'manual'
+    ).length,
+    imported: draftBaseItems.filter(
+      (item) => detectContentSource(item, smartEditorArticleIds) === 'imported'
+    ).length,
+  };
+  const draftSourceFilteredItems =
+    draftSourceTab === 'all'
+      ? draftBaseItems
+      : draftBaseItems.filter(
+          (item) => detectContentSource(item, smartEditorArticleIds) === draftSourceTab
+        );
+  const filteredDrafts = filterAndSortArticles({
+    items: draftSourceFilteredItems,
+    filters: draftFilters,
+    smartEditorIds: smartEditorArticleIds,
+    ignoreStatus: true,
+    ignoreSource: true,
+  });
+
+  const reviewBaseItems = reviewKindTab === 'articles' ? articlesInReview : poemsInReview;
+  const filteredReviews = filterAndSortArticles({
+    items: reviewBaseItems,
+    filters: reviewFilters,
+    smartEditorIds: smartEditorArticleIds,
+    ignoreStatus: true,
+  });
+
+  const archiveBaseItems =
+    archiveKindTab === 'articles'
+      ? archivedArticles
+      : archiveKindTab === 'poems'
+      ? archivedPoems
+      : allArchived;
+  const filteredArchive = filterAndSortArticles({
+    items: archiveBaseItems,
+    filters: archiveFilters,
+    smartEditorIds: smartEditorArticleIds,
+    ignoreStatus: true,
+  });
+
+  const showImportBatchBtn = (batchId: ImportBatchId): boolean => {
+    if (!isSectionLoaded('articles')) return false;
+    return !getImportBatchStatus(batchId, articles, completedBatches).isComplete;
+  };
 
   const editorialBoard = authors
     .filter((a) => a.is_editorial_board)
     .sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
   const activeTabError =
-    effectiveTab === 'poems' || effectiveTab === 'reviews' || effectiveTab === 'drafts'
+    effectiveTab === 'poems' ||
+    effectiveTab === 'reviews' ||
+    effectiveTab === 'drafts' ||
+    effectiveTab === 'archive'
       ? sectionErrors.articles
       : sectionErrors[effectiveTab];
   const dashboardTitle =
@@ -1367,6 +1509,10 @@ export function AdminDashboard() {
         : 'قصيدة'
       : kindLabel(art.kind);
 
+    const source = detectContentSource(art, smartEditorArticleIds);
+    const wordCount = getArticleWordCount(art);
+    const updatedDate = art.updated_at || art.created_at;
+
     return (
       <div
         key={art.id}
@@ -1386,6 +1532,17 @@ export function AdminDashboard() {
               <span className="font-semibold text-accent">{statusLabel(art.status)}</span>
               {art.scheduled_at && new Date(art.scheduled_at) > new Date() && <span>· مجدول</span>}
               <span>· {displayTypeLabel}</span>
+              <span
+                className={`px-2 py-0.5 rounded-full font-medium ${
+                  source === 'smart_editor'
+                    ? 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
+                    : source === 'imported'
+                    ? 'bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                    : 'bg-surface-subtle text-ink-secondary'
+                }`}
+              >
+                {contentSourceLabel(source)}
+              </span>
               {poemSpecialty && (
                 <span className="px-2 py-0.5 rounded-full bg-surface-subtle text-ink-secondary">
                   {poemSpecialty}
@@ -1396,6 +1553,11 @@ export function AdminDashboard() {
               {displayPoetName && <span>· {displayPoetName}</span>}
             </div>
             <p className="font-bold text-sm text-ink truncate">{art.title}</p>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-ink-muted tabular-nums">
+              <span>{formatNumber(wordCount)} كلمة</span>
+              <span>· أُنشئ: {formatArabicDate(art.created_at)}</span>
+              {updatedDate && <span>· تحديث: {formatArabicDate(updatedDate)}</span>}
+            </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1572,7 +1734,7 @@ export function AdminDashboard() {
   }: (typeof tabs)[number]) => {
     const active = effectiveTab === id;
     const hasErr = Boolean(
-      id === 'poems' || id === 'reviews' || id === 'drafts'
+      id === 'poems' || id === 'reviews' || id === 'drafts' || id === 'archive'
         ? sectionErrors.articles
         : sectionErrors[id]
     );
@@ -2213,39 +2375,41 @@ export function AdminDashboard() {
                 </button>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar">
-                  {([
-                    { id: 'all', label: isSectionLoaded('articles') ? `الكل (${onlyArticles.length})` : 'الكل' },
-                    { id: 'published', label: 'المنشورة' },
-                    { id: 'draft', label: 'المسودات' },
-                    { id: 'in_review', label: 'المراجعة' },
-                    { id: 'archived', label: 'المؤرشفة' },
-                  ] as const).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setArticleFilter(f.id)}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                        articleFilter === f.id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="relative w-full sm:w-64">
-                  <Search className="w-3.5 h-3.5 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={articleSearch}
-                    onChange={(e) => setArticleSearch(e.target.value)}
-                    placeholder="ابحث في المقالات..."
-                    className="w-full min-h-[38px] pr-9 pl-3 rounded-full bg-surface hairline text-xs text-ink outline-none focus:border-accent"
-                  />
-                </div>
+              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
+                {([
+                  { id: 'all', label: isSectionLoaded('articles') ? `الكل (${onlyArticles.length})` : 'الكل' },
+                  { id: 'published', label: 'المنشورة' },
+                  { id: 'draft', label: 'المسودات' },
+                  { id: 'in_review', label: 'المراجعة' },
+                  { id: 'archived', label: 'المؤرشفة' },
+                ] as const).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setArticleFilters((prev) => ({ ...prev, status: f.id }))}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      articleFilters.status === f.id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
               </div>
+
+              <ContentFilterBar
+                value={articleFilters}
+                onChange={setArticleFilters}
+                onReset={() => setArticleFilters(createInitialFilterState())}
+                categories={categories}
+                totalCount={onlyArticles.length}
+                filteredCount={filteredArticles.length}
+                searchPlaceholder="ابحث بالعنوان أو الكلمات المفتاحية أو الكاتب أو القسم..."
+                showKindFilter={true}
+                kindOptions={['article', 'dialogue', 'investigation', 'dossier']}
+                showStatusFilter={true}
+                showSourceFilter={true}
+                showPublishedSort={true}
+              />
 
               {!isSectionLoaded('articles') ? (
                 <AdminListSkeleton rows={6} />
@@ -2253,9 +2417,17 @@ export function AdminDashboard() {
                 <EmptyState
                   icon={<FileText className="w-7 h-7" />}
                   title="لا توجد مقالات مطابقة"
-                  description="ابدأ بكتابة مقال جديد وسيُحفظ مباشرة في قاعدة البيانات."
-                  actionLabel="مقال جديد"
-                  onAction={openNewArticle}
+                  description={
+                    onlyArticles.length > 0
+                      ? 'جرّب تعديل كلمات البحث أو إعادة ضبط الفلاتر لعرض جميع المقالات.'
+                      : 'ابدأ بكتابة مقال جديد وسيُحفظ مباشرة في قاعدة البيانات.'
+                  }
+                  actionLabel={onlyArticles.length > 0 ? 'إعادة ضبط الفلاتر' : 'مقال جديد'}
+                  onAction={
+                    onlyArticles.length > 0
+                      ? () => setArticleFilters(createInitialFilterState())
+                      : openNewArticle
+                  }
                 />
               ) : (
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
@@ -2286,9 +2458,9 @@ export function AdminDashboard() {
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                 <button
                   type="button"
-                  onClick={() => setPoemSpecialtyFilter('all')}
+                  onClick={() => setPoemFilters((prev) => ({ ...prev, poetrySpecialty: 'all' }))}
                   className={`ios-tap min-h-[34px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer border transition-colors ${
-                    poemSpecialtyFilter === 'all'
+                    poemFilters.poetrySpecialty === 'all'
                       ? 'bg-accent text-white border-accent'
                       : 'bg-surface text-ink-secondary border-divider hover:text-ink'
                   }`}
@@ -2297,12 +2469,12 @@ export function AdminDashboard() {
                 </button>
                 {POETRY_SPECIALTIES.map((sp) => {
                   const count = onlyPoems.filter((p) => inferPoetrySpecialty(p) === sp).length;
-                  const active = poemSpecialtyFilter === sp;
+                  const active = poemFilters.poetrySpecialty === sp;
                   return (
                     <button
                       key={sp}
                       type="button"
-                      onClick={() => setPoemSpecialtyFilter(sp)}
+                      onClick={() => setPoemFilters((prev) => ({ ...prev, poetrySpecialty: sp }))}
                       className={`ios-tap min-h-[34px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer border transition-colors ${
                         active
                           ? 'bg-accent text-white border-accent'
@@ -2315,39 +2487,41 @@ export function AdminDashboard() {
                 })}
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar">
-                  {([
-                    { id: 'all', label: 'الكل' },
-                    { id: 'published', label: 'المنشورة' },
-                    { id: 'draft', label: 'المسودات' },
-                    { id: 'in_review', label: 'المراجعة' },
-                    { id: 'archived', label: 'المؤرشفة' },
-                  ] as const).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setPoemFilter(f.id)}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                        poemFilter === f.id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="relative w-full sm:w-64">
-                  <Search className="w-3.5 h-3.5 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={poemSearch}
-                    onChange={(e) => setPoemSearch(e.target.value)}
-                    placeholder="ابحث بالعنوان أو الشاعر أو البحر..."
-                    className="w-full min-h-[38px] pr-9 pl-3 rounded-full bg-surface hairline text-xs text-ink outline-none focus:border-accent"
-                  />
-                </div>
+              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
+                {([
+                  { id: 'all', label: 'الكل' },
+                  { id: 'published', label: 'المنشورة' },
+                  { id: 'draft', label: 'المسودات' },
+                  { id: 'in_review', label: 'المراجعة' },
+                  { id: 'archived', label: 'المؤرشفة' },
+                ] as const).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setPoemFilters((prev) => ({ ...prev, status: f.id }))}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      poemFilters.status === f.id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
               </div>
+
+              <ContentFilterBar
+                value={poemFilters}
+                onChange={(next) => setPoemFilters({ ...next, kind: 'poem' })}
+                onReset={() => setPoemFilters(createInitialFilterState({ kind: 'poem' }))}
+                categories={categories}
+                totalCount={onlyPoems.length}
+                filteredCount={filteredPoems.length}
+                searchPlaceholder="ابحث بالعنوان أو الشاعر أو البحر أو الكلمات المفتاحية..."
+                showKindFilter={false}
+                showStatusFilter={true}
+                showSourceFilter={true}
+                showPoetrySpecialtyFilter={true}
+                showPublishedSort={true}
+              />
 
               {!isSectionLoaded('articles') ? (
                 <AdminListSkeleton rows={6} />
@@ -2355,9 +2529,17 @@ export function AdminDashboard() {
                 <EmptyState
                   icon={<Feather className="w-7 h-7" />}
                   title="لا توجد قصائد مطابقة"
-                  description="أضف قصيدة فصيحة أو شعبية عراقية من خلال محرر الشعر المستقل."
-                  actionLabel="قصيدة جديدة"
-                  onAction={openNewPoem}
+                  description={
+                    onlyPoems.length > 0
+                      ? 'جرّب تعديل كلمات البحث أو إعادة ضبط الفلاتر لعرض جميع القصائد.'
+                      : 'أضف قصيدة فصيحة أو شعبية عراقية من خلال محرر الشعر المستقل.'
+                  }
+                  actionLabel={onlyPoems.length > 0 ? 'إعادة ضبط الفلاتر' : 'قصيدة جديدة'}
+                  onAction={
+                    onlyPoems.length > 0
+                      ? () => setPoemFilters(createInitialFilterState({ kind: 'poem' }))
+                      : openNewPoem
+                  }
                 />
               ) : (
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
@@ -2397,32 +2579,60 @@ export function AdminDashboard() {
                 </div>
               </div>
 
+              <ContentFilterBar
+                value={reviewFilters}
+                onChange={setReviewFilters}
+                onReset={() => setReviewFilters(createInitialFilterState({ status: 'in_review' }))}
+                categories={categories}
+                totalCount={reviewBaseItems.length}
+                filteredCount={filteredReviews.length}
+                searchPlaceholder={
+                  reviewKindTab === 'articles'
+                    ? 'ابحث في مراجعة المقالات بالعنوان أو الكلمات المفتاحية...'
+                    : 'ابحث في مراجعة القصائد بالعنوان أو الشاعر أو الكلمات المفتاحية...'
+                }
+                showKindFilter={reviewKindTab === 'articles'}
+                kindOptions={['article', 'dialogue', 'investigation', 'dossier']}
+                showStatusFilter={false}
+                showSourceFilter={true}
+                showPoetrySpecialtyFilter={reviewKindTab === 'poems'}
+                showPublishedSort={false}
+              />
+
               {!isSectionLoaded('articles') ? (
                 <AdminListSkeleton rows={4} />
-              ) : (reviewKindTab === 'articles' ? articlesInReview : poemsInReview).length === 0 ? (
+              ) : filteredReviews.length === 0 ? (
                 <EmptyState
                   icon={<ClipboardCheck className="w-7 h-7" />}
                   title={
-                    reviewKindTab === 'articles'
+                    reviewBaseItems.length > 0
+                      ? 'لا توجد مواد مراجعة مطابقة للفلاتر'
+                      : reviewKindTab === 'articles'
                       ? 'لا توجد مقالات بانتظار المراجعة'
                       : 'لا توجد قصائد بانتظار المراجعة'
                   }
                   description={
-                    reviewKindTab === 'articles'
+                    reviewBaseItems.length > 0
+                      ? 'جرّب تعديل كلمات البحث أو إعادة ضبط الفلاتر لعرض جميع المواد.'
+                      : reviewKindTab === 'articles'
                       ? 'جميع المقالات المرسلة للمراجعة تم البت فيها أو لم يُرسل شيء بعد.'
                       : 'جميع القصائد المرسلة لمراجعة الشعر تم البت فيها أو لم يُرسل شيء بعد.'
+                  }
+                  actionLabel={reviewBaseItems.length > 0 ? 'إعادة ضبط الفلاتر' : undefined}
+                  onAction={
+                    reviewBaseItems.length > 0
+                      ? () => setReviewFilters(createInitialFilterState({ status: 'in_review' }))
+                      : undefined
                   }
                 />
               ) : (
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                  {(reviewKindTab === 'articles' ? articlesInReview : poemsInReview).map(
-                    renderContentRow
-                  )}
+                  {filteredReviews.map(renderContentRow)}
                 </div>
               )}
             </div>
           ) : effectiveTab === 'drafts' ? (
-            /* 5. المسودات (مسودات المقالات مفصولة عن مسودات القصائد) */
+            /* 5. المسودات (مسودات المقالات مفصولة عن مسودات القصائد + فصل المحرر الذكي عن اليدوي والمستورد) */
             <div className="space-y-4">
               <div className="ios-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -2434,273 +2644,298 @@ export function AdminDashboard() {
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {isEditorOrHigher(role) && draftKindTab === 'articles' && user && (
                     <>
-                      <button
-                        type="button"
-                        disabled={importingDraftBatch !== null}
-                        onClick={async () => {
-                          setImportingDraftBatch('b1');
-                          try {
-                            const { EDITORIAL_LIBRARY_BATCH_01, importEditorialDraftBatch } =
-                              await import('../data/editorialLibrary');
-                            const result = await importEditorialDraftBatch({
-                              batch: EDITORIAL_LIBRARY_BATCH_01,
-                              categories,
-                              existingArticles: articles,
-                              actorId: user.id,
-                            });
-                            if (result.added > 0) {
+                      {showImportBatchBtn('b1') && (
+                        <button
+                          type="button"
+                          disabled={importingDraftBatch !== null}
+                          onClick={async () => {
+                            setImportingDraftBatch('b1');
+                            try {
+                              const { EDITORIAL_LIBRARY_BATCH_01, importEditorialDraftBatch } =
+                                await import('../data/editorialLibrary');
+                              const result = await importEditorialDraftBatch({
+                                batch: EDITORIAL_LIBRARY_BATCH_01,
+                                categories,
+                                existingArticles: articles,
+                                actorId: user.id,
+                              });
+                              if (result.failed === 0 && result.missingCategories.length === 0) {
+                                markBatchComplete('b1');
+                              }
+                              if (result.added > 0) {
+                                toast(
+                                  `تمت إضافة ${result.added} مسودة تحريرية للمراجعة${
+                                    result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
+                                  }.`,
+                                  'success'
+                                );
+                                await loadData();
+                              } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                                toast(
+                                  'بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.',
+                                  'error'
+                                );
+                              } else if (result.failed > 0) {
+                                toast(
+                                  `تعذّر حفظ ${result.failed} مسودة (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                                  'error'
+                                );
+                              } else {
+                                toast('جميع مسودات الدفعة الأولى موجودة مسبقاً وأُخفيت بطاقة الاستيراد.', 'info');
+                              }
+                            } catch (err) {
                               toast(
-                                `تمت إضافة ${result.added} مسودة تحريرية للمراجعة${
-                                  result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
-                                }.`,
-                                'success'
-                              );
-                              await loadData();
-                            } else if (result.missingCategories.length > 0 && result.failed === 0) {
-                              toast(
-                                'بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.',
+                                formatSupabaseError(err, 'تعذّر استيراد دفعة المسودات التحريرية.'),
                                 'error'
                               );
-                            } else if (result.failed > 0) {
-                              toast(
-                                `تعذّر حفظ ${result.failed} مسودة (تحقق من صلاحيات الحساب واتصال Supabase).`,
-                                'error'
-                              );
-                            } else {
-                              toast('جميع مسودات الدفعة الأولى موجودة مسبقاً ولم يُنشأ أي تكرار.', 'info');
+                            } finally {
+                              setImportingDraftBatch(null);
                             }
-                          } catch (err) {
-                            toast(
-                              formatSupabaseError(err, 'تعذّر استيراد دفعة المسودات التحريرية.'),
-                              'error'
-                            );
-                          } finally {
-                            setImportingDraftBatch(null);
-                          }
-                        }}
-                        className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-surface-subtle hover:bg-accent/10 text-ink text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
-                      >
-                        {importingDraftBatch === 'b1'
-                          ? 'جارٍ الاستيراد…'
-                          : 'استيراد دفعة المسودات (16)'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={importingDraftBatch !== null}
-                        onClick={async () => {
-                          setImportingDraftBatch('b2');
-                          try {
-                            const { EDITORIAL_LIBRARY_BATCH_02, importEditorialDraftBatch } =
-                              await import('../data/editorialLibrary');
-                            const result = await importEditorialDraftBatch({
-                              batch: EDITORIAL_LIBRARY_BATCH_02,
-                              categories,
-                              existingArticles: articles,
-                              actorId: user.id,
-                            });
-                            if (result.added > 0) {
+                          }}
+                          className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-surface-subtle hover:bg-accent/10 text-ink text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                        >
+                          {importingDraftBatch === 'b1'
+                            ? 'جارٍ الاستيراد…'
+                            : 'استيراد دفعة المسودات (16)'}
+                        </button>
+                      )}
+                      {showImportBatchBtn('b2') && (
+                        <button
+                          type="button"
+                          disabled={importingDraftBatch !== null}
+                          onClick={async () => {
+                            setImportingDraftBatch('b2');
+                            try {
+                              const { EDITORIAL_LIBRARY_BATCH_02, importEditorialDraftBatch } =
+                                await import('../data/editorialLibrary');
+                              const result = await importEditorialDraftBatch({
+                                batch: EDITORIAL_LIBRARY_BATCH_02,
+                                categories,
+                                existingArticles: articles,
+                                actorId: user.id,
+                              });
+                              if (result.failed === 0 && result.missingCategories.length === 0) {
+                                markBatchComplete('b2');
+                              }
+                              if (result.added > 0) {
+                                toast(
+                                  `تمت إضافة ${result.added} مقالات مطوّلة (الدفعة 2) كمسودات للمراجعة${
+                                    result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
+                                  }.`,
+                                  'success'
+                                );
+                                await loadData();
+                              } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                                toast(
+                                  'بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.',
+                                  'error'
+                                );
+                              } else if (result.failed > 0) {
+                                toast(
+                                  `تعذّر حفظ ${result.failed} مسودة من الدفعة الثانية (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                                  'error'
+                                );
+                              } else {
+                                toast('مسودات الدفعة الثانية موجودة مسبقاً وأُخفيت بطاقة الاستيراد.', 'info');
+                              }
+                            } catch (err) {
                               toast(
-                                `تمت إضافة ${result.added} مقالات مطوّلة (الدفعة 2) كمسودات للمراجعة${
-                                  result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
-                                }.`,
-                                'success'
-                              );
-                              await loadData();
-                            } else if (result.missingCategories.length > 0 && result.failed === 0) {
-                              toast(
-                                'بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.',
+                                formatSupabaseError(err, 'تعذّر استيراد مسودات الدفعة الثانية.'),
                                 'error'
                               );
-                            } else if (result.failed > 0) {
-                              toast(
-                                `تعذّر حفظ ${result.failed} مسودة من الدفعة الثانية (تحقق من صلاحيات الحساب واتصال Supabase).`,
-                                'error'
-                              );
-                            } else {
-                              toast('مسودات الدفعة الثانية موجودة مسبقاً ولم يُنشأ أي تكرار.', 'info');
+                            } finally {
+                              setImportingDraftBatch(null);
                             }
-                          } catch (err) {
-                            toast(
-                              formatSupabaseError(err, 'تعذّر استيراد مسودات الدفعة الثانية.'),
-                              'error'
-                            );
-                          } finally {
-                            setImportingDraftBatch(null);
-                          }
-                        }}
-                        className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-surface-subtle hover:bg-accent/10 text-ink text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
-                      >
-                        {importingDraftBatch === 'b2'
-                          ? 'جارٍ الاستيراد…'
-                          : 'استيراد الدفعة 2 (3 مطوّلة)'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={importingDraftBatch !== null}
-                        onClick={async () => {
-                          setImportingDraftBatch('b3');
-                          try {
-                            let activeCategories = categories;
-                            const hasFiguresCat = activeCategories.some(
-                              (c) => c.slug.trim().toLowerCase() === 'iraqi-arab-figures'
-                            );
-                            if (!hasFiguresCat && isAdminOrFounder(role)) {
-                              await ensureCoreCategories(user.id);
-                              activeCategories = await fetchCategories(true);
-                              setCategories(activeCategories);
+                          }}
+                          className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-surface-subtle hover:bg-accent/10 text-ink text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                        >
+                          {importingDraftBatch === 'b2'
+                            ? 'جارٍ الاستيراد…'
+                            : 'استيراد الدفعة 2 (3 مطوّلة)'}
+                        </button>
+                      )}
+                      {showImportBatchBtn('b3') && (
+                        <button
+                          type="button"
+                          disabled={importingDraftBatch !== null}
+                          onClick={async () => {
+                            setImportingDraftBatch('b3');
+                            try {
+                              let activeCategories = categories;
+                              const hasFiguresCat = activeCategories.some(
+                                (c) => c.slug.trim().toLowerCase() === 'iraqi-arab-figures'
+                              );
+                              if (!hasFiguresCat && isAdminOrFounder(role)) {
+                                await ensureCoreCategories(user.id);
+                                activeCategories = await fetchCategories(true);
+                                setCategories(activeCategories);
+                              }
+                              const { EDITORIAL_LIBRARY_BATCH_03, importEditorialDraftBatch } =
+                                await import('../data/editorialLibrary');
+                              const result = await importEditorialDraftBatch({
+                                batch: EDITORIAL_LIBRARY_BATCH_03,
+                                categories: activeCategories,
+                                existingArticles: articles,
+                                actorId: user.id,
+                              });
+                              if (result.failed === 0 && result.missingCategories.length === 0) {
+                                markBatchComplete('b3');
+                              }
+                              if (result.added > 0) {
+                                toast(
+                                  `تمت إضافة ${result.added} مقالاً من ملف «شخصيات عراقية وعربية» كمسودات للمراجعة${
+                                    result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
+                                  }.`,
+                                  'success'
+                                );
+                                await loadData();
+                              } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                                toast(
+                                  'قسم «شخصيات عراقية وعربية» غير مفعّل بعد في قاعدة البيانات؛ فعّله من تبويب الأقسام (زر تجهيز الأقسام) أو شغّل الترحيل 007 ثم أعد الاستيراد.',
+                                  'error'
+                                );
+                              } else if (result.failed > 0) {
+                                toast(
+                                  `تعذّر حفظ ${result.failed} مسودة من ملف الشخصيات (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                                  'error'
+                                );
+                              } else {
+                                toast('جميع مقالات ملف «شخصيات عراقية وعربية» موجودة مسبقاً وأُخفيت بطاقة الاستيراد.', 'info');
+                              }
+                            } catch (err) {
+                              toast(
+                                formatSupabaseError(err, 'تعذّر استيراد ملف الشخصيات العراقية والعربية.'),
+                                'error'
+                              );
+                            } finally {
+                              setImportingDraftBatch(null);
                             }
-                            const { EDITORIAL_LIBRARY_BATCH_03, importEditorialDraftBatch } =
-                              await import('../data/editorialLibrary');
-                            const result = await importEditorialDraftBatch({
-                              batch: EDITORIAL_LIBRARY_BATCH_03,
-                              categories: activeCategories,
-                              existingArticles: articles,
-                              actorId: user.id,
-                            });
-                            if (result.added > 0) {
+                          }}
+                          className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-amber-700/12 hover:bg-amber-700/20 text-amber-900 dark:text-amber-200 text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                        >
+                          {importingDraftBatch === 'b3'
+                            ? 'جارٍ الاستيراد…'
+                            : 'استيراد ملف الشخصيات (12)'}
+                        </button>
+                      )}
+                      {showImportBatchBtn('b4') && (
+                        <button
+                          type="button"
+                          disabled={importingDraftBatch !== null}
+                          onClick={async () => {
+                            setImportingDraftBatch('b4');
+                            try {
+                              const { EDITORIAL_LIBRARY_BATCH_04, importEditorialDraftBatch } =
+                                await import('../data/editorialLibrary');
+                              const result = await importEditorialDraftBatch({
+                                batch: EDITORIAL_LIBRARY_BATCH_04,
+                                categories,
+                                existingArticles: articles,
+                                actorId: user.id,
+                              });
+                              if (result.failed === 0 && result.missingCategories.length === 0) {
+                                markBatchComplete('b4');
+                              }
+                              if (result.added > 0) {
+                                toast(
+                                  `تمت إضافة ${result.added} مقالاً مطوّلاً (الدفعة 4: #32–#43) كمسودات للمراجعة${
+                                    result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
+                                  }.`,
+                                  'success'
+                                );
+                                await loadData();
+                              } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                                toast(
+                                  'بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.',
+                                  'error'
+                                );
+                              } else if (result.failed > 0) {
+                                toast(
+                                  `تعذّر حفظ ${result.failed} مسودة من الدفعة الرابعة (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                                  'error'
+                                );
+                              } else {
+                                toast('جميع مقالات الدفعة الرابعة (#32–#43) موجودة مسبقاً وأُخفيت بطاقة الاستيراد.', 'info');
+                              }
+                            } catch (err) {
                               toast(
-                                `تمت إضافة ${result.added} مقالاً من ملف «شخصيات عراقية وعربية» كمسودات للمراجعة${
-                                  result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
-                                }.`,
-                                'success'
-                              );
-                              await loadData();
-                            } else if (result.missingCategories.length > 0 && result.failed === 0) {
-                              toast(
-                                'قسم «شخصيات عراقية وعربية» غير مفعّل بعد في قاعدة البيانات؛ فعّله من تبويب الأقسام (زر تجهيز الأقسام) أو شغّل الترحيل 007 ثم أعد الاستيراد.',
+                                formatSupabaseError(err, 'تعذّر استيراد مسودات الدفعة الرابعة.'),
                                 'error'
                               );
-                            } else if (result.failed > 0) {
-                              toast(
-                                `تعذّر حفظ ${result.failed} مسودة من ملف الشخصيات (تحقق من صلاحيات الحساب واتصال Supabase).`,
-                                'error'
-                              );
-                            } else {
-                              toast('جميع مقالات ملف «شخصيات عراقية وعربية» موجودة مسبقاً ولم يُنشأ أي تكرار.', 'info');
+                            } finally {
+                              setImportingDraftBatch(null);
                             }
-                          } catch (err) {
-                            toast(
-                              formatSupabaseError(err, 'تعذّر استيراد ملف الشخصيات العراقية والعربية.'),
-                              'error'
-                            );
-                          } finally {
-                            setImportingDraftBatch(null);
-                          }
-                        }}
-                        className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-amber-700/12 hover:bg-amber-700/20 text-amber-900 dark:text-amber-200 text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
-                      >
-                        {importingDraftBatch === 'b3'
-                          ? 'جارٍ الاستيراد…'
-                          : 'استيراد ملف الشخصيات (12)'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={importingDraftBatch !== null}
-                        onClick={async () => {
-                          setImportingDraftBatch('b4');
-                          try {
-                            const { EDITORIAL_LIBRARY_BATCH_04, importEditorialDraftBatch } =
-                              await import('../data/editorialLibrary');
-                            const result = await importEditorialDraftBatch({
-                              batch: EDITORIAL_LIBRARY_BATCH_04,
-                              categories,
-                              existingArticles: articles,
-                              actorId: user.id,
-                            });
-                            if (result.added > 0) {
+                          }}
+                          className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-emerald-700/12 hover:bg-emerald-700/20 text-emerald-900 dark:text-emerald-200 text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                        >
+                          {importingDraftBatch === 'b4'
+                            ? 'جارٍ الاستيراد…'
+                            : 'استيراد الدفعة 4 (12 مطوّلة)'}
+                        </button>
+                      )}
+                      {showImportBatchBtn('poetry25') && (
+                        <button
+                          type="button"
+                          disabled={importingDraftBatch !== null}
+                          onClick={async () => {
+                            setImportingDraftBatch('poetry25');
+                            try {
+                              const { EDITORIAL_LIBRARY_POETRY_COLLECTION, importEditorialDraftBatch } =
+                                await import('../data/editorialLibrary');
+                              const result = await importEditorialDraftBatch({
+                                batch: EDITORIAL_LIBRARY_POETRY_COLLECTION,
+                                categories,
+                                existingArticles: articles,
+                                actorId: user.id,
+                              });
+                              if (result.failed === 0 && result.missingCategories.length === 0) {
+                                markBatchComplete('poetry25');
+                              }
+                              if (result.added > 0) {
+                                const skippedNote =
+                                  result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : '';
+                                const failedNote =
+                                  result.failed > 0 ? ` — تعذّر حفظ ${result.failed}` : '';
+                                toast(
+                                  `تمت إضافة ${result.added} مادة من المجموعة الشعرية كمسودات للمراجعة${skippedNote}${failedNote}.`,
+                                  result.failed > 0 ? 'info' : 'success'
+                                );
+                                await loadData();
+                              } else if (result.missingCategories.length > 0 && result.failed === 0) {
+                                toast(
+                                  `بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات (${result.missingCategories.join('، ')})؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.`,
+                                  'error'
+                                );
+                              } else if (result.failed > 0) {
+                                toast(
+                                  `تعذّر حفظ ${result.failed} مسودة من المجموعة الشعرية (تحقق من صلاحيات الحساب واتصال Supabase).`,
+                                  'error'
+                                );
+                              } else {
+                                toast(
+                                  'جميع مواد المجموعة الشعرية (25 قصيدة) موجودة مسبقاً وأُخفيت بطاقة الاستيراد.',
+                                  'info'
+                                );
+                              }
+                            } catch (err) {
                               toast(
-                                `تمت إضافة ${result.added} مقالاً مطوّلاً (الدفعة 4: #32–#43) كمسودات للمراجعة${
-                                  result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
-                                }.`,
-                                'success'
-                              );
-                              await loadData();
-                            } else if (result.missingCategories.length > 0 && result.failed === 0) {
-                              toast(
-                                'بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.',
+                                formatSupabaseError(err, 'تعذّر استيراد مسودات المجموعة الشعرية.'),
                                 'error'
                               );
-                            } else if (result.failed > 0) {
-                              toast(
-                                `تعذّر حفظ ${result.failed} مسودة من الدفعة الرابعة (تحقق من صلاحيات الحساب واتصال Supabase).`,
-                                'error'
-                              );
-                            } else {
-                              toast('جميع مقالات الدفعة الرابعة (#32–#43) موجودة مسبقاً ولم يُنشأ أي تكرار.', 'info');
+                            } finally {
+                              setImportingDraftBatch(null);
                             }
-                          } catch (err) {
-                            toast(
-                              formatSupabaseError(err, 'تعذّر استيراد مسودات الدفعة الرابعة.'),
-                              'error'
-                            );
-                          } finally {
-                            setImportingDraftBatch(null);
-                          }
-                        }}
-                        className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-emerald-700/12 hover:bg-emerald-700/20 text-emerald-900 dark:text-emerald-200 text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
-                      >
-                        {importingDraftBatch === 'b4'
-                          ? 'جارٍ الاستيراد…'
-                          : 'استيراد الدفعة 4 (12 مطوّلة)'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={importingDraftBatch !== null}
-                        onClick={async () => {
-                          setImportingDraftBatch('poetry25');
-                          try {
-                            const { EDITORIAL_LIBRARY_POETRY_COLLECTION, importEditorialDraftBatch } =
-                              await import('../data/editorialLibrary');
-                            const result = await importEditorialDraftBatch({
-                              batch: EDITORIAL_LIBRARY_POETRY_COLLECTION,
-                              categories,
-                              existingArticles: articles,
-                              actorId: user.id,
-                            });
-                            if (result.added > 0) {
-                              const skippedNote =
-                                result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : '';
-                              const failedNote =
-                                result.failed > 0 ? ` — تعذّر حفظ ${result.failed}` : '';
-                              toast(
-                                `تمت إضافة ${result.added} مادة من المجموعة الشعرية كمسودات للمراجعة${skippedNote}${failedNote}.`,
-                                result.failed > 0 ? 'info' : 'success'
-                              );
-                              await loadData();
-                            } else if (result.missingCategories.length > 0 && result.failed === 0) {
-                              toast(
-                                `بعض الأقسام المعتمدة غير مفعّلة بعد في قاعدة البيانات (${result.missingCategories.join('، ')})؛ فعّلها من تبويب الأقسام أولاً ثم أعد الاستيراد.`,
-                                'error'
-                              );
-                            } else if (result.failed > 0) {
-                              toast(
-                                `تعذّر حفظ ${result.failed} مسودة من المجموعة الشعرية (تحقق من صلاحيات الحساب واتصال Supabase).`,
-                                'error'
-                              );
-                            } else {
-                              toast(
-                                'جميع مواد المجموعة الشعرية (25 قصيدة) موجودة مسبقاً ولم يُنشأ أي تكرار.',
-                                'info'
-                              );
-                            }
-                          } catch (err) {
-                            toast(
-                              formatSupabaseError(err, 'تعذّر استيراد مسودات المجموعة الشعرية.'),
-                              'error'
-                            );
-                          } finally {
-                            setImportingDraftBatch(null);
-                          }
-                        }}
-                        className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-indigo-700/12 hover:bg-indigo-700/20 text-indigo-900 dark:text-indigo-200 text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
-                      >
-                        {importingDraftBatch === 'poetry25'
-                          ? 'جارٍ الاستيراد…'
-                          : 'استيراد المجموعة الشعرية (25 قصيدة)'}
-                      </button>
+                          }}
+                          className="ios-tap min-h-[34px] px-3.5 py-1.5 rounded-full bg-indigo-700/12 hover:bg-indigo-700/20 text-indigo-900 dark:text-indigo-200 text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                        >
+                          {importingDraftBatch === 'poetry25'
+                            ? 'جارٍ الاستيراد…'
+                            : 'استيراد المجموعة الشعرية (25 قصيدة)'}
+                        </button>
+                      )}
                     </>
                   )}
-                  {isEditorOrHigher(role) && draftKindTab === 'poems' && user && (
+                  {isEditorOrHigher(role) && draftKindTab === 'poems' && user && showImportBatchBtn('poetry100') && (
                     <button
                       type="button"
                       disabled={importingDraftBatch !== null}
@@ -2715,6 +2950,9 @@ export function AdminDashboard() {
                             existingArticles: articles,
                             actorId: user.id,
                           });
+                          if (result.failed === 0 && result.missingCategories.length === 0) {
+                            markBatchComplete('poetry100');
+                          }
                           if (result.added > 0) {
                             const skippedNote =
                               result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : '';
@@ -2737,7 +2975,7 @@ export function AdminDashboard() {
                             );
                           } else {
                             toast(
-                              'جميع قصائد المكتبة الشعرية (100 قصيدة) موجودة مسبقاً ولم يُنشأ أي تكرار.',
+                              'جميع قصائد المكتبة الشعرية (100 قصيدة) موجودة مسبقاً وأُخفيت بطاقة الاستيراد.',
                               'info'
                             );
                           }
@@ -2780,23 +3018,185 @@ export function AdminDashboard() {
                 </div>
               </div>
 
+              {/* Independent separation: Smart Editor drafts vs Manual drafts vs Imported batches */}
+              <div className="flex flex-wrap items-center gap-2">
+                {([
+                  { id: 'all', label: 'جميع المسودات', count: draftSourceCounts.all },
+                  { id: 'smart_editor', label: 'مسودات المحرر الذكي', count: draftSourceCounts.smart_editor },
+                  { id: 'manual', label: 'المسودات اليدوية', count: draftSourceCounts.manual },
+                  { id: 'imported', label: 'المسودات المستوردة', count: draftSourceCounts.imported },
+                ] as const).map((group) => {
+                  const active = draftSourceTab === group.id;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      onClick={() => setDraftSourceTab(group.id)}
+                      className={`ios-tap min-h-[34px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                        active
+                          ? group.id === 'smart_editor'
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-accent text-white border-accent'
+                          : 'bg-surface text-ink-secondary border-divider hover:text-ink'
+                      }`}
+                    >
+                      {group.id === 'smart_editor' && <Sparkles className="w-3.5 h-3.5" />}
+                      <span>{group.label}</span>
+                      {isSectionLoaded('articles') && (
+                        <span
+                          className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center tabular-nums ${
+                            active ? 'bg-white/20 text-white' : 'bg-surface-subtle text-ink-muted'
+                          }`}
+                        >
+                          {formatNumber(group.count)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <ContentFilterBar
+                value={draftFilters}
+                onChange={setDraftFilters}
+                onReset={() => setDraftFilters(createInitialFilterState({ status: 'draft' }))}
+                categories={categories}
+                totalCount={draftSourceFilteredItems.length}
+                filteredCount={filteredDrafts.length}
+                searchPlaceholder={
+                  draftKindTab === 'articles'
+                    ? 'ابحث في المسودات بالعنوان أو الكلمات المفتاحية...'
+                    : 'ابحث في مسودات القصائد بالعنوان أو الشاعر أو الكلمات المفتاحية...'
+                }
+                showKindFilter={draftKindTab === 'articles'}
+                kindOptions={['article', 'dialogue', 'investigation', 'dossier']}
+                showStatusFilter={false}
+                showSourceFilter={false}
+                showPoetrySpecialtyFilter={draftKindTab === 'poems'}
+                showPublishedSort={false}
+              />
+
               {!isSectionLoaded('articles') ? (
                 <AdminListSkeleton rows={5} />
-              ) : (draftKindTab === 'articles' ? articleDrafts : poemDrafts).length === 0 ? (
+              ) : filteredDrafts.length === 0 ? (
                 <EmptyState
                   icon={<FileEdit className="w-7 h-7" />}
                   title={
-                    draftKindTab === 'articles'
+                    draftSourceFilteredItems.length > 0
+                      ? 'لا توجد مسودات مطابقة للفلاتر'
+                      : draftSourceTab === 'smart_editor'
+                      ? 'لا توجد مسودات من المحرر الذكي حالياً'
+                      : draftSourceTab === 'manual'
+                      ? 'لا توجد مسودات يدوية حالياً'
+                      : draftSourceTab === 'imported'
+                      ? 'لا توجد مسودات مستوردة حالياً'
+                      : draftKindTab === 'articles'
                       ? 'لا توجد مسودات مقالات حالياً'
                       : 'لا توجد مسودات قصائد حالياً'
                   }
-                  description="يمكنك حفظ أي عمل كمسودة والعودة إليه في أي وقت."
-                  actionLabel={draftKindTab === 'articles' ? 'مقال جديد' : 'قصيدة جديدة'}
-                  onAction={draftKindTab === 'articles' ? openNewArticle : openNewPoem}
+                  description={
+                    draftSourceFilteredItems.length > 0
+                      ? 'جرّب تعديل كلمات البحث أو إعادة ضبط الفلاتر لعرض جميع المسودات في هذه المجموعة.'
+                      : draftSourceTab === 'smart_editor'
+                      ? 'أي مسودة تنشئها عبر المحرر الذكي ستظهر هنا بشكل مستقل ولن تُنشر تلقائياً.'
+                      : 'يمكنك حفظ أي عمل كمسودة والعودة إليه في أي وقت.'
+                  }
+                  actionLabel={
+                    draftSourceFilteredItems.length > 0
+                      ? 'إعادة ضبط الفلاتر'
+                      : draftKindTab === 'articles'
+                      ? 'مقال جديد'
+                      : 'قصيدة جديدة'
+                  }
+                  onAction={
+                    draftSourceFilteredItems.length > 0
+                      ? () => setDraftFilters(createInitialFilterState({ status: 'draft' }))
+                      : draftKindTab === 'articles'
+                      ? openNewArticle
+                      : openNewPoem
+                  }
                 />
               ) : (
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                  {(draftKindTab === 'articles' ? articleDrafts : poemDrafts).map(renderContentRow)}
+                  {filteredDrafts.map(renderContentRow)}
+                </div>
+              )}
+            </div>
+          ) : effectiveTab === 'archive' ? (
+            /* 5.5 الأرشيف الموحّد (مقالات وقصائد مؤرشفة مع كامل البحث والفرز والفلاتر) */
+            <div className="space-y-4">
+              <div className="ios-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-ink">الأرشيف</h2>
+                  <p className="text-xs text-ink-muted">
+                    جميع المقالات والقصائد المؤرشفة مع إمكانية البحث والاستعادة للمسودات أو التعديل في أي وقت.
+                  </p>
+                </div>
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle shrink-0">
+                  {([
+                    { id: 'all', label: `الكل${isSectionLoaded('articles') ? ` (${allArchived.length})` : ''}` },
+                    { id: 'articles', label: `مقالات${isSectionLoaded('articles') ? ` (${archivedArticles.length})` : ''}` },
+                    { id: 'poems', label: `قصائد${isSectionLoaded('articles') ? ` (${archivedPoems.length})` : ''}` },
+                  ] as const).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setArchiveKindTab(t.id)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                        archiveKindTab === t.id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <ContentFilterBar
+                value={archiveFilters}
+                onChange={setArchiveFilters}
+                onReset={() => setArchiveFilters(createInitialFilterState({ status: 'archived' }))}
+                categories={categories}
+                totalCount={archiveBaseItems.length}
+                filteredCount={filteredArchive.length}
+                searchPlaceholder="ابحث في الأرشيف بالعنوان أو الكلمات المفتاحية أو الكاتب..."
+                showKindFilter={archiveKindTab !== 'poems'}
+                kindOptions={
+                  archiveKindTab === 'articles'
+                    ? ['article', 'dialogue', 'investigation', 'dossier']
+                    : ['article', 'poem', 'dialogue', 'investigation', 'dossier']
+                }
+                showStatusFilter={false}
+                showSourceFilter={true}
+                showPoetrySpecialtyFilter={archiveKindTab === 'poems'}
+                showPublishedSort={true}
+              />
+
+              {!isSectionLoaded('articles') ? (
+                <AdminListSkeleton rows={4} />
+              ) : filteredArchive.length === 0 ? (
+                <EmptyState
+                  icon={<Archive className="w-7 h-7" />}
+                  title={
+                    archiveBaseItems.length > 0
+                      ? 'لا توجد مواد مؤرشفة مطابقة للفلاتر'
+                      : 'الأرشيف فارغ حالياً'
+                  }
+                  description={
+                    archiveBaseItems.length > 0
+                      ? 'جرّب تعديل كلمات البحث أو إعادة ضبط الفلاتر لعرض جميع المواد المؤرشفة.'
+                      : 'أي مقال أو قصيدة تتم أرشفتها ستظهر هنا محفوظة وقابلة للاستعادة.'
+                  }
+                  actionLabel={archiveBaseItems.length > 0 ? 'إعادة ضبط الفلاتر' : undefined}
+                  onAction={
+                    archiveBaseItems.length > 0
+                      ? () => setArchiveFilters(createInitialFilterState({ status: 'archived' }))
+                      : undefined
+                  }
+                />
+              ) : (
+                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                  {filteredArchive.map(renderContentRow)}
                 </div>
               )}
             </div>
@@ -3545,6 +3945,12 @@ export function AdminDashboard() {
                 authors={authors}
                 onOpenAiSettings={() => setTab('ai-settings')}
                 onDraftSaved={(saved, openInEditor) => {
+                  rememberSmartEditorArticleId(saved.id);
+                  setSmartEditorArticleIds((prev) => {
+                    const next = new Set(prev);
+                    next.add(saved.id);
+                    return next;
+                  });
                   void loadData(true);
                   if (openInEditor) {
                     if (saved.kind === 'poem') {

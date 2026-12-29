@@ -8,7 +8,7 @@ import {
   type GeminiServerCallParams,
   type GeminiServerCaller,
   type LiveVerifiedModel,
-} from './types';
+} from './types.ts';
 
 export class AiProviderError extends Error {
   public readonly status: number;

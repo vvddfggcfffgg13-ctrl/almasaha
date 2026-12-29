@@ -1,6 +1,6 @@
-import { verifyFounderRequest } from './auth';
-import { searchPublishedMagazine } from './arabicSearch';
-import { classifyReaderMessage } from './intents';
+import { verifyFounderRequest } from './auth.ts';
+import { searchPublishedMagazine } from './arabicSearch.ts';
+import { classifyReaderMessage } from './intents.ts';
 import {
   ASK_ALMASHA_JSON_SCHEMA,
   buildAskAlmasahaSystemInstruction,
@@ -8,15 +8,15 @@ import {
   buildSmartEditorSystemInstruction,
   buildSmartEditorUserPrompt,
   SMART_EDITOR_JSON_SCHEMA,
-} from './prompts';
+} from './prompts.ts';
 import {
   AiProviderError,
   extractJsonFromText,
   runAiCompletion,
   verifyGeminiModels,
   verifyOpenRouterModels,
-} from './providers';
-import { checkRateLimit } from './rateLimit';
+} from './providers.ts';
+import { checkRateLimit } from './rateLimit.ts';
 import {
   getProviderEntry,
   isValidProvider,
@@ -30,7 +30,7 @@ import {
   type SmartEditorGeneratedDraft,
   type SmartEditorSource,
   type SmartEditorTopicIdea,
-} from './types';
+} from './types.ts';
 import {
   addKeyToVault,
   deleteKeyFromVault,
@@ -42,7 +42,7 @@ import {
   setActiveKeyInVault,
   updateKeyInVault,
   updatePublicAiFlags,
-} from './vault';
+} from './vault.ts';
 
 const DEFAULT_EDITORIAL_CATEGORIES: Array<{ slug: string; name_ar: string }> = [
   { slug: 'philosophy', name_ar: 'الفكر والفلسفة' },

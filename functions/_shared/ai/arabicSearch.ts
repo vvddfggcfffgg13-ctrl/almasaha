@@ -1,4 +1,4 @@
-import type { AiRuntimeEnv, RetrievedMagazineItem } from './types';
+import type { AiRuntimeEnv, RetrievedMagazineItem } from './types.ts';
 
 const AUDIO_WORKS_SHOW_SLUG = 'songs-and-audio-poetry';
 
