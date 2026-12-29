@@ -266,6 +266,27 @@ export async function validateNewsImageUrl(url: string): Promise<{
   return res.json();
 }
 
+export async function runNewsMediaBackfillNow(opts?: {
+  limit?: number;
+  force?: boolean;
+}): Promise<{
+  ok: boolean;
+  checked: number;
+  imagesAdded: number;
+  videosAdded: number;
+  galleryAdded: number;
+  noMatch: number;
+  message: string;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/media/backfill', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(opts ?? { limit: 8 }),
+  });
+  return parseJson(res, 'تعذّر استكمال الوسائط الناقصة للأخبار المنشورة.');
+}
+
 export async function fetchCoverTemplates(): Promise<SavedCoverTemplate[]> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/news/admin/covers/templates', { headers, cache: 'no-store' });

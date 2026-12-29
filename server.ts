@@ -37,6 +37,7 @@ import {
   handleNewsArchiveOldRequest,
   handleNewsCoverTemplatesRequest,
   handleNewsItemActionRequest,
+  handleNewsAdminMediaBackfillRequest,
   handleNewsMediaSearchRequest,
   handleNewsMediaValidateRequest,
   handleNewsPipelineCronRequest,
@@ -100,6 +101,7 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     GOOGLE_CSE_API_KEY: process.env.GOOGLE_CSE_API_KEY,
     GOOGLE_CSE_CX: process.env.GOOGLE_CSE_CX,
     BING_SEARCH_API_KEY: process.env.BING_SEARCH_API_KEY,
+    YOUTUBE_API_KEY: process.env.YOUTUBE_API_KEY,
     OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
     AI_KEY_ENCRYPTION_SECRET: process.env.AI_KEY_ENCRYPTION_SECRET,
     NEWS_CRON_SECRET: process.env.NEWS_CRON_SECRET,
@@ -691,6 +693,15 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر التحقق من رابط الصورة.' });
+    }
+  });
+
+  app.post('/api/news/admin/media/backfill', async (req, res) => {
+    try {
+      const webRes = await handleNewsAdminMediaBackfillRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر استكمال الوسائط الناقصة للأخبار المنشورة.' });
     }
   });
 

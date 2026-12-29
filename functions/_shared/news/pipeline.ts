@@ -52,6 +52,12 @@ import type { VaultAuthContext } from '../ai/vault.ts';
 import { enrichNewsItemFromSource } from './articleEnricher.ts';
 import { prepareNewsItemCover } from './autoCover.ts';
 import {
+  applyFoundMediaToItem,
+  findMissingMediaForNewsItem,
+  itemNeedsMediaSearch,
+  selectItemsForMediaBackfill,
+} from './missingMediaFinder.ts';
+import {
   NewsGeminiError,
   processNewsItemWithGemini,
   type NewsGeminiCaller,
@@ -149,6 +155,10 @@ export interface PipelineRunSummary {
   videosEmbeddable: number;
   imagesAndVideos: number;
   mediaFailed: number;
+  backfillChecked: number;
+  backfilledImages: number;
+  backfilledVideos: number;
+  backfillNoMatch: number;
   cutoffDisplay: string;
   iraqNowDisplay: string;
   searchFallbackStatus: string;
@@ -238,6 +248,8 @@ export async function runNewsPipeline(opts: {
   baseBackoffMs?: number;
   bypassLockForTest?: boolean;
   enricherFn?: typeof enrichNewsItemFromSource;
+  mediaFinderFn?: typeof findMissingMediaForNewsItem;
+  backfillLimit?: number;
 }): Promise<PipelineRunSummary> {
   const {
     env,
@@ -252,6 +264,8 @@ export async function runNewsPipeline(opts: {
     baseBackoffMs,
     bypassLockForTest = false,
     enricherFn = enrichNewsItemFromSource,
+    mediaFinderFn = findMissingMediaForNewsItem,
+    backfillLimit = 5,
   } = opts;
 
   const iraqNow = getIraqNowInfo(nowMs);
@@ -287,6 +301,10 @@ export async function runNewsPipeline(opts: {
       videosEmbeddable: 0,
       imagesAndVideos: 0,
       mediaFailed: 0,
+      backfillChecked: 0,
+      backfilledImages: 0,
+      backfilledVideos: 0,
+      backfillNoMatch: 0,
       cutoffDisplay: cutoffInfo.cutoffDisplay,
       iraqNowDisplay: iraqNow.display,
       searchFallbackStatus: 'locked',
@@ -331,6 +349,10 @@ export async function runNewsPipeline(opts: {
         videosEmbeddable: 0,
         imagesAndVideos: 0,
         mediaFailed: 0,
+        backfillChecked: 0,
+        backfilledImages: 0,
+        backfilledVideos: 0,
+        backfillNoMatch: 0,
         cutoffDisplay: cutoffInfo.cutoffDisplay,
         iraqNowDisplay: iraqNow.display,
         searchFallbackStatus: 'skipped',
@@ -362,6 +384,10 @@ export async function runNewsPipeline(opts: {
     let videosEmbeddable = 0;
     let imagesAndVideos = 0;
     let mediaFailed = 0;
+    let backfillChecked = 0;
+    let backfilledImages = 0;
+    let backfilledVideos = 0;
+    let backfillNoMatch = 0;
     let searchFallbackStatus = 'unconfigured';
     const errorMessages: string[] = [];
     const pushErr = (msg: string) => {
@@ -756,6 +782,38 @@ export async function runNewsPipeline(opts: {
                   message: `«${item.title.slice(0, 42)}»: ${enriched.mediaExtractionError}`,
                 });
               }
+
+              // If image OR video is still missing, trigger strict event-matching media search automatically
+              const need = itemNeedsMediaSearch(item);
+              if (need.needsImage || need.needsVideo) {
+                const found = await mediaFinderFn(item, env);
+                const applied = applyFoundMediaToItem(item, found, nowMs);
+                Object.assign(item, applied.item);
+                if (applied.imageAdded || applied.videoAdded) {
+                  if (applied.videoAdded) {
+                    videosFound += applied.item.videos?.length ?? 1;
+                    videosEmbeddable += (applied.item.videos ?? []).filter((v) => v.embeddable).length;
+                    if (item.imageUrl) imagesAndVideos += 1;
+                  }
+                  item.revisions = appendItemRevision(item, {
+                    actor: 'system',
+                    action: 'media_backfilled',
+                    summary: `إرفاق وسائط مطابقة للحدث تلقائياً: ${[
+                      applied.imageAdded ? 'صورة' : '',
+                      applied.videoAdded ? 'فيديو' : '',
+                      applied.galleryAddedCount > 0 ? `${applied.galleryAddedCount} صور إضافية` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' + ')}.`,
+                  });
+                  logs = appendNewsLog(logs, {
+                    level: 'info',
+                    stage: 'media_search',
+                    sourceName: item.sourceName,
+                    message: `عُثر تلقائياً على وسائط مطابقة لخبر «${item.title.slice(0, 42)}» (${applied.imageAdded ? 'صورة ' : ''}${applied.videoAdded ? 'فيديو' : ''}).`,
+                  });
+                }
+              }
             } catch (err) {
               mediaFailed += 1;
               fullTextFailed += 1;
@@ -1084,9 +1142,73 @@ export async function runNewsPipeline(opts: {
       }
     }
 
+    /* ==========================================================================
+     * PHASE 3: PERIODIC IN-PLACE MEDIA BACKFILL FOR PUBLISHED ITEMS
+     * NEVER re-publishes, NEVER duplicates, NEVER edits text, slug, or original date!
+     * ========================================================================== */
+    if (backfillLimit > 0 && publishedItems.length > 0) {
+      const candidatesForBackfill = selectItemsForMediaBackfill(publishedItems, {
+        limit: backfillLimit,
+        nowMs,
+      });
+
+      for (const pubItem of candidatesForBackfill) {
+        backfillChecked += 1;
+        try {
+          const found = await mediaFinderFn(pubItem, env, { nowMs });
+          const applied = applyFoundMediaToItem(pubItem, found, nowMs);
+
+          const idx = publishedItems.findIndex((p) => p.id === pubItem.id);
+          if (idx === -1) continue;
+
+          if (applied.imageAdded || applied.videoAdded || applied.galleryAddedCount > 0) {
+            if (applied.imageAdded) backfilledImages += 1;
+            if (applied.videoAdded) backfilledVideos += 1;
+            applied.item.revisions = appendItemRevision(applied.item, {
+              actor: 'system',
+              action: 'media_backfilled',
+              summary: `استكمال وسائط مطابقة للخبر المنشور دون تعديل نصه أو تاريخه: ${[
+                applied.imageAdded ? 'صورة' : '',
+                applied.videoAdded ? 'فيديو' : '',
+                applied.galleryAddedCount > 0 ? `${applied.galleryAddedCount} صور معرض` : '',
+              ]
+                .filter(Boolean)
+                .join(' + ')}.`,
+            });
+            publishedItems[idx] = applied.item;
+            logs = appendNewsLog(logs, {
+              level: 'info',
+              stage: 'media_search',
+              sourceName: pubItem.sourceName,
+              message: `استكمال وسائط الخبر المنشور «${pubItem.title.slice(0, 44)}»: ${applied.imageAdded ? 'صورة ' : ''}${applied.videoAdded ? 'فيديو ' : ''}(${found.imageMatchReason || found.addedVideos[0]?.matchReason || 'موثّق'}).`,
+            });
+          } else {
+            publishedItems[idx] = applied.item;
+            backfillNoMatch += 1;
+            if (found.error) {
+              logs = appendNewsLog(logs, {
+                level: 'warning',
+                stage: 'media_search',
+                sourceName: pubItem.sourceName,
+                message: `تعذّر استكمال وسائط «${pubItem.title.slice(0, 42)}»: ${found.error}`,
+              });
+            }
+          }
+        } catch (err) {
+          backfillNoMatch += 1;
+          logs = appendNewsLog(logs, {
+            level: 'warning',
+            stage: 'media_search',
+            sourceName: pubItem.sourceName,
+            message: `خطأ أثناء البحث عن وسائط «${pubItem.title.slice(0, 42)}»: ${err instanceof Error ? err.message : ''}`,
+          });
+        }
+      }
+    }
+
     const pendingAiTotal = queueItems.filter((i) => i.status === 'pending_ai').length;
     const finishedAtIso = new Date().toISOString();
-    const summaryMsg = `فحص ${sourcesChecked} مصدر · مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · بلا تاريخ ${rejectedNoDate} · مكرر ${duplicatesSkipped} · نصوص كاملة ${fullTextFetched} · فيديوهات ${videosFound} · عولج ${processed} · أغلفة مجهّزة ${coversPrepared} · نُشر ${published} · للمراجعة ${sentToReview} · في الانتظار ${pendingAiTotal}${errors > 0 ? ` · أخطاء ${errors}` : ''}.`;
+    const summaryMsg = `فحص ${sourcesChecked} مصدر · مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · بلا تاريخ ${rejectedNoDate} · مكرر ${duplicatesSkipped} · نصوص كاملة ${fullTextFetched} · فيديوهات ${videosFound} · عولج ${processed} · أغلفة مجهّزة ${coversPrepared} · نُشر ${published} · للمراجعة ${sentToReview} · استكمال وسائط (صور ${backfilledImages} / فيديو ${backfilledVideos}) · في الانتظار ${pendingAiTotal}${errors > 0 ? ` · أخطاء ${errors}` : ''}.`;
 
     logs = appendNewsLog(logs, {
       level: errors > 0 ? 'warning' : 'info',
@@ -1120,6 +1242,10 @@ export async function runNewsPipeline(opts: {
       videosEmbeddable,
       imagesAndVideos,
       mediaFailed,
+      backfillChecked,
+      backfilledImages,
+      backfilledVideos,
+      backfillNoMatch,
       cutoffDisplay: cutoffInfo.cutoffDisplay,
       iraqNowDisplay: iraqNow.display,
       searchFallbackStatus,
@@ -1153,6 +1279,10 @@ export async function runNewsPipeline(opts: {
       videosEmbeddable,
       imagesAndVideos,
       mediaFailed,
+      backfillChecked,
+      backfilledImages,
+      backfilledVideos,
+      backfillNoMatch,
       errorMessages,
       message: summaryMsg,
     };
@@ -1197,6 +1327,10 @@ export async function runNewsPipeline(opts: {
       videosEmbeddable,
       imagesAndVideos,
       mediaFailed,
+      backfillChecked,
+      backfilledImages,
+      backfilledVideos,
+      backfillNoMatch,
       cutoffDisplay: cutoffInfo.cutoffDisplay,
       iraqNowDisplay: iraqNow.display,
       searchFallbackStatus,

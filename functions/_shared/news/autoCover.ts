@@ -29,7 +29,11 @@ import {
   type NewsCoverMeta,
   type NewsItem,
 } from '../../../src/lib/newsTypes.ts';
-import { searchNewsMedia, validateNewsImageUrl } from './mediaSearch.ts';
+import {
+  applyFoundMediaToItem,
+  findMissingMediaForNewsItem,
+} from './missingMediaFinder.ts';
+import { validateNewsImageUrl } from './mediaSearch.ts';
 import { readNewsCoverTemplates, type NewsRuntimeEnv } from './vault.ts';
 
 function isManualCustomCoverUrl(url?: string | null): boolean {
@@ -200,47 +204,47 @@ export async function prepareNewsItemCover(
     }
   }
 
-  // 2. If missing/invalid, search approved open & licensed Global Image Engine (ZERO Pexels/Unsplash)
+  let verifiedImageOriginUrl = item.imageOriginUrl ?? null;
+  let verifiedImageAttribution = item.imageAttribution ?? null;
+  let workingItem = item;
+
+  // 2. If missing/invalid, search ONLY strictly event-matching real media (ZERO generic/stock photos!)
   if (!verifiedImageUrl && !opts?.skipRemoteSearch) {
     try {
-      const queryText = [
-        item.title,
-        item.governorateNameAr || item.countryNameAr,
-        getNewsCategoryLabel(item.category),
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .slice(0, 140);
-
-      const searchRes = await searchNewsMedia({
-        query: queryText,
-        title: item.title,
-        category: item.category,
-        env,
-        limit: 8,
+      const found = await findMissingMediaForNewsItem(item, env, {
+        skipRemoteVideoSearch: Boolean(item.video?.url || (item.videos && item.videos.length > 0)),
       });
 
-      const candidates = searchRes.candidates.slice(0, 4);
-      for (const cand of candidates) {
-        const check = await validateNewsImageUrl(cand.url).catch(() => ({ ok: false }));
-        if (check.ok && 'url' in check && check.url) {
-          verifiedImageUrl = check.url;
-          imageSourceName = cand.sourceName || cand.provider || 'مصدر مفتوح مرخّص';
-          imageLicense = cand.license || 'ترخيص مفتوح';
-          imageIsIllustrative = Boolean(cand.isIllustrative);
-          usedSearchFallback = true;
-          warning = undefined;
-          break;
-        }
+      if (found.imageUrl) {
+        verifiedImageUrl = found.imageUrl;
+        imageSourceName = found.imageSourceName || item.sourceName;
+        imageLicense = found.imageLicense || 'ترخيص مفتوح';
+        verifiedImageOriginUrl = found.imageOriginUrl;
+        verifiedImageAttribution = found.imageAttribution;
+        imageIsIllustrative = Boolean(found.imageIsIllustrative);
+        usedSearchFallback = true;
+        warning = undefined;
       }
+
+      const applied = applyFoundMediaToItem(
+        {
+          ...item,
+          imageUrl: verifiedImageUrl,
+        },
+        {
+          ...found,
+          imageUrl: null, // already applied above
+        }
+      );
+      workingItem = applied.item;
 
       if (!verifiedImageUrl && !warning) {
         warning =
-          searchRes.error ||
-          'لم يُعثر على صورة مفتوحة متاحة لهذا الخبر — تم تجهيز غلاف تحريري طباعي معتمد.';
+          found.error ||
+          'لم يُعثر على صورة موثوقة مطابقة للحدث نفسه — أُبقي الخبر دون صورة غير مطابقة مع غلاف تحريري طباعي.';
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'خطأ غير متوقع أثناء البحث عن صورة مناسبة.';
+      const msg = err instanceof Error ? err.message : 'خطأ غير متوقع أثناء البحث عن وسائط مطابقة.';
       return {
         ok: false,
         item: {
@@ -261,11 +265,13 @@ export async function prepareNewsItemCover(
   const coverMeta = buildCoverMetaForItem(item, savedTemplates, isTypographicFallback, nowIso);
 
   const updated: NewsItem = {
-    ...item,
+    ...workingItem,
     imageUrl: verifiedImageUrl,
     imageAlt: item.imageAlt || item.title,
     imageSourceName,
     imageLicense,
+    imageOriginUrl: verifiedImageOriginUrl,
+    imageAttribution: verifiedImageAttribution,
     imageIsIllustrative,
     coverUrl: item.coverUrl && isManualCustomCoverUrl(item.coverUrl) ? item.coverUrl : null,
     coverPrepared: true,

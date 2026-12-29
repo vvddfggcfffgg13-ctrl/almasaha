@@ -17,6 +17,11 @@ import {
   type NewsRssSource,
 } from '../../../src/lib/newsTypes.ts';
 import { buildNewsCoverSvg } from './autoCover.ts';
+import {
+  applyFoundMediaToItem,
+  findMissingMediaForNewsItem,
+  selectItemsForMediaBackfill,
+} from './missingMediaFinder.ts';
 import { searchNewsMedia, validateNewsImageUrl } from './mediaSearch.ts';
 import {
   processNewsItemWithGemini,
@@ -248,8 +253,10 @@ export async function handleNewsAdminOverviewRequest(
   const withImagesCount = publishedItems.filter((i) => Boolean(i.imageUrl || i.coverUrl)).length;
   const withVideosCount = publishedItems.filter((i) => Boolean(i.video?.url)).length;
   const withBothImageAndVideoCount = publishedItems.filter(
-    (i) => Boolean(i.imageUrl || i.coverUrl) && Boolean(i.video?.url)
+    (i) => Boolean(i.imageUrl || i.coverUrl) && Boolean(i.video?.url || i.videos?.length)
   ).length;
+  const missingImageCount = publishedItems.filter((i) => !i.imageUrl || !i.imageUrl.trim()).length;
+  const missingVideoCount = publishedItems.filter((i) => !i.video?.url && !(i.videos && i.videos.length > 0)).length;
   const mediaFailedCount = allTrackedItems.filter((i) => Boolean(i.mediaExtractionError)).length;
   const fullTextIncompleteCount = allTrackedItems.filter(
     (i) =>
@@ -305,6 +312,10 @@ export async function handleNewsAdminOverviewRequest(
       withBothImageAndVideoCount,
       mediaFailedCount,
       fullTextIncompleteCount,
+      missingImageCount,
+      missingVideoCount,
+      backfilledImagesLastRun: m?.backfilledImages ?? 0,
+      backfilledVideosLastRun: m?.backfilledVideos ?? 0,
       lastFetchAt: config.lastRunAt ?? m?.at ?? null,
       lastPublishAt,
       pipelineLocked: isNewsPipelineLocked(),
@@ -1105,5 +1116,91 @@ export async function handleNewsAiTestRequest(
   return json({
     ...res,
     config: updatedConfig,
+  });
+}
+
+/* ============================================================================
+ * BACKFILL MISSING MEDIA FOR PUBLISHED NEWS ITEMS (FOUNDER ONLY)
+ * ============================================================================ */
+export async function handleNewsAdminMediaBackfillRequest(
+  request: Request,
+  env: NewsRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = toVaultAuth(auth.session);
+
+  let body: { limit?: number; force?: boolean } = {};
+  try {
+    body = (await request.json()) as { limit?: number; force?: boolean };
+  } catch {
+    // Optional JSON body
+  }
+
+  const limit = Math.max(1, Math.min(15, Number(body.limit || 8)));
+  const force = Boolean(body.force);
+  const nowMs = Date.now();
+
+  const [publishedItems, queue] = await Promise.all([
+    readPublishedNewsItems(env),
+    readNewsQueue(env, vaultAuth),
+  ]);
+
+  const targets = selectItemsForMediaBackfill(publishedItems, { limit, nowMs, force });
+  let logs = queue.logs;
+  let checked = 0;
+  let imagesAdded = 0;
+  let videosAdded = 0;
+  let galleryAdded = 0;
+  let noMatch = 0;
+
+  for (const pubItem of targets) {
+    checked += 1;
+    const found = await findMissingMediaForNewsItem(pubItem, env, { nowMs });
+    const applied = applyFoundMediaToItem(pubItem, found, nowMs);
+    const idx = publishedItems.findIndex((p) => p.id === pubItem.id);
+    if (idx === -1) continue;
+
+    if (applied.imageAdded || applied.videoAdded || applied.galleryAddedCount > 0) {
+      if (applied.imageAdded) imagesAdded += 1;
+      if (applied.videoAdded) videosAdded += 1;
+      galleryAdded += applied.galleryAddedCount;
+      applied.item.revisions = appendItemRevision(applied.item, {
+        actor: 'system',
+        action: 'media_backfilled',
+        summary: `استكمال وسائط مطابقة للخبر المنشور دون تعديل نصه أو تاريخه: ${[
+          applied.imageAdded ? 'صورة' : '',
+          applied.videoAdded ? 'فيديو' : '',
+          applied.galleryAddedCount > 0 ? `${applied.galleryAddedCount} صور معرض` : '',
+        ]
+          .filter(Boolean)
+          .join(' + ')}.`,
+      });
+      logs = appendNewsLog(logs, {
+        level: 'info',
+        stage: 'media_search',
+        sourceName: pubItem.sourceName,
+        message: `استكمال وسائط «${pubItem.title.slice(0, 44)}»: ${applied.imageAdded ? 'صورة ' : ''}${applied.videoAdded ? 'فيديو' : ''}`,
+      });
+    } else {
+      noMatch += 1;
+    }
+    publishedItems[idx] = applied.item;
+  }
+
+  await writePublishedNewsItems(env, publishedItems, vaultAuth);
+  await writeNewsQueue(env, { ...queue, logs, updatedAt: new Date(nowMs).toISOString() }, vaultAuth);
+
+  return json({
+    ok: true,
+    checked,
+    imagesAdded,
+    videosAdded,
+    galleryAdded,
+    noMatch,
+    message:
+      checked === 0
+        ? 'جميع الأخبار المنشورة حالياً تمتلك وسائطها أو لم يحن موعد إعادة المحاولة.'
+        : `تم فحص ${checked} خبر: أُضيفت ${imagesAdded} صور، ${videosAdded} فيديوهات، و${galleryAdded} صور معرض (${noMatch} دون تطابق موثوق).`,
   });
 }

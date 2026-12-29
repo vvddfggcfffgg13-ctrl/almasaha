@@ -492,6 +492,10 @@ export interface NewsLastRunMetrics {
   videosEmbeddable?: number;
   imagesAndVideos?: number;
   mediaFailed?: number;
+  backfillChecked?: number;
+  backfilledImages?: number;
+  backfilledVideos?: number;
+  backfillNoMatch?: number;
 }
 
 export interface NewsRunHistoryEntry {
@@ -524,6 +528,10 @@ export interface NewsRunHistoryEntry {
   videosEmbeddable?: number;
   imagesAndVideos?: number;
   mediaFailed?: number;
+  backfillChecked?: number;
+  backfilledImages?: number;
+  backfilledVideos?: number;
+  backfillNoMatch?: number;
 }
 
 export interface NewsCoverMeta {
@@ -584,6 +592,7 @@ export interface NewsItemRevision {
     | 'cover_updated'
     | 'cover_prepared'
     | 'media_extracted'
+    | 'media_backfilled'
     | 'full_text_fetched'
     | 'source_merged';
   summary: string;
@@ -625,6 +634,11 @@ export interface NewsVideoInfo {
   coverMeta?: NewsCoverMeta | null;
   /** Honest reason if video cannot be embedded directly inside the page. */
   nonEmbeddableReason?: string | null;
+  license?: string | null;
+  attribution?: string | null;
+  publishedAt?: string | null;
+  matchScore?: number | null;
+  matchReason?: string | null;
 }
 
 export interface NewsGalleryImage {
@@ -632,6 +646,23 @@ export interface NewsGalleryImage {
   alt?: string | null;
   caption?: string | null;
   sourceName?: string | null;
+  license?: string | null;
+  attribution?: string | null;
+  pageUrl?: string | null;
+  publishedAt?: string | null;
+}
+
+export interface NewsMediaSearchMeta {
+  lastSearchedAt: string;
+  attempts: number;
+  nextRetryAt?: string | null;
+  status: 'pending' | 'found_both' | 'found_image' | 'found_video' | 'no_match' | 'error';
+  entitiesExtracted?: string[];
+  queriesUsed?: string[];
+  providersChecked?: string[];
+  imageMatchReason?: string | null;
+  videoMatchReason?: string | null;
+  lastError?: string | null;
 }
 
 export interface NewsItem {
@@ -660,6 +691,8 @@ export interface NewsItem {
   imageAlt?: string | null;
   imageSourceName?: string | null;
   imageLicense?: string | null;
+  imageOriginUrl?: string | null;
+  imageAttribution?: string | null;
   imageIsIllustrative?: boolean;
   coverUrl?: string | null;
   coverPrepared?: boolean;
@@ -668,7 +701,9 @@ export interface NewsItem {
   coverError?: string | null;
   coverMeta?: NewsCoverMeta | null;
   video?: NewsVideoInfo | null;
+  videos?: NewsVideoInfo[];
   galleryImages?: NewsGalleryImage[];
+  mediaSearch?: NewsMediaSearchMeta | null;
   fullTextStatus?: NewsFullTextStatus;
   fullTextSource?: 'source_page' | 'rss_content' | 'rss_description' | null;
   fullTextLength?: number;
@@ -708,6 +743,7 @@ export interface NewsLogEntry {
     | 'cron'
     | 'search'
     | 'media'
+    | 'media_search'
     | 'cover'
     | 'video'
     | 'full_text';
@@ -794,6 +830,10 @@ export interface NewsAdminOverview {
     withBothImageAndVideoCount?: number;
     mediaFailedCount?: number;
     fullTextIncompleteCount?: number;
+    missingImageCount?: number;
+    missingVideoCount?: number;
+    backfilledImagesLastRun?: number;
+    backfilledVideosLastRun?: number;
     lastFetchAt?: string | null;
     lastPublishAt?: string | null;
     pipelineLocked: boolean;

@@ -39,6 +39,7 @@ import {
   fetchNewsAiConfig,
   performNewsItemAction,
   reorderNewsAiKeys,
+  runNewsMediaBackfillNow,
   runNewsPipelineNow,
   saveNewsAdminConfig,
   saveNewsAiSettings,
@@ -119,6 +120,7 @@ export function NewsroomPanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [runningPipeline, setRunningPipeline] = useState(false);
+  const [backfillingMedia, setBackfillingMedia] = useState(false);
   const [testingSourceId, setTestingSourceId] = useState<string | null>(null);
   const [archiveDays, setArchiveDays] = useState(30);
   const [itemsFilter, setItemsFilter] = useState<'published' | 'review' | 'pending_ai' | 'rejected' | 'archived'>('review');
@@ -717,9 +719,29 @@ export function NewsroomPanel() {
                     {overview.stats.lastPublishAt ? formatIraqDisplay(overview.stats.lastPublishAt) : '—'}
                   </strong>
                 </span>
+                <button
+                  type="button"
+                  disabled={backfillingMedia}
+                  onClick={async () => {
+                    setBackfillingMedia(true);
+                    try {
+                      const res = await runNewsMediaBackfillNow({ limit: 8 });
+                      toast(res.message, 'success');
+                      await loadAll();
+                    } catch (err) {
+                      toast(err instanceof Error ? err.message : 'تعذّر استكمال الوسائط الناقصة.', 'error');
+                    } finally {
+                      setBackfillingMedia(false);
+                    }
+                  }}
+                  className="ios-tap h-7 px-3 rounded-lg bg-surface-subtle hairline text-[11px] font-semibold text-ink hover:text-accent inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {backfillingMedia ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
+                  <span>استكمال الوسائط الناقصة</span>
+                </button>
               </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
               <div className="p-3 rounded-xl bg-surface-subtle hairline">
                 <p className="text-[11px] text-ink-muted">منشور بصور</p>
                 <p className="text-base font-bold text-sky-600 dark:text-sky-400 tabular-nums">
@@ -736,6 +758,18 @@ export function NewsroomPanel() {
                 <p className="text-[11px] text-ink-muted">صورة وفيديو معاً</p>
                 <p className="text-base font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                   {overview.stats.withBothImageAndVideoCount ?? 0}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">بلا صورة حالياً</p>
+                <p className="text-base font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                  {overview.stats.missingImageCount ?? 0}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">بلا فيديو حالياً</p>
+                <p className="text-base font-bold text-ink tabular-nums">
+                  {overview.stats.missingVideoCount ?? 0}
                 </p>
               </div>
               <div className="p-3 rounded-xl bg-surface-subtle hairline">

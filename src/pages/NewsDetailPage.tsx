@@ -26,7 +26,6 @@ import { applyPageSeo } from '../lib/seo';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import { NewsEditorialCover } from '../components/news/NewsEditorialCover';
 import { NewsVideoPlayer } from '../components/news/NewsVideoPlayer';
-import { HorizontalEditorialRail } from '../components/editorial/HorizontalEditorialRail';
 
 function isSafeHttpUrl(raw: string): boolean {
   try {
@@ -128,6 +127,14 @@ export function NewsDetailPage() {
 
   const safeGalleryImages = (item.galleryImages ?? []).filter((g) => isSafeHttpUrl(g.url));
 
+  const articleVideos = (
+    item.videos && item.videos.length > 0
+      ? item.videos
+      : item.video?.url
+      ? [item.video]
+      : []
+  ).filter((v) => Boolean(v?.url));
+
   const incompleteNoticeLabel =
     item.fullTextStatus === 'restricted_copyright'
       ? 'النص الكامل مقيّد بحقوق النشر لدى المصدر الأصلي'
@@ -193,12 +200,12 @@ export function NewsDetailPage() {
               </span>
             </>
           )}
-          {item.video?.url && (
+          {articleVideos.length > 0 && (
             <>
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1 font-semibold text-accent">
                 <Video className="w-3.5 h-3.5" />
-                يتضمن فيديو
+                {articleVideos.length > 1 ? `يتضمن ${articleVideos.length} فيديوهات` : 'يتضمن فيديو'}
               </span>
             </>
           )}
@@ -220,25 +227,42 @@ export function NewsDetailPage() {
         </div>
       </header>
 
-      {/* Main editorial image (kept separate from video so BOTH appear when both exist) */}
-      <figure className="rounded-2xl overflow-hidden bg-surface-subtle hairline">
-        <div className="w-full aspect-[16/9]">
+      {/* Main editorial image inline (NO card wrapper) */}
+      <figure className="space-y-2">
+        <div className="w-full aspect-[16/9] rounded-xl overflow-hidden bg-surface-subtle">
           <NewsEditorialCover item={item} variant="detail" priority />
         </div>
-        {(item.imageSourceName || item.imageLicense || item.imageIsIllustrative) && (
-          <figcaption className="px-4 py-2 text-[11px] text-ink-muted flex flex-wrap items-center justify-between gap-2 bg-surface">
+        {(item.imageSourceName || item.imageLicense || item.imageIsIllustrative || item.imageOriginUrl) && (
+          <figcaption className="px-0.5 text-xs text-ink-muted flex flex-wrap items-center justify-between gap-2">
             <span>
               {item.imageIsIllustrative ? 'صورة توضيحية' : ''}
               {item.imageIsIllustrative && item.imageSourceName ? ' · ' : ''}
               {item.imageSourceName ? `المصدر: ${item.imageSourceName}` : ''}
+              {item.imageLicense ? ` · ${item.imageLicense}` : ''}
             </span>
-            {item.imageLicense && <span>{item.imageLicense}</span>}
+            {item.imageOriginUrl && isSafeHttpUrl(item.imageOriginUrl) && (
+              <a
+                href={item.imageOriginUrl}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="inline-flex items-center gap-1 text-accent hover:underline"
+              >
+                <span>مصدر الصورة</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
           </figcaption>
         )}
       </figure>
 
-      {/* Dedicated interactive video player (branded cover + in-page playback or honest external link) */}
-      {item.video?.url && <NewsVideoPlayer item={item} video={item.video} />}
+      {/* Inline article video(s) directly inside the page (NO separate cards) */}
+      {articleVideos.length > 0 && (
+        <div className="space-y-6">
+          {articleVideos.map((vid, idx) => (
+            <NewsVideoPlayer key={`${vid.url}-${idx}`} item={item} video={vid} />
+          ))}
+        </div>
+      )}
 
       {/* Honest completeness note when full text could not be fetched or is copyright-restricted */}
       {isIncompleteText && (
@@ -298,40 +322,41 @@ export function NewsDetailPage() {
         )}
       </div>
 
-      {/* Additional article gallery images */}
+      {/* Inline borderless photo gallery inside the article itself (NO card boxes) */}
       {safeGalleryImages.length > 0 && (
-        <section className="space-y-3" aria-label="صور إضافية مرافقة للخبر">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-ink inline-flex items-center gap-2">
-              <Images className="w-4 h-4 text-accent" />
-              <span>صور إضافية مرافقة للخبر ({safeGalleryImages.length})</span>
-            </h2>
-          </div>
-          <HorizontalEditorialRail ariaLabel="معرض صور الخبر">
+        <section className="space-y-4 pt-2" aria-label="صور إضافية من الحدث">
+          <h2 className="text-base font-bold text-ink inline-flex items-center gap-2 border-b border-[var(--border-hairline)] pb-2 w-full">
+            <Images className="w-4 h-4 text-accent" />
+            <span>صور أخرى من الحدث ({safeGalleryImages.length})</span>
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {safeGalleryImages.map((img, i) => (
-              <button
-                key={`${img.url}-${i}`}
-                type="button"
-                onClick={() => setLightboxImage(img)}
-                className="shrink-0 w-[78%] sm:w-[44%] md:w-[32%] rounded-xl overflow-hidden bg-surface-subtle hairline text-right cursor-pointer group hover:border-accent/40 transition-colors"
-              >
-                <div className="w-full aspect-[16/10] overflow-hidden bg-surface-subtle">
+              <figure key={`${img.url}-${i}`} className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setLightboxImage(img)}
+                  className="block w-full aspect-[16/10] rounded-lg overflow-hidden bg-surface-subtle cursor-pointer group"
+                >
                   <img
                     src={img.url}
                     alt={img.alt || img.caption || item.title}
                     referrerPolicy="no-referrer"
                     loading="lazy"
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                   />
-                </div>
-                {(img.caption || img.alt || img.sourceName) && (
-                  <div className="px-3 py-2 text-[11px] text-ink-secondary line-clamp-2">
-                    {img.caption || img.alt || `صورة من ${img.sourceName}`}
-                  </div>
+                </button>
+                {(img.caption || img.alt || img.sourceName || img.license) && (
+                  <figcaption className="text-[11px] text-ink-muted leading-relaxed px-0.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="line-clamp-2">{img.caption || img.alt}</span>
+                    <span className="shrink-0">
+                      {img.sourceName || ''}
+                      {img.license ? ` · ${img.license}` : ''}
+                    </span>
+                  </figcaption>
                 )}
-              </button>
+              </figure>
             ))}
-          </HorizontalEditorialRail>
+          </div>
         </section>
       )}
 
