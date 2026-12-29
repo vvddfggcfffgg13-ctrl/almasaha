@@ -1,25 +1,32 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowRight,
   Clock,
   ExternalLink,
   Globe,
+  Images,
   Loader2,
   MapPin,
   Newspaper,
   Tag,
+  Video,
+  X,
 } from 'lucide-react';
 import { fetchPublicNewsDetail } from '../services/newsService';
 import {
   formatIraqDisplay,
   getNewsCategoryLabel,
   getNewsSubcategoryLabel,
+  type NewsGalleryImage,
   type NewsItem,
 } from '../lib/newsTypes';
 import { applyPageSeo } from '../lib/seo';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import { NewsEditorialCover } from '../components/news/NewsEditorialCover';
+import { NewsVideoPlayer } from '../components/news/NewsVideoPlayer';
+import { HorizontalEditorialRail } from '../components/editorial/HorizontalEditorialRail';
 
 function isSafeHttpUrl(raw: string): boolean {
   try {
@@ -36,6 +43,16 @@ export function NewsDetailPage() {
   const [related, setRelated] = useState<NewsItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<NewsGalleryImage | null>(null);
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxImage(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxImage]);
 
   useEffect(() => {
     let active = true;
@@ -92,10 +109,33 @@ export function NewsDetailPage() {
     );
   }
 
-  const paragraphs = item.body
+  const bodyBlocks = item.body
     .split(/\n{2,}|\r\n\r\n/)
     .map((p) => p.trim())
     .filter(Boolean);
+
+  const hasMeaningfulUpdate =
+    Boolean(item.sourceUpdatedAt) &&
+    !Number.isNaN(Date.parse(item.sourceUpdatedAt!)) &&
+    !Number.isNaN(Date.parse(item.publishedAt)) &&
+    Date.parse(item.sourceUpdatedAt!) - Date.parse(item.publishedAt) > 5 * 60_000;
+
+  const isIncompleteText =
+    item.fullTextStatus === 'partial' ||
+    item.fullTextStatus === 'rss_only' ||
+    item.fullTextStatus === 'restricted_copyright' ||
+    item.fullTextStatus === 'failed';
+
+  const safeGalleryImages = (item.galleryImages ?? []).filter((g) => isSafeHttpUrl(g.url));
+
+  const incompleteNoticeLabel =
+    item.fullTextStatus === 'restricted_copyright'
+      ? 'النص الكامل مقيّد بحقوق النشر لدى المصدر الأصلي'
+      : item.fullTextStatus === 'failed'
+      ? 'تعذّر جلب النص الكامل من المصدر الأصلي'
+      : item.fullTextStatus === 'partial'
+      ? 'يتوفر جزء من نص الخبر من المصدر'
+      : 'يتوفر مقتطف خلاصة المصدر حالياً';
 
   return (
     <article className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-8 animate-soft-enter">
@@ -145,6 +185,23 @@ export function NewsDetailPage() {
             <Clock className="w-3.5 h-3.5" />
             {formatIraqDisplay(item.publishedAtIraq || item.publishedAt)} بتوقيت العراق
           </span>
+          {hasMeaningfulUpdate && item.sourceUpdatedAt && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-ink-secondary">
+                آخر تحديث: {formatIraqDisplay(item.sourceUpdatedAt)}
+              </span>
+            </>
+          )}
+          {item.video?.url && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1 font-semibold text-accent">
+                <Video className="w-3.5 h-3.5" />
+                يتضمن فيديو
+              </span>
+            </>
+          )}
         </div>
 
         <h1 className="text-2xl sm:text-4xl font-bold text-ink leading-[1.3]">
@@ -163,6 +220,7 @@ export function NewsDetailPage() {
         </div>
       </header>
 
+      {/* Main editorial image (kept separate from video so BOTH appear when both exist) */}
       <figure className="rounded-2xl overflow-hidden bg-surface-subtle hairline">
         <div className="w-full aspect-[16/9]">
           <NewsEditorialCover item={item} variant="detail" priority />
@@ -179,13 +237,103 @@ export function NewsDetailPage() {
         )}
       </figure>
 
+      {/* Dedicated interactive video player (branded cover + in-page playback or honest external link) */}
+      {item.video?.url && <NewsVideoPlayer item={item} video={item.video} />}
+
+      {/* Honest completeness note when full text could not be fetched or is copyright-restricted */}
+      {isIncompleteText && (
+        <aside className="rounded-xl p-4 bg-amber-500/10 border border-amber-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5 text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <div className="space-y-0.5">
+              <p className="font-bold">{incompleteNoticeLabel}</p>
+              <p className="text-amber-800/90 dark:text-amber-200/85 leading-relaxed">
+                {item.fullTextNote || 'يُعرض المتاح حالياً من المصدر دون حذف أو ادعاء الاكتمال. يمكنك قراءة النص الكامل عبر الرابط الأصلي.'}
+              </p>
+            </div>
+          </div>
+          {isSafeHttpUrl(item.sourceUrl) && (
+            <a
+              href={item.sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="ios-tap shrink-0 inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+            >
+              <span>قراءة الخبر كاملاً بالمصدر</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
+        </aside>
+      )}
+
+      {/* Full structured article body (preserves all paragraphs & ## subheadings) */}
       <div className="ios-card-lg p-6 sm:p-9 space-y-5 text-[15px] sm:text-base text-ink leading-[2]">
-        {paragraphs.length > 0 ? (
-          paragraphs.map((p, idx) => <p key={idx}>{p}</p>)
+        {bodyBlocks.length > 0 ? (
+          bodyBlocks.map((block, idx) => {
+            if (block.startsWith('## ')) {
+              return (
+                <h2
+                  key={idx}
+                  className="text-lg sm:text-xl font-bold text-ink pt-3 pb-1 border-b border-[var(--border-hairline)] leading-snug"
+                >
+                  {block.replace(/^##\s+/, '')}
+                </h2>
+              );
+            }
+            if (block.startsWith('### ')) {
+              return (
+                <h3 key={idx} className="text-base sm:text-lg font-bold text-ink pt-2 leading-snug">
+                  {block.replace(/^###\s+/, '')}
+                </h3>
+              );
+            }
+            return (
+              <p key={idx} className="whitespace-pre-line">
+                {block}
+              </p>
+            );
+          })
         ) : (
-          <p>{item.body}</p>
+          <p className="whitespace-pre-line">{item.body}</p>
         )}
       </div>
+
+      {/* Additional article gallery images */}
+      {safeGalleryImages.length > 0 && (
+        <section className="space-y-3" aria-label="صور إضافية مرافقة للخبر">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-ink inline-flex items-center gap-2">
+              <Images className="w-4 h-4 text-accent" />
+              <span>صور إضافية مرافقة للخبر ({safeGalleryImages.length})</span>
+            </h2>
+          </div>
+          <HorizontalEditorialRail ariaLabel="معرض صور الخبر">
+            {safeGalleryImages.map((img, i) => (
+              <button
+                key={`${img.url}-${i}`}
+                type="button"
+                onClick={() => setLightboxImage(img)}
+                className="shrink-0 w-[78%] sm:w-[44%] md:w-[32%] rounded-xl overflow-hidden bg-surface-subtle hairline text-right cursor-pointer group hover:border-accent/40 transition-colors"
+              >
+                <div className="w-full aspect-[16/10] overflow-hidden bg-surface-subtle">
+                  <img
+                    src={img.url}
+                    alt={img.alt || img.caption || item.title}
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                  />
+                </div>
+                {(img.caption || img.alt || img.sourceName) && (
+                  <div className="px-3 py-2 text-[11px] text-ink-secondary line-clamp-2">
+                    {img.caption || img.alt || `صورة من ${img.sourceName}`}
+                  </div>
+                )}
+              </button>
+            ))}
+          </HorizontalEditorialRail>
+        </section>
+      )}
 
       {/* Fact Attributions */}
       {item.factAttributions && item.factAttributions.length > 0 && (
@@ -281,6 +429,43 @@ export function NewsDetailPage() {
             ))}
           </div>
         </section>
+      )}
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="عرض الصورة بالحجم الكامل"
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-4xl w-full rounded-2xl overflow-hidden bg-[#0B1220] border border-white/15"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              aria-label="إغلاق"
+              className="absolute top-3 left-3 z-10 w-9 h-9 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer hover:bg-black"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.alt || lightboxImage.caption || item.title}
+              referrerPolicy="no-referrer"
+              className="w-full max-h-[78vh] object-contain bg-black"
+            />
+            {(lightboxImage.caption || lightboxImage.alt || lightboxImage.sourceName) && (
+              <div className="px-4 py-3 text-xs text-white/85 flex flex-wrap items-center justify-between gap-2">
+                <span>{lightboxImage.caption || lightboxImage.alt}</span>
+                {lightboxImage.sourceName && (
+                  <span className="text-white/60">المصدر: {lightboxImage.sourceName}</span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </article>
   );

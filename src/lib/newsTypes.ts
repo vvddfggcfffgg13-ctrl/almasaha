@@ -486,6 +486,12 @@ export interface NewsLastRunMetrics {
   iraqNowDisplay: string;
   searchFallbackStatus: string;
   errorMessages?: string[];
+  fullTextFetched?: number;
+  fullTextFailed?: number;
+  videosFound?: number;
+  videosEmbeddable?: number;
+  imagesAndVideos?: number;
+  mediaFailed?: number;
 }
 
 export interface NewsRunHistoryEntry {
@@ -512,6 +518,12 @@ export interface NewsRunHistoryEntry {
   errors: number;
   errorMessages: string[];
   message: string;
+  fullTextFetched?: number;
+  fullTextFailed?: number;
+  videosFound?: number;
+  videosEmbeddable?: number;
+  imagesAndVideos?: number;
+  mediaFailed?: number;
 }
 
 export interface NewsCoverMeta {
@@ -561,7 +573,19 @@ export interface NewsAdditionalSource {
 export interface NewsItemRevision {
   at: string;
   actor: 'system' | 'ai' | 'editor';
-  action: 'ingested' | 'ai_processed' | 'edited' | 'published' | 'unpublished' | 'rejected' | 'archived' | 'cover_updated' | 'cover_prepared' | 'source_merged';
+  action:
+    | 'ingested'
+    | 'ai_processed'
+    | 'edited'
+    | 'published'
+    | 'unpublished'
+    | 'rejected'
+    | 'archived'
+    | 'cover_updated'
+    | 'cover_prepared'
+    | 'media_extracted'
+    | 'full_text_fetched'
+    | 'source_merged';
   summary: string;
 }
 
@@ -569,6 +593,45 @@ export interface NewsFactAttribution {
   claim: string;
   sourceName: string;
   sourceUrl?: string;
+}
+
+export type NewsFullTextStatus =
+  | 'full'
+  | 'partial'
+  | 'rss_only'
+  | 'restricted_copyright'
+  | 'failed';
+
+export type NewsVideoProvider =
+  | 'youtube'
+  | 'vimeo'
+  | 'dailymotion'
+  | 'direct'
+  | 'external';
+
+export interface NewsVideoInfo {
+  /** Original watch page or direct video URL. */
+  url: string;
+  /** Safe allowlisted iframe embed URL (YouTube nocookie / Vimeo / Dailymotion) or null. */
+  embedUrl: string | null;
+  /** True only when verified safe and playable directly inside ALMASAHA. */
+  embeddable: boolean;
+  provider: NewsVideoProvider;
+  title?: string | null;
+  thumbnailUrl?: string | null;
+  sourceName?: string | null;
+  durationSeconds?: number | null;
+  /** Branded editorial cover metadata prepared for this video. */
+  coverMeta?: NewsCoverMeta | null;
+  /** Honest reason if video cannot be embedded directly inside the page. */
+  nonEmbeddableReason?: string | null;
+}
+
+export interface NewsGalleryImage {
+  url: string;
+  alt?: string | null;
+  caption?: string | null;
+  sourceName?: string | null;
 }
 
 export interface NewsItem {
@@ -604,6 +667,13 @@ export interface NewsItem {
   coverAttempts?: number;
   coverError?: string | null;
   coverMeta?: NewsCoverMeta | null;
+  video?: NewsVideoInfo | null;
+  galleryImages?: NewsGalleryImage[];
+  fullTextStatus?: NewsFullTextStatus;
+  fullTextSource?: 'source_page' | 'rss_content' | 'rss_description' | null;
+  fullTextLength?: number;
+  fullTextNote?: string | null;
+  mediaExtractionError?: string | null;
   isBreaking?: boolean;
   importanceScore?: number;
   status: NewsItemStatus;
@@ -627,7 +697,20 @@ export interface NewsLogEntry {
   id: string;
   at: string;
   level: 'info' | 'warning' | 'error';
-  stage: 'rss' | 'time' | 'filter' | 'dedup' | 'ai' | 'publish' | 'config' | 'cron' | 'search' | 'media' | 'cover';
+  stage:
+    | 'rss'
+    | 'time'
+    | 'filter'
+    | 'dedup'
+    | 'ai'
+    | 'publish'
+    | 'config'
+    | 'cron'
+    | 'search'
+    | 'media'
+    | 'cover'
+    | 'video'
+    | 'full_text';
   message: string;
   sourceName?: string;
   httpStatus?: number;
@@ -706,6 +789,13 @@ export interface NewsAdminOverview {
     nextScheduledRunAt?: string | null;
     coversPreparedLastRun?: number;
     coverErrorsLastRun?: number;
+    withImagesCount?: number;
+    withVideosCount?: number;
+    withBothImageAndVideoCount?: number;
+    mediaFailedCount?: number;
+    fullTextIncompleteCount?: number;
+    lastFetchAt?: string | null;
+    lastPublishAt?: string | null;
     pipelineLocked: boolean;
     iraqNowIso: string;
     iraqNowDisplay: string;

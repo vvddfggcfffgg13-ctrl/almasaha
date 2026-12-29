@@ -700,6 +700,59 @@ export function NewsroomPanel() {
             </div>
           </div>
 
+          {/* Media & full-text completeness metrics */}
+          <div className="ios-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-ink">مؤشرات الوسائط واكتمال النصوص</h3>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-muted">
+                <span>
+                  آخر جلب:{' '}
+                  <strong className="text-ink-secondary">
+                    {overview.stats.lastFetchAt ? formatIraqDisplay(overview.stats.lastFetchAt) : '—'}
+                  </strong>
+                </span>
+                <span>
+                  آخر نشر:{' '}
+                  <strong className="text-ink-secondary">
+                    {overview.stats.lastPublishAt ? formatIraqDisplay(overview.stats.lastPublishAt) : '—'}
+                  </strong>
+                </span>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">منشور بصور</p>
+                <p className="text-base font-bold text-sky-600 dark:text-sky-400 tabular-nums">
+                  {overview.stats.withImagesCount ?? 0}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">منشور بفيديو</p>
+                <p className="text-base font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                  {overview.stats.withVideosCount ?? 0}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">صورة وفيديو معاً</p>
+                <p className="text-base font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  {overview.stats.withBothImageAndVideoCount ?? 0}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">فشل استخراج وسائط</p>
+                <p className="text-base font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                  {overview.stats.mediaFailedCount ?? 0}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">نصوص غير مكتملة</p>
+                <p className="text-base font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                  {overview.stats.fullTextIncompleteCount ?? 0}
+                </p>
+              </div>
+            </div>
+          </div>
+
           {/* Iraq time cutoff control */}
           <div className="ios-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1550,6 +1603,35 @@ export function NewsroomPanel() {
                           {item.additionalSources.map((s) => s.name).join('، ')}
                         </p>
                       )}
+                      {(item.video?.url || (item.galleryImages?.length ?? 0) > 0 || item.fullTextStatus || item.mediaExtractionError) && (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] pt-0.5 text-ink-muted">
+                          {item.video?.url && (
+                            <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                              فيديو ({item.video.embeddable ? 'مضمّن' : 'خارجي'})
+                            </span>
+                          )}
+                          {(item.galleryImages?.length ?? 0) > 0 && (
+                            <span className="text-sky-600 dark:text-sky-400">
+                              معرض صور: {item.galleryImages?.length}
+                            </span>
+                          )}
+                          {item.fullTextStatus === 'full' && (
+                            <span className="text-emerald-600 dark:text-emerald-400">نص كامل</span>
+                          )}
+                          {(item.fullTextStatus === 'partial' || item.fullTextStatus === 'rss_only') && (
+                            <span className="text-amber-600 dark:text-amber-400">مقتطف / جزئي</span>
+                          )}
+                          {item.fullTextStatus === 'restricted_copyright' && (
+                            <span className="text-amber-700 dark:text-amber-300">مقيّد بحقوق النشر</span>
+                          )}
+                          {item.fullTextStatus === 'failed' && (
+                            <span className="text-rose-600">فشل النص الكامل</span>
+                          )}
+                          {item.mediaExtractionError && (
+                            <span className="text-rose-600">خطأ وسائط: {item.mediaExtractionError}</span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1900,11 +1982,28 @@ export function NewsroomPanel() {
                         <span>جديد بالانتظار: {run.queuedForAi}</span>
                         <span>معالج: {run.processed}</span>
                         <span className="text-sky-600 dark:text-sky-400">أغلفة جاهزة: {run.coversPrepared}</span>
+                        {(run.fullTextFetched ?? 0) > 0 && (
+                          <span className="text-emerald-600 dark:text-emerald-400">نصوص كاملة: {run.fullTextFetched}</span>
+                        )}
+                        {(run.videosFound ?? 0) > 0 && (
+                          <span className="text-indigo-600 dark:text-indigo-400">
+                            فيديو: {run.videosFound} (مضمّن {run.videosEmbeddable ?? 0})
+                          </span>
+                        )}
+                        {(run.imagesAndVideos ?? 0) > 0 && (
+                          <span>صورة+فيديو: {run.imagesAndVideos}</span>
+                        )}
                         <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
                           منشور: {run.published}
                         </span>
                         <span className="text-amber-600 dark:text-amber-400">مراجعة: {run.sentToReview}</span>
                         {run.duplicates > 0 && <span>مكرر: {run.duplicates}</span>}
+                        {(run.fullTextFailed ?? 0) > 0 && (
+                          <span className="text-amber-600">نصوص ناقصة: {run.fullTextFailed}</span>
+                        )}
+                        {(run.mediaFailed ?? 0) > 0 && (
+                          <span className="text-rose-600">فشل وسائط: {run.mediaFailed}</span>
+                        )}
                         {run.coverErrors > 0 && (
                           <span className="text-rose-600">أخطاء غلاف: {run.coverErrors}</span>
                         )}

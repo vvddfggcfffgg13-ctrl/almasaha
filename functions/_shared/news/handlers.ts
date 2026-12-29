@@ -244,6 +244,33 @@ export async function handleNewsAdminOverviewRequest(
   const m = config.lastRunMetrics;
   const searchProviderStatus = getSearchProviderStatus(env, config);
 
+  const allTrackedItems = [...publishedItems, ...queue.items];
+  const withImagesCount = publishedItems.filter((i) => Boolean(i.imageUrl || i.coverUrl)).length;
+  const withVideosCount = publishedItems.filter((i) => Boolean(i.video?.url)).length;
+  const withBothImageAndVideoCount = publishedItems.filter(
+    (i) => Boolean(i.imageUrl || i.coverUrl) && Boolean(i.video?.url)
+  ).length;
+  const mediaFailedCount = allTrackedItems.filter((i) => Boolean(i.mediaExtractionError)).length;
+  const fullTextIncompleteCount = allTrackedItems.filter(
+    (i) =>
+      i.fullTextStatus === 'partial' ||
+      i.fullTextStatus === 'rss_only' ||
+      i.fullTextStatus === 'restricted_copyright' ||
+      i.fullTextStatus === 'failed'
+  ).length;
+  const lastPublishedRun = (queue.runHistory ?? []).find((r) => (r.published ?? 0) > 0);
+  const lastPublishAt =
+    lastPublishedRun?.finishedAt ??
+    lastPublishedRun?.at ??
+    (publishedItems.length > 0
+      ? publishedItems.reduce<string | null>((latest, item) => {
+          const ts = item.updatedAt || item.fetchedAt || item.publishedAt;
+          if (!ts || Number.isNaN(Date.parse(ts))) return latest;
+          if (!latest || Date.parse(ts) > Date.parse(latest)) return ts;
+          return latest;
+        }, null)
+      : null);
+
   const overview: NewsAdminOverview = {
     config,
     stats: {
@@ -273,6 +300,13 @@ export async function handleNewsAdminOverviewRequest(
       nextScheduledRunAt: runtimeMeta?.nextScheduledRunAt ?? null,
       coversPreparedLastRun: m?.coversPrepared ?? 0,
       coverErrorsLastRun: m?.coverErrors ?? 0,
+      withImagesCount,
+      withVideosCount,
+      withBothImageAndVideoCount,
+      mediaFailedCount,
+      fullTextIncompleteCount,
+      lastFetchAt: config.lastRunAt ?? m?.at ?? null,
+      lastPublishAt,
       pipelineLocked: isNewsPipelineLocked(),
       iraqNowIso: iraqNow.iso,
       iraqNowDisplay: iraqNow.display,

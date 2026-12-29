@@ -49,6 +49,7 @@ import {
   type NewsRunHistoryEntry,
 } from '../../../src/lib/newsTypes.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
+import { enrichNewsItemFromSource } from './articleEnricher.ts';
 import { prepareNewsItemCover } from './autoCover.ts';
 import {
   NewsGeminiError,
@@ -142,6 +143,12 @@ export interface PipelineRunSummary {
   sentToReview: number;
   pendingAi: number;
   errors: number;
+  fullTextFetched: number;
+  fullTextFailed: number;
+  videosFound: number;
+  videosEmbeddable: number;
+  imagesAndVideos: number;
+  mediaFailed: number;
   cutoffDisplay: string;
   iraqNowDisplay: string;
   searchFallbackStatus: string;
@@ -157,6 +164,9 @@ function isItemCompleteForAutoPublish(item: NewsItem): { ok: boolean; reason?: s
   }
   if (!item.body || item.body.trim().length < 30) {
     return { ok: false, reason: 'متن الخبر ناقص.' };
+  }
+  if (item.fullTextStatus === 'failed' && item.body.trim().length < 120) {
+    return { ok: false, reason: 'تعذّر جلب النص الكامل للخبر من المصدر الأصلي.' };
   }
   if (!item.sourceName || !item.sourceUrl || !/^https?:\/\//i.test(item.sourceUrl)) {
     return { ok: false, reason: 'بيانات المصدر غير مكتملة.' };
@@ -227,6 +237,7 @@ export async function runNewsPipeline(opts: {
   maxRetriesPerModel?: number;
   baseBackoffMs?: number;
   bypassLockForTest?: boolean;
+  enricherFn?: typeof enrichNewsItemFromSource;
 }): Promise<PipelineRunSummary> {
   const {
     env,
@@ -240,6 +251,7 @@ export async function runNewsPipeline(opts: {
     maxRetriesPerModel,
     baseBackoffMs,
     bypassLockForTest = false,
+    enricherFn = enrichNewsItemFromSource,
   } = opts;
 
   const iraqNow = getIraqNowInfo(nowMs);
@@ -269,6 +281,12 @@ export async function runNewsPipeline(opts: {
       sentToReview: 0,
       pendingAi: 0,
       errors: 0,
+      fullTextFetched: 0,
+      fullTextFailed: 0,
+      videosFound: 0,
+      videosEmbeddable: 0,
+      imagesAndVideos: 0,
+      mediaFailed: 0,
       cutoffDisplay: cutoffInfo.cutoffDisplay,
       iraqNowDisplay: iraqNow.display,
       searchFallbackStatus: 'locked',
@@ -307,6 +325,12 @@ export async function runNewsPipeline(opts: {
         sentToReview: 0,
         pendingAi: queue.items.filter((i) => i.status === 'pending_ai').length,
         errors: 0,
+        fullTextFetched: 0,
+        fullTextFailed: 0,
+        videosFound: 0,
+        videosEmbeddable: 0,
+        imagesAndVideos: 0,
+        mediaFailed: 0,
         cutoffDisplay: cutoffInfo.cutoffDisplay,
         iraqNowDisplay: iraqNow.display,
         searchFallbackStatus: 'skipped',
@@ -332,6 +356,12 @@ export async function runNewsPipeline(opts: {
     let published = 0;
     let sentToReview = 0;
     let errors = 0;
+    let fullTextFetched = 0;
+    let fullTextFailed = 0;
+    let videosFound = 0;
+    let videosEmbeddable = 0;
+    let imagesAndVideos = 0;
+    let mediaFailed = 0;
     let searchFallbackStatus = 'unconfigured';
     const errorMessages: string[] = [];
     const pushErr = (msg: string) => {
@@ -498,6 +528,8 @@ export async function runNewsPipeline(opts: {
       }
 
       // Validate time, deduplicate, score, filter coverage, and enqueue eligible items
+      const rssVideoCandidatesByUrl = new Map<string, string[]>();
+      const newlyQueuedItems: NewsItem[] = [];
       for (const cand of candidates) {
         const rawItem = cand.item;
 
@@ -637,13 +669,113 @@ export async function runNewsPipeline(opts: {
         urlIndex.set(canonicalUrl, newItem);
         guidIndex.set(guidHash, newItem);
         fpIndex.set(contentFingerprint, newItem);
+        rssVideoCandidatesByUrl.set(canonicalUrl, rawItem.videoCandidates ?? []);
+        newlyQueuedItems.push(newItem);
         queuedForAi += 1;
+      }
+
+      // Enrich newly queued items with full structured text, gallery images & verified article-linked videos.
+      // Batched with small concurrency; video failures NEVER block text/image publishing.
+      const ENRICH_BATCH_SIZE = 4;
+      for (let i = 0; i < newlyQueuedItems.length; i += ENRICH_BATCH_SIZE) {
+        const batch = newlyQueuedItems.slice(i, i + ENRICH_BATCH_SIZE);
+        await Promise.allSettled(
+          batch.map(async (item) => {
+            const rssVideoCandidates =
+              rssVideoCandidatesByUrl.get(normalizeCanonicalUrl(item.sourceUrl)) ?? [];
+            try {
+              const enriched = await enricherFn(item, {
+                rssVideoCandidates,
+                timeoutMs: 10_000,
+              });
+
+              item.body = enriched.body || item.body;
+              item.fullTextStatus = enriched.fullTextStatus;
+              item.fullTextSource = enriched.fullTextSource;
+              item.fullTextLength = enriched.fullTextLength;
+              item.fullTextNote = enriched.fullTextNote;
+              item.sourceUpdatedAt = enriched.sourceUpdatedAt || item.sourceUpdatedAt;
+              item.mediaExtractionError = enriched.mediaExtractionError;
+
+              // Preserve BOTH image AND video when both exist — never replace one with the other
+              if (enriched.primaryImageUrl) {
+                item.imageUrl = enriched.primaryImageUrl;
+                item.imageSourceName = item.imageSourceName || item.sourceName;
+              }
+              if (enriched.galleryImages.length > 0) {
+                item.galleryImages = enriched.galleryImages;
+              }
+              if (enriched.video) {
+                item.video = enriched.video;
+                videosFound += 1;
+                if (enriched.video.embeddable) videosEmbeddable += 1;
+                if (item.imageUrl) imagesAndVideos += 1;
+                item.revisions = appendItemRevision(item, {
+                  actor: 'system',
+                  action: 'media_extracted',
+                  summary: enriched.video.embeddable
+                    ? `استخراج فيديو قابل للتشغيل (${enriched.video.provider})${enriched.galleryImages.length > 0 ? ` ومعرض صور (${enriched.galleryImages.length})` : ''}.`
+                    : `رُصد فيديو خارجي غير قابل للتضمين (${enriched.video.provider}) — أُضيف رابط مشاهدة مباشر.`,
+                });
+                logs = appendNewsLog(logs, {
+                  level: enriched.video.embeddable ? 'info' : 'warning',
+                  stage: 'video',
+                  sourceName: item.sourceName,
+                  message: enriched.video.embeddable
+                    ? `تم التحقق من فيديو الخبر «${item.title.slice(0, 42)}» (${enriched.video.provider}).`
+                    : `فيديو «${item.title.slice(0, 42)}» غير قابل للتضمين: ${enriched.video.nonEmbeddableReason || 'قيود المصدر'}.`,
+                });
+              }
+
+              if (enriched.fullTextStatus === 'full') {
+                fullTextFetched += 1;
+                item.revisions = appendItemRevision(item, {
+                  actor: 'system',
+                  action: 'full_text_fetched',
+                  summary: `جلب النص الكامل (${enriched.fullTextLength} حرفاً) مع الحفاظ على الفقرات والعناوين الفرعية.`,
+                });
+              } else if (
+                enriched.fullTextStatus === 'failed' ||
+                enriched.fullTextStatus === 'restricted_copyright'
+              ) {
+                fullTextFailed += 1;
+                logs = appendNewsLog(logs, {
+                  level: 'warning',
+                  stage: 'full_text',
+                  sourceName: item.sourceName,
+                  message: `«${item.title.slice(0, 42)}»: ${enriched.fullTextNote || 'لم يكتمل النص الكامل.'}`,
+                });
+              }
+
+              if (enriched.mediaExtractionError) {
+                mediaFailed += 1;
+                logs = appendNewsLog(logs, {
+                  level: 'warning',
+                  stage: 'video',
+                  sourceName: item.sourceName,
+                  message: `«${item.title.slice(0, 42)}»: ${enriched.mediaExtractionError}`,
+                });
+              }
+            } catch (err) {
+              mediaFailed += 1;
+              fullTextFailed += 1;
+              const msg = err instanceof Error ? err.message : 'خطأ غير متوقع أثناء استخراج النص الكامل والوسائط.';
+              item.mediaExtractionError = msg;
+              logs = appendNewsLog(logs, {
+                level: 'warning',
+                stage: 'full_text',
+                sourceName: item.sourceName,
+                message: `«${item.title.slice(0, 42)}»: ${msg}`,
+              });
+            }
+          })
+        );
       }
 
       logs = appendNewsLog(logs, {
         level: 'info',
         stage: 'time',
-        message: `المرحلة 1 (الجلب والتحقق): مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · مرفوض بلا تاريخ ${rejectedNoDate} · مكرر مدموج ${duplicatesSkipped} · أضيف لقائمة Gemini ${queuedForAi}.`,
+        message: `المرحلة 1 (الجلب والتحقق): مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · مرفوض بلا تاريخ ${rejectedNoDate} · مكرر مدموج ${duplicatesSkipped} · أضيف لقائمة Gemini ${queuedForAi} · نصوص كاملة ${fullTextFetched} · فيديوهات ${videosFound}.`,
       });
     }
 
@@ -736,16 +868,27 @@ export async function runNewsPipeline(opts: {
               nowMs
             );
 
-            const aiRevNote = draft.keyFailoverUsed
+            // Protect long full-text articles against accidental AI shortening/condensing
+            const sourceBodyTrimmed = (item.body || '').trim();
+            const draftBodyTrimmed = (draft.body || '').trim();
+            const aiShortenedLongArticle =
+              sourceBodyTrimmed.length >= 600 &&
+              draftBodyTrimmed.length < Math.floor(sourceBodyTrimmed.length * 0.65);
+            const finalBody = aiShortenedLongArticle ? sourceBodyTrimmed : draftBodyTrimmed;
+
+            const aiRevNote = aiShortenedLongArticle
+              ? `معالجة Gemini عبر ${draft.usedModel} (تم الاحتفاظ بالنص الكامل الأصلي لمنع الاختصار).`
+              : draft.keyFailoverUsed
               ? `معالجة Gemini عبر ${draft.usedModel} (تبديل تلقائي إلى ${draft.usedKeyLabel}).`
               : `معالجة Gemini عبر ${draft.usedModel}.`;
 
-            // CRITICAL: Always preserve ORIGINAL publishedAt & publishedAtIraq!
+            // CRITICAL: Always preserve ORIGINAL publishedAt, publishedAtIraq, fullText*, video & galleryImages!
             const updated: NewsItem = {
               ...item,
               title: draft.title,
               summary: draft.summary,
-              body: draft.body,
+              body: finalBody,
+              fullTextLength: finalBody.length,
               slug: slugifyNewsTitle(draft.title, item.sourceGuidHash.slice(0, 6)),
               category: draft.category,
               subcategory: draft.subcategory,
@@ -757,6 +900,14 @@ export async function runNewsPipeline(opts: {
               keywords: draft.keywords,
               factAttributions: draft.factAttributions.length > 0 ? draft.factAttributions : item.factAttributions,
               imageAlt: draft.title,
+              imageUrl: item.imageUrl,
+              video: item.video,
+              galleryImages: item.galleryImages,
+              fullTextStatus: item.fullTextStatus,
+              fullTextSource: item.fullTextSource,
+              fullTextNote: item.fullTextNote,
+              sourceUpdatedAt: item.sourceUpdatedAt,
+              mediaExtractionError: item.mediaExtractionError,
               isBreaking,
               importanceScore,
               isSensitive: itemIsSensitive,
@@ -935,7 +1086,7 @@ export async function runNewsPipeline(opts: {
 
     const pendingAiTotal = queueItems.filter((i) => i.status === 'pending_ai').length;
     const finishedAtIso = new Date().toISOString();
-    const summaryMsg = `فحص ${sourcesChecked} مصدر · مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · بلا تاريخ ${rejectedNoDate} · مكرر ${duplicatesSkipped} · عولج ${processed} · أغلفة مجهّزة ${coversPrepared} · نُشر ${published} · للمراجعة ${sentToReview} · في الانتظار ${pendingAiTotal}${errors > 0 ? ` · أخطاء ${errors}` : ''}.`;
+    const summaryMsg = `فحص ${sourcesChecked} مصدر · مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · بلا تاريخ ${rejectedNoDate} · مكرر ${duplicatesSkipped} · نصوص كاملة ${fullTextFetched} · فيديوهات ${videosFound} · عولج ${processed} · أغلفة مجهّزة ${coversPrepared} · نُشر ${published} · للمراجعة ${sentToReview} · في الانتظار ${pendingAiTotal}${errors > 0 ? ` · أخطاء ${errors}` : ''}.`;
 
     logs = appendNewsLog(logs, {
       level: errors > 0 ? 'warning' : 'info',
@@ -963,6 +1114,12 @@ export async function runNewsPipeline(opts: {
       sentToReview,
       pendingAi: pendingAiTotal,
       errors,
+      fullTextFetched,
+      fullTextFailed,
+      videosFound,
+      videosEmbeddable,
+      imagesAndVideos,
+      mediaFailed,
       cutoffDisplay: cutoffInfo.cutoffDisplay,
       iraqNowDisplay: iraqNow.display,
       searchFallbackStatus,
@@ -990,6 +1147,12 @@ export async function runNewsPipeline(opts: {
       sentToReview,
       pendingAi: pendingAiTotal,
       errors,
+      fullTextFetched,
+      fullTextFailed,
+      videosFound,
+      videosEmbeddable,
+      imagesAndVideos,
+      mediaFailed,
       errorMessages,
       message: summaryMsg,
     };
@@ -1028,6 +1191,12 @@ export async function runNewsPipeline(opts: {
       sentToReview,
       pendingAi: pendingAiTotal,
       errors,
+      fullTextFetched,
+      fullTextFailed,
+      videosFound,
+      videosEmbeddable,
+      imagesAndVideos,
+      mediaFailed,
       cutoffDisplay: cutoffInfo.cutoffDisplay,
       iraqNowDisplay: iraqNow.display,
       searchFallbackStatus,

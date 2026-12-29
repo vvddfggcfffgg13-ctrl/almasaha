@@ -567,7 +567,11 @@ const NEWS_PROCESS_SCHEMA: Record<string, unknown> = {
   properties: {
     title: { type: 'string', description: 'عنوان صحفي عربي رصين ومختصر ومطابق للوقائع.' },
     summary: { type: 'string', description: 'ملخص دقيق للخبر من جملة إلى جملتين.' },
-    body: { type: 'string', description: 'نص خبري عربي أعيدت صياغته مهنياً بفقرات واضحة دون اختلاق أو نسخ حرفي.' },
+    body: {
+      type: 'string',
+      description:
+        'النص الكامل للخبر باللغة العربية مع الحفاظ التام على جميع الفقرات والعناوين الفرعية (استخدم ## قبل كل عنوان فرعي) والأرقام والتصريحات والتفاصيل وترتيبها الأصلي، دون اختصار أو تلخيص أو حذف أو اختلاق.',
+    },
     category: { type: 'string', enum: VALID_CATEGORY_IDS },
     subcategory: { type: 'string', description: 'معرف التصنيف الفرعي المناسب من القائمة أو NONE.' },
     countryCode: { type: 'string', description: 'رمز الدولة ISO مثل IQ أو JO أو SA أو US أو UN، أو UNKNOWN عند عدم التأكد.' },
@@ -647,10 +651,10 @@ export async function processNewsItemWithGemini(
       : '';
 
   const systemInstruction = `أنت محرر أخبار محترف في غرفة أخبار مجلة «المساحة | ALMASAHA NEWS».
-مهمتك تحليل الخبر الأصلي وإعادة صياغته بأسلوب صحفي عربي رصين ومحايد.
+مهمتك تحرير الخبر الأصلي كاملاً بأسلوب صحفي عربي رصين ومحايد ودقيق مع الحفاظ على كامل معلوماته.
 قواعد صارمة لا تقبل الاستثناء:
 1. ممنوع اختلاق أي معلومة أو رقم أو تصريح أو اسم غير موجود في النص الأصلي.
-2. ممنوع نسخ الخبر الأصلي حرفياً؛ أعد الصياغة بلغة عربية صحفية سليمة ومنظمة بفقرات واضحة.
+2. ممنوع اختصار الخبر أو تلخيصه أو حذف أي فقرة أو تفصيل أو اقتباس أو رقم؛ انشر النص كاملاً مع جميع فقراته بفاصل سطرين (\\n\\n)، وحافظ على العناوين الفرعية بصيغة (## العنوان الفرعي) وبنفس ترتيبها الأصلي.
 3. التزم بالموضوع الأصلي فقط دون حشو أو مواضيع جانبية غير مطلوبة.
 4. لا تنسب الخبر لدولة أو محافظة عراقية عشوائياً؛ إن لم يكن الموقع واضحاً اجعل countryCode="UNKNOWN" وregion="unknown" وrequiresReview=true.
 5. لا تنشر ادعاءات غير مؤكدة أو متضاربة كحقائق؛ ضع requiresReview=true عند وجود شك أو طابع سياسي/أمني حساس.
@@ -664,8 +668,8 @@ export async function processNewsItemWithGemini(
   const input = `المصدر الأساسي: ${args.sourceName}${extraSourcesText}
 نطاق المصدر الافتراضي: ${args.sourceRegion} (${args.sourceCountryCode})
 العنوان الأصلي: ${args.originalTitle}
-النص الأصلي:
-${(args.originalText || args.originalTitle).slice(0, 3800)}
+النص الأصلي الكامل (يجب الحفاظ على جميع فقراته وعناوينه الفرعية وتفاصيله دون اختصار):
+${(args.originalText || args.originalTitle).slice(0, 28_000)}
 
 أعد النتيجة بصيغة JSON مطابقة للمخطط المطلوب فقط.`;
 
@@ -699,7 +703,7 @@ ${(args.originalText || args.originalTitle).slice(0, 3800)}
   const title = typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim().slice(0, 220) : '';
   const summary =
     typeof parsed.summary === 'string' && parsed.summary.trim() ? parsed.summary.trim().slice(0, 500) : '';
-  const body = typeof parsed.body === 'string' && parsed.body.trim() ? parsed.body.trim().slice(0, 6000) : '';
+  const body = typeof parsed.body === 'string' && parsed.body.trim() ? parsed.body.trim().slice(0, 40_000) : '';
 
   if (!title || !summary || !body) {
     throw new NewsGeminiError('نتيجة Google Gemini غير مكتملة (ينقصها العنوان أو الملخص أو المحتوى).', {

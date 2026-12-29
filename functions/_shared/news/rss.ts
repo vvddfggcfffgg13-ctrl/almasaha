@@ -25,6 +25,8 @@ export interface ParsedRssItem {
   /** Separate updated/modified timestamp if feed supplies it (never used as publishedAt). */
   updatedAt: string | null;
   imageUrl: string | null;
+  /** Video URLs or embed URLs declared in RSS media tags/enclosures/content (validated later). */
+  videoCandidates?: string[];
   sourceNameOverride?: string;
 }
 
@@ -111,6 +113,33 @@ function stripHtml(html: string): string {
     .trim();
 }
 
+/** Converts HTML blocks into clean plain text preserving paragraphs (\n\n) and ## subheadings. */
+export function extractStructuredHtmlText(html: string): string {
+  const decoded = decodeXmlEntities(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<h([2-4])(?:\s[^>]*)?>([\s\S]*?)<\/h\1>/gi, (_m, _lvl, inner) => {
+      const clean = inner.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      return clean ? `\n\n## ${clean}\n\n` : '\n\n';
+    })
+    .replace(/<\/?(?:p|div|section|article|blockquote|li|tr|br)\b[^>]*\/?>/gi, '\n\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n');
+
+  return decoded
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter((b) => b.length > 0)
+    .join('\n\n')
+    .trim();
+}
+
 function extractTag(block: string, tagName: string): string {
   const re = new RegExp(`<${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tagName}>`, 'i');
   const m = block.match(re);
@@ -130,7 +159,7 @@ function safeImageUrl(raw: string | null | undefined): string | null {
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
     // Skip obvious tracking pixels, logos, or audio/video files
     const lower = u.pathname.toLowerCase();
-    if (/\.(mp3|mp4|wav|ogg|m3u8|svg|ico)(\?|$)/i.test(lower)) return null;
+    if (/\.(mp3|mp4|webm|mov|wav|ogg|m3u8|svg|ico)(\?|$)/i.test(lower)) return null;
     if (/(pixel|tracker|spacer|1x1|blank\.gif|avatar-default)/i.test(lower)) return null;
     return u.toString();
   } catch {
@@ -147,6 +176,38 @@ function extractImageFromItem(block: string, rawDescription: string): string | n
   if (safeMedia) return safeMedia;
   const imgMatch = decodeXmlEntities(rawDescription).match(/<img[^>]+src=["']([^"']+)["']/i);
   return safeImageUrl(imgMatch?.[1] ?? null);
+}
+
+function extractVideoCandidatesFromItem(block: string, rawHtml: string): string[] {
+  const out: string[] = [];
+  const push = (u: string | null | undefined) => {
+    const clean = (u || '').trim();
+    if (!clean || !/^https?:\/\//i.test(clean)) return;
+    if (!out.includes(clean)) out.push(clean);
+  };
+
+  // <media:content url="..." medium="video" | type="video/...">
+  const mediaTags = block.match(/<(?:media:content|enclosure)\b[^>]*\/?>/gi) ?? [];
+  for (const tag of mediaTags) {
+    const urlM = tag.match(/\burl=["']([^"']+)["']/i);
+    const typeM = tag.match(/\btype=["']([^"']+)["']/i);
+    const mediumM = tag.match(/\bmedium=["']([^"']+)["']/i);
+    const cand = urlM ? decodeXmlEntities(urlM[1]) : '';
+    const isVideo =
+      (typeM && /^video\//i.test(typeM[1])) ||
+      (mediumM && /^video$/i.test(mediumM[1])) ||
+      /\.(mp4|webm|mov|m3u8)(\?|$)/i.test(cand);
+    if (isVideo) push(cand);
+  }
+
+  // Embedded <video>/<source>/<iframe> inside RSS content
+  const decoded = decodeXmlEntities(rawHtml || '');
+  const iframeSrcs = decoded.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi);
+  for (const m of iframeSrcs) push(m[1]);
+  const videoSrcs = decoded.matchAll(/<(?:video|source)[^>]+src=["']([^"']+)["']/gi);
+  for (const m of videoSrcs) push(m[1]);
+
+  return out.slice(0, 6);
 }
 
 function parseStrictIsoDate(raw: string | null | undefined): string | null {
@@ -192,10 +253,11 @@ export function parseRssOrAtomXml(xml: string, maxItems = 30): {
         title,
         link: validLink,
         description: stripHtml(summaryRaw).slice(0, 1200),
-        content: stripHtml(contentRaw || summaryRaw).slice(0, 4000),
+        content: extractStructuredHtmlText(contentRaw || summaryRaw).slice(0, 40_000),
         pubDate: parseStrictIsoDate(rawPublished),
         updatedAt: parseStrictIsoDate(rawUpdated),
         imageUrl: extractImageFromItem(entry, contentRaw || summaryRaw),
+        videoCandidates: extractVideoCandidatesFromItem(entry, contentRaw || summaryRaw),
       });
     }
     return { feedTitle, items };
@@ -232,10 +294,11 @@ export function parseRssOrAtomXml(xml: string, maxItems = 30): {
       title,
       link: validLink,
       description: stripHtml(descRaw).slice(0, 1200),
-      content: stripHtml(contentRaw).slice(0, 4000),
+      content: extractStructuredHtmlText(contentRaw).slice(0, 40_000),
       pubDate: parseStrictIsoDate(rawPubDate),
       updatedAt: parseStrictIsoDate(rawUpdated),
       imageUrl: extractImageFromItem(item, contentRaw),
+      videoCandidates: extractVideoCandidatesFromItem(item, contentRaw),
     });
   }
 
