@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { resolveCoverFontFamily } from '../../lib/newsCoverConfig';
+import { sanitizeNewsImageUrl } from '../../lib/newsMediaSanitizer';
 import {
   formatIraqDisplay,
   getNewsCategoryLabel,
@@ -14,12 +15,11 @@ interface NewsEditorialCoverProps {
 }
 
 /**
- * Renders the approved ALMASAHA NEWS editorial cover for any news item:
- *   1. If an editor manually saved a custom PNG cover (`item.coverUrl`), renders it directly.
- *   2. Otherwise renders the verified photo (`item.imageUrl`) composed with the saved Cover
- *      Studio broadsheet template metadata (`item.coverMeta`: brand mark, breaking accent,
- *      category, headline on hero/detail, source & Iraq publish date).
- *   3. If no photo exists or loading fails, cleanly renders the branded typographic cover.
+ * Renders the approved ALMASAHA NEWS editorial photograph or fallback typographic cover:
+ *   1. If an editor manually saved a custom PNG cover (`item.coverUrl`), renders it cleanly.
+ *   2. Otherwise sanitizes `item.imageUrl` (extracting clean http(s) URLs from raw HTML/JSON/Markdown
+ *      if present) and renders an unobstructed broadsheet photograph.
+ *   3. Only when no valid photograph exists or loading fails, renders the branded typographic cover.
  */
 export function NewsEditorialCover({
   item,
@@ -29,7 +29,7 @@ export function NewsEditorialCover({
 }: NewsEditorialCoverProps) {
   const [imgFailed, setImgFailed] = useState(false);
 
-  const manualCover = item.coverUrl?.trim() || '';
+  const manualCover = sanitizeNewsImageUrl(item.coverUrl) || '';
   if (manualCover && !/^\/api\/news\/[^/]+\/cover\.svg$/i.test(manualCover)) {
     return (
       <div className={`relative w-full h-full overflow-hidden bg-surface-subtle ${className}`}>
@@ -49,10 +49,6 @@ export function NewsEditorialCover({
   const bg2 = meta?.bgColorEnd || (item.isBreaking ? '#12151c' : '#1f2b3f');
   const accent = meta?.accentColor || (item.isBreaking ? '#ef4444' : '#c59b57');
   const fg = meta?.textColor || '#f8f5ef';
-  const overlayOpacity =
-    typeof meta?.overlayOpacity === 'number'
-      ? Math.max(0.25, Math.min(0.92, meta.overlayOpacity))
-      : 0.72;
   const fontFamily = resolveCoverFontFamily(meta?.headlineFont || 'cairo');
   const showFrame = meta?.showFrame !== false;
   const showBrandMark = meta?.showBrandMark !== false;
@@ -64,13 +60,13 @@ export function NewsEditorialCover({
         : ''
     }`;
   const dateLabel = meta?.dateLabel || formatIraqDisplay(item.publishedAtIraq || item.publishedAt);
-  const photoUrl = !imgFailed ? item.imageUrl?.trim() || '' : '';
+  const photoUrl = !imgFailed ? sanitizeNewsImageUrl(item.imageUrl) || '' : '';
 
   const isCompact = variant === 'compact';
   const isDetail = variant === 'detail';
   const isHero = variant === 'hero';
 
-  // Prefer a clean, unobstructed real photograph whenever one is available (no text/frame overlays).
+  // Render clean, unobstructed real photograph whenever a valid URL exists.
   if (photoUrl) {
     return (
       <div
@@ -86,25 +82,18 @@ export function NewsEditorialCover({
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover"
         />
-        {!isCompact && (item.isBreaking || item.imageIsIllustrative) && (
-          <div className="absolute top-2.5 right-2.5 flex flex-wrap items-center gap-1.5 pointer-events-none">
-            {item.isBreaking && (
-              <span className="px-2 py-0.5 rounded bg-rose-600/95 text-white text-[10px] font-bold shadow-sm">
-                عاجل
-              </span>
-            )}
-            {item.imageIsIllustrative && (
-              <span className="px-2 py-0.5 rounded bg-black/70 text-white text-[10px] font-medium">
-                صورة توضيحية
-              </span>
-            )}
+        {!isCompact && item.imageIsIllustrative && (
+          <div className="absolute bottom-2 right-2 pointer-events-none">
+            <span className="px-1.5 py-0.5 bg-black/65 text-white text-[10px] font-medium tracking-wide">
+              توضيحية
+            </span>
           </div>
         )}
       </div>
     );
   }
 
-  // Fallback typographic broadsheet cover ONLY when no real photo is available
+  // Fallback typographic broadsheet plate ONLY when no real photo is available.
   return (
     <div
       dir="rtl"
@@ -124,8 +113,8 @@ export function NewsEditorialCover({
 
       {showFrame && !isCompact && (
         <div
-          className="absolute inset-2.5 sm:inset-3 rounded-lg pointer-events-none"
-          style={{ border: `1px solid ${accent}66` }}
+          className="absolute inset-2.5 sm:inset-3 pointer-events-none"
+          style={{ border: `1px solid ${accent}55` }}
           aria-hidden="true"
         />
       )}
@@ -146,7 +135,7 @@ export function NewsEditorialCover({
           )}
           {showBrandMark && !isCompact && (
             <span
-              className="text-[9px] sm:text-[10px] font-bold tracking-[0.18em] uppercase opacity-85 shrink-0"
+              className="text-[9px] sm:text-[10px] font-bold tracking-[0.18em] uppercase opacity-80 shrink-0"
               style={{ color: fg }}
             >
               ALMASAHA NEWS
@@ -157,7 +146,7 @@ export function NewsEditorialCover({
         {!isCompact && (
           <div className="space-y-2 mt-auto">
             <h3
-              className={`font-extrabold leading-[1.3] drop-shadow-sm ${
+              className={`font-extrabold leading-[1.3] ${
                 isDetail
                   ? 'text-lg sm:text-2xl lg:text-3xl line-clamp-3'
                   : isHero
@@ -186,7 +175,7 @@ export function NewsEditorialCover({
               <span className="truncate font-semibold">
                 {meta?.sourceLabel || item.sourceName}
               </span>
-              <span className="shrink-0">{dateLabel}</span>
+              <span className="shrink-0 tabular-nums">{dateLabel}</span>
             </div>
           </div>
         )}
@@ -194,4 +183,3 @@ export function NewsEditorialCover({
     </div>
   );
 }
-

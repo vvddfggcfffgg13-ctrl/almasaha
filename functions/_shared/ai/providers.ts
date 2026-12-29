@@ -519,11 +519,28 @@ async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promi
       content?: Array<{ type?: string; text?: string }>;
     }>;
   };
+  const trimmedRaw = (rawText || '').trim();
+  if (!trimmedRaw) {
+    throw new AiProviderError(
+      'وصلت استجابة فارغة من Google Gemini. يرجى إعادة المحاولة.',
+      502,
+      'empty_response',
+      { httpStatus: res.status }
+    );
+  }
+  if (/^<!doctype\s+html|^<html\b/i.test(trimmedRaw)) {
+    throw new AiProviderError(
+      'وصلت صفحة HTML بدلاً من JSON من Google Gemini (خطأ بوابة مؤقت). يرجى إعادة المحاولة.',
+      502,
+      'upstream_error',
+      { httpStatus: res.status }
+    );
+  }
   try {
-    parsed = JSON.parse(rawText);
+    parsed = JSON.parse(trimmedRaw);
   } catch {
     throw new AiProviderError(
-      'استجابة Google Gemini غير قابلة للقراءة كـ JSON صالح.',
+      'استجابة Google Gemini غير قابلة للقراءة كـ JSON صالح أو غير مكتملة.',
       502,
       'upstream_error',
       { httpStatus: res.status }

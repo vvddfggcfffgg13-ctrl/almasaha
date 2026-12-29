@@ -12,7 +12,22 @@
  *   - Timeout handling, HTML entity decoding, and safe topic-linked image extraction.
  */
 
+import { sanitizeNewsImageUrl } from '../../../src/lib/newsMediaSanitizer.ts';
 import type { NewsSearchProviderConfig } from '../../../src/lib/newsTypes.ts';
+
+export function computeBackoffWithJitterMs(
+  attemptIndex: number,
+  baseMs = 500,
+  maxMs = 4500
+): number {
+  const exp = Math.min(maxMs, baseMs * Math.pow(2, Math.max(0, attemptIndex)));
+  const jitter = Math.floor(Math.random() * Math.max(100, Math.floor(exp * 0.45)));
+  return Math.min(maxMs + jitter, exp + jitter);
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export interface ParsedRssItem {
   guid: string;
@@ -172,10 +187,15 @@ function extractImageFromItem(block: string, rawDescription: string): string | n
     extractAttr(block, 'media:content', 'url') ||
     extractAttr(block, 'media:thumbnail', 'url') ||
     extractAttr(block, 'enclosure', 'url');
-  const safeMedia = safeImageUrl(mediaUrl);
+  const safeMedia = safeImageUrl(sanitizeNewsImageUrl(mediaUrl));
   if (safeMedia) return safeMedia;
-  const imgMatch = decodeXmlEntities(rawDescription).match(/<img[^>]+src=["']([^"']+)["']/i);
-  return safeImageUrl(imgMatch?.[1] ?? null);
+  const decoded = decodeXmlEntities(rawDescription);
+  const imgMatch = decoded.match(/<img[^>]+src=["']([^"']+)["']/i);
+  if (imgMatch?.[1]) {
+    const safeImg = safeImageUrl(imgMatch[1]);
+    if (safeImg) return safeImg;
+  }
+  return safeImageUrl(sanitizeNewsImageUrl(decoded));
 }
 
 function extractVideoCandidatesFromItem(block: string, rawHtml: string): string[] {
@@ -307,7 +327,7 @@ export function parseRssOrAtomXml(xml: string, maxItems = 30): {
 
 export async function fetchRssSource(
   rawUrl: string,
-  opts?: { maxItems?: number; timeoutMs?: number }
+  opts?: { maxItems?: number; timeoutMs?: number; retries?: number; baseBackoffMs?: number }
 ): Promise<RssFetchResult> {
   const start = Date.now();
   let safeUrl: URL;
@@ -323,66 +343,95 @@ export async function fetchRssSource(
     };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), opts?.timeoutMs ?? 12_000);
-  try {
-    const res = await fetch(safeUrl.toString(), {
-      method: 'GET',
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; ALMASAHA-Newsroom/2.0; +https://almasaha.pages.dev/news)',
-        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
-        'Accept-Language': 'ar,en;q=0.8',
-      },
-      redirect: 'follow',
-      signal: controller.signal,
-    });
+  const maxRetries = Math.max(0, Math.min(2, opts?.retries ?? 1));
+  const baseBackoffMs = Math.max(100, opts?.baseBackoffMs ?? 450);
+  const timeoutMs = opts?.timeoutMs ?? 12_000;
 
-    if (!res.ok) {
+  let lastResult: RssFetchResult | null = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(safeUrl.toString(), {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; ALMASAHA-Newsroom/2.3; +https://almasaha.pages.dev/news)',
+          Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
+          'Accept-Language': 'ar,en;q=0.8',
+        },
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const retryableHttp = res.status === 429 || res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504;
+        lastResult = {
+          ok: false,
+          latencyMs: Date.now() - start,
+          items: [],
+          error: `فشل الاتصال بالمصدر (رمز HTTP ${res.status}).`,
+          feedTitle: null,
+          httpStatus: res.status,
+        };
+        if (retryableHttp && attempt < maxRetries) {
+          await sleepMs(computeBackoffWithJitterMs(attempt, baseBackoffMs, 2500));
+          continue;
+        }
+        return lastResult;
+      }
+
+      const xml = await res.text();
+      if (!xml || (!/<item[\s>]/i.test(xml) && !/<entry[\s>]/i.test(xml))) {
+        return {
+          ok: false,
+          latencyMs: Date.now() - start,
+          items: [],
+          error: 'الاستجابة لا تحتوي على خلاصة RSS أو Atom صالحة (قد يكون الموقع يعيد HTML أو حماية بوت).',
+          feedTitle: null,
+          httpStatus: res.status,
+        };
+      }
+
+      const parsed = parseRssOrAtomXml(xml, opts?.maxItems ?? 30);
       return {
+        ok: true,
+        latencyMs: Date.now() - start,
+        items: parsed.items,
+        error: null,
+        feedTitle: parsed.feedTitle,
+        httpStatus: res.status,
+      };
+    } catch (err) {
+      const isAbort = (err as { name?: string })?.name === 'AbortError';
+      lastResult = {
         ok: false,
         latencyMs: Date.now() - start,
         items: [],
-        error: `فشل الاتصال بالمصدر (رمز HTTP ${res.status}).`,
+        error: isAbort
+          ? 'انتهت مهلة الاتصال بمصدر RSS.'
+          : 'تعذّر جلب الخلاصة من هذا المصدر حالياً (خطأ شبكة أو شهادة SSL).',
         feedTitle: null,
-        httpStatus: res.status,
       };
+      if (attempt < maxRetries) {
+        await sleepMs(computeBackoffWithJitterMs(attempt, baseBackoffMs, 2500));
+        continue;
+      }
+      return lastResult;
+    } finally {
+      clearTimeout(timer);
     }
+  }
 
-    const xml = await res.text();
-    if (!xml || (!/<item[\s>]/i.test(xml) && !/<entry[\s>]/i.test(xml))) {
-      return {
-        ok: false,
-        latencyMs: Date.now() - start,
-        items: [],
-        error: 'الاستجابة لا تحتوي على خلاصة RSS أو Atom صالحة (قد يكون الموقع يعيد HTML أو حماية بوت).',
-        feedTitle: null,
-        httpStatus: res.status,
-      };
-    }
-
-    const parsed = parseRssOrAtomXml(xml, opts?.maxItems ?? 30);
-    return {
-      ok: true,
-      latencyMs: Date.now() - start,
-      items: parsed.items,
-      error: null,
-      feedTitle: parsed.feedTitle,
-      httpStatus: res.status,
-    };
-  } catch (err) {
-    const isAbort = (err as { name?: string })?.name === 'AbortError';
-    return {
+  return (
+    lastResult ?? {
       ok: false,
       latencyMs: Date.now() - start,
       items: [],
-      error: isAbort
-        ? 'انتهت مهلة الاتصال بمصدر RSS.'
-        : 'تعذّر جلب الخلاصة من هذا المصدر حالياً (خطأ شبكة أو شهادة SSL).',
+      error: 'تعذّر جلب الخلاصة من هذا المصدر.',
       feedTitle: null,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+    }
+  );
 }
 
 /**

@@ -38,6 +38,7 @@ import {
   fetchNewsAdminOverview,
   fetchNewsAiConfig,
   performNewsItemAction,
+  performNewsQueueAction,
   rediscoverRejectedPoliticalNews,
   reorderNewsAiKeys,
   runNewsMediaBackfillNow,
@@ -48,7 +49,9 @@ import {
   testNewsAiConnection,
   testNewsAiKey,
   testNewsRssSource,
+  triggerNewsArchiveRestore,
   updateNewsAiKey,
+  updateNewsSchedulerTask,
 } from '../../services/newsService';
 import {
   CATALOG_SUMMARY_STATS,
@@ -69,6 +72,7 @@ import {
   type NewsGeoScope,
   type NewsItem,
   type NewsRssSource,
+  type NewsSchedulerTaskId,
 } from '../../lib/newsTypes';
 import { formatArabicDate } from '../../lib/utils';
 import { NewsCoverStudio } from './NewsCoverStudio';
@@ -123,6 +127,9 @@ export function NewsroomPanel() {
   const [runningPipeline, setRunningPipeline] = useState(false);
   const [backfillingMedia, setBackfillingMedia] = useState(false);
   const [rediscoveringPolitical, setRediscoveringPolitical] = useState(false);
+  const [archiveActionBusy, setArchiveActionBusy] = useState<string | null>(null);
+  const [queueActionBusy, setQueueActionBusy] = useState<string | null>(null);
+  const [updatingSchedulerId, setUpdatingSchedulerId] = useState<NewsSchedulerTaskId | null>(null);
   const [testingSourceId, setTestingSourceId] = useState<string | null>(null);
   const [archiveDays, setArchiveDays] = useState(30);
   const [itemsFilter, setItemsFilter] = useState<'published' | 'review' | 'pending_ai' | 'rejected' | 'archived'>('review');
@@ -207,7 +214,9 @@ export function NewsroomPanel() {
     }
   };
 
-  const handleRunPipeline = async (mode: 'full' | 'ingest_only' | 'retry_queue' = 'full') => {
+  const handleRunPipeline = async (
+    mode: 'full' | 'ingest_only' | 'process_ai' | 'retry_queue' | 'publish_ready' = 'full'
+  ) => {
     if (mode === 'retry_queue') setRetryingQueue(true);
     else setRunningPipeline(true);
     try {
@@ -632,9 +641,26 @@ export function NewsroomPanel() {
               <p className="text-[11px] text-ink-muted">الجدولة التلقائية / القفل</p>
               <p className="text-xs font-bold text-ink mt-1">
                 {overview.stats.schedulerRunning
-                  ? `تلقائي كل ${overview.stats.schedulerIntervalMinutes ?? 5} د`
+                  ? `تلقائي كل ${overview.stats.schedulerIntervalMinutes ?? 12} د`
                   : 'يدوي فقط'}{' '}
                 · {overview.stats.pipelineLocked ? 'جاري التنفيذ' : 'جاهز'}
+              </p>
+              {overview.stats.pipelineLocked && overview.stats.lockOwner && (
+                <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                  القفل: {overview.stats.lockOwner}
+                  {overview.stats.lockExpiresAt ? ` (حتى ${formatIraqDisplay(overview.stats.lockExpiresAt)})` : ''}
+                </p>
+              )}
+              {(overview.stats.cooldownSources ?? 0) > 0 && (
+                <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                  مصادر في تهدئة مؤقتة: {overview.stats.cooldownSources}
+                </p>
+              )}
+              <p className="text-[10px] text-ink-secondary">
+                Gemini: {overview.stats.geminiHealthy ? 'متاح' : 'متعثر / بلا مفتاح نشط'}
+                {typeof overview.stats.geminiActiveKeys === 'number'
+                  ? ` (${overview.stats.geminiActiveKeys} نشط · ${overview.stats.geminiCooldownKeys ?? 0} تهدئة)`
+                  : ''}
               </p>
               {overview.stats.lastAutoRunAt && (
                 <p className="text-[10px] text-ink-muted">
@@ -657,6 +683,192 @@ export function NewsroomPanel() {
               )}
             </div>
           </div>
+
+          {/* Decoupled Queues Monitor */}
+          <div className="ios-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-ink">طوابير المعالجة المستقلة (مفصولة عن جلب الأخبار)</h3>
+                <p className="text-[11px] text-ink-muted">
+                  يستمر جلب الأخبار وحفظها حتى عند توقف Gemini، وتُستأنف المعالجة والنشر من الطابور تلقائياً.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'run_process_ai', label: 'معالجة Gemini' },
+                    { id: 'run_retry_queue', label: 'إعادة المحاولة' },
+                    { id: 'requeue_failed', label: 'إعادة جدولة المتعثرة' },
+                    { id: 'publish_ready', label: 'نشر الجاهزة' },
+                  ] as const
+                ).map((btn) => (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    disabled={queueActionBusy !== null}
+                    onClick={async () => {
+                      setQueueActionBusy(btn.id);
+                      try {
+                        const res = await performNewsQueueAction(btn.id);
+                        toast(res.message || 'تم تنفيذ إجراء الطابور.', 'success');
+                        await loadAll();
+                      } catch (err) {
+                        toast(err instanceof Error ? err.message : 'تعذّر تنفيذ إجراء الطابور.', 'error');
+                      } finally {
+                        setQueueActionBusy(null);
+                      }
+                    }}
+                    className="ios-tap h-7 px-2.5 rounded-lg bg-surface-subtle hairline text-[11px] font-semibold text-ink hover:text-accent inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                  >
+                    {queueActionBusy === btn.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                    <span>{btn.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">بانتظار Gemini</p>
+                <p className="text-base font-bold text-ink tabular-nums">{overview.stats.pendingAi}</p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">طابور إعادة المحاولة</p>
+                <p className="text-base font-bold text-amber-600 tabular-nums">{overview.stats.retryQueueCount ?? 0}</p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">مهام متعثرة</p>
+                <p className="text-base font-bold text-rose-600 tabular-nums">{overview.stats.failedJobsCount ?? 0}</p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">جاهزة للنشر</p>
+                <p className="text-base font-bold text-emerald-600 tabular-nums">{overview.stats.publicationReadyCount ?? 0}</p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-subtle hairline">
+                <p className="text-[11px] text-ink-muted">مراجعة تحريرية</p>
+                <p className="text-base font-bold text-accent tabular-nums">{overview.stats.review}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Persistent Archive Media Restoration Job */}
+          {overview.archiveRestore && (() => {
+            const ar = overview.archiveRestore;
+            const totalWork = Math.max(1, ar.restoredCount + ar.sanitizedCount + ar.unmatchedCount + ar.failedCount + ar.remainingCount);
+            const pct = Math.min(100, Math.round(((ar.restoredCount + ar.sanitizedCount + ar.unmatchedCount) / totalWork) * 100));
+            return (
+              <div className="ios-card p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-ink">
+                      استعادة صور الأرشيف المستمرة · الحالة: {ar.status}
+                    </h3>
+                    <p className="text-[11px] text-ink-muted">
+                      تستخلص الصور من HTML/JSON/Markdown وتبحث في المصادر الأصلية دون حذف أي خبر أو تغيير النصوص أو الصور السليمة.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={archiveActionBusy !== null}
+                      onClick={async () => {
+                        setArchiveActionBusy('run');
+                        try {
+                          const res = await triggerNewsArchiveRestore({ action: 'run', batchSize: ar.batchSize || 8 });
+                          toast(res.message || 'تم تنفيذ دفعة استعادة صور الأرشيف.', 'success');
+                          await loadAll();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'تعذّر تشغيل دفعة الاستعادة.', 'error');
+                        } finally {
+                          setArchiveActionBusy(null);
+                        }
+                      }}
+                      className="ios-tap h-7 px-2.5 rounded-lg bg-accent text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                    >
+                      {archiveActionBusy === 'run' && <Loader2 className="w-3 h-3 animate-spin" />}
+                      <span>تشغيل دفعة الآن</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={archiveActionBusy !== null}
+                      onClick={async () => {
+                        const act = ar.status === 'paused' || !ar.autoEnabled ? 'resume' : 'pause';
+                        setArchiveActionBusy(act);
+                        try {
+                          const res = await triggerNewsArchiveRestore({ action: act });
+                          toast(res.message || 'تم تحديث حالة المهمة.', 'info');
+                          await loadAll();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة المهمة.', 'error');
+                        } finally {
+                          setArchiveActionBusy(null);
+                        }
+                      }}
+                      className="ios-tap h-7 px-2.5 rounded-lg bg-surface-subtle hairline text-[11px] font-semibold text-ink cursor-pointer disabled:opacity-60"
+                    >
+                      {ar.status === 'paused' || !ar.autoEnabled ? 'استئناف' : 'إيقاف مؤقت'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={archiveActionBusy !== null}
+                      onClick={async () => {
+                        setArchiveActionBusy('health_check');
+                        try {
+                          const res = await triggerNewsArchiveRestore({ action: 'health_check', batchSize: 12 });
+                          toast(res.message || `تم فحص سلامة الصور (${res.broken ?? 0} تالفة).`, 'info');
+                          await loadAll();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'تعذّر فحص سلامة الصور.', 'error');
+                        } finally {
+                          setArchiveActionBusy(null);
+                        }
+                      }}
+                      className="ios-tap h-7 px-2.5 rounded-lg bg-surface-subtle hairline text-[11px] font-semibold text-ink cursor-pointer disabled:opacity-60"
+                    >
+                      فحص سلامة الصور
+                    </button>
+                    <button
+                      type="button"
+                      disabled={archiveActionBusy !== null}
+                      onClick={async () => {
+                        setArchiveActionBusy('reset');
+                        try {
+                          const res = await triggerNewsArchiveRestore({ action: 'reset' });
+                          toast(res.message || 'تمت إعادة ضبط مؤشر المسح.', 'info');
+                          await loadAll();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'تعذّرت إعادة ضبط المؤشر.', 'error');
+                        } finally {
+                          setArchiveActionBusy(null);
+                        }
+                      }}
+                      className="ios-tap h-7 px-2.5 rounded-lg bg-surface-subtle hairline text-[11px] font-semibold text-ink-secondary cursor-pointer disabled:opacity-60"
+                    >
+                      إعادة ضبط المؤشر
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-2 w-full bg-surface-subtle overflow-hidden">
+                    <div className="h-full bg-accent transition-all duration-300" style={{ width: `${pct}%` }} />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted tabular-nums">
+                    <span>
+                      مستعادة: <strong className="text-emerald-600">{ar.restoredCount}</strong> · منقّاة من كود خام:{' '}
+                      <strong className="text-sky-600">{ar.sanitizedCount}</strong> · متبقية:{' '}
+                      <strong className="text-amber-600">{ar.remainingCount}</strong> · بلا تطابق:{' '}
+                      <strong>{ar.unmatchedCount}</strong> · أخطاء: <strong className="text-rose-600">{ar.failedCount}</strong>
+                    </span>
+                    <span>
+                      {ar.lastRunAt ? `آخر تشغيل: ${formatIraqDisplay(ar.lastRunAt)}` : 'لم تُشغّل بعد'}
+                    </span>
+                  </div>
+                  {ar.lastError && (
+                    <p className="text-[11px] text-rose-600">آخر خطأ: {ar.lastError}</p>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {overview.stats.schedulerAlert && (
             <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
@@ -1324,7 +1536,12 @@ export function NewsroomPanel() {
                         )}
                         {src.lastStatus === 'error' && (
                           <span className="text-[11px] font-semibold text-rose-600">
-                            خطأ
+                            خطأ{src.consecutiveFailures ? ` (${src.consecutiveFailures} متتالية)` : ''}
+                          </span>
+                        )}
+                        {src.cooldownUntil && Date.parse(src.cooldownUntil) > Date.now() && (
+                          <span className="text-[10.5px] font-semibold text-amber-700 dark:text-amber-400">
+                            تهدئة مؤقتة حتى {formatIraqDisplay(src.cooldownUntil)}
                           </span>
                         )}
                       </div>
@@ -1332,6 +1549,11 @@ export function NewsroomPanel() {
                       {(src.providerNote || src.lastError) && (
                         <p className="text-[11px] text-amber-700 dark:text-amber-400">
                           {src.lastError || src.providerNote}
+                        </p>
+                      )}
+                      {src.lastAutoAction && (
+                        <p className="text-[10.5px] text-sky-700 dark:text-sky-400">
+                          الإجراء التلقائي: {src.lastAutoAction}
                         </p>
                       )}
                     </div>
@@ -1820,7 +2042,7 @@ export function NewsroomPanel() {
 
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               <div>
-                <label className="block text-ink-muted mb-1">الفاصل الزمني (دقيقة — الافتراضي 5)</label>
+                <label className="block text-ink-muted mb-1">الفاصل الزمني (دقيقة — الافتراضي 12)</label>
                 <input
                   type="number"
                   min={5}
@@ -1829,7 +2051,7 @@ export function NewsroomPanel() {
                   onChange={(e) =>
                     setConfig({
                       ...config,
-                      autoPublish: { ...config.autoPublish, intervalMinutes: Number(e.target.value) || 5 },
+                      autoPublish: { ...config.autoPublish, intervalMinutes: Number(e.target.value) || 12 },
                     })
                   }
                   className="w-full h-9 px-3 rounded-lg bg-surface hairline"
@@ -1916,7 +2138,7 @@ export function NewsroomPanel() {
             <div className="grid sm:grid-cols-2 gap-2 text-xs">
               <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline cursor-pointer">
                 <span className="font-semibold">
-                  تشغيل الجدولة التلقائية بالخادم كل {config.autoPublish.intervalMinutes || 5} دقائق (Express Scheduler)
+                  تشغيل الجدولة التلقائية بالخادم كل {config.autoPublish.intervalMinutes || 12} دقيقة (Express Scheduler)
                 </span>
                 <input
                   type="checkbox"
@@ -1930,7 +2152,9 @@ export function NewsroomPanel() {
                 />
               </label>
               <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline cursor-pointer">
-                <span className="font-semibold">تفعيل الجلب والنشر التلقائي الخلفي (Cloudflare Cron · كل 5 دقائق)</span>
+                <span className="font-semibold">
+                  تفعيل الجلب والنشر التلقائي الخلفي (Cloudflare Cron · كل {config.autoPublish.intervalMinutes || 12} دقيقة)
+                </span>
                 <input
                   type="checkbox"
                   checked={config.autoPublish.enabled}
@@ -2000,6 +2224,80 @@ export function NewsroomPanel() {
               </div>
             </div>
           </div>
+
+          {/* 8 Independent Persisted Schedulers */}
+          {overview.schedulers && (
+            <div className="ios-card overflow-hidden">
+              <div className="px-5 py-3 bg-surface-subtle/60 hairline-b">
+                <h3 className="text-sm font-bold text-ink">الجداول المستقلة لمهام غرفة الأخبار (8 مهام)</h3>
+                <p className="text-[11px] text-ink-muted">
+                  كل مهمة تعمل بجدول مستقل حتى لا يؤدي تعثّر إحداها إلى توقّف البقية.
+                </p>
+              </div>
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {Object.values(overview.schedulers.tasks).map((task) => (
+                  <div key={task.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="font-bold text-ink">{task.labelAr}</p>
+                      <p className="text-[11px] text-ink-muted tabular-nums">
+                        آخر تشغيل: {task.lastRunAt ? formatIraqDisplay(task.lastRunAt) : '—'}
+                        {' · '}آخر نجاح: {task.lastSuccessAt ? formatIraqDisplay(task.lastSuccessAt) : '—'}
+                        {task.consecutiveFailures > 0 ? ` · إخفاقات متتالية: ${task.consecutiveFailures}` : ''}
+                      </p>
+                      {task.lastError && <p className="text-[11px] text-rose-600">{task.lastError}</p>}
+                      {task.lastAutoAction && <p className="text-[10.5px] text-sky-700 dark:text-sky-400">الإجراء التلقائي: {task.lastAutoAction}</p>}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <input
+                        type="number"
+                        min={5}
+                        max={360}
+                        defaultValue={task.intervalMinutes}
+                        disabled={updatingSchedulerId === task.id}
+                        onBlur={async (e) => {
+                          const val = Math.max(5, Math.min(360, Number(e.target.value) || task.intervalMinutes));
+                          if (val === task.intervalMinutes) return;
+                          setUpdatingSchedulerId(task.id);
+                          try {
+                            await updateNewsSchedulerTask({ taskId: task.id, intervalMinutes: val });
+                            toast(`تم تحديث فترة «${task.labelAr}» إلى ${val} دقيقة.`, 'success');
+                            await loadAll();
+                          } catch (err) {
+                            toast(err instanceof Error ? err.message : 'تعذّر تحديث الجدول.', 'error');
+                          } finally {
+                            setUpdatingSchedulerId(null);
+                          }
+                        }}
+                        className="w-16 h-8 px-2 rounded-lg bg-surface hairline text-center tabular-nums"
+                        aria-label={`فترة ${task.labelAr} بالدقائق`}
+                      />
+                      <span className="text-[11px] text-ink-muted">د</span>
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={task.enabled}
+                          disabled={updatingSchedulerId === task.id}
+                          onChange={async (e) => {
+                            setUpdatingSchedulerId(task.id);
+                            try {
+                              await updateNewsSchedulerTask({ taskId: task.id, enabled: e.target.checked });
+                              toast(`تم ${e.target.checked ? 'تفعيل' : 'إيقاف'} «${task.labelAr}».`, 'info');
+                              await loadAll();
+                            } catch (err) {
+                              toast(err instanceof Error ? err.message : 'تعذّر تحديث الجدول.', 'error');
+                            } finally {
+                              setUpdatingSchedulerId(null);
+                            }
+                          }}
+                        />
+                        <span>مفعّل</span>
+                      </label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Run History */}
           <div className="ios-card overflow-hidden">
@@ -2118,6 +2416,11 @@ export function NewsroomPanel() {
                       [{log.stage}] {log.sourceName ? `${log.sourceName}: ` : ''}
                       {log.message}
                     </span>
+                    {log.autoAction && (
+                      <p className="text-[10.5px] text-sky-700 dark:text-sky-400">
+                        الإجراء التلقائي: {log.autoAction}
+                      </p>
+                    )}
                   </div>
                   <span className="text-[10px] text-ink-muted shrink-0">{formatIraqDisplay(log.at)}</span>
                 </div>

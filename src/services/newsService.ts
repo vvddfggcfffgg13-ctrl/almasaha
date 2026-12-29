@@ -3,8 +3,11 @@ import type { SavedCoverTemplate } from '../lib/newsCoverConfig';
 import type {
   NewsAdminOverview,
   NewsAiConfigResponse,
+  NewsArchiveRestoreState,
   NewsConfig,
   NewsItem,
+  NewsSchedulerState,
+  NewsSchedulerTaskId,
 } from '../lib/newsTypes';
 import type { SiteControlConfig } from '../lib/siteControl';
 
@@ -146,7 +149,7 @@ export async function testNewsRssSource(input: {
 }
 
 export async function runNewsPipelineNow(opts?: {
-  mode?: 'full' | 'ingest_only' | 'retry_queue';
+  mode?: 'full' | 'ingest_only' | 'process_ai' | 'retry_queue' | 'publish_ready';
   forceRetryAll?: boolean;
 }): Promise<{
   ok: boolean;
@@ -510,3 +513,147 @@ export async function testNewsAiConnection(): Promise<{
   });
   return res.json();
 }
+
+/* ============================================================================
+ * ARCHIVE MEDIA RESTORATION, DECOUPLED QUEUES, HEALTH & SCHEDULERS (FOUNDER)
+ * ============================================================================ */
+export async function fetchNewsArchiveRestoreStatus(): Promise<{
+  ok: boolean;
+  state: NewsArchiveRestoreState;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/media/restore-archive', { headers, cache: 'no-store' });
+  return parseJson(res, 'تعذّر قراءة حالة استعادة صور الأرشيف.');
+}
+
+export async function triggerNewsArchiveRestore(body: {
+  action: 'run' | 'pause' | 'resume' | 'configure' | 'reset' | 'health_check';
+  batchSize?: number;
+  force?: boolean;
+  autoEnabled?: boolean;
+  intervalMinutes?: number;
+}): Promise<{
+  ok: boolean;
+  state?: NewsArchiveRestoreState;
+  checked?: number;
+  restored?: number;
+  sanitized?: number;
+  unmatched?: number;
+  failed?: number;
+  remaining?: number;
+  broken?: number;
+  message?: string;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/media/restore-archive', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  return parseJson(res, 'تعذّر تنفيذ مهمة استعادة صور الأرشيف.');
+}
+
+export async function fetchNewsQueues(): Promise<{
+  ok: boolean;
+  counts: {
+    pendingFresh: number;
+    retryQueue: number;
+    failedJobs: number;
+    publicationReady: number;
+    review: number;
+  };
+  queues: {
+    pendingFresh: NewsItem[];
+    retryQueue: NewsItem[];
+    failedJobs: NewsItem[];
+    publicationReady: NewsItem[];
+  };
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/queues', { headers, cache: 'no-store' });
+  return parseJson(res, 'تعذّر تحميل طوابير غرفة الأخبار.');
+}
+
+export async function performNewsQueueAction(
+  action: 'requeue_failed' | 'run_process_ai' | 'run_retry_queue' | 'publish_ready'
+): Promise<{
+  ok: boolean;
+  requeued?: number;
+  processed?: number;
+  published?: number;
+  sentToReview?: number;
+  pendingAi?: number;
+  message?: string;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/queues', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action }),
+  });
+  return parseJson(res, 'تعذّر تنفيذ إجراء الطابور.');
+}
+
+export async function fetchNewsHealth(): Promise<{
+  ok: boolean;
+  checkedAt: string;
+  engine: {
+    enabled: boolean;
+    autoPublishEnabled: boolean;
+    serverSchedulerEnabled: boolean;
+    intervalMinutes: number;
+    locked: boolean;
+    lastRunAt: string | null;
+  };
+  sources: { total: number; active: number; ok: number; error: number; cooldown: number };
+  gemini: {
+    enabled: boolean;
+    hasKey: boolean;
+    storageBackend: string;
+    lastTestStatus: string;
+    lastTestError: string | null;
+    activeKeys: number;
+    invalidKeys: number;
+    cooldownKeys: number;
+  };
+  queues: {
+    pendingFresh: number;
+    retryQueue: number;
+    failedJobs: number;
+    publicationReady: number;
+    review: number;
+  };
+  archiveRestore: NewsArchiveRestoreState;
+  schedulers: NewsSchedulerState;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/health', { headers, cache: 'no-store' });
+  return parseJson(res, 'تعذّر فحص صحة غرفة الأخبار.');
+}
+
+export async function fetchNewsSchedulers(): Promise<{
+  ok: boolean;
+  schedulers: NewsSchedulerState;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/schedulers', { headers, cache: 'no-store' });
+  return parseJson(res, 'تعذّر قراءة الجداول المستقلة لغرفة الأخبار.');
+}
+
+export async function updateNewsSchedulerTask(input: {
+  taskId: NewsSchedulerTaskId;
+  enabled?: boolean;
+  intervalMinutes?: number;
+}): Promise<{
+  ok: boolean;
+  schedulers: NewsSchedulerState;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/schedulers', {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify(input),
+  });
+  return parseJson(res, 'تعذّر تحديث إعدادات المهمة المجدولة.');
+}
+

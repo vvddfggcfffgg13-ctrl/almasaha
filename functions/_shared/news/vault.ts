@@ -34,10 +34,13 @@ import {
   type NewsAiConfigResponse,
   type NewsAiKeySource,
   type NewsApiKeyStatus,
+  type NewsArchiveRestoreState,
   type NewsConfig,
   type NewsItem,
   type NewsLogEntry,
   type NewsRunHistoryEntry,
+  type NewsSchedulerState,
+  type NewsSchedulerTaskId,
   type NewsSearchProviderConfig,
   type PublicNewsApiKeyEntry,
 } from '../../../src/lib/newsTypes.ts';
@@ -79,6 +82,9 @@ const KV_NEWS_ITEMS_KEY = 'almasaha:news_items:v1';
 const KV_NEWS_QUEUE_KEY = 'almasaha:news_queue:v1';
 const KV_NEWS_AI_VAULT_KEY = 'almasaha:news_ai_vault:v1';
 const KV_NEWS_COVER_TEMPLATES_KEY = 'almasaha:news_cover_templates:v1';
+const KV_NEWS_LOCK_KEY = 'almasaha:news_lock:v1';
+const KV_NEWS_ARCHIVE_RESTORE_KEY = 'almasaha:news_archive_restore:v1';
+const KV_NEWS_SCHEDULERS_KEY = 'almasaha:news_schedulers:v1';
 
 const AUDIT_NEWS_VAULT_ENTITY = 'news_ai_vault_snapshot';
 const AUDIT_NEWS_VAULT_ID = 'news_ai_vault_v1';
@@ -88,11 +94,23 @@ const AUDIT_NEWS_QUEUE_ENTITY = 'news_draft_queue';
 const AUDIT_NEWS_QUEUE_ID = 'news_queue_v1';
 const AUDIT_NEWS_QUEUE_ACTION = 'news_queue_sync';
 
+const AUDIT_NEWS_LOCK_ENTITY = 'news_pipeline_lock';
+const AUDIT_NEWS_LOCK_ID = 'news_lock_v1';
+const AUDIT_NEWS_LOCK_ACTION = 'news_lock_sync';
+
+const AUDIT_NEWS_ARCHIVE_RESTORE_ENTITY = 'news_archive_restore_state';
+const AUDIT_NEWS_ARCHIVE_RESTORE_ID = 'news_archive_restore_v1';
+const AUDIT_NEWS_ARCHIVE_RESTORE_ACTION = 'news_archive_restore_sync';
+
+const AUDIT_NEWS_SCHEDULERS_ENTITY = 'news_schedulers_state';
+const AUDIT_NEWS_SCHEDULERS_ID = 'news_schedulers_v1';
+const AUDIT_NEWS_SCHEDULERS_ACTION = 'news_schedulers_sync';
+
 const SUPABASE_TIMEOUT_MS = 10_000;
 const MAX_PUBLISHED_ITEMS = 180;
 const MAX_QUEUE_ITEMS = 240;
-const MAX_LOGS = 160;
-const MAX_RUN_HISTORY = 40;
+const MAX_LOGS = 200;
+const MAX_RUN_HISTORY = 50;
 const MAX_KEYS = 12;
 
 export interface NewsQueuePayload {
@@ -163,6 +181,17 @@ let memNewsItems: NewsItem[] | null = null;
 let memNewsQueue: NewsQueuePayload | null = null;
 let memNewsAiVault: NewsAiVaultPayload | null = null;
 let memCoverTemplates: SavedCoverTemplate[] | null = null;
+let memPipelineLock: PersistentNewsLock | null = null;
+let memArchiveRestoreState: NewsArchiveRestoreState | null = null;
+let memSchedulerState: NewsSchedulerState | null = null;
+
+export interface PersistentNewsLock {
+  owner: string;
+  trigger: string;
+  startedAt: string;
+  heartbeatAt: string;
+  expiresAt: string;
+}
 
 function getKv(env: NewsRuntimeEnv) {
   return env.NEWS_CONFIG_KV || env.AI_CONFIG_KV || null;
@@ -628,6 +657,333 @@ export function appendNewsLog(
     ...entry,
   };
   return [next, ...logs].slice(0, MAX_LOGS);
+}
+
+/* ============================================================================
+ * 5.5 PERSISTENT DISTRIBUTED LOCK, ARCHIVE RESTORE & SCHEDULER STATE
+ * ============================================================================ */
+export async function readPersistentNewsLock(
+  env: NewsRuntimeEnv,
+  authCtx?: VaultAuthContext
+): Promise<PersistentNewsLock | null> {
+  const kv = getKv(env);
+  if (kv) {
+    try {
+      const raw = await kv.get(KV_NEWS_LOCK_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PersistentNewsLock | null;
+        if (parsed && parsed.owner && parsed.expiresAt) return parsed;
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  const sb = getSupabaseConfig(env);
+  if (sb && (sb.serviceRoleKey || authCtx?.accessToken)) {
+    try {
+      const snap = await readAuditSnapshot(env, AUDIT_NEWS_LOCK_ENTITY, AUDIT_NEWS_LOCK_ID, authCtx);
+      if (snap.found && snap.details?.lock) {
+        const lock = snap.details.lock as PersistentNewsLock | null;
+        if (lock && lock.owner && lock.expiresAt) return lock;
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  return memPipelineLock;
+}
+
+export async function acquirePersistentNewsLock(
+  env: NewsRuntimeEnv,
+  opts: {
+    owner: string;
+    trigger: string;
+    ttlMs?: number;
+    nowMs?: number;
+    authCtx?: VaultAuthContext;
+  }
+): Promise<{ acquired: boolean; lock: PersistentNewsLock | null; recoveredStale: boolean }> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const ttlMs = Math.max(30_000, Math.min(15 * 60_000, opts.ttlMs ?? 5 * 60_000));
+  const current = await readPersistentNewsLock(env, opts.authCtx);
+  let recoveredStale = false;
+
+  if (current) {
+    const expMs = Date.parse(current.expiresAt);
+    if (Number.isFinite(expMs) && expMs > nowMs && current.owner !== opts.owner) {
+      return { acquired: false, lock: current, recoveredStale: false };
+    }
+    if (Number.isFinite(expMs) && expMs <= nowMs) {
+      recoveredStale = true;
+    }
+  }
+
+  const next: PersistentNewsLock = {
+    owner: opts.owner,
+    trigger: opts.trigger,
+    startedAt: new Date(nowMs).toISOString(),
+    heartbeatAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + ttlMs).toISOString(),
+  };
+
+  memPipelineLock = next;
+  const kv = getKv(env);
+  if (kv) {
+    await kv.put(KV_NEWS_LOCK_KEY, JSON.stringify(next)).catch(() => undefined);
+  }
+  const sb = getSupabaseConfig(env);
+  if (sb && (sb.serviceRoleKey || opts.authCtx?.accessToken)) {
+    await writeAuditSnapshot(
+      env,
+      AUDIT_NEWS_LOCK_ENTITY,
+      AUDIT_NEWS_LOCK_ID,
+      AUDIT_NEWS_LOCK_ACTION,
+      { schema: 1, lock: next },
+      opts.authCtx
+    ).catch(() => false);
+  }
+
+  return { acquired: true, lock: next, recoveredStale };
+}
+
+export async function heartbeatPersistentNewsLock(
+  env: NewsRuntimeEnv,
+  owner: string,
+  opts?: { ttlMs?: number; nowMs?: number; authCtx?: VaultAuthContext }
+): Promise<void> {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const ttlMs = Math.max(30_000, Math.min(15 * 60_000, opts?.ttlMs ?? 5 * 60_000));
+  const current = memPipelineLock && memPipelineLock.owner === owner
+    ? memPipelineLock
+    : await readPersistentNewsLock(env, opts?.authCtx);
+  if (!current || current.owner !== owner) return;
+
+  const updated: PersistentNewsLock = {
+    ...current,
+    heartbeatAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + ttlMs).toISOString(),
+  };
+  memPipelineLock = updated;
+  const kv = getKv(env);
+  if (kv) {
+    await kv.put(KV_NEWS_LOCK_KEY, JSON.stringify(updated)).catch(() => undefined);
+  }
+}
+
+export async function releasePersistentNewsLock(
+  env: NewsRuntimeEnv,
+  owner: string,
+  authCtx?: VaultAuthContext
+): Promise<void> {
+  const current = memPipelineLock ?? (await readPersistentNewsLock(env, authCtx));
+  if (current && current.owner !== owner) return;
+  memPipelineLock = null;
+  const kv = getKv(env);
+  if (kv) {
+    if (typeof kv.delete === 'function') {
+      await kv.delete(KV_NEWS_LOCK_KEY).catch(() => undefined);
+    } else {
+      await kv.put(KV_NEWS_LOCK_KEY, JSON.stringify(null)).catch(() => undefined);
+    }
+  }
+  const sb = getSupabaseConfig(env);
+  if (sb && (sb.serviceRoleKey || authCtx?.accessToken)) {
+    await writeAuditSnapshot(
+      env,
+      AUDIT_NEWS_LOCK_ENTITY,
+      AUDIT_NEWS_LOCK_ID,
+      AUDIT_NEWS_LOCK_ACTION,
+      { schema: 1, lock: null },
+      authCtx
+    ).catch(() => false);
+  }
+}
+
+export function createDefaultArchiveRestoreState(): NewsArchiveRestoreState {
+  return {
+    status: 'idle',
+    totalScanned: 0,
+    totalMissing: 0,
+    restoredCount: 0,
+    sanitizedCount: 0,
+    unmatchedCount: 0,
+    failedCount: 0,
+    remainingCount: 0,
+    cursorId: null,
+    lastRunAt: null,
+    lastCompletedAt: null,
+    lastError: null,
+    autoEnabled: true,
+    intervalMinutes: 30,
+    batchSize: 6,
+    updatedAt: new Date(0).toISOString(),
+  };
+}
+
+export async function readArchiveRestoreState(
+  env: NewsRuntimeEnv,
+  authCtx?: VaultAuthContext
+): Promise<NewsArchiveRestoreState> {
+  const kv = getKv(env);
+  if (kv) {
+    try {
+      const raw = await kv.get(KV_NEWS_ARCHIVE_RESTORE_KEY);
+      if (raw) {
+        return { ...createDefaultArchiveRestoreState(), ...(JSON.parse(raw) as Partial<NewsArchiveRestoreState>) };
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  const sb = getSupabaseConfig(env);
+  if (sb && (sb.serviceRoleKey || authCtx?.accessToken)) {
+    try {
+      const snap = await readAuditSnapshot(
+        env,
+        AUDIT_NEWS_ARCHIVE_RESTORE_ENTITY,
+        AUDIT_NEWS_ARCHIVE_RESTORE_ID,
+        authCtx
+      );
+      if (snap.found && snap.details?.state) {
+        return {
+          ...createDefaultArchiveRestoreState(),
+          ...(snap.details.state as Partial<NewsArchiveRestoreState>),
+        };
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  return memArchiveRestoreState
+    ? { ...memArchiveRestoreState }
+    : createDefaultArchiveRestoreState();
+}
+
+export async function writeArchiveRestoreState(
+  env: NewsRuntimeEnv,
+  state: NewsArchiveRestoreState,
+  authCtx?: VaultAuthContext
+): Promise<NewsArchiveRestoreState> {
+  const next: NewsArchiveRestoreState = {
+    ...createDefaultArchiveRestoreState(),
+    ...state,
+    updatedAt: new Date().toISOString(),
+  };
+  memArchiveRestoreState = next;
+  const kv = getKv(env);
+  if (kv) {
+    await kv.put(KV_NEWS_ARCHIVE_RESTORE_KEY, JSON.stringify(next)).catch(() => undefined);
+  }
+  const sb = getSupabaseConfig(env);
+  if (sb && (sb.serviceRoleKey || authCtx?.accessToken)) {
+    await writeAuditSnapshot(
+      env,
+      AUDIT_NEWS_ARCHIVE_RESTORE_ENTITY,
+      AUDIT_NEWS_ARCHIVE_RESTORE_ID,
+      AUDIT_NEWS_ARCHIVE_RESTORE_ACTION,
+      { schema: 1, state: next },
+      authCtx
+    ).catch(() => false);
+  }
+  return next;
+}
+
+export function createDefaultNewsSchedulerState(): NewsSchedulerState {
+  const mk = (id: NewsSchedulerTaskId, labelAr: string, intervalMinutes: number) => ({
+    id,
+    labelAr,
+    enabled: true,
+    intervalMinutes,
+    lastRunAt: null,
+    lastSuccessAt: null,
+    nextDueAt: null,
+    lastError: null,
+    consecutiveFailures: 0,
+    lastAutoAction: null,
+  });
+  return {
+    tasks: {
+      fetch: mk('fetch', 'جلب الأخبار الجديدة', 12),
+      source_refresh: mk('source_refresh', 'فحص وتحديث المصادر', 30),
+      process_ai: mk('process_ai', 'معالجة قائمة Gemini', 6),
+      retry_failed: mk('retry_failed', 'إعادة محاولة المهام المتعثرة', 15),
+      publish_ready: mk('publish_ready', 'نشر الأخبار الجاهزة', 10),
+      archive_restore: mk('archive_restore', 'استعادة صور الأخبار القديمة', 30),
+      image_health: mk('image_health', 'فحص سلامة الصور المنشورة', 60),
+      service_monitor: mk('service_monitor', 'مراقبة صحة الخدمات', 10),
+    },
+    updatedAt: new Date(0).toISOString(),
+  };
+}
+
+export async function readNewsSchedulerState(
+  env: NewsRuntimeEnv,
+  authCtx?: VaultAuthContext
+): Promise<NewsSchedulerState> {
+  const base = createDefaultNewsSchedulerState();
+  const merge = (raw: Partial<NewsSchedulerState>): NewsSchedulerState => {
+    const out = createDefaultNewsSchedulerState();
+    if (raw.tasks && typeof raw.tasks === 'object') {
+      for (const id of Object.keys(out.tasks) as NewsSchedulerTaskId[]) {
+        if (raw.tasks[id]) {
+          out.tasks[id] = { ...out.tasks[id], ...raw.tasks[id], id };
+        }
+      }
+    }
+    out.updatedAt = typeof raw.updatedAt === 'string' ? raw.updatedAt : out.updatedAt;
+    return out;
+  };
+  const kv = getKv(env);
+  if (kv) {
+    try {
+      const raw = await kv.get(KV_NEWS_SCHEDULERS_KEY);
+      if (raw) return merge(JSON.parse(raw) as Partial<NewsSchedulerState>);
+    } catch {
+      // Ignore
+    }
+  }
+  const sb = getSupabaseConfig(env);
+  if (sb && (sb.serviceRoleKey || authCtx?.accessToken)) {
+    try {
+      const snap = await readAuditSnapshot(
+        env,
+        AUDIT_NEWS_SCHEDULERS_ENTITY,
+        AUDIT_NEWS_SCHEDULERS_ID,
+        authCtx
+      );
+      if (snap.found && snap.details?.schedulers) {
+        return merge(snap.details.schedulers as Partial<NewsSchedulerState>);
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  return memSchedulerState ? merge(memSchedulerState) : base;
+}
+
+export async function writeNewsSchedulerState(
+  env: NewsRuntimeEnv,
+  state: NewsSchedulerState,
+  authCtx?: VaultAuthContext
+): Promise<NewsSchedulerState> {
+  const next: NewsSchedulerState = { ...state, updatedAt: new Date().toISOString() };
+  memSchedulerState = next;
+  const kv = getKv(env);
+  if (kv) {
+    await kv.put(KV_NEWS_SCHEDULERS_KEY, JSON.stringify(next)).catch(() => undefined);
+  }
+  const sb = getSupabaseConfig(env);
+  if (sb && (sb.serviceRoleKey || authCtx?.accessToken)) {
+    await writeAuditSnapshot(
+      env,
+      AUDIT_NEWS_SCHEDULERS_ENTITY,
+      AUDIT_NEWS_SCHEDULERS_ID,
+      AUDIT_NEWS_SCHEDULERS_ACTION,
+      { schema: 1, schedulers: next },
+      authCtx
+    ).catch(() => false);
+  }
+  return next;
 }
 
 /* ============================================================================

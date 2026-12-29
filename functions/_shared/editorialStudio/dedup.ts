@@ -6,7 +6,7 @@
  *   - All existing Supabase `articles` (published, drafts, in_review, archived)
  *   - Existing batch items already produced in the studio
  *
- * Combines normalized Arabic token overlap (Jaccard), key-term containment,
+ * Combines normalized Arabic token overlap (title & full idea/summary),
  * and character bigram cosine similarity for a transparent 0..100 score.
  */
 
@@ -72,14 +72,21 @@ function cosineSimilarity(a: Map<string, number>, b: Map<string, number>): numbe
   return denom === 0 ? 0 : dot / denom;
 }
 
-export function computeSemanticSimilarity(
+function detailedSimilarity(
   a: { title: string; summary?: string },
   b: { title: string; summary?: string }
-): number {
+): { score: number; titleJaccard: number; ideaJaccard: number; sharedTerms: string[] } {
   const titleA = normalizeArabicForDedup(a.title);
   const titleB = normalizeArabicForDedup(b.title);
-  if (!titleA || !titleB) return 0;
-  if (titleA === titleB) return 100;
+  if (!titleA || !titleB) return { score: 0, titleJaccard: 0, ideaJaccard: 0, sharedTerms: [] };
+  if (titleA === titleB) {
+    return {
+      score: 100,
+      titleJaccard: 1,
+      ideaJaccard: 1,
+      sharedTerms: Array.from(extractMeaningfulTokens(a.title)).slice(0, 6),
+    };
+  }
 
   const tokTitleA = extractMeaningfulTokens(a.title);
   const tokTitleB = extractMeaningfulTokens(b.title);
@@ -90,18 +97,37 @@ export function computeSemanticSimilarity(
 
   const bodyTokensA = extractMeaningfulTokens(`${a.title} ${a.summary || ''}`);
   const bodyTokensB = extractMeaningfulTokens(`${b.title} ${b.summary || ''}`);
-  let bodyInter = 0;
-  for (const t of bodyTokensA) if (bodyTokensB.has(t)) bodyInter += 1;
+  const sharedTerms: string[] = [];
+  for (const t of bodyTokensA) {
+    if (bodyTokensB.has(t)) sharedTerms.push(t);
+  }
   const bodyUnion = new Set([...bodyTokensA, ...bodyTokensB]).size;
-  const bodyJaccard = bodyUnion > 0 ? bodyInter / bodyUnion : 0;
+  const ideaJaccard = bodyUnion > 0 ? sharedTerms.length / bodyUnion : 0;
 
   const bgSim = cosineSimilarity(
-    buildBigramVector(`${a.title} ${(a.summary || '').slice(0, 200)}`),
-    buildBigramVector(`${b.title} ${(b.summary || '').slice(0, 200)}`)
+    buildBigramVector(`${a.title} ${(a.summary || '').slice(0, 260)}`),
+    buildBigramVector(`${b.title} ${(b.summary || '').slice(0, 260)}`)
   );
 
-  const score = Math.round((titleJaccard * 0.5 + bodyJaccard * 0.25 + bgSim * 0.25) * 100);
-  return Math.max(0, Math.min(100, score));
+  // Give higher weight to idea/summary similarity when the user supplies a summary
+  const hasSummary = Boolean((a.summary || '').trim());
+  const score = hasSummary
+    ? Math.round((titleJaccard * 0.35 + ideaJaccard * 0.4 + bgSim * 0.25) * 100)
+    : Math.round((titleJaccard * 0.5 + ideaJaccard * 0.25 + bgSim * 0.25) * 100);
+
+  return {
+    score: Math.max(0, Math.min(100, score)),
+    titleJaccard,
+    ideaJaccard,
+    sharedTerms: sharedTerms.slice(0, 5),
+  };
+}
+
+export function computeSemanticSimilarity(
+  a: { title: string; summary?: string },
+  b: { title: string; summary?: string }
+): number {
+  return detailedSimilarity(a, b).score;
 }
 
 export interface ArchiveReferenceItem {
@@ -114,36 +140,72 @@ export interface ArchiveReferenceItem {
 export function checkTopicAgainstArchive(
   candidate: { title: string; summary?: string },
   archive: ArchiveReferenceItem[],
-  threshold = 62
+  threshold = 62,
+  opts?: { archiveWarning?: string | null }
 ): DuplicateCheckResult {
+  const checkedAt = new Date().toISOString();
+  const archiveWarning = opts?.archiveWarning || null;
+
+  if (!Array.isArray(archive) || archive.length === 0) {
+    return {
+      isDuplicate: false,
+      highestScore: 0,
+      matches: [],
+      checkedArchiveCount: 0,
+      checkedAt,
+      archiveEmpty: true,
+      archiveWarning,
+      message: archiveWarning
+        ? `تعذّر الوصول إلى أرشيف قاعدة البيانات حالياً (${archiveWarning}). يمكنك متابعة التخطيط أو إعادة المحاولة.`
+        : 'لا توجد مقالات سابقة في الأرشيف للمقارنة حالياً — يمكنك متابعة الإنتاج بأمان.',
+    };
+  }
+
   const matches: DuplicateCheckMatch[] = [];
+  const minDisplayScore = Math.max(28, threshold - 28);
 
   for (const existing of archive) {
-    const score = computeSemanticSimilarity(candidate, existing);
-    if (score >= Math.max(30, threshold - 25)) {
+    const sim = detailedSimilarity(candidate, existing);
+    if (sim.score >= minDisplayScore) {
+      const termsHint =
+        sim.sharedTerms.length > 0 ? ` (محاور مشتركة: ${sim.sharedTerms.slice(0, 4).join('، ')})` : '';
+      let reason: string;
+      if (sim.score >= 85) {
+        reason = `تطابق شبه كامل في العنوان أو الفكرة${termsHint}`;
+      } else if (sim.score >= threshold) {
+        reason =
+          sim.ideaJaccard > sim.titleJaccard
+            ? `تشابه دلالي مرتفع في الفكرة والزاوية التحريرية${termsHint}`
+            : `تشابه مرتفع في العنوان والمحور الموضوعي${termsHint}`;
+      } else {
+        reason = `تشابه موضوعي جزئي مع مادة سابقة${termsHint}`;
+      }
       matches.push({
         id: existing.id,
         title: existing.title,
         status: existing.status,
-        similarityScore: score,
-        reason:
-          score >= 85
-            ? 'تطابق شبه كامل في العنوان أو الفكرة'
-            : score >= threshold
-            ? 'تشابه دلالي مرتفع — يُنصح بتغيير الموضوع أو توضيح زاوية مختلفة'
-            : 'تشابه موضوعي جزئي مع مادة سابقة في الأرشيف',
+        similarityScore: sim.score,
+        reason,
       });
     }
   }
 
   matches.sort((a, b) => b.similarityScore - a.similarityScore);
   const highestScore = matches[0]?.similarityScore ?? 0;
+  const isDuplicate = highestScore >= threshold;
 
   return {
-    isDuplicate: highestScore >= threshold,
+    isDuplicate,
     highestScore,
-    matches: matches.slice(0, 5),
+    matches: matches.slice(0, 6),
     checkedArchiveCount: archive.length,
-    checkedAt: new Date().toISOString(),
+    checkedAt,
+    archiveEmpty: false,
+    archiveWarning,
+    message: isDuplicate
+      ? `تم رصد تشابه مرتفع (${highestScore}%) مع مواد سابقة — يُنصح بتعديل الزاوية أو العنوان قبل التوليد.`
+      : matches.length > 0
+      ? `لا يوجد تكرار جوهري (أعلى تشابه ${highestScore}%) — يمكنك متابعة الإنتاج مع مراعاة التمايز في الزاوية.`
+      : 'موضوع جديد ومتميز ولا يشبه أي مادة في الأرشيف — يمكنك متابعة الإنتاج.',
   };
 }

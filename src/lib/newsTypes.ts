@@ -399,6 +399,9 @@ export interface NewsRssSource {
   lastItemCount: number;
   lastAcceptedCount?: number;
   lastLatencyMs: number | null;
+  consecutiveFailures?: number;
+  cooldownUntil?: string | null;
+  lastAutoAction?: string | null;
 }
 
 export interface NewsCoverageConfig {
@@ -465,7 +468,7 @@ export interface NewsAiPublicSettings {
 export interface NewsLastRunMetrics {
   at: string;
   finishedAt?: string;
-  trigger: 'manual' | 'cron' | 'retry_queue';
+  trigger: 'manual' | 'cron' | 'retry_queue' | 'process_ai' | 'ingest_only' | 'publish_ready';
   sourcesChecked: number;
   discovered: number;
   timeAccepted: number;
@@ -502,7 +505,7 @@ export interface NewsRunHistoryEntry {
   id: string;
   at: string;
   finishedAt: string;
-  trigger: 'manual' | 'cron' | 'retry_queue';
+  trigger: 'manual' | 'cron' | 'retry_queue' | 'process_ai' | 'ingest_only' | 'publish_ready';
   ok: boolean;
   skippedLocked?: boolean;
   sourcesChecked: number;
@@ -595,7 +598,10 @@ export interface NewsItemRevision {
     | 'media_backfilled'
     | 'full_text_fetched'
     | 'source_merged'
-    | 'rediscovered';
+    | 'rediscovered'
+    | 'media_sanitized'
+    | 'requeued'
+    | 'health_checked';
   summary: string;
 }
 
@@ -747,10 +753,14 @@ export interface NewsLogEntry {
     | 'media_search'
     | 'cover'
     | 'video'
-    | 'full_text';
+    | 'full_text'
+    | 'archive_restore'
+    | 'queue'
+    | 'health';
   message: string;
   sourceName?: string;
   httpStatus?: number;
+  autoAction?: string;
 }
 
 export type NewsAiKeySource = 'vault' | 'env_news' | 'env_gemini' | 'none';
@@ -804,12 +814,16 @@ export interface NewsAdminOverview {
     todayPublished: number;
     review: number;
     pendingAi: number;
+    retryQueueCount?: number;
+    failedJobsCount?: number;
+    publicationReadyCount?: number;
     rejected: number;
     archived: number;
     totalSources: number;
     activeSources: number;
     okSources: number;
     errorSources: number;
+    cooldownSources?: number;
     discovered: number;
     timeAccepted: number;
     rejectedOld: number;
@@ -843,17 +857,71 @@ export interface NewsAdminOverview {
     lastFetchAt?: string | null;
     lastPublishAt?: string | null;
     pipelineLocked: boolean;
+    lockOwner?: string | null;
+    lockExpiresAt?: string | null;
+    geminiHealthy?: boolean;
+    geminiActiveKeys?: number;
+    geminiCooldownKeys?: number;
     iraqNowIso: string;
     iraqNowDisplay: string;
     cutoffDisplay: string;
     cutoffIso: string;
   };
+  archiveRestore?: NewsArchiveRestoreState;
+  schedulers?: NewsSchedulerState;
   searchProviderStatus: NewsSearchProviderConfig;
   publishedItems: NewsItem[];
   queueItems: NewsItem[];
   logs: NewsLogEntry[];
   errorLogs: NewsLogEntry[];
   runHistory?: NewsRunHistoryEntry[];
+}
+
+export interface NewsArchiveRestoreState {
+  status: 'idle' | 'running' | 'paused' | 'completed' | 'error';
+  totalScanned: number;
+  totalMissing: number;
+  restoredCount: number;
+  sanitizedCount: number;
+  unmatchedCount: number;
+  failedCount: number;
+  remainingCount: number;
+  cursorId: string | null;
+  lastRunAt: string | null;
+  lastCompletedAt: string | null;
+  lastError: string | null;
+  autoEnabled: boolean;
+  intervalMinutes: number;
+  batchSize: number;
+  updatedAt: string;
+}
+
+export type NewsSchedulerTaskId =
+  | 'fetch'
+  | 'source_refresh'
+  | 'process_ai'
+  | 'retry_failed'
+  | 'publish_ready'
+  | 'archive_restore'
+  | 'image_health'
+  | 'service_monitor';
+
+export interface NewsSchedulerTaskState {
+  id: NewsSchedulerTaskId;
+  labelAr: string;
+  enabled: boolean;
+  intervalMinutes: number;
+  lastRunAt: string | null;
+  lastSuccessAt: string | null;
+  nextDueAt: string | null;
+  lastError: string | null;
+  consecutiveFailures: number;
+  lastAutoAction: string | null;
+}
+
+export interface NewsSchedulerState {
+  tasks: Record<NewsSchedulerTaskId, NewsSchedulerTaskState>;
+  updatedAt: string;
 }
 
 export const NEWS_GEMINI_MODELS = [
@@ -922,7 +990,7 @@ export function createDefaultNewsConfig(): NewsConfig {
     autoPublish: {
       enabled: true,
       serverSchedulerEnabled: true,
-      intervalMinutes: 5,
+      intervalMinutes: 12,
       maxItemsPerRun: 12,
       dailyPublishCap: 60,
       iraqPriority: true,
@@ -1023,6 +1091,9 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
           lastItemCount: typeof s.lastItemCount === 'number' ? s.lastItemCount : 0,
           lastAcceptedCount: typeof s.lastAcceptedCount === 'number' ? s.lastAcceptedCount : 0,
           lastLatencyMs: typeof s.lastLatencyMs === 'number' ? s.lastLatencyMs : null,
+          consecutiveFailures: typeof s.consecutiveFailures === 'number' ? s.consecutiveFailures : 0,
+          cooldownUntil: typeof s.cooldownUntil === 'string' ? s.cooldownUntil : null,
+          lastAutoAction: typeof s.lastAutoAction === 'string' ? s.lastAutoAction : null,
         }))
     : def.sources;
 
@@ -1073,7 +1144,7 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
       intervalMinutes:
         typeof auto.intervalMinutes === 'number' && auto.intervalMinutes >= 5 && auto.intervalMinutes <= 180
           ? Math.round(auto.intervalMinutes)
-          : 5,
+          : 12,
       maxItemsPerRun:
         typeof auto.maxItemsPerRun === 'number' && auto.maxItemsPerRun >= 1 && auto.maxItemsPerRun <= 50
           ? Math.round(auto.maxItemsPerRun)

@@ -1,20 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  AlertTriangle,
   ArrowRight,
-  Clock,
   ExternalLink,
-  Globe,
-  Images,
   Loader2,
-  MapPin,
-  Newspaper,
-  Tag,
-  Video,
   X,
 } from 'lucide-react';
 import { fetchPublicNewsDetail } from '../services/newsService';
+import {
+  isValidHttpImageUrl,
+  sanitizeNewsImageUrl,
+  sanitizeNewsPlainText,
+} from '../lib/newsMediaSanitizer';
 import {
   formatIraqDisplay,
   getNewsCategoryLabel,
@@ -36,6 +33,12 @@ function isSafeHttpUrl(raw: string): boolean {
   }
 }
 
+/**
+ * Pure broadsheet article reading page for ALMASAHA NEWS.
+ * Zero rounded card boxes, zero drop shadows, zero thick accent sidebars, zero pills.
+ * Sanitizes title, summary, body, and image URLs so raw HTML/JSON/Markdown/long URLs
+ * never leak to readers.
+ */
 export function NewsDetailPage() {
   const { slug = '' } = useParams<{ slug: string }>();
   const [item, setItem] = useState<NewsItem | null>(null);
@@ -62,11 +65,17 @@ export function NewsDetailPage() {
         if (!active) return;
         setItem(res.item);
         setRelated(res.related ?? []);
+        const cleanTitle = sanitizeNewsPlainText(res.item.title);
+        const cleanSummary = sanitizeNewsPlainText(res.item.summary, 300);
+        const ogImage =
+          sanitizeNewsImageUrl(res.item.coverUrl) ||
+          sanitizeNewsImageUrl(res.item.imageUrl) ||
+          `/api/news/${res.item.slug}/cover.svg`;
         applyPageSeo({
-          title: `${res.item.title} | أخبار المساحة`,
-          description: res.item.summary,
+          title: `${cleanTitle} | أخبار المساحة`,
+          description: cleanSummary,
           path: `/news/${res.item.slug}`,
-          image: res.item.coverUrl || res.item.imageUrl || `/api/news/${res.item.slug}/cover.svg`,
+          image: ogImage,
         });
       })
       .catch((err) => {
@@ -83,8 +92,8 @@ export function NewsDetailPage() {
 
   if (loading) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 flex items-center justify-center gap-2.5 text-sm text-ink-muted">
-        <Loader2 className="w-5 h-5 animate-spin text-accent" />
+      <div className="max-w-3xl mx-auto px-4 py-24 flex items-center justify-center gap-2.5 text-sm text-ink-muted">
+        <Loader2 className="w-4 h-4 animate-spin text-accent" />
         <span>جارٍ تحميل الخبر...</span>
       </div>
     );
@@ -92,14 +101,11 @@ export function NewsDetailPage() {
 
   if (error || !item) {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-20 text-center space-y-4">
-        <div className="w-12 h-12 mx-auto rounded-2xl bg-surface-subtle hairline flex items-center justify-center text-ink-muted">
-          <Newspaper className="w-6 h-6" />
-        </div>
+      <div className="max-w-2xl mx-auto px-4 py-24 text-center space-y-5">
         <h1 className="text-xl font-bold text-ink">{error || 'الخبر غير موجود'}</h1>
         <Link
           to="/news"
-          className="ios-tap inline-flex items-center gap-2 h-10 px-5 rounded-lg bg-accent text-white text-sm font-semibold"
+          className="inline-flex items-center gap-2 text-sm font-bold text-accent underline underline-offset-4 hover:opacity-80"
         >
           <ArrowRight className="w-4 h-4" />
           <span>العودة إلى أخبار المساحة</span>
@@ -108,7 +114,11 @@ export function NewsDetailPage() {
     );
   }
 
-  const bodyBlocks = item.body
+  const displayTitle = sanitizeNewsPlainText(item.title);
+  const displaySummary = sanitizeNewsPlainText(item.summary);
+  const displayBody = sanitizeNewsPlainText(item.body);
+
+  const bodyBlocks = displayBody
     .split(/\n{2,}|\r\n\r\n/)
     .map((p) => p.trim())
     .filter(Boolean);
@@ -125,7 +135,12 @@ export function NewsDetailPage() {
     item.fullTextStatus === 'restricted_copyright' ||
     item.fullTextStatus === 'failed';
 
-  const safeGalleryImages = (item.galleryImages ?? []).filter((g) => isSafeHttpUrl(g.url));
+  const safeGalleryImages = (item.galleryImages ?? [])
+    .map((g) => {
+      const url = sanitizeNewsImageUrl(g.url);
+      return url && isValidHttpImageUrl(url) ? { ...g, url } : null;
+    })
+    .filter((g): g is NewsGalleryImage => Boolean(g));
 
   const articleVideos = (
     item.videos && item.videos.length > 0
@@ -145,26 +160,31 @@ export function NewsDetailPage() {
       : 'يتوفر مقتطف خلاصة المصدر حالياً';
 
   return (
-    <article className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-8 animate-soft-enter">
-      <div className="flex items-center justify-between gap-2">
+    <article className="max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-8 animate-soft-enter">
+      {/* Top Breadcrumb Rule */}
+      <div className="border-t-2 border-b border-[var(--border-hairline)] py-2.5 flex items-center justify-between gap-2 text-xs">
         <Link
           to="/news"
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-muted hover:text-accent transition-colors"
+          className="inline-flex items-center gap-1.5 font-bold text-ink-secondary hover:text-accent transition-colors"
         >
-          <ArrowRight className="w-4 h-4" />
-          <span>جميع أخبار المساحة</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+          <span>أخبار المساحة</span>
         </Link>
-        <span className="text-xs font-semibold text-accent">ALMASAHA NEWS</span>
+        <span className="font-bold tracking-[0.16em] uppercase text-accent text-[11px]">
+          ALMASAHA NEWS
+        </span>
       </div>
 
-      <header className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+      {/* Article Header */}
+      <header className="space-y-5">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted tabular-nums">
           {item.isBreaking && (
-            <span className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold">عاجل</span>
+            <>
+              <span className="font-extrabold text-rose-600 dark:text-rose-400">عاجل</span>
+              <span aria-hidden="true">·</span>
+            </>
           )}
-          <span className="font-bold text-accent">
-            {getNewsCategoryLabel(item.category)}
-          </span>
+          <span className="font-bold text-accent">{getNewsCategoryLabel(item.category)}</span>
           {item.subcategory && (
             <>
               <span aria-hidden="true">/</span>
@@ -174,66 +194,51 @@ export function NewsDetailPage() {
             </>
           )}
           <span aria-hidden="true">·</span>
-          <span className="inline-flex items-center gap-1">
-            <Globe className="w-3.5 h-3.5" />
-            {item.countryNameAr}
-          </span>
-          {item.governorateNameAr && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 text-ink-secondary">
-                <MapPin className="w-3.5 h-3.5" />
-                {item.governorateNameAr}
-              </span>
-            </>
-          )}
+          <span>{item.governorateNameAr || item.countryNameAr}</span>
           <span aria-hidden="true">·</span>
-          <span className="inline-flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5" />
-            {formatIraqDisplay(item.publishedAtIraq || item.publishedAt)} بتوقيت العراق
-          </span>
+          <span>{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)} بتوقيت بغداد</span>
           {hasMeaningfulUpdate && item.sourceUpdatedAt && (
             <>
               <span aria-hidden="true">·</span>
               <span className="text-ink-secondary">
-                آخر تحديث: {formatIraqDisplay(item.sourceUpdatedAt)}
+                تحديث: {formatIraqDisplay(item.sourceUpdatedAt)}
               </span>
             </>
           )}
-          {articleVideos.length > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 font-semibold text-accent">
-                <Video className="w-3.5 h-3.5" />
-                {articleVideos.length > 1 ? `يتضمن ${articleVideos.length} فيديوهات` : 'يتضمن فيديو'}
-              </span>
-            </>
-          )}
-        </div>
-
-        <h1 className="text-2xl sm:text-4xl font-bold text-ink leading-[1.3]">
-          {item.title}
-        </h1>
-
-        <p className="text-base sm:text-lg text-ink-secondary leading-[1.85] border-r-2 border-accent pr-4">
-          {item.summary}
         </p>
 
-        <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-ink-muted">
-            المصدر: <strong className="text-ink">{item.sourceName}</strong>
-          </div>
-          <ShareButtons title={item.title} description={item.summary} path={`/news/${item.slug}`} />
+        <h1 className="text-2xl sm:text-4xl font-extrabold text-ink leading-[1.28] text-balance">
+          {displayTitle}
+        </h1>
+
+        {displaySummary && (
+          <p className="border-t border-b border-[var(--border-hairline)] py-4 text-base sm:text-lg text-ink-secondary leading-[1.85]">
+            {displaySummary}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
+          <span>
+            المصدر: <strong className="text-ink font-bold">{item.sourceName}</strong>
+          </span>
+          <ShareButtons
+            title={displayTitle}
+            description={displaySummary}
+            path={`/news/${item.slug}`}
+          />
         </div>
       </header>
 
-      {/* Main editorial image inline (NO card wrapper) */}
+      {/* Lead Photograph */}
       <figure className="space-y-2">
-        <div className="w-full aspect-[16/9] rounded-xl overflow-hidden bg-surface-subtle">
+        <div className="w-full aspect-[16/9] overflow-hidden bg-surface-subtle">
           <NewsEditorialCover item={item} variant="detail" priority />
         </div>
-        {(item.imageSourceName || item.imageLicense || item.imageIsIllustrative || item.imageOriginUrl) && (
-          <figcaption className="px-0.5 text-xs text-ink-muted flex flex-wrap items-center justify-between gap-2">
+        {(item.imageSourceName ||
+          item.imageLicense ||
+          item.imageIsIllustrative ||
+          item.imageOriginUrl) && (
+          <figcaption className="text-xs text-ink-muted flex flex-wrap items-center justify-between gap-2 pt-0.5 italic">
             <span>
               {item.imageIsIllustrative ? 'صورة توضيحية' : ''}
               {item.imageIsIllustrative && item.imageSourceName ? ' · ' : ''}
@@ -245,7 +250,7 @@ export function NewsDetailPage() {
                 href={item.imageOriginUrl}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="inline-flex items-center gap-1 text-accent hover:underline"
+                className="not-italic inline-flex items-center gap-1 text-accent hover:underline"
               >
                 <span>مصدر الصورة</span>
                 <ExternalLink className="w-3 h-3" />
@@ -255,7 +260,7 @@ export function NewsDetailPage() {
         )}
       </figure>
 
-      {/* Inline article video(s) directly inside the page (NO separate cards) */}
+      {/* Inline Video(s) */}
       {articleVideos.length > 0 && (
         <div className="space-y-6">
           {articleVideos.map((vid, idx) => (
@@ -264,41 +269,39 @@ export function NewsDetailPage() {
         </div>
       )}
 
-      {/* Honest completeness note when full text could not be fetched or is copyright-restricted */}
+      {/* Honest Partial/Copyright Notice (hairline-separated, zero box shadow) */}
       {isIncompleteText && (
-        <aside className="rounded-xl p-4 bg-amber-500/10 border border-amber-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-start gap-2.5 text-amber-900 dark:text-amber-200">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-            <div className="space-y-0.5">
-              <p className="font-bold">{incompleteNoticeLabel}</p>
-              <p className="text-amber-800/90 dark:text-amber-200/85 leading-relaxed">
-                {item.fullTextNote || 'يُعرض المتاح حالياً من المصدر دون حذف أو ادعاء الاكتمال. يمكنك قراءة النص الكامل عبر الرابط الأصلي.'}
-              </p>
-            </div>
+        <aside className="border-t border-b border-amber-600/40 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="space-y-1 text-amber-900 dark:text-amber-200">
+            <p className="font-bold">{incompleteNoticeLabel}</p>
+            <p className="opacity-85 leading-relaxed">
+              {item.fullTextNote ||
+                'يُعرض المتاح حالياً من المصدر دون حذف أو ادعاء الاكتمال. يمكنك قراءة النص الكامل عبر الرابط الأصلي.'}
+            </p>
           </div>
           {isSafeHttpUrl(item.sourceUrl) && (
             <a
               href={item.sourceUrl}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="ios-tap shrink-0 inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+              className="shrink-0 inline-flex items-center gap-1.5 font-bold text-amber-800 dark:text-amber-300 underline underline-offset-4 hover:opacity-80"
             >
-              <span>قراءة الخبر كاملاً بالمصدر</span>
+              <span>قراءة النص كاملاً بالمصدر</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           )}
         </aside>
       )}
 
-      {/* Full structured article body (preserves all paragraphs & ## subheadings) */}
-      <div className="ios-card-lg p-6 sm:p-9 space-y-5 text-[15px] sm:text-base text-ink leading-[2]">
+      {/* Prose Body (Open paper, comfortable reading measure) */}
+      <div className="space-y-5 text-[16px] sm:text-[17px] text-ink leading-[2.05]">
         {bodyBlocks.length > 0 ? (
           bodyBlocks.map((block, idx) => {
             if (block.startsWith('## ')) {
               return (
                 <h2
                   key={idx}
-                  className="text-lg sm:text-xl font-bold text-ink pt-3 pb-1 border-b border-[var(--border-hairline)] leading-snug"
+                  className="text-xl sm:text-2xl font-bold text-ink pt-4 pb-1.5 border-b border-[var(--border-hairline)] leading-snug"
                 >
                   {block.replace(/^##\s+/, '')}
                 </h2>
@@ -306,7 +309,7 @@ export function NewsDetailPage() {
             }
             if (block.startsWith('### ')) {
               return (
-                <h3 key={idx} className="text-base sm:text-lg font-bold text-ink pt-2 leading-snug">
+                <h3 key={idx} className="text-lg font-bold text-ink pt-2 leading-snug">
                   {block.replace(/^###\s+/, '')}
                 </h3>
               );
@@ -318,37 +321,38 @@ export function NewsDetailPage() {
             );
           })
         ) : (
-          <p className="whitespace-pre-line">{item.body}</p>
+          <p className="whitespace-pre-line">{displayBody || displaySummary}</p>
         )}
       </div>
 
-      {/* Inline borderless photo gallery inside the article itself (NO card boxes) */}
+      {/* Borderless Photo Gallery */}
       {safeGalleryImages.length > 0 && (
-        <section className="space-y-4 pt-2" aria-label="صور إضافية من الحدث">
-          <h2 className="text-base font-bold text-ink inline-flex items-center gap-2 border-b border-[var(--border-hairline)] pb-2 w-full">
-            <Images className="w-4 h-4 text-accent" />
-            <span>صور أخرى من الحدث ({safeGalleryImages.length})</span>
+        <section className="space-y-4 pt-4 border-t border-[var(--border-hairline)]">
+          <h2 className="text-base font-bold text-ink">
+            صور إضافية من الحدث ({safeGalleryImages.length})
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             {safeGalleryImages.map((img, i) => (
               <figure key={`${img.url}-${i}`} className="space-y-1.5">
                 <button
                   type="button"
                   onClick={() => setLightboxImage(img)}
-                  className="block w-full aspect-[16/10] rounded-lg overflow-hidden bg-surface-subtle cursor-pointer group"
+                  className="block w-full aspect-[16/10] overflow-hidden bg-surface-subtle cursor-pointer group"
                 >
                   <img
                     src={img.url}
-                    alt={img.alt || img.caption || item.title}
+                    alt={sanitizeNewsPlainText(img.alt || img.caption || displayTitle)}
                     referrerPolicy="no-referrer"
                     loading="lazy"
                     className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                   />
                 </button>
                 {(img.caption || img.alt || img.sourceName || img.license) && (
-                  <figcaption className="text-[11px] text-ink-muted leading-relaxed px-0.5 flex flex-wrap items-center justify-between gap-2">
-                    <span className="line-clamp-2">{img.caption || img.alt}</span>
-                    <span className="shrink-0">
+                  <figcaption className="text-[11px] text-ink-muted leading-relaxed flex flex-wrap items-center justify-between gap-2 italic">
+                    <span className="line-clamp-2">
+                      {sanitizeNewsPlainText(img.caption || img.alt || '')}
+                    </span>
+                    <span className="shrink-0 not-italic">
                       {img.sourceName || ''}
                       {img.license ? ` · ${img.license}` : ''}
                     </span>
@@ -362,12 +366,12 @@ export function NewsDetailPage() {
 
       {/* Fact Attributions */}
       {item.factAttributions && item.factAttributions.length > 0 && (
-        <section className="ios-card p-5 space-y-2.5">
+        <section className="pt-5 border-t border-[var(--border-hairline)] space-y-2.5">
           <h2 className="text-sm font-bold text-ink">نسبة الوقائع والمصادر</h2>
-          <ul className="space-y-1.5 text-xs text-ink-secondary list-disc pr-5">
+          <ul className="space-y-1.5 text-xs sm:text-[13px] text-ink-secondary list-disc pr-5 leading-relaxed">
             {item.factAttributions.map((f, i) => (
               <li key={i}>
-                {f.claim}{' '}
+                {sanitizeNewsPlainText(f.claim)}{' '}
                 <span className="text-ink-muted">({f.sourceName})</span>
               </li>
             ))}
@@ -375,54 +379,51 @@ export function NewsDetailPage() {
         </section>
       )}
 
-      {/* Attribution & keywords */}
-      <footer className="ios-card p-5 space-y-4">
+      {/* Article Footer: Keywords, Additional Sources & Original Source Link */}
+      <footer className="pt-5 border-t border-[var(--border-hairline)] space-y-4 text-xs">
         {item.keywords.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Tag className="w-4 h-4 text-ink-muted" />
-            {item.keywords.map((kw) => (
-              <span
-                key={kw}
-                className="text-xs text-ink-secondary px-2.5 py-1 rounded-lg bg-surface-subtle"
-              >
-                {kw}
+          <p className="text-ink-secondary leading-relaxed">
+            <span className="font-bold text-ink ml-2">الكلمات المفتاحية:</span>
+            {item.keywords.map((kw, idx) => (
+              <span key={kw}>
+                {idx > 0 && <span className="text-ink-muted mx-1.5">·</span>}
+                <span>{kw}</span>
               </span>
             ))}
-          </div>
+          </p>
         )}
+
         {item.additionalSources && item.additionalSources.length > 0 && (
-          <div className="pt-3 hairline-t space-y-2 text-xs">
-            <p className="font-semibold text-ink-secondary">مصادر إضافية غطّت الخبر ذاته:</p>
-            <div className="flex flex-wrap gap-2">
-              {item.additionalSources.map((src, i) =>
-                isSafeHttpUrl(src.url) ? (
+          <p className="text-ink-secondary leading-relaxed">
+            <span className="font-bold text-ink ml-2">مصادر إضافية:</span>
+            {item.additionalSources.map((src, i) => (
+              <span key={`${src.name}-${i}`}>
+                {i > 0 && <span className="text-ink-muted mx-1.5">·</span>}
+                {isSafeHttpUrl(src.url) ? (
                   <a
-                    key={i}
                     href={src.url}
                     target="_blank"
                     rel="noopener noreferrer nofollow"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-subtle text-ink hover:text-accent"
+                    className="underline underline-offset-4 hover:text-accent"
                   >
-                    <span>{src.name}</span>
-                    <ExternalLink className="w-3 h-3" />
+                    {src.name}
                   </a>
                 ) : (
-                  <span key={i} className="px-2.5 py-1 rounded-lg bg-surface-subtle text-ink-secondary">
-                    {src.name}
-                  </span>
-                )
-              )}
-            </div>
-          </div>
+                  <span>{src.name}</span>
+                )}
+              </span>
+            ))}
+          </p>
         )}
-        <div className="pt-3 hairline-t flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
+
+        <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3 text-ink-muted">
           <span>تمت الصياغة التحريرية مع الحفاظ التام على الوقائع الموثّقة في المصدر الأصلي.</span>
           {isSafeHttpUrl(item.sourceUrl) && (
             <a
               href={item.sourceUrl}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="inline-flex items-center gap-1.5 font-semibold text-accent hover:underline"
+              className="inline-flex items-center gap-1.5 font-bold text-accent underline underline-offset-4 hover:opacity-80"
             >
               <span>الاطلاع على المصدر الأصلي</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -431,59 +432,71 @@ export function NewsDetailPage() {
         </div>
       </footer>
 
+      {/* Related Stories (Hairline-divided broadsheet list, ZERO cards) */}
       {related.length > 0 && (
-        <section className="space-y-4 pt-4">
-          <h2 className="text-lg font-bold text-ink">أخبار ذات صلة</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <section className="pt-6 border-t-2 border-[var(--border-hairline)] space-y-4">
+          <h2 className="text-lg font-extrabold text-ink">أخبار ذات صلة</h2>
+          <div className="divide-y divide-[var(--border-hairline)]">
             {related.map((r) => (
               <Link
                 key={r.id}
                 to={`/news/${r.slug}`}
-                className="ios-tap ios-card overflow-hidden grid grid-cols-12 hover:border-accent/35 transition-colors"
+                className="group py-4 grid grid-cols-12 gap-4 items-start"
               >
-                <div className="col-span-4 aspect-[16/10] sm:aspect-auto sm:min-h-[84px] bg-surface-subtle overflow-hidden">
-                  <NewsEditorialCover item={r} variant="compact" />
-                </div>
-                <div className="col-span-8 p-4 space-y-1.5">
-                  <p className="text-[11px] font-semibold text-accent">
+                <div className="col-span-8 sm:col-span-9 space-y-1">
+                  <p className="text-[11px] font-bold text-accent">
                     {getNewsCategoryLabel(r.category)} · {r.governorateNameAr || r.countryNameAr}
                   </p>
-                  <h3 className="text-sm font-bold text-ink leading-snug line-clamp-2">{r.title}</h3>
+                  <h3 className="text-sm sm:text-base font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
+                    {sanitizeNewsPlainText(r.title)}
+                  </h3>
+                  <p className="text-[11px] text-ink-muted tabular-nums">
+                    {r.sourceName} · {formatIraqDisplay(r.publishedAtIraq || r.publishedAt)}
+                  </p>
+                </div>
+                <div className="col-span-4 sm:col-span-3 aspect-[16/10] bg-surface-subtle overflow-hidden">
+                  <NewsEditorialCover
+                    item={r}
+                    variant="compact"
+                    className="group-hover:scale-[1.03] transition-transform duration-300"
+                  />
                 </div>
               </Link>
             ))}
           </div>
         </section>
       )}
+
+      {/* Lightbox */}
       {lightboxImage && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="عرض الصورة بالحجم الكامل"
           onClick={() => setLightboxImage(null)}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-4xl w-full rounded-2xl overflow-hidden bg-[#0B1220] border border-white/15"
+            className="relative max-w-4xl w-full bg-[#0B1220] border border-white/15"
           >
             <button
               type="button"
               onClick={() => setLightboxImage(null)}
               aria-label="إغلاق"
-              className="absolute top-3 left-3 z-10 w-9 h-9 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer hover:bg-black"
+              className="absolute top-3 left-3 z-10 w-9 h-9 bg-black/75 text-white flex items-center justify-center cursor-pointer hover:bg-black"
             >
               <X className="w-4 h-4" />
             </button>
             <img
               src={lightboxImage.url}
-              alt={lightboxImage.alt || lightboxImage.caption || item.title}
+              alt={sanitizeNewsPlainText(lightboxImage.alt || lightboxImage.caption || displayTitle)}
               referrerPolicy="no-referrer"
               className="w-full max-h-[78vh] object-contain bg-black"
             />
             {(lightboxImage.caption || lightboxImage.alt || lightboxImage.sourceName) && (
               <div className="px-4 py-3 text-xs text-white/85 flex flex-wrap items-center justify-between gap-2">
-                <span>{lightboxImage.caption || lightboxImage.alt}</span>
+                <span>{sanitizeNewsPlainText(lightboxImage.caption || lightboxImage.alt || '')}</span>
                 {lightboxImage.sourceName && (
                   <span className="text-white/60">المصدر: {lightboxImage.sourceName}</span>
                 )}

@@ -96,6 +96,7 @@ export function EditorialStudioPanel() {
   const [dupTitle, setDupTitle] = useState('');
   const [dupSummary, setDupSummary] = useState('');
   const [dupResult, setDupResult] = useState<DuplicateCheckResult | null>(null);
+  const [dupError, setDupError] = useState<string | null>(null);
   const [checkingDup, setCheckingDup] = useState(false);
 
   // Schedule form
@@ -159,13 +160,20 @@ export function EditorialStudioPanel() {
   };
 
   const handleCheckDuplicate = async () => {
-    if (!dupTitle.trim()) return;
+    if (!dupTitle.trim()) {
+      setDupError('أدخل عنوان المقال المقترح أولاً قبل بدء الفحص.');
+      return;
+    }
     setCheckingDup(true);
+    setDupError(null);
+    setDupResult(null);
     try {
       const result = await checkStudioDuplicate(dupTitle.trim(), dupSummary.trim());
       setDupResult(result);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر فحص التكرار.', 'error');
+      const msg = err instanceof Error ? err.message : 'تعذّر فحص التكرار الدلالي مع الأرشيف.';
+      setDupError(msg);
+      toast(msg, 'error');
     } finally {
       setCheckingDup(false);
     }
@@ -181,36 +189,50 @@ export function EditorialStudioPanel() {
       return;
     }
     setCreatingBatch(true);
+    let plannedBatch: EditorialStudioBatch | null = null;
     try {
-      const batch = await createStudioBatch({
+      plannedBatch = await createStudioBatch({
         requestText: requestText.trim(),
         count,
         domains: selectedDomains,
         minWordCount,
       });
-      setBatches((prev) => [batch, ...prev]);
-      setSelectedBatchId(batch.id);
+      setBatches((prev) => [plannedBatch!, ...prev]);
+      setSelectedBatchId(plannedBatch.id);
       setTab('batches');
-      toast('تم تخطيط الدفعة التحريرية وفحص التكرار مع الأرشيف.', 'success');
-
-      if (runImmediately) {
-        setRunningBatchId(batch.id);
-        try {
-          const ran = await runStudioBatch(batch.id);
-          setBatches((prev) => prev.map((b) => (b.id === ran.id ? ran : b)));
-          toast(
-            `انتهى تشغيل الدفعة: ${ran.completedCount} من ${ran.totalRequested} (فشل مستقل: ${ran.failedCount}).`,
-            ran.failedCount > 0 ? 'info' : 'success'
-          );
-        } finally {
-          setRunningBatchId(null);
-        }
-      }
+      toast(
+        plannedBatch.archiveWarning
+          ? 'تم تخطيط الدفعة مع تنبيه: تعذّر تحميل الأرشيف الكامل.'
+          : 'تم تخطيط الدفعة التحريرية وفحص التكرار مع الأرشيف.',
+        plannedBatch.archiveWarning ? 'info' : 'success'
+      );
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر إنشاء الدفعة.', 'error');
-    } finally {
+      toast(err instanceof Error ? err.message : 'تعذّر تخطيط الدفعة التحريرية.', 'error');
       setCreatingBatch(false);
+      return;
     }
+
+    if (runImmediately && plannedBatch) {
+      setRunningBatchId(plannedBatch.id);
+      try {
+        const ran = await runStudioBatch(plannedBatch.id);
+        setBatches((prev) => prev.map((b) => (b.id === ran.id ? ran : b)));
+        toast(
+          `انتهى تشغيل الدفعة (مسودات فقط): ${ran.savedCount} محفوظ · ${ran.failedCount} فشل مستقل من أصل ${ran.totalRequested}.`,
+          ran.failedCount > 0 ? 'info' : 'success'
+        );
+      } catch (err) {
+        toast(
+          err instanceof Error
+            ? `تم حفظ الخطة بنجاح، لكن تعذّر إكمال التوليد: ${err.message}`
+            : 'تم حفظ الخطة بنجاح، لكن تعذّر تشغيل توليد المقالات الآن.',
+          'error'
+        );
+      } finally {
+        setRunningBatchId(null);
+      }
+    }
+    setCreatingBatch(false);
   };
 
   const handleRunBatch = async (batchId: string) => {
@@ -467,13 +489,11 @@ export function EditorialStudioPanel() {
             <div className="p-3 rounded-xl bg-surface-subtle text-[11px] text-ink-secondary flex items-start gap-2">
               <ShieldCheck className="w-4 h-4 text-accent shrink-0 mt-0.5" />
               <span>
-                السياسة الحالية:{' '}
+                السياسة المعتمدة:{' '}
                 <strong>
-                  {settings.publishPolicy.autoPublishEnabled
-                    ? 'النشر التلقائي مفعّل بشروط صارمة'
-                    : 'الحفظ كمسودة فقط (موصى به — لا يُنشر أي نص تلقائياً)'}
+                  الحفظ كمسودات فقط — لا يُنشر أي مقال تلقائياً ضمن الدفعات
                 </strong>
-                . كل مادة تُنفَّذ باستقلالية تامة؛ فشل مادة واحدة لا يوقف بقية الدفعة.
+                . كل مادة تُنفَّذ وتُحفظ باستقلالية تامة؛ فشل مادة واحدة أو نقصها لا يوقف بقية الدفعة.
               </span>
             </div>
 
@@ -532,25 +552,59 @@ export function EditorialStudioPanel() {
               <span>فحص الآن</span>
             </button>
 
+            {dupError && (
+              <div className="p-3 rounded-xl text-xs space-y-2 border bg-rose-500/10 border-rose-500/25 text-rose-800 dark:text-rose-200">
+                <div className="flex items-start gap-1.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">{dupError}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={checkingDup || !dupTitle.trim()}
+                  onClick={() => void handleCheckDuplicate()}
+                  className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>إعادة المحاولة</span>
+                </button>
+              </div>
+            )}
+
             {dupResult && (
               <div
                 className={`p-3 rounded-xl text-xs space-y-1.5 border ${
                   dupResult.isDuplicate
                     ? 'bg-rose-500/10 border-rose-500/25 text-rose-800 dark:text-rose-200'
+                    : dupResult.archiveWarning
+                    ? 'bg-amber-500/10 border-amber-500/25 text-amber-800 dark:text-amber-200'
                     : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-800 dark:text-emerald-200'
                 }`}
               >
                 <p className="font-bold">
                   {dupResult.isDuplicate
-                    ? `تنبيه تشابه مرتفع (${dupResult.highestScore}%)`
-                    : `موضوع جديد ومتميز (أعلى تشابه: ${dupResult.highestScore}%)`}
+                    ? `تنبيه تشابه موضوعي مرتفع (${dupResult.highestScore}%)`
+                    : dupResult.archiveEmpty
+                    ? 'الأرشيف فارغ حالياً — لا توجد مقالات مكررة'
+                    : `موضوع متاح للمتابعة (أعلى تشابه: ${dupResult.highestScore}%)`}
                 </p>
-                <p className="text-[11px] opacity-85">
+                {dupResult.message && (
+                  <p className="text-[11px] leading-relaxed opacity-90">{dupResult.message}</p>
+                )}
+                {dupResult.archiveWarning && (
+                  <p className="text-[11px] flex items-start gap-1 text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{dupResult.archiveWarning}</span>
+                  </p>
+                )}
+                <p className="text-[11px] opacity-80">
                   تم الفحص مقابل {dupResult.checkedArchiveCount} مادة في الأرشيف.
                 </p>
-                {dupResult.matches.slice(0, 3).map((m) => (
-                  <div key={m.id} className="text-[11px] pt-1 border-t border-current/15">
-                    <span className="font-semibold">{m.title}</span> — {m.similarityScore}%
+                {dupResult.matches.slice(0, 5).map((m) => (
+                  <div key={m.id} className="text-[11px] pt-1.5 border-t border-current/15 space-y-0.5">
+                    <div>
+                      <span className="font-semibold">{m.title}</span> — {m.similarityScore}%
+                    </div>
+                    {m.reason && <p className="text-[10px] opacity-80">{m.reason}</p>}
                   </div>
                 ))}
               </div>
@@ -627,6 +681,53 @@ export function EditorialStudioPanel() {
                         }}
                       />
                     </div>
+                    {activeBatch.archiveWarning && (
+                      <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>{activeBatch.archiveWarning}</span>
+                      </div>
+                    )}
+                    {activeBatch.stages && activeBatch.stages.length > 0 && (
+                      <div className="pt-2 border-t border-border/60 space-y-2">
+                        <h4 className="text-[11px] font-bold text-ink-secondary">
+                          تقرير مراحل تنفيذ الدفعة
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                          {activeBatch.stages.map((stage) => {
+                            const tone =
+                              stage.status === 'ok'
+                                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-800 dark:text-emerald-300'
+                                : stage.status === 'failed'
+                                ? 'bg-rose-500/10 border-rose-500/20 text-rose-800 dark:text-rose-300'
+                                : stage.status === 'warning'
+                                ? 'bg-amber-500/10 border-amber-500/20 text-amber-800 dark:text-amber-300'
+                                : 'bg-surface-subtle border-border/40 text-ink-muted';
+                            const statusLabel =
+                              stage.status === 'ok'
+                                ? 'مكتمل'
+                                : stage.status === 'failed'
+                                ? 'فشل'
+                                : stage.status === 'warning'
+                                ? 'تحذير'
+                                : 'تم التجاوز';
+                            return (
+                              <div
+                                key={`${stage.stage}-${stage.at}`}
+                                className={`p-2 rounded-xl border text-[11px] space-y-0.5 ${tone}`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="font-semibold truncate">{stage.labelAr}</span>
+                                  <span className="text-[10px] shrink-0">{statusLabel}</span>
+                                </div>
+                                {stage.detail && (
+                                  <p className="text-[10px] opacity-85 line-clamp-2">{stage.detail}</p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Items Grid */}
@@ -1037,26 +1138,19 @@ export function EditorialStudioPanel() {
           <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
-                <h4 className="text-sm font-bold text-ink">سياسة النشر (الافتراضي: مسودات فقط)</h4>
+                <h4 className="text-sm font-bold text-ink">سياسة النشر (مسودات فقط بشكل إلزامي)</h4>
                 <p className="text-xs text-ink-muted">
-                  يُوصى بإبقاء النشر التلقائي مغلقاً لمراجعة كل مادة قبل النشر.
+                  تُحفظ جميع مقالات الدفعات كمسودات للمراجعة والتحرير فقط، ولا يُنشر أي مقال تلقائياً من الاستوديو.
                 </p>
               </div>
-              <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold opacity-60 cursor-not-allowed">
                 <input
                   type="checkbox"
-                  checked={settings.publishPolicy.autoPublishEnabled}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      publishPolicy: {
-                        ...settings.publishPolicy,
-                        autoPublishEnabled: e.target.checked,
-                      },
-                    })
-                  }
+                  checked={false}
+                  disabled
+                  readOnly
                 />
-                <span>تفعيل النشر التلقائي المشروط</span>
+                <span>النشر التلقائي معطّل لحماية الجودة</span>
               </label>
             </div>
 

@@ -65,7 +65,7 @@ function createEmptyVault(): AiVaultState {
     activeKeyId: null,
     keys: [],
     askAlmasahaEnabled: true,
-    showAiBadge: true,
+    showAiBadge: false,
     failoverPolicy: { ...DEFAULT_FAILOVER_POLICY },
     lastGenerationInfo: null,
     diagnosticLogs: [],
@@ -165,7 +165,7 @@ function normalizeVaultState(parsed: unknown): AiVaultState {
     keys,
     askAlmasahaEnabled:
       typeof obj.askAlmasahaEnabled === 'boolean' ? obj.askAlmasahaEnabled : true,
-    showAiBadge: typeof obj.showAiBadge === 'boolean' ? obj.showAiBadge : true,
+    showAiBadge: typeof obj.showAiBadge === 'boolean' ? obj.showAiBadge : false,
     failoverPolicy,
     lastGenerationInfo,
     diagnosticLogs,
@@ -234,7 +234,7 @@ async function readPublicFlagsFromSiteSettings(
     found: true,
     flags: {
       askAlmasahaEnabled: value.askAlmasahaEnabled !== false,
-      showAiBadge: value.showAiBadge !== false,
+      showAiBadge: value.showAiBadge === true,
       updatedAt:
         (typeof value.updatedAt === 'string' && value.updatedAt) ||
         rows[0]?.updated_at ||
@@ -302,7 +302,7 @@ async function readPublicFlagsFromKv(env: AiRuntimeEnv): Promise<PublicFlagsPayl
   if (typeof parsed?.askAlmasahaEnabled !== 'boolean') return null;
   return {
     askAlmasahaEnabled: parsed.askAlmasahaEnabled,
-    showAiBadge: typeof parsed.showAiBadge === 'boolean' ? parsed.showAiBadge : true,
+    showAiBadge: typeof parsed.showAiBadge === 'boolean' ? parsed.showAiBadge : false,
     updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
   };
 }
@@ -360,7 +360,7 @@ async function readAuthoritativePublicFlags(
           if (typeof parsed?.askAlmasahaEnabled === 'boolean') {
             kvFlags = {
               askAlmasahaEnabled: parsed.askAlmasahaEnabled,
-              showAiBadge: typeof parsed.showAiBadge === 'boolean' ? parsed.showAiBadge : true,
+              showAiBadge: typeof parsed.showAiBadge === 'boolean' ? parsed.showAiBadge : false,
               updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
             };
           }
@@ -415,7 +415,7 @@ async function readAuthoritativePublicFlags(
     return {
       flags: {
         askAlmasahaEnabled: false,
-        showAiBadge: true,
+        showAiBadge: false,
         updatedAt: new Date().toISOString(),
       },
       statusUnavailable: true,
@@ -431,7 +431,7 @@ async function readAuthoritativePublicFlags(
   return {
     flags: {
       askAlmasahaEnabled: true,
-      showAiBadge: true,
+      showAiBadge: false,
       updatedAt: new Date().toISOString(),
     },
     statusUnavailable: false,

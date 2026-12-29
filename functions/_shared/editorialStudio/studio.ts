@@ -1,17 +1,27 @@
 /**
  * ALMASAHA AI Editorial Production Studio (Founder-only).
  *
- * Manages:
- *   - Studio settings (strictly auto-publish OFF by default!)
- *   - Batch planning & step-by-step independent generation
- *   - Real archive deduplication before generating articles
- *   - Real global image search via `globalSearch.ts` (NO Pexels/Unsplash)
- *   - Cover blueprint preparation (connects directly to existing Cover Studio)
- *   - Saving articles as `draft` in Supabase `articles` (never auto-published without explicit policy + gates)
- *   - Server-side background scheduled production (daily/weekly/monthly/continuous)
- *   - Mutex lock preventing overlapping scheduled/manual runs
+ * Explicit 9-stage resilient pipeline:
+ *   1. Validate Input
+ *   2. Load Editorial Settings
+ *   3. Load Archive
+ *   4. Semantic Duplicate Check
+ *   5. Generate Editorial Plan
+ *   6. Generate Articles (independent per item)
+ *   7. Validate Article Content (never saves incomplete articles as complete drafts)
+ *   8. Save as Draft ONLY (never auto-publishes during batch runs)
+ *   9. Return Execution Report (structured stage statuses + logs)
+ *
+ * All HTTP/Supabase/Gemini responses use safe JSON parsing (`src/lib/safeJson.ts`)
+ * so empty bodies, HTML fallback pages, truncated JSON, timeouts, and 5xx errors
+ * NEVER crash with `Unexpected end of JSON input`.
  */
 
+import {
+  extractStructuredJsonObject,
+  readResponseJsonSafely,
+  redactSecretsForLog,
+} from '../../../src/lib/safeJson.ts';
 import { runAiCompletion } from '../ai/providers.ts';
 import { resolveCredentialChain, type VaultAuthContext } from '../ai/vault.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
@@ -25,11 +35,13 @@ import {
   type EditorialStudioDomain,
   type EditorialStudioSchedule,
   type EditorialStudioSettings,
+  type EditorialStudioStageReport,
 } from '../../../src/lib/mediaStudioTypes.ts';
 
 const SETTINGS_KEY = 'editorial_studio_config_v1';
 const BATCHES_KEY = 'editorial_studio_batches_v1';
 const SCHEDULES_KEY = 'editorial_studio_schedules_v1';
+const DB_TIMEOUT_MS = 12_000;
 
 let memorySettings: EditorialStudioSettings = createDefaultEditorialStudioSettings();
 let memoryBatches: EditorialStudioBatch[] = [];
@@ -49,6 +61,74 @@ export function isEditorialStudioLocked(nowMs = Date.now()): boolean {
 }
 
 export type StudioEnv = AiRuntimeEnv & GlobalMediaRuntimeEnv & { NEWS_GEMINI_API_KEY?: string };
+
+export type StudioAiRunner = (input: {
+  systemInstruction: string;
+  prompt: string;
+  jsonSchema: Record<string, unknown>;
+  taskMode: 'editor_short' | 'editor_long';
+  timeoutMs: number;
+}) => Promise<string>;
+
+export type StudioDraftSaver = (
+  env: StudioEnv,
+  item: EditorialStudioBatchItem,
+  vaultAuth?: VaultAuthContext
+) => Promise<{ ok: boolean; articleId?: string; slug?: string; error?: string }>;
+
+const PLAN_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    topics: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          topic: { type: 'string' },
+          angle: { type: 'string' },
+        },
+        required: ['topic', 'angle'],
+      },
+    },
+  },
+  required: ['topics'],
+};
+
+const ARTICLE_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    subtitle: { type: 'string' },
+    summary: { type: 'string' },
+    blocks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          block_type: { type: 'string' },
+          title: { type: 'string' },
+          text: { type: 'string' },
+          items: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['block_type'],
+      },
+    },
+    sources: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          source_name: { type: 'string' },
+          title: { type: 'string' },
+          url: { type: 'string' },
+        },
+        required: ['source_name', 'title'],
+      },
+    },
+    imageKeywords: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['title', 'summary', 'blocks'],
+};
 
 function getSupabaseCfg(env: StudioEnv): { url: string; serviceRole: string; anonKey: string } | null {
   const url = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
@@ -70,27 +150,153 @@ function dbHeaders(env: StudioEnv, vaultAuth?: VaultAuthContext): Record<string,
   };
 }
 
-async function readSetting<T>(env: StudioEnv, key: string, fallback: T, vaultAuth?: VaultAuthContext): Promise<T> {
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = DB_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function computeRetryDelayMs(attempt: number): number {
+  const base = 700 * Math.pow(2, attempt);
+  const jitter = Math.floor(Math.random() * 400);
+  return Math.min(4500, base + jitter);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableStudioAiError(err: unknown): boolean {
+  const msg = String(err instanceof Error ? err.message : err || '').toLowerCase();
+  const status = (err as { httpStatus?: number; status?: number })?.httpStatus ??
+    (err as { status?: number })?.status ?? 0;
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || status === 408) {
+    return true;
+  }
+  return (
+    msg.includes('timeout') ||
+    msg.includes('مهلة') ||
+    msg.includes('فارغة') ||
+    msg.includes('غير صالحة') ||
+    msg.includes('غير مكتملة') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('504') ||
+    msg.includes('429') ||
+    msg.includes('network') ||
+    msg.includes('الاتصال') ||
+    msg.includes('json')
+  );
+}
+
+async function callStudioAiJsonWithRetry(opts: {
+  env: StudioEnv;
+  vaultAuth?: VaultAuthContext;
+  systemInstruction: string;
+  prompt: string;
+  jsonSchema: Record<string, unknown>;
+  taskMode: 'editor_short' | 'editor_long';
+  timeoutMs: number;
+  maxRetries?: number;
+  aiRunner?: StudioAiRunner;
+}): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
+  const maxRetries = Math.max(0, Math.min(2, opts.maxRetries ?? 2));
+  let lastError = 'تعذّر الاتصال بخدمة توليد المحتوى.';
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      let rawText = '';
+      if (opts.aiRunner) {
+        rawText = await opts.aiRunner({
+          systemInstruction: opts.systemInstruction,
+          prompt: opts.prompt,
+          jsonSchema: opts.jsonSchema,
+          taskMode: opts.taskMode,
+          timeoutMs: opts.timeoutMs,
+        });
+      } else {
+        const { chain } = await resolveCredentialChain(opts.env, opts.vaultAuth);
+        const cred = chain.find((c) => c.apiKey?.trim());
+        if (!cred) {
+          return {
+            ok: false,
+            error: 'لا يوجد مفتاح Gemini/OpenRouter مفعّل على الخادم لتوليد المحتوى. أضف المفتاح في إعدادات الذكاء الاصطناعي.',
+          };
+        }
+        rawText = await runAiCompletion({
+          provider: cred.provider,
+          model: cred.model,
+          apiKey: cred.apiKey,
+          systemInstruction: opts.systemInstruction,
+          prompt: opts.prompt,
+          jsonSchema: opts.jsonSchema,
+          expectJson: true,
+          taskMode: opts.taskMode,
+          timeoutMsOverride: opts.timeoutMs,
+        });
+      }
+
+      const extracted = extractStructuredJsonObject(rawText);
+      if (!extracted.ok) {
+        lastError = extracted.error;
+        if (attempt < maxRetries) {
+          await sleep(computeRetryDelayMs(attempt));
+          continue;
+        }
+        return { ok: false, error: lastError };
+      }
+
+      return { ok: true, data: extracted.value };
+    } catch (err) {
+      lastError = redactSecretsForLog(
+        err instanceof Error ? err.message : 'تعذّر الاتصال بخدمة توليد المحتوى.'
+      );
+      if (attempt < maxRetries && isRetryableStudioAiError(err)) {
+        await sleep(computeRetryDelayMs(attempt));
+        continue;
+      }
+      return { ok: false, error: lastError };
+    }
+  }
+
+  return { ok: false, error: lastError };
+}
+
+async function readSetting<T>(
+  env: StudioEnv,
+  key: string,
+  fallback: T,
+  vaultAuth?: VaultAuthContext
+): Promise<T> {
   const cfg = getSupabaseCfg(env);
   if (!cfg) return fallback;
   try {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `${cfg.url}/rest/v1/site_settings?key=eq.${encodeURIComponent(key)}&select=value&limit=1`,
       { method: 'GET', headers: dbHeaders(env, vaultAuth) }
     );
-    if (!res.ok) return fallback;
-    const rows = (await res.json()) as Array<{ value?: T }>;
-    return rows?.[0]?.value ?? fallback;
+    const parsed = await readResponseJsonSafely<Array<{ value?: T }>>(res);
+    if (!parsed.ok || !Array.isArray(parsed.data)) return fallback;
+    return parsed.data[0]?.value ?? fallback;
   } catch {
     return fallback;
   }
 }
 
-async function writeSetting<T>(env: StudioEnv, key: string, value: T, vaultAuth?: VaultAuthContext): Promise<boolean> {
+async function writeSetting<T>(
+  env: StudioEnv,
+  key: string,
+  value: T,
+  vaultAuth?: VaultAuthContext
+): Promise<boolean> {
   const cfg = getSupabaseCfg(env);
   if (!cfg) return true;
   try {
-    const res = await fetch(`${cfg.url}/rest/v1/site_settings?on_conflict=key`, {
+    const res = await fetchWithTimeout(`${cfg.url}/rest/v1/site_settings?on_conflict=key`, {
       method: 'POST',
       headers: { ...dbHeaders(env, vaultAuth), Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify({ key, value }),
@@ -101,7 +307,10 @@ async function writeSetting<T>(env: StudioEnv, key: string, value: T, vaultAuth?
   }
 }
 
-export async function readStudioSettings(env: StudioEnv, vaultAuth?: VaultAuthContext): Promise<EditorialStudioSettings> {
+export async function readStudioSettings(
+  env: StudioEnv,
+  vaultAuth?: VaultAuthContext
+): Promise<EditorialStudioSettings> {
   const cfg = getSupabaseCfg(env);
   if (!cfg) return { ...memorySettings };
   const raw = await readSetting<Partial<EditorialStudioSettings>>(env, SETTINGS_KEY, {}, vaultAuth);
@@ -112,8 +321,8 @@ export async function readStudioSettings(env: StudioEnv, vaultAuth?: VaultAuthCo
     publishPolicy: {
       ...def.publishPolicy,
       ...(raw.publishPolicy || {}),
-      // Force safe boolean type
-      autoPublishEnabled: Boolean(raw.publishPolicy?.autoPublishEnabled ?? false),
+      // Strict drafts-only safety for batch production
+      autoPublishEnabled: false,
     },
   };
 }
@@ -123,81 +332,147 @@ export async function writeStudioSettings(
   settings: EditorialStudioSettings,
   vaultAuth?: VaultAuthContext
 ): Promise<EditorialStudioSettings> {
+  const safeSettings: EditorialStudioSettings = {
+    ...settings,
+    publishPolicy: { ...settings.publishPolicy, autoPublishEnabled: false },
+  };
   const cfg = getSupabaseCfg(env);
   if (!cfg) {
-    memorySettings = settings;
-    return settings;
+    memorySettings = safeSettings;
+    return safeSettings;
   }
-  await writeSetting(env, SETTINGS_KEY, settings, vaultAuth);
-  return settings;
+  await writeSetting(env, SETTINGS_KEY, safeSettings, vaultAuth);
+  return safeSettings;
 }
 
-export async function readStudioBatches(env: StudioEnv, vaultAuth?: VaultAuthContext): Promise<EditorialStudioBatch[]> {
+export async function readStudioBatches(
+  env: StudioEnv,
+  vaultAuth?: VaultAuthContext
+): Promise<EditorialStudioBatch[]> {
   const cfg = getSupabaseCfg(env);
   if (!cfg) return [...memoryBatches];
   const raw = await readSetting<{ items?: EditorialStudioBatch[] }>(env, BATCHES_KEY, { items: [] }, vaultAuth);
   return Array.isArray(raw?.items) ? raw.items : [];
 }
 
-export async function writeStudioBatches(env: StudioEnv, batches: EditorialStudioBatch[], vaultAuth?: VaultAuthContext): Promise<void> {
+export async function writeStudioBatches(
+  env: StudioEnv,
+  batches: EditorialStudioBatch[],
+  vaultAuth?: VaultAuthContext
+): Promise<void> {
   const trimmed = batches.slice(0, 30);
   const cfg = getSupabaseCfg(env);
   if (!cfg) {
     memoryBatches = trimmed;
     return;
   }
-  await writeSetting(env, BATCHES_KEY, { version: 1, updatedAt: new Date().toISOString(), items: trimmed }, vaultAuth);
+  await writeSetting(
+    env,
+    BATCHES_KEY,
+    { version: 1, updatedAt: new Date().toISOString(), items: trimmed },
+    vaultAuth
+  );
 }
 
-export async function readStudioSchedules(env: StudioEnv, vaultAuth?: VaultAuthContext): Promise<EditorialStudioSchedule[]> {
+export async function readStudioSchedules(
+  env: StudioEnv,
+  vaultAuth?: VaultAuthContext
+): Promise<EditorialStudioSchedule[]> {
   const cfg = getSupabaseCfg(env);
   if (!cfg) return [...memorySchedules];
-  const raw = await readSetting<{ items?: EditorialStudioSchedule[] }>(env, SCHEDULES_KEY, { items: [] }, vaultAuth);
+  const raw = await readSetting<{ items?: EditorialStudioSchedule[] }>(
+    env,
+    SCHEDULES_KEY,
+    { items: [] },
+    vaultAuth
+  );
   return Array.isArray(raw?.items) ? raw.items : [];
 }
 
-export async function writeStudioSchedules(env: StudioEnv, schedules: EditorialStudioSchedule[], vaultAuth?: VaultAuthContext): Promise<void> {
+export async function writeStudioSchedules(
+  env: StudioEnv,
+  schedules: EditorialStudioSchedule[],
+  vaultAuth?: VaultAuthContext
+): Promise<void> {
   const trimmed = schedules.slice(0, 20);
   const cfg = getSupabaseCfg(env);
   if (!cfg) {
     memorySchedules = trimmed;
     return;
   }
-  await writeSetting(env, SCHEDULES_KEY, { version: 1, updatedAt: new Date().toISOString(), items: trimmed }, vaultAuth);
+  await writeSetting(
+    env,
+    SCHEDULES_KEY,
+    { version: 1, updatedAt: new Date().toISOString(), items: trimmed },
+    vaultAuth
+  );
+}
+
+export async function fetchMagazineArchiveDetailed(
+  env: StudioEnv,
+  vaultAuth?: VaultAuthContext
+): Promise<{
+  items: ArchiveReferenceItem[];
+  dbCount: number;
+  batchCount: number;
+  archiveWarning: string | null;
+}> {
+  const items: ArchiveReferenceItem[] = [];
+  let dbCount = 0;
+  let archiveWarning: string | null = null;
+  const cfg = getSupabaseCfg(env);
+
+  if (cfg) {
+    try {
+      const res = await fetchWithTimeout(
+        `${cfg.url}/rest/v1/articles?select=id,title,excerpt,status&order=created_at.desc&limit=500`,
+        { method: 'GET', headers: dbHeaders(env, vaultAuth) }
+      );
+      const parsed = await readResponseJsonSafely<
+        Array<{ id: string; title: string; excerpt?: string; status: string }>
+      >(res, 'تعذّر تحميل أرشيف المقالات من قاعدة البيانات.');
+      if (parsed.ok && Array.isArray(parsed.data)) {
+        for (const r of parsed.data) {
+          if (r && r.title) {
+            items.push({ id: r.id, title: r.title, summary: r.excerpt || '', status: r.status });
+            dbCount += 1;
+          }
+        }
+      } else {
+        archiveWarning = parsed.error || 'تعذّر تحميل أرشيف المقالات من قاعدة البيانات.';
+      }
+    } catch (err) {
+      const isTimeout = (err as { name?: string })?.name === 'AbortError';
+      archiveWarning = isTimeout
+        ? 'انتهت مهلة تحميل أرشيف المقالات من قاعدة البيانات.'
+        : 'تعذّر الاتصال بقاعدة البيانات لتحميل أرشيف المقالات.';
+    }
+  }
+
+  let batchCount = 0;
+  try {
+    const batches = await readStudioBatches(env, vaultAuth);
+    for (const b of batches.slice(0, 10)) {
+      for (const it of b.items) {
+        if (it.status !== 'excluded' && it.title) {
+          items.push({ id: it.id, title: it.title, summary: it.summary, status: `batch:${it.status}` });
+          batchCount += 1;
+        }
+      }
+    }
+  } catch {
+    if (!archiveWarning) archiveWarning = 'تعذّر قراءة عناصر الدفعات السابقة عند فحص التكرار.';
+  }
+
+  return { items, dbCount, batchCount, archiveWarning };
 }
 
 export async function fetchMagazineArchiveForDedup(
   env: StudioEnv,
   vaultAuth?: VaultAuthContext
 ): Promise<ArchiveReferenceItem[]> {
-  const items: ArchiveReferenceItem[] = [];
-  const cfg = getSupabaseCfg(env);
-  if (cfg) {
-    try {
-      const res = await fetch(
-        `${cfg.url}/rest/v1/articles?select=id,title,excerpt,status&order=created_at.desc&limit=400`,
-        { method: 'GET', headers: dbHeaders(env, vaultAuth) }
-      );
-      if (res.ok) {
-        const rows = (await res.json()) as Array<{ id: string; title: string; excerpt?: string; status: string }>;
-        for (const r of rows) {
-          if (r.title) items.push({ id: r.id, title: r.title, summary: r.excerpt || '', status: r.status });
-        }
-      }
-    } catch {
-      // Continue with batch items if DB read fails transiently
-    }
-  }
-
-  const batches = await readStudioBatches(env, vaultAuth);
-  for (const b of batches.slice(0, 10)) {
-    for (const it of b.items) {
-      if (it.status !== 'excluded' && it.title) {
-        items.push({ id: it.id, title: it.title, summary: it.summary, status: `batch:${it.status}` });
-      }
-    }
-  }
-  return items;
+  const res = await fetchMagazineArchiveDetailed(env, vaultAuth);
+  return res.items;
 }
 
 function getDomainMeta(id: EditorialStudioDomain) {
@@ -224,24 +499,45 @@ function slugifyArabicTitle(title: string): string {
   return `${base || 'article'}-${Date.now().toString(36).slice(-5)}`;
 }
 
-function extractJsonObject(raw: string): Record<string, unknown> | null {
-  const trimmed = String(raw || '').trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
-  try {
-    return JSON.parse(candidate) as Record<string, unknown>;
-  } catch {
-    const start = candidate.indexOf('{');
-    const end = candidate.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      try {
-        return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
-      } catch {
-        return null;
-      }
-    }
-    return null;
+function upsertStage(
+  stages: EditorialStudioStageReport[],
+  entry: Omit<EditorialStudioStageReport, 'at'>
+): EditorialStudioStageReport[] {
+  const at = new Date().toISOString();
+  const idx = stages.findIndex((s) => s.stage === entry.stage);
+  const full: EditorialStudioStageReport = { ...entry, at };
+  if (idx >= 0) {
+    const next = [...stages];
+    next[idx] = full;
+    return next;
   }
+  return [...stages, full];
+}
+
+export function validateBatchArticleContent(item: {
+  title: string;
+  summary: string;
+  blocks: EditorialStudioBatchItem['blocks'];
+  targetWordCount: number;
+}): { complete: boolean; wordCount: number; issues: string[] } {
+  const issues: string[] = [];
+  const wordCount = countArabicWords(item.blocks);
+  if (!item.title || item.title.trim().length < 4) {
+    issues.push('عنوان المقال مفقود أو قصير جداً.');
+  }
+  if (!Array.isArray(item.blocks) || item.blocks.length === 0) {
+    issues.push('متن المقال فارغ ولا يحتوي على فقرات.');
+  }
+  if (wordCount < 60) {
+    issues.push(`المادة غير مكتملة (${wordCount} كلمة فقط).`);
+  } else if (wordCount < Math.round(item.targetWordCount * 0.7)) {
+    issues.push(`عدد الكلمات (${wordCount}) أقل من الحد المطلوب (${item.targetWordCount}).`);
+  }
+  return {
+    complete: Boolean(item.title.trim().length >= 4 && item.blocks.length > 0 && wordCount >= 60),
+    wordCount,
+    issues,
+  };
 }
 
 export async function planEditorialBatch(params: {
@@ -254,14 +550,55 @@ export async function planEditorialBatch(params: {
   mode: 'instant' | 'scheduled';
   scheduleId?: string;
   createdBy: string;
+  aiRunner?: StudioAiRunner;
 }): Promise<EditorialStudioBatch> {
-  const count = Math.max(1, Math.min(25, Math.round(params.count || 5)));
-  const domains: EditorialStudioDomain[] =
-    params.domains.length > 0 ? params.domains : ['philosophy', 'culture', 'society', 'history', 'science'];
-  const minWordCount = Math.max(400, Math.min(3500, Math.round(params.minWordCount || 1000)));
-  const settings = await readStudioSettings(params.env, params.vaultAuth);
-  const archive = await fetchMagazineArchiveForDedup(params.env, params.vaultAuth);
   const now = new Date().toISOString();
+  let stages: EditorialStudioStageReport[] = [];
+
+  // Stage 1: Validate Input
+  const requestText = String(params.requestText || '').trim().slice(0, 600);
+  if (!requestText) {
+    throw new Error('يرجى كتابة فكرة الدفعة أو التوجيه التحريري أولاً.');
+  }
+  const count = Math.max(1, Math.min(25, Math.round(Number(params.count) || 5)));
+  const validDomainIds = new Set(EDITORIAL_STUDIO_DOMAINS.map((d) => d.id));
+  const cleanedDomains = (Array.isArray(params.domains) ? params.domains : []).filter((d) =>
+    validDomainIds.has(d)
+  );
+  const domains: EditorialStudioDomain[] =
+    cleanedDomains.length > 0
+      ? cleanedDomains
+      : ['philosophy', 'culture', 'society', 'history', 'science'];
+  const minWordCount = Math.max(400, Math.min(4000, Math.round(Number(params.minWordCount) || 1000)));
+  stages = upsertStage(stages, {
+    stage: 'validate_input',
+    labelAr: 'التحقق من المدخلات',
+    status: 'ok',
+    detail: `${count} مواد عبر ${domains.length} مجالات (حد أدنى ${minWordCount} كلمة).`,
+  });
+
+  // Stage 2: Load Editorial Settings
+  const settings = await readStudioSettings(params.env, params.vaultAuth);
+  stages = upsertStage(stages, {
+    stage: 'load_settings',
+    labelAr: 'تحميل الإعدادات التحريرية',
+    status: 'ok',
+    detail: 'تم تفعيل وضع المسودات فقط (النشر التلقائي مغلق).',
+  });
+
+  // Stage 3: Load Archive
+  const archiveInfo = await fetchMagazineArchiveDetailed(params.env, params.vaultAuth);
+  const archive = archiveInfo.items;
+  stages = upsertStage(stages, {
+    stage: 'load_archive',
+    labelAr: 'تحميل أرشيف المقالات',
+    status: archiveInfo.archiveWarning ? 'warning' : 'ok',
+    detail: archiveInfo.archiveWarning
+      ? archiveInfo.archiveWarning
+      : archive.length === 0
+      ? 'الأرشيف فارغ حالياً — لا توجد مقالات سابقة للمقارنة.'
+      : `تم تحميل ${archive.length} مادة للمقارنة (${archiveInfo.dbCount} من الأرشيف + ${archiveInfo.batchCount} من الدفعات).`,
+  });
 
   // Distribute count evenly across selected domains
   const distributedDomains: EditorialStudioDomain[] = Array.from(
@@ -269,61 +606,86 @@ export async function planEditorialBatch(params: {
     (_, i) => domains[i % domains.length]
   );
 
-  // Ask AI to propose distinct non-duplicated topics if a key exists; otherwise create clear topic slots requiring AI key at run time
+  // Stage 5: Generate Editorial Plan (independent from article generation!)
   let plannedSlots: Array<{ topic: string; angle: string }> = distributedDomains.map((d, idx) => ({
     topic: `موضوع تحريري مقترح في مجال ${getDomainMeta(d).labelAr} #${idx + 1}`,
-    angle: `زاوية تحليلية جديدة ومختلفة عن الأرشيف ضمن طلب: ${params.requestText.slice(0, 90)}`,
+    angle: `زاوية تحليلية جديدة ومختلفة عن الأرشيف ضمن طلب: ${requestText.slice(0, 90)}`,
   }));
+  let planAiNote = 'تم إعداد هيكل الخطة محلياً دون الاتصال بمزوّد الذكاء الاصطناعي.';
+  let planAiStatus: EditorialStudioStageReport['status'] = 'warning';
 
-  try {
-    const { chain } = await resolveCredentialChain(params.env, params.vaultAuth);
-    const cred = chain.find((c) => c.apiKey?.trim());
-    if (cred) {
-      const existingTitles = archive
-        .slice(0, 60)
-        .map((a) => `- ${a.title}`)
-        .join('\n');
-      const domainListText = distributedDomains.map((d, i) => `${i + 1}. ${getDomainMeta(d).labelAr}`).join('\n');
-      const raw = await runAiCompletion({
-        provider: cred.provider,
-        model: cred.model,
-        apiKey: cred.apiKey,
-        systemInstruction:
-          'أنت مدير تحرير مجلة المساحة الثقافية الفكرية. مهمتك اقتراح عناوين وموضوعات مقالات أصلية متنوعة غير مكررة. ' +
-          'أعد JSON صالحاً فقط بالشكل: {"topics":[{"topic":"...","angle":"..."}]} بنفس عدد العناصر المطلوب بالضبط. ' +
-          'ممنوع تكرار أي فكرة أو عنوان موجود في الأرشيف المرفق. نوّع المداخل وزوايا المعالجة.',
-        prompt:
-          `طلب المؤسس: ${params.requestText}\n` +
-          `المجالات المطلوبة بالترتيب:\n${domainListText}\n` +
-          (settings.excludedTopics.length > 0 ? `الموضوعات المستبعدة: ${settings.excludedTopics.join('، ')}\n` : '') +
-          `عناوين الأرشيف الحالي لتجنّب تكرارها:\n${existingTitles || '(لا توجد عناوين بعد)'}`,
-        taskMode: 'editor_short',
-        timeoutMsOverride: 25_000,
+  const existingTitles = archive
+    .slice(0, 60)
+    .map((a) => `- ${a.title}`)
+    .join('\n');
+  const domainListText = distributedDomains
+    .map((d, i) => `${i + 1}. ${getDomainMeta(d).labelAr}`)
+    .join('\n');
+  const planTimeoutMs = Math.min(75_000, 25_000 + count * 1_500);
+
+  const planAi = await callStudioAiJsonWithRetry({
+    env: params.env,
+    vaultAuth: params.vaultAuth,
+    systemInstruction:
+      'أنت مدير تحرير مجلة المساحة الثقافية الفكرية. مهمتك اقتراح عناوين وموضوعات مقالات أصلية متنوعة غير مكررة. ' +
+      'أعد JSON صالحاً فقط بالشكل: {"topics":[{"topic":"...","angle":"..."}]} بنفس عدد العناصر المطلوب بالضبط. ' +
+      'ممنوع تكرار أي فكرة أو عنوان موجود في الأرشيف المرفق. نوّع المداخل وزوايا المعالجة.',
+    prompt:
+      `طلب المؤسس: ${requestText}\n` +
+      `عدد المقالات المطلوب بالضبط: ${count}\n` +
+      `المجالات المطلوبة بالترتيب:\n${domainListText}\n` +
+      (settings.excludedTopics.length > 0
+        ? `الموضوعات المستبعدة: ${settings.excludedTopics.join('، ')}\n`
+        : '') +
+      `عناوين الأرشيف الحالي لتجنّب تكرارها:\n${existingTitles || '(لا توجد عناوين بعد)'}`,
+    jsonSchema: PLAN_JSON_SCHEMA,
+    taskMode: 'editor_short',
+    timeoutMs: planTimeoutMs,
+    maxRetries: 1,
+    aiRunner: params.aiRunner,
+  });
+
+  if (planAi.ok) {
+    const arr = Array.isArray(planAi.data.topics) ? planAi.data.topics : [];
+    if (arr.length > 0) {
+      plannedSlots = distributedDomains.map((_d, i) => {
+        const entry = arr[i] as { topic?: string; angle?: string } | undefined;
+        const topic = typeof entry?.topic === 'string' && entry.topic.trim()
+          ? entry.topic.trim().slice(0, 140)
+          : plannedSlots[i].topic;
+        const angle = typeof entry?.angle === 'string' && entry.angle.trim()
+          ? entry.angle.trim().slice(0, 260)
+          : plannedSlots[i].angle;
+        return { topic, angle };
       });
-      const parsed = extractJsonObject(raw);
-      const arr = Array.isArray(parsed?.topics) ? parsed.topics : [];
-      if (arr.length > 0) {
-        plannedSlots = distributedDomains.map((d, i) => {
-          const entry = arr[i] as { topic?: string; angle?: string } | undefined;
-          return {
-            topic: String(entry?.topic || plannedSlots[i].topic).slice(0, 140),
-            angle: String(entry?.angle || plannedSlots[i].angle).slice(0, 260),
-          };
-        });
-      }
+      planAiStatus = 'ok';
+      planAiNote = `تم توليد خطة من ${arr.length} موضوعاً عبر الذكاء الاصطناعي.`;
+    } else {
+      planAiNote = 'أعاد النموذج خطة فارغة — تم اعتماد قوالب تخطيط أولية قابلة للتعديل.';
     }
-  } catch {
-    // Graceful degradation: slots stay queued and honest errors appear if AI key is missing when generating
+  } else {
+    planAiNote = `تعذّر اقتراح العناوين بالذكاء الاصطناعي (${planAi.error}) — تم إعداد خطة أولية قابلة للتعديل وإعادة التشغيل.`;
   }
 
+  stages = upsertStage(stages, {
+    stage: 'generate_plan',
+    labelAr: 'توليد الخطة التحريرية',
+    status: planAiStatus,
+    detail: planAiNote,
+  });
+
+  // Stage 4: Semantic Duplicate Check across planned topics
+  let dupHits = 0;
   const items: EditorialStudioBatchItem[] = distributedDomains.map((domain, idx) => {
     const meta = getDomainMeta(domain);
     const slot = plannedSlots[idx];
     const dedup = checkTopicAgainstArchive(
       { title: slot.topic, summary: slot.angle },
       archive,
-      settings.publishPolicy.blockIfDuplicateScoreAbove
+      settings.publishPolicy.blockIfDuplicateScoreAbove,
+      { archiveWarning: archiveInfo.archiveWarning }
     );
+    if (dedup.isDuplicate) dupHits += 1;
     return {
       id: `item_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
       index: idx + 1,
@@ -355,9 +717,46 @@ export async function planEditorialBatch(params: {
     };
   });
 
+  stages = upsertStage(stages, {
+    stage: 'semantic_dedup',
+    labelAr: 'فحص التكرار الدلالي',
+    status: dupHits > 0 ? 'warning' : 'ok',
+    detail:
+      archive.length === 0
+        ? 'الأرشيف فارغ — لم تُرصد أي تعارضات.'
+        : dupHits > 0
+        ? `تم رصد تشابه مرتفع في ${dupHits} من ${count} مواد.`
+        : `لا يوجد تكرار جوهري عبر ${count} مواد مخطط لها.`,
+  });
+
+  stages = upsertStage(stages, {
+    stage: 'generate_articles',
+    labelAr: 'توليد المقالات',
+    status: 'skipped',
+    detail: 'لم يبدأ بعد (وضع التخطيط فقط).',
+  });
+  stages = upsertStage(stages, {
+    stage: 'validate_content',
+    labelAr: 'التحقق من اكتمال المحتوى',
+    status: 'skipped',
+    detail: 'بانتظار توليد المقالات.',
+  });
+  stages = upsertStage(stages, {
+    stage: 'save_draft',
+    labelAr: 'الحفظ كمسودات فقط',
+    status: 'skipped',
+    detail: 'بانتظار توليد المقالات.',
+  });
+  stages = upsertStage(stages, {
+    stage: 'return_report',
+    labelAr: 'تقرير التخطيط',
+    status: 'ok',
+    detail: `اكتمل التخطيط فقط لـ ${count} مواد (جاهزة للتوليد عند الطلب).`,
+  });
+
   const batch: EditorialStudioBatch = {
     id: `batch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    requestText: params.requestText.trim().slice(0, 600),
+    requestText,
     totalRequested: count,
     domains,
     minWordCount,
@@ -371,10 +770,12 @@ export async function planEditorialBatch(params: {
     logs: [
       {
         at: now,
-        level: 'info',
-        message: `تم تخطيط دفعة من ${count} مادة عبر ${domains.length} مجالات وفحص ${archive.length} مادة في الأرشيف لمنع التكرار.`,
+        level: planAiStatus === 'warning' || archiveInfo.archiveWarning ? 'warn' : 'info',
+        message: `تم تخطيط دفعة من ${count} مادة عبر ${domains.length} مجالات وفحص ${archive.length} مادة في الأرشيف. ${planAiNote}`,
       },
     ],
+    stages,
+    archiveWarning: archiveInfo.archiveWarning,
     createdBy: params.createdBy,
     createdAt: now,
     updatedAt: now,
@@ -389,73 +790,56 @@ export function evaluatePublishGates(
   item: EditorialStudioBatchItem,
   settings: EditorialStudioSettings
 ): { allowed: boolean; reasons: string[] } {
-  const reasons: string[] = [];
-  const policy = settings.publishPolicy;
-
-  if (!policy.autoPublishEnabled) {
-    reasons.push('النشر التلقائي مغلق افتراضياً — تُحفظ المادة كمسودة للمراجعة.');
-    return { allowed: false, reasons };
-  }
-  if (!policy.allowedDomains.includes(item.domain)) {
-    reasons.push('هذا المجال غير مشمول في النشر التلقائي.');
-  }
-  if (item.duplicateCheck.isDuplicate) {
-    reasons.push(`نسبة التشابه الدلالي (${item.duplicateCheck.highestScore}%) تتجاوز الحد المسموح.`);
-  }
-  if (policy.requireReviewPassed && !item.qualityCheck.passed) {
-    reasons.push('المادة لم تجتز فحص الجودة التحريري.');
-  }
-  if (policy.requireVerifiedSources && item.sources.length === 0) {
-    reasons.push('لا توجد مراجع/مصادر موثّقة مرتبطة بالمادة.');
-  }
-  if (
-    policy.requireClearedImageRights &&
-    item.imageRightsStatus !== 'reusable_open' &&
-    item.imageRightsStatus !== 'external_licensed' &&
-    item.imageRightsStatus !== 'ai_generated' &&
-    item.imageRightsStatus !== 'user_uploaded'
-  ) {
-    reasons.push('حقوق الصورة غير محسومة أو غير متوفرة.');
-  }
-  if (policy.requireCoverDesign && !item.coverBlueprint?.savedCoverUrl) {
-    reasons.push('تصميم الغلاف التحريري غير مكتمل.');
-  }
-  if (!item.savedArticleId && item.status !== 'ready_draft') {
-    reasons.push('المادة غير مكتملة أو غير محفوظة.');
-  }
-
-  return { allowed: reasons.length === 0, reasons };
+  void item;
+  void settings;
+  // Batch production ALWAYS saves as drafts ONLY; never auto-publishes.
+  return {
+    allowed: false,
+    reasons: ['سياسة الاستوديو تحفظ جميع دفعات المقالات كمسودات فقط للمراجعة البشرية قبل النشر.'],
+  };
 }
 
 async function saveBatchItemDraftToSupabase(
   env: StudioEnv,
   item: EditorialStudioBatchItem,
-  publishNow: boolean,
   vaultAuth?: VaultAuthContext
 ): Promise<{ ok: boolean; articleId?: string; slug?: string; error?: string }> {
   const cfg = getSupabaseCfg(env);
   if (!cfg) {
-    return { ok: false, error: 'Supabase غير متصل في هذه البيئة؛ بقيت المادة محفوظة ضمن سجل الاستوديو فقط.' };
+    return {
+      ok: false,
+      error: 'Supabase غير متصل في هذه البيئة؛ بقيت المسودة محفوظة داخل سجل الاستوديو فقط.',
+    };
   }
   try {
     const hdrs = dbHeaders(env, vaultAuth);
-    // Lookup category id by slug
-    const catRes = await fetch(
-      `${cfg.url}/rest/v1/categories?slug=eq.${encodeURIComponent(item.categorySlug)}&select=id&limit=1`,
-      { method: 'GET', headers: hdrs }
-    );
-    const catRows = catRes.ok ? ((await catRes.json()) as Array<{ id?: string }>) : [];
-    const categoryId = catRows?.[0]?.id ?? null;
+    let categoryId: string | null = null;
+    try {
+      const catRes = await fetchWithTimeout(
+        `${cfg.url}/rest/v1/categories?slug=eq.${encodeURIComponent(item.categorySlug)}&select=id&limit=1`,
+        { method: 'GET', headers: hdrs }
+      );
+      const catParsed = await readResponseJsonSafely<Array<{ id?: string }>>(catRes);
+      if (catParsed.ok && Array.isArray(catParsed.data)) {
+        categoryId = catParsed.data[0]?.id ?? null;
+      }
+    } catch {
+      categoryId = null;
+    }
 
     const slug = item.savedSlug || slugifyArabicTitle(item.title);
-    const status = publishNow ? 'published' : 'draft';
     const payload = {
       title: item.title,
       slug,
       subtitle: item.subtitle || null,
       excerpt: item.summary.slice(0, 320),
-      kind: item.domain === 'studies' ? 'study' : item.domain === 'investigations' ? 'investigation' : 'article',
-      status,
+      kind:
+        item.domain === 'studies'
+          ? 'study'
+          : item.domain === 'investigations'
+          ? 'investigation'
+          : 'article',
+      status: 'draft', // STRICT: ALWAYS draft
       category_id: categoryId,
       cover_image_url: item.coverBlueprint?.savedCoverUrl || item.imageUrl || null,
       reading_time_minutes: Math.max(2, Math.round(item.wordCount / 180)),
@@ -472,26 +856,34 @@ async function saveBatchItemDraftToSupabase(
           caption: b.caption,
         },
       })),
-      ...(publishNow ? { published_at: new Date().toISOString() } : {}),
     };
 
-    const res = await fetch(`${cfg.url}/rest/v1/articles`, {
+    const res = await fetchWithTimeout(`${cfg.url}/rest/v1/articles`, {
       method: 'POST',
       headers: { ...hdrs, Prefer: 'return=representation' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => '');
-      return { ok: false, error: `تعذّر الحفظ في قاعدة البيانات (HTTP ${res.status}): ${txt.slice(0, 140)}` };
+    const parsed = await readResponseJsonSafely<Array<{ id?: string; slug?: string }>>(
+      res,
+      'تعذّر حفظ المسودة في قاعدة البيانات.'
+    );
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error || `تعذّر حفظ المسودة (HTTP ${res.status}).` };
     }
-    const created = (await res.json()) as Array<{ id?: string; slug?: string }>;
+    const created = Array.isArray(parsed.data) ? parsed.data[0] : null;
     return {
       ok: true,
-      articleId: created?.[0]?.id,
-      slug: created?.[0]?.slug || slug,
+      articleId: created?.id,
+      slug: created?.slug || slug,
     };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'تعذّر حفظ المسودة.' };
+    const isTimeout = (err as { name?: string })?.name === 'AbortError';
+    return {
+      ok: false,
+      error: isTimeout
+        ? 'انتهت مهلة حفظ المسودة في قاعدة البيانات.'
+        : redactSecretsForLog(err instanceof Error ? err.message : 'تعذّر حفظ المسودة.'),
+    };
   }
 }
 
@@ -501,6 +893,8 @@ export async function generateSingleBatchItem(params: {
   batchId: string;
   itemId: string;
   regenerate?: boolean;
+  aiRunner?: StudioAiRunner;
+  dbSaveFn?: StudioDraftSaver;
 }): Promise<EditorialStudioBatch | null> {
   const batches = await readStudioBatches(params.env, params.vaultAuth);
   const bIdx = batches.findIndex((b) => b.id === params.batchId);
@@ -510,7 +904,8 @@ export async function generateSingleBatchItem(params: {
   if (iIdx === -1) return null;
 
   const settings = await readStudioSettings(params.env, params.vaultAuth);
-  const archive = await fetchMagazineArchiveForDedup(params.env, params.vaultAuth);
+  const archiveInfo = await fetchMagazineArchiveDetailed(params.env, params.vaultAuth);
+  const archive = archiveInfo.items;
   const item = { ...batch.items[iIdx] };
 
   if (item.status === 'excluded') return batch;
@@ -522,36 +917,40 @@ export async function generateSingleBatchItem(params: {
   await writeStudioBatches(params.env, batches, params.vaultAuth);
 
   try {
-    const { chain } = await resolveCredentialChain(params.env, params.vaultAuth);
-    const cred = chain.find((c) => c.apiKey?.trim());
-    if (!cred) {
-      throw new Error('لا يوجد مفتاح Gemini/OpenRouter مفعّل على الخادم لتوليد المقالات. أضف المفتاح في إعدادات الذكاء الاصطناعي.');
-    }
-
     const domainMeta = getDomainMeta(item.domain);
-    const raw = await runAiCompletion({
-      provider: cred.provider,
-      model: cred.model,
-      apiKey: cred.apiKey,
+
+    // Stage 6: Generate Article
+    const aiRes = await callStudioAiJsonWithRetry({
+      env: params.env,
+      vaultAuth: params.vaultAuth,
       systemInstruction:
         `أنت كاتب ومحرر أول في مجلة المساحة (ALMASAHA). النبرة التحريرية: ${settings.editorialVoice}. ` +
         `الجمهور المستهدف: ${settings.targetAudience}. أسلوب الكتابة: ${settings.writingStyle}. ` +
         'قواعد صارمة: لا تكرر قوالب المقدمة والخاتمة. فرّق بين الحقائق والآراء. لا تختلق مراجع أو روابط URL وهمية (اترك url فارغاً "" إن لم تكن متأكداً 100%). ' +
         'أعد JSON صالحاً فقط بالشكل: ' +
-        '{"title":"...","subtitle":"...","summary":"...","blocks":[{"block_type":"paragraph|heading|quote","text":"...","title":"..."}],"sources":[{"source_name":"...","title":"...","url":""}],"imageKeywords":["..."]}',
+        '{"title":"...","subtitle":"...","summary":"...","blocks":[{"block_type":"paragraph|heading|quote|list","text":"...","title":"..."}],"sources":[{"source_name":"...","title":"...","url":""}],"imageKeywords":["..."]}',
       prompt:
         `اكتب مادة تحريرية عميقة ومختلفة في مجال «${domainMeta.labelAr}».\n` +
         `الموضوع المقترح: ${item.plannedTopic}\n` +
         `زاوية المعالجة: ${item.angleNote}\n` +
         `الحد الأدنى المطلوب للكلمات: ${item.targetWordCount} كلمة على الأقل.\n` +
-        (params.regenerate ? 'أعد كتابتها بعنوان ومدخل تحريري جديدين مختلفين عن الصياغة السابقة.' : ''),
+        (params.regenerate
+          ? 'أعد كتابتها بعنوان ومدخل تحريري جديدين مختلفين عن الصياغة السابقة.'
+          : ''),
+      jsonSchema: ARTICLE_JSON_SCHEMA,
       taskMode: 'editor_long',
-      timeoutMsOverride: 75_000,
+      timeoutMs: 75_000,
+      maxRetries: 2,
+      aiRunner: params.aiRunner,
     });
 
-    const parsed = extractJsonObject(raw);
-    if (!parsed || !parsed.title || !Array.isArray(parsed.blocks)) {
-      throw new Error('لم يُرجع النموذج هيكلاً تحريرياً صالحاً (JSON غير مكتمل).');
+    if (!aiRes.ok) {
+      throw new Error(aiRes.error);
+    }
+
+    const parsed = aiRes.data;
+    if (!parsed.title || !Array.isArray(parsed.blocks)) {
+      throw new Error('لم يُرجع النموذج هيكلاً تحريرياً صالحاً (العنوان أو الفقرات مفقودة).');
     }
 
     const blocks: EditorialStudioBatchItem['blocks'] = (
@@ -576,27 +975,38 @@ export async function generateSingleBatchItem(params: {
           .map((s) => ({
             source_name: String(s.source_name || '').trim(),
             title: String(s.title || '').trim(),
-            url: typeof s.url === 'string' && /^https?:\/\//i.test(s.url.trim()) ? s.url.trim() : '',
+            url:
+              typeof s.url === 'string' && /^https?:\/\//i.test(s.url.trim())
+                ? s.url.trim()
+                : '',
           }))
           .filter((s) => s.title || s.source_name)
       : [];
 
-    const wordCount = countArabicWords(blocks);
     const title = String(parsed.title).trim().slice(0, 180);
     const subtitle = String(parsed.subtitle || '').trim().slice(0, 260);
     const summary = String(parsed.summary || '').trim().slice(0, 420);
+
+    // Stage 7: Validate Article Content (NEVER save incomplete item as a completed draft)
+    const validation = validateBatchArticleContent({
+      title,
+      summary,
+      blocks,
+      targetWordCount: item.targetWordCount,
+    });
+    if (!validation.complete) {
+      throw new Error(`مادة غير مكتملة ولم تُحفظ كمسودة مكتملة: ${validation.issues.join(' ')}`);
+    }
 
     // Re-check semantic dedup against archive excluding self
     const dedup = checkTopicAgainstArchive(
       { title, summary },
       archive.filter((a) => a.id !== item.id && a.id !== item.savedArticleId),
-      settings.publishPolicy.blockIfDuplicateScoreAbove
+      settings.publishPolicy.blockIfDuplicateScoreAbove,
+      { archiveWarning: archiveInfo.archiveWarning }
     );
 
-    const issues: string[] = [];
-    if (wordCount < Math.round(item.targetWordCount * 0.7)) {
-      issues.push(`عدد الكلمات (${wordCount}) أقل من الحد المطلوب (${item.targetWordCount}).`);
-    }
+    const issues = [...validation.issues];
     if (dedup.isDuplicate) {
       issues.push(`تشابه مرتفع مع مادة موجودة (${dedup.highestScore}%).`);
     }
@@ -609,7 +1019,7 @@ export async function generateSingleBatchItem(params: {
     item.summary = summary;
     item.blocks = blocks;
     item.sources = sources;
-    item.wordCount = wordCount;
+    item.wordCount = validation.wordCount;
     item.duplicateCheck = dedup;
     item.qualityCheck = {
       passed: issues.length === 0,
@@ -617,8 +1027,8 @@ export async function generateSingleBatchItem(params: {
       checkedAt: new Date().toISOString(),
     };
 
-    // Automatic global image search (NO Pexels/Unsplash, NO magazine archive)
-    if (settings.autoSearchImages) {
+    // Automatic global image search (isolated: failure never stops article draft save)
+    if (settings.autoSearchImages && !params.aiRunner) {
       item.status = 'searching_media';
       try {
         const mediaRes = await runGlobalImageSearch(
@@ -626,7 +1036,14 @@ export async function generateSingleBatchItem(params: {
             title,
             content: summary,
             keywords: Array.isArray(parsed.imageKeywords) ? parsed.imageKeywords.map(String) : [],
-            contentType: item.domain === 'studies' ? 'study' : item.domain === 'history' ? 'history' : item.domain === 'science' ? 'science' : 'article',
+            contentType:
+              item.domain === 'studies'
+                ? 'study'
+                : item.domain === 'history'
+                ? 'history'
+                : item.domain === 'science'
+                ? 'science'
+                : 'article',
             mode: 'cover',
             orientation: 'landscape',
             sortBy: 'highest_quality',
@@ -660,31 +1077,34 @@ export async function generateSingleBatchItem(params: {
       };
     }
 
-    // Enforce safe publish policy (draft by default!)
-    const gate = evaluatePublishGates(item, settings);
-    const saveRes = await saveBatchItemDraftToSupabase(params.env, item, gate.allowed, params.vaultAuth);
+    // Stage 8: Save as Draft ONLY (never auto-publish in batches)
+    const saver = params.dbSaveFn ?? saveBatchItemDraftToSupabase;
+    const saveRes = await saver(params.env, item, params.vaultAuth);
     if (saveRes.ok && saveRes.articleId) {
       item.savedArticleId = saveRes.articleId;
       item.savedSlug = saveRes.slug;
-      item.status = gate.allowed ? 'published' : 'saved_to_db';
+      item.status = 'saved_to_db';
       batch.logs.unshift({
         at: new Date().toISOString(),
         level: 'info',
-        message: `${gate.allowed ? 'تم نشر' : 'تم حفظ مسودة'} «${item.title}» (${item.wordCount} كلمة).`,
+        message: `تم حفظ مسودة «${item.title}» (${item.wordCount} كلمة).`,
       });
     } else {
       item.status = 'ready_draft';
+      item.error = saveRes.error;
       if (saveRes.error) {
         batch.logs.unshift({
           at: new Date().toISOString(),
           level: 'warn',
-          message: `أُنتجت «${item.title}» محلياً في الاستوديو: ${saveRes.error}`,
+          message: `أُنتجت مسودة «${item.title}» داخل الاستوديو لكن تعذّر حفظها بقاعدة البيانات: ${saveRes.error}`,
         });
       }
     }
   } catch (err) {
     item.status = 'failed';
-    item.error = err instanceof Error ? err.message : 'فشل إنتاج المادة.';
+    item.error = redactSecretsForLog(
+      err instanceof Error ? err.message : 'فشل إنتاج المادة.'
+    );
     batch.logs.unshift({
       at: new Date().toISOString(),
       level: 'error',
@@ -702,11 +1122,15 @@ export async function generateSingleBatchItem(params: {
 
 function recalcBatchCounters(batch: EditorialStudioBatch): void {
   const active = batch.items.filter((i) => i.status !== 'excluded');
-  batch.completedCount = active.filter((i) => i.status === 'ready_draft' || i.status === 'saved_to_db' || i.status === 'published').length;
-  batch.savedCount = active.filter((i) => i.status === 'saved_to_db' || i.status === 'published').length;
+  batch.completedCount = active.filter(
+    (i) => i.status === 'ready_draft' || i.status === 'saved_to_db' || i.status === 'published'
+  ).length;
+  batch.savedCount = active.filter(
+    (i) => i.status === 'saved_to_db' || i.status === 'published'
+  ).length;
   batch.failedCount = active.filter((i) => i.status === 'failed').length;
   batch.updatedAt = new Date().toISOString();
-  if (batch.completedCount + batch.failedCount >= active.length) {
+  if (active.length > 0 && batch.completedCount + batch.failedCount >= active.length) {
     batch.status =
       batch.failedCount === 0
         ? 'completed'
@@ -720,15 +1144,28 @@ export async function runBatchProduction(params: {
   env: StudioEnv;
   vaultAuth?: VaultAuthContext;
   batchId: string;
-}): Promise<{ ok: boolean; batch?: EditorialStudioBatch; error?: string }> {
+  aiRunner?: StudioAiRunner;
+  dbSaveFn?: StudioDraftSaver;
+}): Promise<{
+  ok: boolean;
+  code?: 'locked' | 'not_found' | 'error';
+  batch?: EditorialStudioBatch;
+  error?: string;
+}> {
   if (isEditorialStudioLocked()) {
-    return { ok: false, error: 'توجد عملية إنتاج تحريري أخرى قيد التشغيل حالياً.' };
+    return {
+      ok: false,
+      code: 'locked',
+      error: 'توجد عملية إنتاج تحريري أخرى قيد التشغيل حالياً. يرجى الانتظار.',
+    };
   }
   studioRunLockSince = Date.now();
   try {
     const batches = await readStudioBatches(params.env, params.vaultAuth);
     const batch = batches.find((b) => b.id === params.batchId);
-    if (!batch) return { ok: false, error: 'الدفعة غير موجودة.' };
+    if (!batch) {
+      return { ok: false, code: 'not_found', error: 'الدفعة المطلوبة غير موجودة.' };
+    }
 
     batch.status = 'running';
     batch.updatedAt = new Date().toISOString();
@@ -739,20 +1176,78 @@ export async function runBatchProduction(params: {
       .map((i) => i.id);
 
     for (const id of pendingIds) {
-      await generateSingleBatchItem({
-        env: params.env,
-        vaultAuth: params.vaultAuth,
-        batchId: params.batchId,
-        itemId: id,
-      });
+      try {
+        await generateSingleBatchItem({
+          env: params.env,
+          vaultAuth: params.vaultAuth,
+          batchId: params.batchId,
+          itemId: id,
+          aiRunner: params.aiRunner,
+          dbSaveFn: params.dbSaveFn,
+        });
+      } catch (itemErr) {
+        // Double isolation guard so one crashing item NEVER stops the remaining batch
+        console.error('Editorial Studio isolated item error:', itemIdSafe(id), redactSecretsForLog(String(itemErr)));
+      }
     }
 
     const updatedBatches = await readStudioBatches(params.env, params.vaultAuth);
     const finalBatch = updatedBatches.find((b) => b.id === params.batchId);
+    if (finalBatch) {
+      const stages = finalBatch.stages ?? [];
+      let nextStages = upsertStage(stages, {
+        stage: 'generate_articles',
+        labelAr: 'توليد المقالات',
+        status:
+          finalBatch.failedCount === 0
+            ? 'ok'
+            : finalBatch.completedCount > 0
+            ? 'warning'
+            : 'failed',
+        detail: `أُنجز ${finalBatch.completedCount} من ${finalBatch.totalRequested} (فشل مستقل: ${finalBatch.failedCount}).`,
+      });
+      nextStages = upsertStage(nextStages, {
+        stage: 'validate_content',
+        labelAr: 'التحقق من اكتمال المحتوى',
+        status: finalBatch.failedCount > 0 ? 'warning' : 'ok',
+        detail: 'لم تُحفظ أي مادة غير مكتملة كمسودة مكتملة.',
+      });
+      nextStages = upsertStage(nextStages, {
+        stage: 'save_draft',
+        labelAr: 'الحفظ كمسودات فقط',
+        status:
+          finalBatch.savedCount === finalBatch.completedCount && finalBatch.completedCount > 0
+            ? 'ok'
+            : finalBatch.savedCount > 0
+            ? 'warning'
+            : finalBatch.completedCount > 0
+            ? 'warning'
+            : 'failed',
+        detail: `حُفظت ${finalBatch.savedCount} مسودة في قاعدة البيانات دون نشر تلقائي.`,
+      });
+      nextStages = upsertStage(nextStages, {
+        stage: 'return_report',
+        labelAr: 'تقرير التنفيذ النهائي',
+        status: finalBatch.status === 'completed' ? 'ok' : finalBatch.completedCount > 0 ? 'warning' : 'failed',
+        detail: `الحالة النهائية للدفعة: ${finalBatch.status}.`,
+      });
+      finalBatch.stages = nextStages;
+      await writeStudioBatches(params.env, updatedBatches, params.vaultAuth);
+    }
     return { ok: true, batch: finalBatch };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'error',
+      error: redactSecretsForLog(err instanceof Error ? err.message : 'تعذّر تشغيل الدفعة.'),
+    };
   } finally {
     studioRunLockSince = 0;
   }
+}
+
+function itemIdSafe(id: string): string {
+  return String(id || '').slice(0, 60);
 }
 
 export async function runDueEditorialSchedules(env: StudioEnv): Promise<number> {
@@ -793,13 +1288,20 @@ export async function runDueEditorialSchedules(env: StudioEnv): Promise<number> 
       });
       const res = await runBatchProduction({ env, batchId: batch.id });
       sched.lastRunAt = now.toISOString();
-      sched.lastRunStatus = res.batch?.status === 'completed' ? 'ok' : res.batch?.completedCount ? 'partial' : 'error';
-      sched.lastRunSummary = `أُنتجت ${res.batch?.completedCount ?? 0} من ${batch.totalRequested} مادة.`;
+      sched.lastRunStatus =
+        res.batch?.status === 'completed'
+          ? 'ok'
+          : res.batch?.completedCount
+          ? 'partial'
+          : 'error';
+      sched.lastRunSummary = `أُنتجت ${res.batch?.completedCount ?? 0} من ${batch.totalRequested} مادة (مسودات فقط).`;
       sched.totalProduced += res.batch?.completedCount ?? 0;
     } catch (err) {
       sched.lastRunAt = now.toISOString();
       sched.lastRunStatus = 'error';
-      const msg = err instanceof Error ? err.message : 'فشل التشغيل المجدول.';
+      const msg = redactSecretsForLog(
+        err instanceof Error ? err.message : 'فشل التشغيل المجدول.'
+      );
       sched.errors = [{ at: now.toISOString(), message: msg }, ...(sched.errors || [])].slice(0, 20);
     }
     sched.updatedAt = now.toISOString();

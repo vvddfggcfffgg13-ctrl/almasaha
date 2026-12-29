@@ -29,7 +29,17 @@ import {
   type NewsGeminiCaller,
 } from './newsAIService.ts';
 import {
+  getNewsCategoryLabel,
+  type NewsSchedulerTaskId,
+} from '../../../src/lib/newsTypes.ts';
+import {
+  runArchiveMediaRestoreBatch,
+  runPublishedImageHealthCheck,
+} from './archiveMediaRestore.ts';
+import {
   appendItemRevision,
+  classifyNewsQueues,
+  getActivePipelineLockMeta,
   isNewsPipelineLocked,
   rediscoverRejectedPoliticalNews,
   runNewsPipeline,
@@ -42,9 +52,12 @@ import {
   deleteNewsAiKeyById,
   getPublicNewsAiConfig,
   getSearchProviderStatus,
+  readArchiveRestoreState,
   readNewsConfig,
   readNewsCoverTemplates,
   readNewsQueue,
+  readNewsSchedulerState,
+  readPersistentNewsLock,
   readPublishedNewsItems,
   readSiteControl,
   recordNewsKeyOutcome,
@@ -53,9 +66,11 @@ import {
   saveNewsAiConfig,
   setPrimaryNewsAiKey,
   updateNewsAiKey,
+  writeArchiveRestoreState,
   writeNewsConfig,
   writeNewsCoverTemplates,
   writeNewsQueue,
+  writeNewsSchedulerState,
   writePublishedNewsItems,
   writeSiteControl,
   type NewsRuntimeEnv,
@@ -244,11 +259,29 @@ export async function handleNewsAdminOverviewRequest(
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = toVaultAuth(auth.session);
 
-  const [config, publishedItems, queue] = await Promise.all([
+  const [config, publishedItems, queue, archiveRestore, schedulers, aiCfg, persistLock] = await Promise.all([
     readNewsConfig(env),
     readPublishedNewsItems(env),
     readNewsQueue(env, vaultAuth),
+    readArchiveRestoreState(env, vaultAuth),
+    readNewsSchedulerState(env, vaultAuth),
+    getPublicNewsAiConfig(env, vaultAuth).catch(() => null),
+    readPersistentNewsLock(env, vaultAuth).catch(() => null),
   ]);
+  const queues = classifyNewsQueues(queue.items);
+  const nowMs = Date.now();
+  const cooldownSources = config.sources.filter(
+    (s) => s.cooldownUntil && Date.parse(s.cooldownUntil) > nowMs
+  ).length;
+  const geminiActiveKeys = (aiCfg?.keys ?? []).filter((k) => k.enabled && k.status === 'active').length;
+  const geminiCooldownKeys = (aiCfg?.keys ?? []).filter(
+    (k) => k.cooldownUntil && Date.parse(k.cooldownUntil) > nowMs
+  ).length;
+  const lockMeta = getActivePipelineLockMeta() ?? (
+    persistLock && Date.parse(persistLock.expiresAt) > nowMs
+      ? { owner: persistLock.owner, expiresAt: persistLock.expiresAt }
+      : null
+  );
 
   const iraqNow = getIraqNowInfo();
   const todayKey = iraqNow.dateKey;
@@ -299,12 +332,16 @@ export async function handleNewsAdminOverviewRequest(
       todayPublished: publishedItems.filter((i) => getIraqDateKey(i.publishedAt || i.fetchedAt) === todayKey).length,
       review: queue.items.filter((i) => i.status === 'review').length,
       pendingAi: queue.items.filter((i) => i.status === 'pending_ai').length,
+      retryQueueCount: queues.retryQueue.length,
+      failedJobsCount: queues.failedJobs.length,
+      publicationReadyCount: queues.publicationReady.length,
       rejected: queue.items.filter((i) => i.status === 'rejected').length,
       archived: queue.items.filter((i) => i.status === 'archived').length,
       totalSources: config.sources.length,
       activeSources: config.sources.filter((s) => s.enabled && !s.excluded).length,
       okSources: config.sources.filter((s) => s.lastStatus === 'ok').length,
       errorSources: config.sources.filter((s) => s.lastStatus === 'error').length,
+      cooldownSources,
       discovered: m?.discovered ?? 0,
       timeAccepted: m?.timeAccepted ?? 0,
       rejectedOld: m?.rejectedOld ?? 0,
@@ -316,9 +353,9 @@ export async function handleNewsAdminOverviewRequest(
       arabCount: publishedItems.filter((i) => i.region === 'arab').length,
       globalCount: publishedItems.filter((i) => i.region === 'global').length,
       schedulerRunning: Boolean(runtimeMeta?.schedulerRunning && config.autoPublish.serverSchedulerEnabled && config.engineEnabled),
-      schedulerIntervalMinutes: Math.max(5, Math.min(180, config.autoPublish.intervalMinutes || 5)),
+      schedulerIntervalMinutes: Math.max(5, Math.min(180, config.autoPublish.intervalMinutes || 12)),
       lastAutoRunAt: runtimeMeta?.lastAutoRunAt ?? (m?.trigger === 'cron' ? m.at : config.lastRunAt),
-      nextScheduledRunAt: runtimeMeta?.nextScheduledRunAt ?? null,
+      nextScheduledRunAt: runtimeMeta?.nextScheduledRunAt ?? schedulers.tasks.fetch.nextDueAt ?? null,
       coversPreparedLastRun: m?.coversPrepared ?? 0,
       coverErrorsLastRun: m?.coverErrors ?? 0,
       withImagesCount,
@@ -337,12 +374,19 @@ export async function handleNewsAdminOverviewRequest(
       schedulerAlert: runtimeMeta?.schedulerAlert ?? null,
       lastFetchAt: config.lastRunAt ?? m?.at ?? null,
       lastPublishAt,
-      pipelineLocked: isNewsPipelineLocked(),
+      pipelineLocked: Boolean(isNewsPipelineLocked() || lockMeta),
+      lockOwner: lockMeta?.owner ?? null,
+      lockExpiresAt: lockMeta?.expiresAt ?? null,
+      geminiHealthy: Boolean(aiCfg?.hasKey && aiCfg.enabled && (aiCfg.lastTestStatus === 'ok' || geminiActiveKeys > 0)),
+      geminiActiveKeys,
+      geminiCooldownKeys,
       iraqNowIso: iraqNow.iso,
       iraqNowDisplay: iraqNow.display,
       cutoffDisplay: cutoffInfo.cutoffDisplay,
       cutoffIso: cutoffInfo.cutoffIso,
     },
+    archiveRestore: { ...archiveRestore, remainingCount: missingImageCount },
+    schedulers,
     searchProviderStatus,
     publishedItems,
     queueItems: queue.items,
@@ -350,6 +394,7 @@ export async function handleNewsAdminOverviewRequest(
     errorLogs: queue.logs.filter((l) => l.level === 'error' || l.level === 'warning'),
     runHistory: queue.runHistory ?? [],
   };
+  void getNewsCategoryLabel;
 
   return json({ ok: true, ...overview });
 }
@@ -593,7 +638,7 @@ export async function handleNewsPipelineRunRequest(
   const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
 
-  let body: { mode?: 'full' | 'ingest_only' | 'retry_queue'; forceRetryAll?: boolean } = {};
+  let body: { mode?: 'full' | 'ingest_only' | 'process_ai' | 'retry_queue' | 'publish_ready'; forceRetryAll?: boolean } = {};
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -601,8 +646,13 @@ export async function handleNewsPipelineRunRequest(
   }
 
   const mode =
-    body.mode === 'ingest_only' || body.mode === 'retry_queue' ? body.mode : 'full';
-  const trigger = mode === 'retry_queue' ? 'retry_queue' : 'manual';
+    body.mode === 'ingest_only' ||
+    body.mode === 'process_ai' ||
+    body.mode === 'retry_queue' ||
+    body.mode === 'publish_ready'
+      ? body.mode
+      : 'full';
+  const trigger = mode === 'retry_queue' ? 'retry_queue' : mode === 'process_ai' ? 'process_ai' : mode === 'publish_ready' ? 'publish_ready' : 'manual';
 
   const summary = await runNewsPipeline({
     env,
@@ -638,10 +688,34 @@ export async function handleNewsPipelineCronRequest(
     return json({ ok: true, skipped: true, message: 'النشر التلقائي معطّل في الإعدادات.' });
   }
 
+  let body: { mode?: string } = {};
+  try {
+    body = (await request.json()) as { mode?: string };
+  } catch {
+    body = {};
+  }
+
+  if (body.mode === 'archive_restore') {
+    const res = await runArchiveMediaRestoreBatch({ env, batchSize: 6 });
+    return json(res);
+  }
+  if (body.mode === 'image_health') {
+    const res = await runPublishedImageHealthCheck({ env, limit: 12 });
+    return json(res);
+  }
+
+  const mode =
+    body.mode === 'ingest_only' ||
+    body.mode === 'process_ai' ||
+    body.mode === 'retry_queue' ||
+    body.mode === 'publish_ready'
+      ? body.mode
+      : 'full';
+
   const summary = await runNewsPipeline({
     env,
     trigger: 'cron',
-    mode: 'full',
+    mode,
     geminiCaller,
   });
   return json(summary);
@@ -1261,5 +1335,298 @@ export async function handleNewsPipelineRediscoverRequest(
     limit: typeof body.limit === 'number' ? body.limit : 15,
   });
   return json(summary, 200);
+}
+
+/* ============================================================================
+ * PERSISTENT ARCHIVE MEDIA RESTORATION JOB (FOUNDER ONLY)
+ * ============================================================================ */
+export async function handleNewsArchiveRestoreRequest(
+  request: Request,
+  env: NewsRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = toVaultAuth(auth.session);
+
+  if (request.method === 'GET') {
+    const [state, publishedItems] = await Promise.all([
+      readArchiveRestoreState(env, vaultAuth),
+      readPublishedNewsItems(env),
+    ]);
+    const remainingCount = publishedItems.filter((i) => !i.imageUrl || !i.imageUrl.trim()).length;
+    return json({ ok: true, state: { ...state, remainingCount } });
+  }
+
+  if (request.method !== 'POST') {
+    return json({ ok: false, error: 'Method not allowed' }, 405);
+  }
+
+  let body: { action?: string; batchSize?: number; force?: boolean; autoEnabled?: boolean; intervalMinutes?: number } = {};
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    body = {};
+  }
+
+  const action = body.action || 'run';
+  const current = await readArchiveRestoreState(env, vaultAuth);
+
+  if (action === 'pause') {
+    const saved = await writeArchiveRestoreState(env, { ...current, status: 'paused', autoEnabled: false }, vaultAuth);
+    return json({ ok: true, state: saved, message: 'تم إيقاف مهمة استعادة صور الأرشيف مؤقتاً.' });
+  }
+  if (action === 'resume') {
+    const saved = await writeArchiveRestoreState(env, { ...current, status: 'idle', autoEnabled: true }, vaultAuth);
+    return json({ ok: true, state: saved, message: 'تم استئناف مهمة استعادة صور الأرشيف التلقائية.' });
+  }
+  if (action === 'configure') {
+    const saved = await writeArchiveRestoreState(
+      env,
+      {
+        ...current,
+        autoEnabled: typeof body.autoEnabled === 'boolean' ? body.autoEnabled : current.autoEnabled,
+        intervalMinutes:
+          typeof body.intervalMinutes === 'number' && body.intervalMinutes >= 10 && body.intervalMinutes <= 360
+            ? Math.round(body.intervalMinutes)
+            : current.intervalMinutes,
+        batchSize:
+          typeof body.batchSize === 'number' && body.batchSize >= 1 && body.batchSize <= 15
+            ? Math.round(body.batchSize)
+            : current.batchSize,
+      },
+      vaultAuth
+    );
+    return json({ ok: true, state: saved, message: 'تم حفظ إعدادات مهمة استعادة صور الأرشيف.' });
+  }
+  if (action === 'reset') {
+    const saved = await writeArchiveRestoreState(
+      env,
+      {
+        ...current,
+        status: 'idle',
+        cursorId: null,
+        lastError: null,
+      },
+      vaultAuth
+    );
+    return json({ ok: true, state: saved, message: 'تمت إعادة ضبط مؤشر المسح للبدء من جديد دون حذف أي بيانات.' });
+  }
+  if (action === 'health_check') {
+    const res = await runPublishedImageHealthCheck({
+      env,
+      authCtx: vaultAuth,
+      limit: typeof body.batchSize === 'number' ? body.batchSize : 12,
+    });
+    return json(res);
+  }
+
+  const res = await runArchiveMediaRestoreBatch({
+    env,
+    authCtx: vaultAuth,
+    batchSize: typeof body.batchSize === 'number' ? body.batchSize : current.batchSize,
+    force: Boolean(body.force),
+  });
+  return json(res);
+}
+
+/* ============================================================================
+ * DECOUPLED QUEUES & HEALTH MONITORING (FOUNDER ONLY)
+ * ============================================================================ */
+export async function handleNewsQueuesRequest(
+  request: Request,
+  env: NewsRuntimeEnv,
+  geminiCaller?: NewsGeminiCaller
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = toVaultAuth(auth.session);
+
+  if (request.method === 'GET') {
+    const queue = await readNewsQueue(env, vaultAuth);
+    const classified = classifyNewsQueues(queue.items);
+    return json({
+      ok: true,
+      counts: {
+        pendingFresh: classified.pendingFresh.length,
+        retryQueue: classified.retryQueue.length,
+        failedJobs: classified.failedJobs.length,
+        publicationReady: classified.publicationReady.length,
+        review: queue.items.filter((i) => i.status === 'review').length,
+      },
+      queues: {
+        pendingFresh: classified.pendingFresh.slice(0, 30),
+        retryQueue: classified.retryQueue.slice(0, 30),
+        failedJobs: classified.failedJobs.slice(0, 30),
+        publicationReady: classified.publicationReady.slice(0, 30),
+      },
+    });
+  }
+
+  if (request.method !== 'POST') {
+    return json({ ok: false, error: 'Method not allowed' }, 405);
+  }
+
+  let body: { action?: string } = {};
+  try {
+    body = (await request.json()) as { action?: string };
+  } catch {
+    body = {};
+  }
+
+  const action = body.action || '';
+  if (action === 'requeue_failed') {
+    const queue = await readNewsQueue(env, vaultAuth);
+    const classified = classifyNewsQueues(queue.items);
+    const failedIds = new Set(classified.failedJobs.map((i) => i.id));
+    const nowIso = new Date().toISOString();
+    let requeued = 0;
+    const nextItems = queue.items.map((item) => {
+      if (!failedIds.has(item.id)) return item;
+      requeued += 1;
+      return {
+        ...item,
+        aiAttempts: 0,
+        nextRetryAt: nowIso,
+        lastError: null,
+        updatedAt: nowIso,
+        revisions: appendItemRevision(item, {
+          at: nowIso,
+          actor: 'editor',
+          action: 'requeued',
+          summary: 'إعادة جدولة المهمة المتعثرة للمعالجة مجدداً.',
+        }),
+      };
+    });
+    const logs = appendNewsLog(queue.logs, {
+      level: 'info',
+      stage: 'queue',
+      message: `تمت إعادة جدولة ${requeued} مهام متعثرة إلى قائمة المعالجة.`,
+    });
+    await writeNewsQueue(env, { ...queue, items: nextItems, logs, updatedAt: nowIso }, vaultAuth);
+    return json({ ok: true, requeued, message: `تمت إعادة جدولة ${requeued} مهام للمعالجة.` });
+  }
+
+  if (action === 'run_process_ai' || action === 'run_retry_queue' || action === 'publish_ready') {
+    const mode = action === 'run_process_ai' ? 'process_ai' : action === 'run_retry_queue' ? 'retry_queue' : 'publish_ready';
+    const summary = await runNewsPipeline({
+      env,
+      trigger: mode,
+      mode,
+      forceRetryAll: mode === 'retry_queue',
+      geminiCaller,
+      authCtx: vaultAuth,
+    });
+    return json(summary);
+  }
+
+  return json({ ok: false, error: 'إجراء قائمة غير معروف.' }, 400);
+}
+
+export async function handleNewsHealthRequest(
+  request: Request,
+  env: NewsRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = toVaultAuth(auth.session);
+
+  const [config, publishedItems, queue, archiveRestore, schedulers, aiCfg, lock] = await Promise.all([
+    readNewsConfig(env),
+    readPublishedNewsItems(env),
+    readNewsQueue(env, vaultAuth),
+    readArchiveRestoreState(env, vaultAuth),
+    readNewsSchedulerState(env, vaultAuth),
+    getPublicNewsAiConfig(env, vaultAuth).catch(() => null),
+    readPersistentNewsLock(env, vaultAuth).catch(() => null),
+  ]);
+  const queues = classifyNewsQueues(queue.items);
+  const nowMs = Date.now();
+  const activeSources = config.sources.filter((s) => s.enabled && !s.excluded);
+  const okSources = activeSources.filter((s) => s.lastStatus === 'ok').length;
+  const errorSources = activeSources.filter((s) => s.lastStatus === 'error').length;
+  const cooldownSources = activeSources.filter(
+    (s) => s.cooldownUntil && Date.parse(s.cooldownUntil) > nowMs
+  ).length;
+  const missingImages = publishedItems.filter((i) => !i.imageUrl || !i.imageUrl.trim()).length;
+
+  return json({
+    ok: true,
+    checkedAt: new Date(nowMs).toISOString(),
+    engine: {
+      enabled: config.engineEnabled,
+      autoPublishEnabled: config.autoPublish.enabled,
+      serverSchedulerEnabled: Boolean(config.autoPublish.serverSchedulerEnabled),
+      intervalMinutes: config.autoPublish.intervalMinutes,
+      locked: Boolean(isNewsPipelineLocked() || (lock && Date.parse(lock.expiresAt) > nowMs)),
+      lock,
+      lastRunAt: config.lastRunAt,
+    },
+    sources: {
+      total: config.sources.length,
+      active: activeSources.length,
+      ok: okSources,
+      error: errorSources,
+      cooldown: cooldownSources,
+    },
+    gemini: {
+      enabled: Boolean(aiCfg?.enabled),
+      hasKey: Boolean(aiCfg?.hasKey),
+      storageBackend: aiCfg?.storageBackend ?? 'server_memory',
+      lastTestStatus: aiCfg?.lastTestStatus ?? 'untested',
+      lastTestError: aiCfg?.lastTestError ?? null,
+      activeKeys: (aiCfg?.keys ?? []).filter((k) => k.enabled && k.status === 'active').length,
+      invalidKeys: (aiCfg?.keys ?? []).filter((k) => k.status === 'invalid').length,
+      cooldownKeys: (aiCfg?.keys ?? []).filter((k) => k.cooldownUntil && Date.parse(k.cooldownUntil) > nowMs).length,
+    },
+    queues: {
+      pendingFresh: classifiedOrZero(queues.pendingFresh.length),
+      retryQueue: queues.retryQueue.length,
+      failedJobs: queues.failedJobs.length,
+      publicationReady: queues.publicationReady.length,
+      review: queue.items.filter((i) => i.status === 'review').length,
+    },
+    archiveRestore: { ...archiveRestore, remainingCount: missingImages },
+    schedulers,
+  });
+}
+
+function classifiedOrZero(n: number): number {
+  return Number.isFinite(n) ? n : 0;
+}
+
+export async function handleNewsSchedulersRequest(
+  request: Request,
+  env: NewsRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = toVaultAuth(auth.session);
+
+  if (request.method === 'GET') {
+    const schedulers = await readNewsSchedulerState(env, vaultAuth);
+    return json({ ok: true, schedulers });
+  }
+
+  if (request.method === 'PUT' || request.method === 'POST') {
+    let body: { taskId?: NewsSchedulerTaskId; enabled?: boolean; intervalMinutes?: number } = {};
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return json({ ok: false, error: 'بيانات الجدولة غير صالحة.' }, 400);
+    }
+    const schedulers = await readNewsSchedulerState(env, vaultAuth);
+    if (!body.taskId || !schedulers.tasks[body.taskId]) {
+      return json({ ok: false, error: 'معرف المهمة غير معروف.' }, 400);
+    }
+    const target = schedulers.tasks[body.taskId];
+    if (typeof body.enabled === 'boolean') target.enabled = body.enabled;
+    if (typeof body.intervalMinutes === 'number' && body.intervalMinutes >= 5 && body.intervalMinutes <= 360) {
+      target.intervalMinutes = Math.round(body.intervalMinutes);
+    }
+    const saved = await writeNewsSchedulerState(env, schedulers, vaultAuth);
+    return json({ ok: true, schedulers: saved });
+  }
+
+  return json({ ok: false, error: 'Method not allowed' }, 405);
 }
 

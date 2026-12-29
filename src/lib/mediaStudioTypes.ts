@@ -452,6 +452,9 @@ export interface DuplicateCheckResult {
   matches: DuplicateCheckMatch[];
   checkedArchiveCount: number;
   checkedAt: string;
+  archiveEmpty?: boolean;
+  archiveWarning?: string | null;
+  message?: string;
 }
 
 export interface EditorialStudioPublishPolicy {
@@ -530,6 +533,23 @@ export interface EditorialStudioBatchItem {
   updatedAt: string;
 }
 
+export interface EditorialStudioStageReport {
+  stage:
+    | 'validate_input'
+    | 'load_settings'
+    | 'load_archive'
+    | 'semantic_dedup'
+    | 'generate_plan'
+    | 'generate_articles'
+    | 'validate_content'
+    | 'save_draft'
+    | 'return_report';
+  labelAr: string;
+  status: 'ok' | 'warning' | 'failed' | 'skipped';
+  detail?: string;
+  at: string;
+}
+
 export interface EditorialStudioBatch {
   id: string;
   requestText: string;
@@ -544,6 +564,8 @@ export interface EditorialStudioBatch {
   savedCount: number;
   items: EditorialStudioBatchItem[];
   logs: Array<{ at: string; level: 'info' | 'warn' | 'error'; message: string }>;
+  stages?: EditorialStudioStageReport[];
+  archiveWarning?: string | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
