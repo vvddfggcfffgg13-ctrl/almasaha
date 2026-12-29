@@ -16,6 +16,7 @@ export type AiContentTaskType =
 
 export type AiErrorCode =
   | 'quota_exceeded'
+  | 'billing_error'
   | 'invalid_key'
   | 'model_not_found'
   | 'invalid_request'
@@ -25,6 +26,49 @@ export type AiErrorCode =
   | 'upstream_error'
   | 'network_error'
   | 'empty_response';
+
+export type AiErrorCategory =
+  | 'key'
+  | 'model'
+  | 'quota'
+  | 'billing'
+  | 'network'
+  | 'timeout'
+  | 'format'
+  | 'upstream'
+  | 'ok';
+
+export interface AiFailoverPolicy {
+  autoFailoverEnabled: boolean;
+  preferPrimary: boolean;
+}
+
+export interface AiDiagnosticEntry {
+  id: string;
+  at: string;
+  surface: 'editor' | 'ask' | 'test';
+  taskType?: AiContentTaskType;
+  provider: AiProviderId;
+  keyLabel: string;
+  model: string;
+  errorCode?: AiErrorCode | null;
+  errorCategory: AiErrorCategory;
+  httpStatus?: number | null;
+  message: string;
+  attemptedFailover: boolean;
+  failoverSucceeded?: boolean;
+  allFailed?: boolean;
+}
+
+export interface AiLastGenerationInfo {
+  at: string;
+  taskType: AiContentTaskType;
+  provider: AiProviderId;
+  keyLabel: string;
+  model: string;
+  failoverUsed: boolean;
+  attempts: number;
+}
 
 export interface AiChatMessage {
   role: 'user' | 'assistant';
@@ -55,10 +99,13 @@ export interface PublicAiKeyMetadata {
   provider: AiProviderId;
   model: string;
   enabled: boolean;
+  priority: number;
   maskedKey: string;
   createdAt: string;
   updatedAt: string;
   lastTestedAt: string | null;
+  lastSuccessAt: string | null;
+  lastUsedAt: string | null;
   lastStatus: 'untested' | 'ok' | 'error' | 'quota_exceeded';
   lastErrorCode?: AiErrorCode | null;
   lastError: string | null;
@@ -104,6 +151,9 @@ export interface AiConfigResponse {
   activeModel: string | null;
   askAlmasahaEnabled: boolean;
   showAiBadge: boolean;
+  failoverPolicy: AiFailoverPolicy;
+  lastGenerationInfo: AiLastGenerationInfo | null;
+  diagnosticLogs: AiDiagnosticEntry[];
   keys: PublicAiKeyMetadata[];
   providerStates: AiProviderStateSummary[];
   envFallbacks: EnvFallbackStatus[];
@@ -122,6 +172,30 @@ export interface AiKeyTestResponse {
   provider?: AiProviderId;
   model?: string;
   error?: string;
+  config?: AiConfigResponse;
+}
+
+export interface AiProviderTestAllItem {
+  keyId: string | null;
+  source: 'vault' | 'env';
+  label: string;
+  provider: AiProviderId;
+  model: string;
+  ok: boolean;
+  status: 'ok' | 'error' | 'quota_exceeded';
+  errorCode?: AiErrorCode;
+  httpStatus?: number;
+  suggestedModel?: string | null;
+  latencyMs: number;
+  error?: string;
+}
+
+export interface AiProviderTestAllResponse {
+  ok: boolean;
+  testedCount: number;
+  passedCount: number;
+  failedCount: number;
+  results: AiProviderTestAllItem[];
   config?: AiConfigResponse;
 }
 
@@ -234,6 +308,9 @@ export interface SmartEditorGeneratedDraft {
   editorialNotes?: string[];
   providerLabel: string;
   modelUsed: string;
+  failoverUsed?: boolean;
+  attemptsCount?: number;
+  attemptedProviders?: string[];
 }
 
 export const AI_TASK_TYPE_OPTIONS: Array<{

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import {
   handleAiConfigRequest,
+  handleAiConfigTestAllRequest,
   handleAiConfigTestRequest,
   handleAiModelsVerifyRequest,
   handleAiStatusRequest,
@@ -91,11 +92,29 @@ const geminiNodeCaller: GeminiServerCaller = async ({
       }>;
     };
 
-    if (interaction?.status === 'failed') {
-      throw new Error('Google Gemini interaction status failed.');
+    if (interaction?.status === 'failed' || interaction?.status === 'incomplete') {
+      throw new Error(`Google Gemini interaction status: ${interaction.status}.`);
     }
 
     return extractGeminiInteractionText(interaction);
+  } catch (err) {
+    if (err instanceof Error && typeof (err as { status?: number }).status === 'number') {
+      throw err;
+    }
+    const status = Number(
+      (err as { status?: number; statusCode?: number; response?: { status?: number } })?.status ??
+        (err as { statusCode?: number })?.statusCode ??
+        (err as { response?: { status?: number } })?.response?.status ??
+        0
+    );
+    const wrapped = new Error(err instanceof Error ? err.message : String(err));
+    if (err instanceof Error && err.name) {
+      wrapped.name = err.name;
+    }
+    if (status >= 400 && status < 600) {
+      (wrapped as { status?: number }).status = status;
+    }
+    throw wrapped;
   } finally {
     clearTimeout(timer);
   }
@@ -202,6 +221,20 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ error: 'تعذّر إتمام اختبار الاتصال.' });
+    }
+  });
+
+  // Founder-only test all enabled providers independently
+  app.post('/api/ai/config/test-all', async (req, res) => {
+    try {
+      const webRes = await handleAiConfigTestAllRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        geminiNodeCaller
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر إتمام اختبار جميع المزودات.' });
     }
   });
 

@@ -4,9 +4,11 @@ import type {
   AiConfigResponse,
   AiContentTaskType,
   AiErrorCode,
+  AiFailoverPolicy,
   AiKeyTestResponse,
   AiModelsVerificationResponse,
   AiProviderId,
+  AiProviderTestAllResponse,
   AskAlmasahaResponse,
   PublicAiStatusResponse,
   SmartEditorGeneratedDraft,
@@ -345,6 +347,32 @@ export async function deleteAiKey(id: string): Promise<AiConfigResponse> {
   return (await res.json()) as AiConfigResponse;
 }
 
+export async function updateAiFailoverPolicy(
+  policy: Partial<AiFailoverPolicy>
+): Promise<AiConfigResponse> {
+  const res = await founderFetch('/api/ai/config', {
+    method: 'PATCH',
+    body: { failoverPolicy: policy },
+    timeoutMs: 15_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر حفظ سياسة التبديل التلقائي.');
+  }
+  return (await res.json()) as AiConfigResponse;
+}
+
+export async function reorderAiKeys(orderedKeyIds: string[]): Promise<AiConfigResponse> {
+  const res = await founderFetch('/api/ai/config', {
+    method: 'PATCH',
+    body: { orderedKeyIds },
+    timeoutMs: 15_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر حفظ ترتيب أولوية المزودين.');
+  }
+  return (await res.json()) as AiConfigResponse;
+}
+
 export async function testAiKeyConnection(keyId?: string): Promise<AiKeyTestResponse> {
   const res = await founderFetch('/api/ai/config/test', {
     method: 'POST',
@@ -355,6 +383,18 @@ export async function testAiKeyConnection(keyId?: string): Promise<AiKeyTestResp
     throw await buildErrorFromResponse(res, 'تعذّر اختبار الاتصال.');
   }
   return (await res.json()) as AiKeyTestResponse;
+}
+
+export async function testAllAiProviders(): Promise<AiProviderTestAllResponse> {
+  const res = await founderFetch('/api/ai/config/test-all', {
+    method: 'POST',
+    body: {},
+    timeoutMs: 60_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر اختبار جميع المزودات المفعّلة.');
+  }
+  return (await res.json()) as AiProviderTestAllResponse;
 }
 
 export async function verifyAvailableModels(input: {
@@ -399,7 +439,7 @@ export async function generateSmartDraft(input: {
   const res = await founderFetch('/api/ai/editor', {
     method: 'POST',
     body: input,
-    timeoutMs: isLongTask ? 68_000 : 52_000,
+    timeoutMs: isLongTask ? 78_000 : 62_000,
   });
   if (!res.ok) {
     throw await buildErrorFromResponse(res, 'تعذّر توليد المسودة. يرجى المحاولة مجدداً.');

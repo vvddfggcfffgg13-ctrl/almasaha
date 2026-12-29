@@ -284,7 +284,9 @@ export function SmartEditorPanel({
       const fullSeoDesc = (draft.seoDescription || draft.excerpt || '').slice(0, 290);
 
       // STRICT SAFETY RULE: Always save as draft & hidden. NEVER auto-publish!
+      // Passing savedDraftArticle?.id prevents creating duplicate drafts on retry/re-save.
       const saved = await saveArticle({
+        id: savedDraftArticle?.id,
         title: draft.title.trim(),
         subtitle: draft.subtitle.trim(),
         excerpt: draft.excerpt.trim() || fullSeoDesc,
@@ -630,6 +632,14 @@ export function SmartEditorPanel({
                 <span className="text-[11px] text-ink-muted font-mono" dir="ltr">
                   {draft.providerLabel} · {draft.modelUsed}
                 </span>
+                {draft.failoverUsed && (
+                  <span
+                    className="px-2 py-0.5 rounded-md bg-sky-500/12 text-sky-700 dark:text-sky-300 text-[10px] font-semibold"
+                    title={draft.attemptedProviders?.join(' → ')}
+                  >
+                    تم التبديل تلقائياً لمزود احتياطي
+                  </span>
+                )}
               </div>
             </div>
 

@@ -11,8 +11,11 @@ import {
 } from './prompts.ts';
 import {
   AiProviderError,
+  errorCodeToCategory,
   extractJsonFromText,
+  isFailoverEligibleError,
   runAiCompletion,
+  sanitizeProviderErrorText,
   verifyGeminiModels,
   verifyOpenRouterModels,
 } from './providers.ts';
@@ -22,9 +25,14 @@ import {
   isValidProvider,
   type AiChatMessage,
   type AiContentTaskType,
+  type AiDiagnosticEntry,
+  type AiFailoverPolicy,
+  type AiLastGenerationInfo,
+  type AiProviderTestAllItem,
   type AiRuntimeEnv,
   type AskAlmasahaResponse,
   type GeminiServerCaller,
+  type ResolvedActiveCredential,
   type RetrievedMagazineItem,
   type SmartEditorBlock,
   type SmartEditorGeneratedDraft,
@@ -36,13 +44,229 @@ import {
   deleteKeyFromVault,
   getPublicAiConfig,
   getPublicAiStatus,
+  recordDiagnosticEvents,
+  recordKeyRuntimeOutcome,
   recordKeyTestResult,
+  reorderVaultKeys,
   resolveActiveCredential,
   resolveCredentialById,
+  resolveCredentialChain,
   setActiveKeyInVault,
+  updateFailoverPolicy,
   updateKeyInVault,
   updatePublicAiFlags,
+  type VaultAuthContext,
 } from './vault.ts';
+
+const MAX_FAILOVER_CANDIDATES = 5;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function summarizeCategoryArabic(code?: AiProviderError['code'] | null): string {
+  switch (code) {
+    case 'invalid_key':
+      return 'مفتاح غير صالح أو مرفوض';
+    case 'billing_error':
+      return 'الرصيد/الفوترة';
+    case 'quota_exceeded':
+    case 'rate_limited':
+      return 'تجاوز الحصة';
+    case 'model_not_found':
+      return 'النموذج غير متاح';
+    case 'timeout':
+      return 'انتهت المهلة';
+    case 'network_error':
+      return 'انقطاع الشبكة';
+    case 'empty_response':
+    case 'invalid_request':
+      return 'استجابة غير متوافقة';
+    default:
+      return 'خطأ مؤقت لدى المزود';
+  }
+}
+
+interface FailoverResult<T> {
+  result: T;
+  credential: ResolvedActiveCredential;
+  failoverUsed: boolean;
+  attemptsCount: number;
+  attemptedProviders: string[];
+}
+
+async function runWithFailover<T>(params: {
+  chain: ResolvedActiveCredential[];
+  policy: AiFailoverPolicy;
+  surface: 'editor' | 'ask';
+  taskType?: AiContentTaskType;
+  env: AiRuntimeEnv;
+  vaultAuth?: VaultAuthContext;
+  execute: (cred: ResolvedActiveCredential) => Promise<T>;
+  maxTotalBudgetMs: number;
+}): Promise<FailoverResult<T>> {
+  const candidates = (
+    params.policy.autoFailoverEnabled ? params.chain : params.chain.slice(0, 1)
+  ).slice(0, MAX_FAILOVER_CANDIDATES);
+
+  const startedAt = Date.now();
+  const diagEntries: Array<Omit<AiDiagnosticEntry, 'id' | 'at'>> = [];
+  const attemptedProviders: string[] = [];
+  const failureSummaries: string[] = [];
+  let lastError: AiProviderError | null = null;
+  let totalAttempts = 0;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const cred = candidates[i];
+    const hasMoreCandidates = i < candidates.length - 1;
+    const providerEntry = getProviderEntry(cred.provider);
+    const shortLabel = `${providerEntry?.shortLabel ?? cred.provider} (${cred.model})`;
+    attemptedProviders.push(shortLabel);
+
+    // Avoid blowing past Cloudflare edge timeout budgets on chained retries
+    if (i > 0 && Date.now() - startedAt > params.maxTotalBudgetMs) {
+      break;
+    }
+
+    const maxTriesForThisCandidate =
+      candidates.length === 1 ? 2 : 1; // 1 short retry only when no backup exists
+
+    for (let attemptIdx = 0; attemptIdx < maxTriesForThisCandidate; attemptIdx++) {
+      totalAttempts++;
+      try {
+        const result = await params.execute(cred);
+        const failoverUsed = i > 0;
+
+        if (cred.keyId) {
+          await recordKeyRuntimeOutcome(params.env, cred.keyId, { ok: true }, params.vaultAuth).catch(() => {});
+        }
+
+        // Only persist diagnostic entries when a failure/failover happened OR for Smart Editor tracking
+        if (failoverUsed) {
+          diagEntries.push({
+            surface: params.surface,
+            taskType: params.taskType,
+            provider: cred.provider,
+            keyLabel: cred.label,
+            model: cred.model,
+            errorCode: null,
+            errorCategory: 'ok',
+            httpStatus: 200,
+            message: `نجح التبديل التلقائي إلى ${cred.label} (${cred.model}) بعد تعثّر المزود السابق.`,
+            attemptedFailover: true,
+            failoverSucceeded: true,
+            allFailed: false,
+          });
+        }
+
+        const lastGenInfo: AiLastGenerationInfo | null =
+          params.surface === 'editor' && params.taskType
+            ? {
+                at: new Date().toISOString(),
+                taskType: params.taskType,
+                provider: cred.provider,
+                keyLabel: cred.label,
+                model: cred.model,
+                failoverUsed,
+                attempts: totalAttempts,
+              }
+            : null;
+
+        await recordDiagnosticEvents(params.env, diagEntries, lastGenInfo, params.vaultAuth);
+
+        return {
+          result,
+          credential: cred,
+          failoverUsed,
+          attemptsCount: totalAttempts,
+          attemptedProviders,
+        };
+      } catch (rawErr) {
+        const err =
+          rawErr instanceof AiProviderError
+            ? rawErr
+            : new AiProviderError(
+                sanitizeProviderErrorText(
+                  rawErr instanceof Error ? rawErr.message : String(rawErr),
+                  cred.apiKey
+                ) || 'حدث خطأ غير متوقع أثناء الاتصال بمزود الذكاء الاصطناعي.',
+                502,
+                'upstream_error'
+              );
+        lastError = err;
+
+        const isTransient = err.code === 'timeout' || err.code === 'network_error';
+        const willRetrySame = attemptIdx + 1 < maxTriesForThisCandidate && isTransient;
+        const willFailover = !willRetrySame && hasMoreCandidates && isFailoverEligibleError(err);
+
+        if (cred.keyId) {
+          await recordKeyRuntimeOutcome(
+            params.env,
+            cred.keyId,
+            {
+              ok: false,
+              status: err.code === 'quota_exceeded' ? 'quota_exceeded' : 'error',
+              errorCode: err.code,
+              errorMessage: err.message,
+            },
+            params.vaultAuth
+          ).catch(() => {});
+        }
+
+        diagEntries.push({
+          surface: params.surface,
+          taskType: params.taskType,
+          provider: cred.provider,
+          keyLabel: cred.label,
+          model: cred.model,
+          errorCode: err.code,
+          errorCategory: errorCodeToCategory(err.code),
+          httpStatus: err.httpStatus,
+          message: sanitizeProviderErrorText(err.message, cred.apiKey),
+          attemptedFailover: willFailover || i > 0,
+          failoverSucceeded: false,
+          allFailed: !willRetrySame && !willFailover,
+        });
+
+        failureSummaries.push(`${providerEntry?.shortLabel ?? cred.provider}: ${summarizeCategoryArabic(err.code)}`);
+
+        if (willRetrySame) {
+          await sleepMs(250);
+          continue;
+        }
+        if (willFailover) {
+          await sleepMs(200);
+          break; // advance to next backup candidate
+        }
+        // Not eligible for failover or no more candidates
+        await recordDiagnosticEvents(params.env, diagEntries, null, params.vaultAuth);
+        if (candidates.length > 1 && i > 0) {
+          throw new AiProviderError(
+            `جميع خدمات الذكاء الاصطناعي المتاحة غير متوفرة حالياً (${failureSummaries.join(' | ')}). راجع سجل التشخيص وإعدادات المزودين ثم أعد المحاولة.`,
+            err.status >= 400 && err.status < 600 ? err.status : 503,
+            err.code,
+            { httpStatus: err.httpStatus, suggestedModel: err.suggestedModel }
+          );
+        }
+        throw err;
+      }
+    }
+  }
+
+  await recordDiagnosticEvents(params.env, diagEntries, null, params.vaultAuth);
+  if (lastError) {
+    if (candidates.length > 1) {
+      throw new AiProviderError(
+        `جميع خدمات الذكاء الاصطناعي المتاحة غير متوفرة حالياً (${failureSummaries.join(' | ')}). راجع سجل التشخيص وإعدادات المزودين ثم أعد المحاولة.`,
+        lastError.status >= 400 && lastError.status < 600 ? lastError.status : 503,
+        lastError.code,
+        { httpStatus: lastError.httpStatus, suggestedModel: lastError.suggestedModel }
+      );
+    }
+    throw lastError;
+  }
+  throw new AiProviderError('لا توجد خدمات ذكاء اصطناعي متاحة حالياً.', 503, 'upstream_error');
+}
 
 const DEFAULT_EDITORIAL_CATEGORIES: Array<{ slug: string; name_ar: string }> = [
   { slug: 'philosophy', name_ar: 'الفكر والفلسفة' },
@@ -317,10 +541,10 @@ export async function handleAskAlmasahaRequest(
     poetryType: item.poetryType,
   });
 
-  const credential = await resolveActiveCredential(env);
+  const { chain, policy } = await resolveCredentialChain(env);
 
   // If no AI key is configured yet, return honest grounded search results (never fake AI replies)
-  if (!credential) {
+  if (chain.length === 0) {
     if (!searchRes.catalogAvailable) {
       const emptyRes: AskAlmasahaResponse = {
         answer:
@@ -377,23 +601,31 @@ export async function handleAskAlmasahaRequest(
     return jsonResponse(res, 200);
   }
 
-  const providerEntry = getProviderEntry(credential.provider);
-  const providerLabel = providerEntry?.shortLabel ?? credential.provider;
-
   try {
-    const rawAiText = await runAiCompletion({
-      provider: credential.provider,
-      model: credential.model,
-      apiKey: credential.apiKey,
-      systemInstruction: buildAskAlmasahaSystemInstruction(),
-      prompt: buildAskAlmasahaUserPrompt(question, matched, searchRes.catalogAvailable),
-      history,
-      jsonSchema: ASK_ALMASHA_JSON_SCHEMA,
-      expectJson: true,
-      taskMode: 'ask',
-      geminiCaller,
+    const failoverRes = await runWithFailover({
+      chain,
+      policy,
+      surface: 'ask',
+      env,
+      maxTotalBudgetMs: 32_000,
+      execute: (cred) =>
+        runAiCompletion({
+          provider: cred.provider,
+          model: cred.model,
+          apiKey: cred.apiKey,
+          systemInstruction: buildAskAlmasahaSystemInstruction(),
+          prompt: buildAskAlmasahaUserPrompt(question, matched, searchRes.catalogAvailable),
+          history,
+          jsonSchema: ASK_ALMASHA_JSON_SCHEMA,
+          expectJson: true,
+          taskMode: 'ask',
+          geminiCaller,
+        }),
     });
 
+    const providerEntry = getProviderEntry(failoverRes.credential.provider);
+    const providerLabel = providerEntry?.shortLabel ?? failoverRes.credential.provider;
+    const rawAiText = failoverRes.result;
     const parsed = extractJsonFromText(rawAiText);
     const hasSufficient =
       parsed && typeof parsed.hasSufficientContent === 'boolean'
@@ -580,9 +812,37 @@ export async function handleAiConfigRequest(
       const hasFlagUpdates =
         typeof body.askAlmasahaEnabled === 'boolean' || typeof body.showAiBadge === 'boolean';
       const hasActiveKeyUpdate = Object.prototype.hasOwnProperty.call(body, 'activeKeyId');
+      const hasFailoverPolicyUpdate =
+        body.failoverPolicy &&
+        typeof body.failoverPolicy === 'object' &&
+        !Array.isArray(body.failoverPolicy);
+      const hasOrderedKeysUpdate = Array.isArray(body.orderedKeyIds);
 
-      if (!hasFlagUpdates && !hasActiveKeyUpdate) {
+      if (!hasFlagUpdates && !hasActiveKeyUpdate && !hasFailoverPolicyUpdate && !hasOrderedKeysUpdate) {
         return jsonResponse({ error: 'لا توجد تعديلات صالحة للحفظ.' }, 400);
+      }
+
+      if (hasOrderedKeysUpdate) {
+        const cleanIds = (body.orderedKeyIds as unknown[])
+          .map((id) => sanitizeString(id, 64))
+          .filter(Boolean);
+        if (cleanIds.length > 0) {
+          await reorderVaultKeys(env, cleanIds, vaultAuth);
+        }
+      }
+
+      if (hasFailoverPolicyUpdate) {
+        const fp = body.failoverPolicy as Record<string, unknown>;
+        await updateFailoverPolicy(
+          env,
+          {
+            autoFailoverEnabled:
+              typeof fp.autoFailoverEnabled === 'boolean' ? fp.autoFailoverEnabled : undefined,
+            preferPrimary:
+              typeof fp.preferPrimary === 'boolean' ? fp.preferPrimary : undefined,
+          },
+          vaultAuth
+        );
       }
 
       if (hasActiveKeyUpdate) {
@@ -723,6 +983,25 @@ export async function handleAiConfigTestRequest(
         vaultAuth
       ).catch(() => {});
     }
+    await recordDiagnosticEvents(
+      env,
+      [
+        {
+          surface: 'test',
+          provider: credential.provider,
+          keyLabel: credential.label,
+          model: credential.model,
+          errorCode,
+          errorCategory: errorCodeToCategory(errorCode),
+          httpStatus,
+          message: sanitizeProviderErrorText(message, credential.apiKey),
+          attemptedFailover: false,
+          allFailed: false,
+        },
+      ],
+      null,
+      vaultAuth
+    );
     const config = await getPublicAiConfig(env, vaultAuth).catch(() => undefined);
     return jsonResponse(
       {
@@ -740,6 +1019,157 @@ export async function handleAiConfigTestRequest(
       200
     );
   }
+}
+
+/* ============================================================================
+ * 3a. FOUNDER-ONLY TEST ALL ENABLED PROVIDERS: POST /api/ai/config/test-all
+ * ============================================================================ */
+export async function handleAiConfigTestAllRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  geminiCaller?: GeminiServerCaller
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ error: auth.error }, auth.status);
+  }
+
+  const rl = checkRateLimit(request, `ai-test-all:${auth.session.userId}`, 6, 60_000);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: `يرجى الانتظار ${rl.retryAfterSec} ثانية قبل إعادة فحص جميع المزودات.` },
+      429
+    );
+  }
+
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+
+  const { chain, decryptionFailures } = await resolveCredentialChain(env, vaultAuth);
+  const results: AiProviderTestAllItem[] = [];
+  const diagEntries: Array<Omit<AiDiagnosticEntry, 'id' | 'at'>> = [];
+
+  for (const df of decryptionFailures) {
+    const msg = 'تعذّر فك تشفير هذا المفتاح. تحقق من قيمة AI_KEY_ENCRYPTION_SECRET أو أعد إدخاله.';
+    results.push({
+      keyId: df.keyId,
+      source: 'vault',
+      label: df.label,
+      provider: df.provider,
+      model: df.model,
+      ok: false,
+      status: 'error',
+      errorCode: 'invalid_key',
+      latencyMs: 0,
+      error: msg,
+    });
+    diagEntries.push({
+      surface: 'test',
+      provider: df.provider,
+      keyLabel: df.label,
+      model: df.model,
+      errorCode: 'invalid_key',
+      errorCategory: 'key',
+      httpStatus: null,
+      message: msg,
+      attemptedFailover: false,
+    });
+  }
+
+  for (const cred of chain.slice(0, 8)) {
+    const startedAt = Date.now();
+    try {
+      await runAiCompletion({
+        provider: cred.provider,
+        model: cred.model,
+        apiKey: cred.apiKey,
+        systemInstruction: 'أجب بكلمة واحدة فقط: متصل',
+        prompt: 'اختبار اتصال لمجلة المساحة',
+        taskMode: 'test',
+        geminiCaller,
+      });
+      const latencyMs = Date.now() - startedAt;
+      if (cred.keyId) {
+        await recordKeyTestResult(env, cred.keyId, 'ok', null, null, vaultAuth).catch(() => {});
+      }
+      results.push({
+        keyId: cred.keyId,
+        source: cred.source,
+        label: cred.label,
+        provider: cred.provider,
+        model: cred.model,
+        ok: true,
+        status: 'ok',
+        latencyMs,
+      });
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      const isProviderErr = err instanceof AiProviderError;
+      const isQuota = isProviderErr && err.code === 'quota_exceeded';
+      const message = sanitizeProviderErrorText(
+        err instanceof Error ? err.message : 'فشل الاتصال بمزود الذكاء الاصطناعي.',
+        cred.apiKey
+      );
+      const errorCode = isProviderErr ? err.code : 'upstream_error';
+      const httpStatus = isProviderErr ? err.httpStatus : 502;
+      const suggestedModel = isProviderErr ? err.suggestedModel : null;
+
+      if (cred.keyId) {
+        await recordKeyTestResult(
+          env,
+          cred.keyId,
+          isQuota ? 'quota_exceeded' : 'error',
+          message,
+          errorCode,
+          vaultAuth
+        ).catch(() => {});
+      }
+      diagEntries.push({
+        surface: 'test',
+        provider: cred.provider,
+        keyLabel: cred.label,
+        model: cred.model,
+        errorCode,
+        errorCategory: errorCodeToCategory(errorCode),
+        httpStatus,
+        message,
+        attemptedFailover: false,
+      });
+      results.push({
+        keyId: cred.keyId,
+        source: cred.source,
+        label: cred.label,
+        provider: cred.provider,
+        model: cred.model,
+        ok: false,
+        status: isQuota ? 'quota_exceeded' : 'error',
+        errorCode,
+        httpStatus,
+        suggestedModel,
+        latencyMs,
+        error: message,
+      });
+    }
+  }
+
+  await recordDiagnosticEvents(env, diagEntries, null, vaultAuth);
+  const config = await getPublicAiConfig(env, vaultAuth).catch(() => undefined);
+  const passedCount = results.filter((r) => r.ok).length;
+  const failedCount = results.length - passedCount;
+
+  return jsonResponse(
+    {
+      ok: passedCount > 0,
+      testedCount: results.length,
+      passedCount,
+      failedCount,
+      results,
+      config,
+    },
+    200
+  );
 }
 
 /* ============================================================================
@@ -890,8 +1320,8 @@ export async function handleSmartEditorRequest(
     accessToken: auth.session.token,
     userId: auth.session.userId,
   };
-  const credential = await resolveActiveCredential(env, vaultAuth);
-  if (!credential) {
+  const { chain, policy } = await resolveCredentialChain(env, vaultAuth);
+  if (chain.length === 0) {
     return jsonResponse(
       {
         error:
@@ -921,42 +1351,56 @@ export async function handleSmartEditorRequest(
       ? 'editor_long'
       : 'editor_short';
 
+  const systemInstruction = buildSmartEditorSystemInstruction(categories);
+  const userPrompt = buildSmartEditorUserPrompt({
+    taskType,
+    prompt,
+    length,
+    preferredCategorySlug: categoryMap.has(preferredCategorySlug)
+      ? preferredCategorySlug
+      : undefined,
+    toneNote,
+    previousTitle,
+    currentDraft: currentDraftRaw,
+    archiveItems,
+  });
+
   try {
-    const rawOutput = await runAiCompletion({
-      provider: credential.provider,
-      model: credential.model,
-      apiKey: credential.apiKey,
-      systemInstruction: buildSmartEditorSystemInstruction(categories),
-      prompt: buildSmartEditorUserPrompt({
-        taskType,
-        prompt,
-        length,
-        preferredCategorySlug: categoryMap.has(preferredCategorySlug)
-          ? preferredCategorySlug
-          : undefined,
-        toneNote,
-        previousTitle,
-        currentDraft: currentDraftRaw,
-        archiveItems,
-      }),
-      history,
-      jsonSchema: SMART_EDITOR_JSON_SCHEMA,
-      expectJson: true,
-      taskMode,
-      geminiCaller,
+    const failoverRes = await runWithFailover({
+      chain,
+      policy,
+      surface: 'editor',
+      taskType,
+      env,
+      vaultAuth,
+      maxTotalBudgetMs: taskMode === 'editor_long' ? 58_000 : 46_000,
+      execute: async (cred) => {
+        const rawOutput = await runAiCompletion({
+          provider: cred.provider,
+          model: cred.model,
+          apiKey: cred.apiKey,
+          systemInstruction,
+          prompt: userPrompt,
+          history,
+          jsonSchema: SMART_EDITOR_JSON_SCHEMA,
+          expectJson: true,
+          taskMode,
+          geminiCaller,
+        });
+        const parsedJson = extractJsonFromText(rawOutput);
+        if (!parsedJson) {
+          throw new AiProviderError(
+            'أعاد النموذج نصاً غير مطابق للصيغة التحريرية المطلوبة (JSON).',
+            502,
+            'empty_response'
+          );
+        }
+        return parsedJson;
+      },
     });
 
-    const parsed = extractJsonFromText(rawOutput);
-    if (!parsed) {
-      return jsonResponse(
-        {
-          error:
-            'أعاد النموذج نصاً غير مطابق للصيغة التحريرية المطلوبة. جرّب إعادة المحاولة أو التبديل إلى نموذج آخر.',
-          code: 'upstream_error',
-        },
-        502
-      );
-    }
+    const parsed = failoverRes.result;
+    const winningCredential = failoverRes.credential;
 
     const defaultKindForTask: SmartEditorGeneratedDraft['targetKind'] =
       taskType === 'poem'
@@ -1055,7 +1499,7 @@ export async function handleSmartEditorRequest(
       .slice(0, 12);
 
     const editorialNotes = sanitizeStringArray(parsed.editorialNotes, 15, 500);
-    const providerEntry = getProviderEntry(credential.provider);
+    const providerEntry = getProviderEntry(winningCredential.provider);
     const title =
       sanitizeString(parsed.title, 220) ||
       sanitizeString(currentDraftRaw?.title, 220) ||
@@ -1086,26 +1530,16 @@ export async function handleSmartEditorRequest(
         sanitizeString(parsed.copyrightNotice, 400) ||
         'يُرجى التحقق البشري من دقة المراجع والروابط وحقوق النشر قبل الاعتماد النهائي للنشر.',
       topicIdeas,
-      providerLabel: providerEntry?.shortLabel ?? credential.provider,
-      modelUsed: credential.model,
+      providerLabel: providerEntry?.shortLabel ?? winningCredential.provider,
+      modelUsed: winningCredential.model,
+      failoverUsed: failoverRes.failoverUsed,
+      attemptsCount: failoverRes.attemptsCount,
+      attemptedProviders: failoverRes.attemptedProviders,
     };
 
     return jsonResponse(draft, 200);
   } catch (err) {
     if (err instanceof AiProviderError) {
-      if (
-        credential.keyId &&
-        (err.code === 'quota_exceeded' || err.code === 'invalid_key' || err.code === 'model_not_found' || err.code === 'timeout')
-      ) {
-        await recordKeyTestResult(
-          env,
-          credential.keyId,
-          err.code === 'quota_exceeded' ? 'quota_exceeded' : 'error',
-          err.message,
-          err.code,
-          vaultAuth
-        ).catch(() => {});
-      }
       return jsonResponse(
         {
           error: err.message,

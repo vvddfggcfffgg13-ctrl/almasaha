@@ -11,8 +11,11 @@ import {
   isAllowedModelForProvider,
   isValidProvider,
   type AiConfigResponse,
+  type AiDiagnosticEntry,
   type AiErrorCode,
+  type AiFailoverPolicy,
   type AiFlagsStorageBackend,
+  type AiLastGenerationInfo,
   type AiProviderId,
   type AiProviderStateSummary,
   type AiRuntimeEnv,
@@ -24,6 +27,7 @@ import {
   type ResolvedActiveCredential,
   type StoredAiKeyRecord,
 } from './types.ts';
+import { sanitizeProviderErrorText } from './providers.ts';
 
 const KV_VAULT_KEY = 'almasaha:ai_vault:v1';
 const KV_PUBLIC_FLAGS_KEY = 'almasaha:ai_public_flags:v1';
@@ -49,6 +53,12 @@ interface PublicFlagsPayload {
 let memoryVaultJson: string | null = null;
 let memoryPublicFlags: PublicFlagsPayload | null = null;
 
+const MAX_DIAGNOSTIC_LOGS = 30;
+const DEFAULT_FAILOVER_POLICY: AiFailoverPolicy = {
+  autoFailoverEnabled: true,
+  preferPrimary: true,
+};
+
 function createEmptyVault(): AiVaultState {
   return {
     version: 1,
@@ -56,6 +66,9 @@ function createEmptyVault(): AiVaultState {
     keys: [],
     askAlmasahaEnabled: true,
     showAiBadge: true,
+    failoverPolicy: { ...DEFAULT_FAILOVER_POLICY },
+    lastGenerationInfo: null,
+    diagnosticLogs: [],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -108,13 +121,44 @@ function normalizeVaultState(parsed: unknown): AiVaultState {
   if (!Array.isArray(obj.keys)) {
     throw new Error('قائمة المفاتيح في خزنة الإعدادات تالفة أو غير صالحة.');
   }
-  const keys: StoredAiKeyRecord[] = obj.keys.map((raw) => {
+  const keys: StoredAiKeyRecord[] = obj.keys.map((raw, idx) => {
     const rec = raw as StoredAiKeyRecord;
     return {
       ...rec,
       enabled: typeof rec.enabled === 'boolean' ? rec.enabled : true,
+      priority: typeof rec.priority === 'number' && Number.isFinite(rec.priority) ? rec.priority : idx,
+      lastSuccessAt: typeof rec.lastSuccessAt === 'string' ? rec.lastSuccessAt : null,
+      lastUsedAt: typeof rec.lastUsedAt === 'string' ? rec.lastUsedAt : null,
     };
   });
+  const rawPolicy = obj.failoverPolicy;
+  const failoverPolicy: AiFailoverPolicy = {
+    autoFailoverEnabled:
+      typeof rawPolicy?.autoFailoverEnabled === 'boolean'
+        ? rawPolicy.autoFailoverEnabled
+        : DEFAULT_FAILOVER_POLICY.autoFailoverEnabled,
+    preferPrimary:
+      typeof rawPolicy?.preferPrimary === 'boolean'
+        ? rawPolicy.preferPrimary
+        : DEFAULT_FAILOVER_POLICY.preferPrimary,
+  };
+  const diagnosticLogs: AiDiagnosticEntry[] = Array.isArray(obj.diagnosticLogs)
+    ? obj.diagnosticLogs
+        .filter((d): d is AiDiagnosticEntry => Boolean(d && typeof d === 'object' && typeof d.message === 'string'))
+        .slice(0, MAX_DIAGNOSTIC_LOGS)
+        .map((d) => ({
+          ...d,
+          message: sanitizeProviderErrorText(d.message),
+        }))
+    : [];
+  const rawLastGen = obj.lastGenerationInfo;
+  const lastGenerationInfo: AiLastGenerationInfo | null =
+    rawLastGen &&
+    typeof rawLastGen === 'object' &&
+    typeof rawLastGen.at === 'string' &&
+    typeof rawLastGen.provider === 'string'
+      ? rawLastGen
+      : null;
   return {
     version: 1,
     activeKeyId: typeof obj.activeKeyId === 'string' ? obj.activeKeyId : null,
@@ -122,6 +166,9 @@ function normalizeVaultState(parsed: unknown): AiVaultState {
     askAlmasahaEnabled:
       typeof obj.askAlmasahaEnabled === 'boolean' ? obj.askAlmasahaEnabled : true,
     showAiBadge: typeof obj.showAiBadge === 'boolean' ? obj.showAiBadge : true,
+    failoverPolicy,
+    lastGenerationInfo,
+    diagnosticLogs,
     updatedAt: typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : new Date().toISOString(),
   };
 }
@@ -567,7 +614,20 @@ async function writeVault(
   memoryVaultJson = serialized;
 }
 
-function toPublicKey(record: StoredAiKeyRecord, activeKeyId: string | null): PublicAiKeyMetadata {
+function sortKeysByPriority(keys: StoredAiKeyRecord[]): StoredAiKeyRecord[] {
+  return [...keys].sort((a, b) => {
+    const pa = typeof a.priority === 'number' && Number.isFinite(a.priority) ? a.priority : 9999;
+    const pb = typeof b.priority === 'number' && Number.isFinite(b.priority) ? b.priority : 9999;
+    if (pa !== pb) return pa - pb;
+    return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+  });
+}
+
+function toPublicKey(
+  record: StoredAiKeyRecord,
+  activeKeyId: string | null,
+  fallbackIndex = 0
+): PublicAiKeyMetadata {
   const isEnabled = record.enabled !== false;
   return {
     id: record.id,
@@ -575,10 +635,16 @@ function toPublicKey(record: StoredAiKeyRecord, activeKeyId: string | null): Pub
     provider: record.provider,
     model: record.model,
     enabled: isEnabled,
+    priority:
+      typeof record.priority === 'number' && Number.isFinite(record.priority)
+        ? record.priority
+        : fallbackIndex,
     maskedKey: record.maskedKey,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     lastTestedAt: record.lastTestedAt,
+    lastSuccessAt: record.lastSuccessAt ?? (record.lastStatus === 'ok' ? record.lastTestedAt : null),
+    lastUsedAt: record.lastUsedAt ?? null,
     lastStatus: record.lastStatus,
     lastErrorCode: record.lastErrorCode ?? null,
     lastError: record.lastError,
@@ -685,7 +751,7 @@ export async function getPublicAiConfig(
     );
   }
 
-  const visibleKeys = vault.keys.filter((k) => isValidProvider(k.provider));
+  const visibleKeys = sortKeysByPriority(vault.keys.filter((k) => isValidProvider(k.provider)));
   const activeRecord =
     visibleKeys.find((k) => k.id === vault.activeKeyId && k.enabled !== false) ?? null;
 
@@ -714,6 +780,7 @@ export async function getPublicAiConfig(
   }
 
   const providerStates = buildProviderStates(visibleKeys, activeRecord, envFallbacks);
+  const failoverPolicy: AiFailoverPolicy = vault.failoverPolicy ?? { ...DEFAULT_FAILOVER_POLICY };
 
   return {
     storageBackend,
@@ -729,7 +796,10 @@ export async function getPublicAiConfig(
     activeModel,
     askAlmasahaEnabled: vault.askAlmasahaEnabled,
     showAiBadge: vault.showAiBadge,
-    keys: visibleKeys.map((k) => toPublicKey(k, activeRecord?.id ?? null)),
+    failoverPolicy,
+    lastGenerationInfo: vault.lastGenerationInfo ?? null,
+    diagnosticLogs: (vault.diagnosticLogs ?? []).slice(0, MAX_DIAGNOSTIC_LOGS),
+    keys: visibleKeys.map((k, idx) => toPublicKey(k, activeRecord?.id ?? null, idx)),
     providerStates,
     envFallbacks,
     providers: AI_PROVIDER_CATALOG,
@@ -811,37 +881,66 @@ export async function updatePublicAiFlags(
   return getPublicAiConfig(env, authCtx);
 }
 
-export async function resolveActiveCredential(
+/**
+ * Returns the ordered failover chain of all enabled decrypted credentials:
+ *   1. Primary active key (when preferPrimary !== false)
+ *   2. Remaining enabled vault keys sorted by priority ascending
+ *   3. Configured server env fallbacks (GEMINI_API_KEY, OPENROUTER_API_KEY) not duplicating a vault key
+ */
+export async function resolveCredentialChain(
   env: AiRuntimeEnv,
   authCtx?: VaultAuthContext
-): Promise<ResolvedActiveCredential | null> {
+): Promise<{ chain: ResolvedActiveCredential[]; policy: AiFailoverPolicy; decryptionFailures: Array<{ keyId: string; label: string; provider: AiProviderId; model: string }> }> {
   let vault: AiVaultState | null = null;
   try {
     vault = await readVault(env, authCtx);
   } catch {
     vault = null;
   }
-  const secret = getEncryptionSecret(env);
 
-  if (vault?.activeKeyId) {
-    const record = vault.keys.find(
-      (k) => k.id === vault!.activeKeyId && isValidProvider(k.provider) && k.enabled !== false
+  const secret = getEncryptionSecret(env);
+  const policy: AiFailoverPolicy = vault?.failoverPolicy ?? { ...DEFAULT_FAILOVER_POLICY };
+  const chain: ResolvedActiveCredential[] = [];
+  const seenFingerprints = new Set<string>();
+  const decryptionFailures: Array<{ keyId: string; label: string; provider: AiProviderId; model: string }> = [];
+
+  if (vault && vault.keys.length > 0) {
+    const enabledKeys = sortKeysByPriority(
+      vault.keys.filter((k) => isValidProvider(k.provider) && k.enabled !== false)
     );
-    if (record) {
+
+    let ordered = enabledKeys;
+    if (policy.preferPrimary !== false && vault.activeKeyId) {
+      const primaryIdx = enabledKeys.findIndex((k) => k.id === vault!.activeKeyId);
+      if (primaryIdx > 0) {
+        const [primary] = enabledKeys.splice(primaryIdx, 1);
+        ordered = [primary, ...enabledKeys];
+      }
+    }
+
+    for (const record of ordered) {
       try {
-        const plainKey = await decryptApiKey(record.encryptedKey, secret);
-        if (plainKey.trim()) {
-          return {
-            source: 'vault',
-            keyId: record.id,
-            label: record.label,
-            provider: record.provider,
-            model: record.model,
-            apiKey: plainKey.trim(),
-          };
-        }
+        const plainKey = (await decryptApiKey(record.encryptedKey, secret)).trim();
+        if (!plainKey) continue;
+        const fp = record.keyFingerprint || (await fingerprintApiKey(plainKey));
+        const dedupKey = `${record.provider}:${fp}`;
+        if (seenFingerprints.has(dedupKey)) continue;
+        seenFingerprints.add(dedupKey);
+        chain.push({
+          source: 'vault',
+          keyId: record.id,
+          label: record.label,
+          provider: record.provider,
+          model: record.model,
+          apiKey: plainKey,
+        });
       } catch {
-        // Fall through to env fallback if decryption fails (e.g. rotated secret)
+        decryptionFailures.push({
+          keyId: record.id,
+          label: record.label,
+          provider: record.provider,
+          model: record.model,
+        });
       }
     }
   }
@@ -860,19 +959,30 @@ export async function resolveActiveCredential(
   ];
 
   for (const item of envMap) {
-    if (item.key) {
-      return {
-        source: 'env',
-        keyId: null,
-        label: item.label,
-        provider: item.provider,
-        model: getDefaultModel(item.provider),
-        apiKey: item.key,
-      };
-    }
+    if (!item.key) continue;
+    const fp = await fingerprintApiKey(item.key);
+    const dedupKey = `${item.provider}:${fp}`;
+    if (seenFingerprints.has(dedupKey)) continue;
+    seenFingerprints.add(dedupKey);
+    chain.push({
+      source: 'env',
+      keyId: null,
+      label: item.label,
+      provider: item.provider,
+      model: getDefaultModel(item.provider),
+      apiKey: item.key,
+    });
   }
 
-  return null;
+  return { chain, policy, decryptionFailures };
+}
+
+export async function resolveActiveCredential(
+  env: AiRuntimeEnv,
+  authCtx?: VaultAuthContext
+): Promise<ResolvedActiveCredential | null> {
+  const { chain } = await resolveCredentialChain(env, authCtx);
+  return chain[0] ?? null;
 }
 
 export async function resolveCredentialById(
@@ -965,18 +1075,25 @@ export async function addKeyToVault(
   const encryptedKey = await encryptApiKey(cleanKey, secret);
   const now = new Date().toISOString();
   const isEnabled = input.enabled !== false;
+  const maxPriority = vault.keys.reduce(
+    (max, k) => (typeof k.priority === 'number' && k.priority > max ? k.priority : max),
+    -1
+  );
   const newRecord: StoredAiKeyRecord = {
     id: generateKeyId(),
     label: cleanLabel,
     provider: input.provider,
     model,
     enabled: isEnabled,
+    priority: maxPriority + 1,
     maskedKey: maskApiKey(cleanKey),
     encryptedKey,
     keyFingerprint,
     createdAt: now,
     updatedAt: now,
     lastTestedAt: null,
+    lastSuccessAt: null,
+    lastUsedAt: null,
     lastStatus: 'untested',
     lastError: null,
   };
@@ -1124,6 +1241,47 @@ export async function deleteKeyFromVault(
   return getPublicAiConfig(env, authCtx);
 }
 
+export async function updateFailoverPolicy(
+  env: AiRuntimeEnv,
+  patch: Partial<AiFailoverPolicy>,
+  authCtx?: VaultAuthContext
+): Promise<AiConfigResponse> {
+  const vault = await readVault(env, authCtx);
+  const current = vault.failoverPolicy ?? { ...DEFAULT_FAILOVER_POLICY };
+  vault.failoverPolicy = {
+    autoFailoverEnabled:
+      typeof patch.autoFailoverEnabled === 'boolean'
+        ? patch.autoFailoverEnabled
+        : current.autoFailoverEnabled,
+    preferPrimary:
+      typeof patch.preferPrimary === 'boolean' ? patch.preferPrimary : current.preferPrimary,
+  };
+  await writeVault(env, vault, authCtx);
+  return getPublicAiConfig(env, authCtx);
+}
+
+export async function reorderVaultKeys(
+  env: AiRuntimeEnv,
+  orderedIds: string[],
+  authCtx?: VaultAuthContext
+): Promise<AiConfigResponse> {
+  const vault = await readVault(env, authCtx);
+  const rankMap = new Map<string, number>();
+  orderedIds.forEach((id, idx) => {
+    if (typeof id === 'string' && id.trim() && !rankMap.has(id)) {
+      rankMap.set(id, idx);
+    }
+  });
+  let nextFallback = rankMap.size;
+  const sorted = sortKeysByPriority(vault.keys).map((k) => {
+    const rank = rankMap.has(k.id) ? rankMap.get(k.id)! : nextFallback++;
+    return { ...k, priority: rank, updatedAt: new Date().toISOString() };
+  });
+  vault.keys = sortKeysByPriority(sorted).map((k, idx) => ({ ...k, priority: idx }));
+  await writeVault(env, vault, authCtx);
+  return getPublicAiConfig(env, authCtx);
+}
+
 export async function recordKeyTestResult(
   env: AiRuntimeEnv,
   keyId: string,
@@ -1135,13 +1293,91 @@ export async function recordKeyTestResult(
   const vault = await readVault(env, authCtx);
   const idx = vault.keys.findIndex((k) => k.id === keyId);
   if (idx === -1) return;
+  const now = new Date().toISOString();
   vault.keys[idx] = {
     ...vault.keys[idx],
-    lastTestedAt: new Date().toISOString(),
+    lastTestedAt: now,
+    lastSuccessAt: status === 'ok' ? now : vault.keys[idx].lastSuccessAt ?? null,
     lastStatus: status,
     lastErrorCode: status === 'ok' ? null : errorCode,
-    lastError: errorMessage ? errorMessage.slice(0, 400) : null,
-    updatedAt: new Date().toISOString(),
+    lastError: errorMessage ? sanitizeProviderErrorText(errorMessage).slice(0, 400) : null,
+    updatedAt: now,
   };
   await writeVault(env, vault, authCtx);
+}
+
+export async function recordKeyRuntimeOutcome(
+  env: AiRuntimeEnv,
+  keyId: string,
+  outcome:
+    | { ok: true }
+    | { ok: false; status: 'error' | 'quota_exceeded'; errorCode: AiErrorCode; errorMessage: string },
+  authCtx?: VaultAuthContext
+): Promise<void> {
+  const vault = await readVault(env, authCtx);
+  const idx = vault.keys.findIndex((k) => k.id === keyId);
+  if (idx === -1) return;
+  const now = new Date().toISOString();
+  if (outcome.ok) {
+    vault.keys[idx] = {
+      ...vault.keys[idx],
+      lastUsedAt: now,
+      lastSuccessAt: now,
+      lastStatus: 'ok',
+      lastErrorCode: null,
+      lastError: null,
+      updatedAt: now,
+    };
+  } else {
+    vault.keys[idx] = {
+      ...vault.keys[idx],
+      lastUsedAt: now,
+      lastStatus: outcome.status,
+      lastErrorCode: outcome.errorCode,
+      lastError: sanitizeProviderErrorText(outcome.errorMessage).slice(0, 400),
+      updatedAt: now,
+    };
+  }
+  await writeVault(env, vault, authCtx);
+}
+
+export async function recordDiagnosticEvents(
+  env: AiRuntimeEnv,
+  entries: Array<Omit<AiDiagnosticEntry, 'id' | 'at'>>,
+  lastGenerationInfo?: AiLastGenerationInfo | null,
+  authCtx?: VaultAuthContext
+): Promise<void> {
+  if (entries.length === 0 && !lastGenerationInfo) return;
+  // Never persist diagnostic writes when no durable vault or auth context is available
+  const backend = resolveVaultStorageBackend(env, authCtx);
+  if (backend === 'supabase_vault' && !getSupabaseConfig(env)?.serviceRoleKey && !authCtx?.accessToken) {
+    return;
+  }
+  try {
+    const vault = await readVault(env, authCtx);
+    const now = new Date().toISOString();
+    const formatted: AiDiagnosticEntry[] = entries.map((entry, idx) => ({
+      id: `diag-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      at: now,
+      surface: entry.surface,
+      taskType: entry.taskType,
+      provider: entry.provider,
+      keyLabel: String(entry.keyLabel || entry.provider).slice(0, 80),
+      model: String(entry.model || '').slice(0, 120),
+      errorCode: entry.errorCode ?? null,
+      errorCategory: entry.errorCategory,
+      httpStatus: entry.httpStatus ?? null,
+      message: sanitizeProviderErrorText(entry.message || '').slice(0, 260),
+      attemptedFailover: Boolean(entry.attemptedFailover),
+      failoverSucceeded: entry.failoverSucceeded,
+      allFailed: entry.allFailed,
+    }));
+    vault.diagnosticLogs = [...formatted, ...(vault.diagnosticLogs ?? [])].slice(0, MAX_DIAGNOSTIC_LOGS);
+    if (lastGenerationInfo) {
+      vault.lastGenerationInfo = lastGenerationInfo;
+    }
+    await writeVault(env, vault, authCtx);
+  } catch {
+    // Diagnostic logging must never break user generation or leak errors
+  }
 }

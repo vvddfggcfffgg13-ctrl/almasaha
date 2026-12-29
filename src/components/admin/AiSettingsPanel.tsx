@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   EyeOff,
   KeyRound,
@@ -24,8 +29,11 @@ import {
   addAiKey,
   deleteAiKey,
   fetchAiConfig,
+  reorderAiKeys,
   setActiveAiKey,
   testAiKeyConnection,
+  testAllAiProviders,
+  updateAiFailoverPolicy,
   updateAiFlags,
   updateAiKey,
   verifyAvailableModels,
@@ -33,9 +41,11 @@ import {
 import {
   DEFAULT_AI_PROVIDER_CATALOG,
   type AiConfigResponse,
+  type AiErrorCategory,
   type AiErrorCode,
   type AiModelsVerificationResponse,
   type AiProviderId,
+  type AiProviderTestAllResponse,
   type PublicAiKeyMetadata,
 } from '../../lib/aiTypes';
 
@@ -43,6 +53,8 @@ function errorCodeLabel(code?: AiErrorCode | null): string | null {
   switch (code) {
     case 'invalid_key':
       return 'مفتاح غير صالح أو مرفوض';
+    case 'billing_error':
+      return 'الرصيد غير كافٍ أو الفوترة متوقفة';
     case 'model_not_found':
       return 'النموذج غير متوفر';
     case 'timeout':
@@ -63,6 +75,29 @@ function errorCodeLabel(code?: AiErrorCode | null): string | null {
       return 'عطل مؤقت لدى المزود';
     default:
       return null;
+  }
+}
+
+function categoryBadge(category: AiErrorCategory): { label: string; cls: string } {
+  switch (category) {
+    case 'ok':
+      return { label: 'نجاح تبديل', cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' };
+    case 'key':
+      return { label: 'المفتاح', cls: 'bg-rose-500/12 text-rose-700 dark:text-rose-300' };
+    case 'billing':
+      return { label: 'الفوترة', cls: 'bg-rose-500/12 text-rose-700 dark:text-rose-300' };
+    case 'quota':
+      return { label: 'الحصة', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' };
+    case 'model':
+      return { label: 'النموذج', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' };
+    case 'network':
+      return { label: 'الشبكة', cls: 'bg-sky-500/12 text-sky-700 dark:text-sky-300' };
+    case 'timeout':
+      return { label: 'المهلة', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' };
+    case 'format':
+      return { label: 'الصيغة', cls: 'bg-purple-500/12 text-purple-700 dark:text-purple-300' };
+    default:
+      return { label: 'خادم المزود', cls: 'bg-surface-subtle text-ink-secondary' };
   }
 }
 
@@ -133,13 +168,18 @@ export function AiSettingsPanel() {
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Live model verification & per-key diagnostics
+  // Live model verification, test-all & per-key diagnostics
   const [checkingModels, setCheckingModels] = useState<string | null>(null);
   const [formModelsResult, setFormModelsResult] = useState<AiModelsVerificationResponse | null>(null);
   const [keyModelsResults, setKeyModelsResults] = useState<Record<string, AiModelsVerificationResponse>>({});
   const [keyTestDiagnostics, setKeyTestDiagnostics] = useState<
     Record<string, { errorCode?: AiErrorCode; httpStatus?: number; suggestedModel?: string | null }>
   >({});
+  const [testingAll, setTestingAll] = useState(false);
+  const [testAllResult, setTestAllResult] = useState<AiProviderTestAllResponse | null>(null);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [reordering, setReordering] = useState(false);
+  const [showDiagLogs, setShowDiagLogs] = useState(false);
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -518,6 +558,64 @@ export function AiSettingsPanel() {
       toast(err instanceof Error ? err.message : 'تعذّر تحديث خيار عرض العلامة.', 'error');
     } finally {
       setSavingFlags(null);
+    }
+  };
+
+  const handleUpdatePolicy = async (patch: { autoFailoverEnabled?: boolean; preferPrimary?: boolean }) => {
+    if (!config || savingPolicy) return;
+    setSavingPolicy(true);
+    try {
+      const updated = await updateAiFailoverPolicy(patch);
+      setConfig(updated);
+      toast('تم حفظ سياسة التبديل التلقائي والأولوية بنجاح.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر حفظ سياسة التبديل التلقائي.', 'error');
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleMoveKeyPriority = async (index: number, direction: 'up' | 'down') => {
+    if (!config || reordering) return;
+    const targetIdx = direction === 'up' ? index - 1 : index + 1;
+    if (targetIdx < 0 || targetIdx >= config.keys.length) return;
+    const ids = config.keys.map((k) => k.id);
+    const [moved] = ids.splice(index, 1);
+    ids.splice(targetIdx, 0, moved);
+    setReordering(true);
+    try {
+      const updated = await reorderAiKeys(ids);
+      setConfig(updated);
+      toast('تم تحديث ترتيب أولوية المزودين وحفظه بنجاح.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث ترتيب الأولوية.', 'error');
+    } finally {
+      setReordering(false);
+    }
+  };
+
+  const handleTestAll = async () => {
+    if (testingAll) return;
+    setTestingAll(true);
+    setTestAllResult(null);
+    try {
+      const res = await testAllAiProviders();
+      setTestAllResult(res);
+      if (res.config) setConfig(res.config);
+      if (res.testedCount === 0) {
+        toast('لا توجد مفاتيح مفعّلة لاختبارها حالياً.', 'error');
+      } else if (res.failedCount === 0) {
+        toast(`نجح اختبار جميع المزودات (${res.passedCount}/${res.testedCount}).`, 'success');
+      } else {
+        toast(
+          `نجح ${res.passedCount} من أصل ${res.testedCount} مزود. راجع تفاصيل الفشل أدناه.`,
+          'error'
+        );
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر اختبار جميع المزودات.', 'error');
+    } finally {
+      setTestingAll(false);
     }
   };
 
@@ -1026,11 +1124,147 @@ export function AiSettingsPanel() {
         </div>
       </form>
 
+      {/* Failover Policy & Last Generation Info */}
+      {config && (
+        <section className="admin-glass-panel p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+                <Activity className="w-4 h-4 text-accent" />
+                <span>التبديل التلقائي بين المزودين وسجل آخر توليد</span>
+              </h3>
+              <p className="text-xs text-ink-secondary leading-relaxed max-w-2xl">
+                عند تعثّر المزود الرئيسي (انتهاء مهلة، حصة، عطل مؤقت أو خطأ مفتاح/نموذج)، ينتقل
+                النظام تلقائياً إلى المزود الاحتياطي المفعّل التالي حسب الأولوية، دون تكرار المسودات
+                أو إيقاف عمل المحرر الذكي.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={testingAll}
+              onClick={() => void handleTestAll()}
+              className="ios-tap min-h-[38px] px-4 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {testingAll ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Wifi className="w-3.5 h-3.5" />
+              )}
+              <span>{testingAll ? 'جارٍ اختبار الجميع...' : 'اختبار جميع المزودات المفعّلة'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <label className="p-3.5 rounded-xl bg-surface/65 hairline flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={savingPolicy}
+                checked={config.failoverPolicy?.autoFailoverEnabled !== false}
+                onChange={(e) =>
+                  void handleUpdatePolicy({ autoFailoverEnabled: e.target.checked })
+                }
+                className="mt-0.5 rounded accent-[var(--brand-accent)]"
+              />
+              <span className="space-y-0.5">
+                <span className="text-xs font-bold text-ink block">تفعيل التبديل التلقائي</span>
+                <span className="text-[11px] text-ink-muted block">
+                  تجربة المزودين الاحتياطيين تلقائياً عند تعثّر المزود الحالي.
+                </span>
+              </span>
+            </label>
+
+            <label className="p-3.5 rounded-xl bg-surface/65 hairline flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={savingPolicy}
+                checked={config.failoverPolicy?.preferPrimary !== false}
+                onChange={(e) => void handleUpdatePolicy({ preferPrimary: e.target.checked })}
+                className="mt-0.5 rounded accent-[var(--brand-accent)]"
+              />
+              <span className="space-y-0.5">
+                <span className="text-xs font-bold text-ink block">العودة التلقائية للرئيسي</span>
+                <span className="text-[11px] text-ink-muted block">
+                  تبدأ كل عملية جديدة بالمفتاح الرئيسي النشط بمجرد عودته للعمل.
+                </span>
+              </span>
+            </label>
+
+            <div className="p-3.5 rounded-xl bg-surface/65 hairline space-y-1">
+              <p className="text-[11px] text-ink-muted">آخر مزود أنتج مسودة بنجاح</p>
+              {config.lastGenerationInfo ? (
+                <>
+                  <p className="text-xs font-bold text-ink font-mono" dir="ltr">
+                    {config.lastGenerationInfo.provider} · {config.lastGenerationInfo.model}
+                  </p>
+                  <p className="text-[11px] text-ink-secondary">
+                    {new Date(config.lastGenerationInfo.at).toLocaleString('ar-IQ')}
+                    {config.lastGenerationInfo.failoverUsed
+                      ? ` · تبديل تلقائي (${config.lastGenerationInfo.attempts} محاولات)`
+                      : ' · من المحاولة الأولى'}
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs text-ink-muted">لم تُسجّل عملية توليد بعد.</p>
+              )}
+            </div>
+          </div>
+
+          {testAllResult && (
+            <div className="p-3.5 rounded-xl bg-surface/75 hairline space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-ink">
+                  نتائج اختبار جميع المزودات المفعّلة ({testAllResult.passedCount} ناجح /{' '}
+                  {testAllResult.failedCount} فاشل)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTestAllResult(null)}
+                  className="text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  إغلاق
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {testAllResult.results.map((item, idx) => (
+                  <div
+                    key={`${item.keyId ?? item.provider}-${idx}`}
+                    className={`p-2.5 rounded-lg hairline text-xs space-y-1 ${
+                      item.ok ? 'bg-emerald-500/8 border-emerald-500/25' : 'bg-rose-500/8 border-rose-500/25'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-ink truncate">{item.label}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                          item.ok
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {item.ok ? `متصل (${item.latencyMs}ms)` : errorCodeLabel(item.errorCode) ?? 'فشل'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-ink-muted font-mono truncate" dir="ltr">
+                      {item.provider} · {item.model}
+                    </p>
+                    {!item.ok && item.error && (
+                      <p className="text-[11px] text-rose-700 dark:text-rose-300 leading-relaxed">
+                        {item.error}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Vault keys list */}
       <section className="admin-glass-panel p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-ink">
-            المفاتيح المحفوظة ({config?.keys.length ?? 0})
+            المفاتيح المحفوظة وترتيب الأولوية ({config?.keys.length ?? 0})
           </h3>
           {config && config.activeSource !== 'none' && (
             <button
@@ -1060,7 +1294,7 @@ export function AiSettingsPanel() {
           </p>
         ) : (
           <div className="space-y-3">
-            {config?.keys.map((k) => {
+            {config?.keys.map((k, keyIdx) => {
               const diag = keyTestDiagnostics[k.id];
               const effectiveErrorCode = diag?.errorCode ?? k.lastErrorCode ?? null;
               const st = statusMeta(k.lastStatus, effectiveErrorCode);
@@ -1081,11 +1315,14 @@ export function AiSettingsPanel() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-1.5 py-0.5 rounded bg-surface-subtle text-ink-muted text-[10px] font-bold">
+                          أولوية #{keyIdx + 1}
+                        </span>
                         <span className="text-sm font-bold text-ink">{k.label}</span>
                         {k.isActive && (
                           <span className="px-2 py-0.5 rounded-md bg-accent text-white text-[11px] font-semibold inline-flex items-center gap-1">
                             <CheckCircle2 className="w-3 h-3" />
-                            نشط
+                            رئيسي نشط
                           </span>
                         )}
                         {k.enabled === false && (
@@ -1105,11 +1342,16 @@ export function AiSettingsPanel() {
                       <p className="text-xs text-ink-secondary font-mono" dir="ltr">
                         {provLabel} · {k.model} · {k.maskedKey}
                       </p>
-                      {k.lastTestedAt && (
-                        <p className="text-[11px] text-ink-muted">
-                          آخر اختبار: {new Date(k.lastTestedAt).toLocaleString('ar-IQ')}
-                        </p>
-                      )}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-muted">
+                        {k.lastTestedAt && (
+                          <span>آخر اختبار: {new Date(k.lastTestedAt).toLocaleString('ar-IQ')}</span>
+                        )}
+                        {k.lastSuccessAt && (
+                          <span className="text-emerald-700 dark:text-emerald-400">
+                            آخر اتصال ناجح: {new Date(k.lastSuccessAt).toLocaleString('ar-IQ')}
+                          </span>
+                        )}
+                      </div>
                       {k.lastError && (
                         <p className="text-xs text-rose-700 dark:text-rose-300 leading-relaxed pt-0.5">
                           {k.lastError}
@@ -1133,6 +1375,30 @@ export function AiSettingsPanel() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {config.keys.length > 1 && (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={reordering || keyIdx === 0}
+                            onClick={() => void handleMoveKeyPriority(keyIdx, 'up')}
+                            aria-label="رفع الأولوية"
+                            title="رفع الأولوية"
+                            className="ios-tap min-h-[34px] px-2 rounded-lg admin-glass-subtle-btn text-xs cursor-pointer disabled:opacity-35"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reordering || keyIdx === config.keys.length - 1}
+                            onClick={() => void handleMoveKeyPriority(keyIdx, 'down')}
+                            aria-label="خفض الأولوية"
+                            title="خفض الأولوية"
+                            className="ios-tap min-h-[34px] px-2 rounded-lg admin-glass-subtle-btn text-xs cursor-pointer disabled:opacity-35"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                       {!k.isActive && (
                         <button
                           type="button"
@@ -1140,7 +1406,7 @@ export function AiSettingsPanel() {
                           onClick={() => handleActivate(k.id)}
                           className="ios-tap min-h-[34px] px-3 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                         >
-                          تفعيل
+                          تعيين كرئيسي
                         </button>
                       )}
                       <button
@@ -1282,6 +1548,78 @@ export function AiSettingsPanel() {
           </div>
         )}
       </section>
+
+      {/* Internal Provider Diagnostics & Failover Log (Secret-free, founder-only) */}
+      {config && (
+        <section className="admin-glass-panel p-5 sm:p-6 space-y-3">
+          <button
+            type="button"
+            onClick={() => setShowDiagLogs((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-3 text-right cursor-pointer"
+          >
+            <div className="space-y-0.5">
+              <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+                <Activity className="w-4 h-4 text-accent" />
+                <span>سجل تشخيص الأخطاء والتبديل التلقائي ({config.diagnosticLogs?.length ?? 0})</span>
+              </h3>
+              <p className="text-[11px] text-ink-muted">
+                سجل داخلي للمؤسس فقط يوثّق أخطاء المزودين وعمليات التبديل التلقائي دون حفظ أي مفاتيح أو أسرار.
+              </p>
+            </div>
+            {showDiagLogs ? (
+              <ChevronUp className="w-4 h-4 text-ink-muted shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-ink-muted shrink-0" />
+            )}
+          </button>
+
+          {showDiagLogs && (
+            (config.diagnosticLogs?.length ?? 0) === 0 ? (
+              <p className="text-xs text-ink-muted py-3 text-center">
+                لا توجد أحداث أخطاء أو تبديل تلقائي مسجّلة حتى الآن.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                {config.diagnosticLogs.map((log) => {
+                  const badge = categoryBadge(log.errorCategory);
+                  return (
+                    <div
+                      key={log.id}
+                      className="p-3 rounded-xl bg-surface/65 hairline space-y-1 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                          <span className="font-bold text-ink">{log.keyLabel}</span>
+                          <span className="text-[10px] text-ink-muted font-mono" dir="ltr">
+                            {log.provider} · {log.model}
+                          </span>
+                          {log.httpStatus && (
+                            <span className="px-1.5 py-0.5 rounded bg-surface-subtle text-[10px] text-ink-muted font-mono" dir="ltr">
+                              HTTP {log.httpStatus}
+                            </span>
+                          )}
+                          {log.attemptedFailover && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 text-[10px] font-semibold">
+                              {log.failoverSucceeded ? 'نجح البديل' : log.allFailed ? 'فشلت جميع الخدمات' : 'تحوّل لبديل'}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-ink-muted">
+                          {new Date(log.at).toLocaleString('ar-IQ')}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-ink-secondary leading-relaxed">{log.message}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          )}
+        </section>
+      )}
 
       {/* Server Environment Fallbacks */}
       {config && (

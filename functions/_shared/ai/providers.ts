@@ -1,6 +1,7 @@
 import {
   getDefaultModel,
   type AiChatMessage,
+  type AiErrorCategory,
   type AiErrorCode,
   type AiModelsVerificationResponse,
   type AiProviderId,
@@ -110,15 +111,135 @@ function suggestAlternativeModel(provider: AiProviderId, failedModel: string): s
   return fallback;
 }
 
+/**
+ * Redacts API keys, bearer tokens, and raw credential patterns from any provider error text.
+ */
+export function sanitizeProviderErrorText(raw: string, apiKey?: string): string {
+  let out = String(raw ?? '');
+  if (apiKey && apiKey.trim().length >= 6) {
+    out = out.split(apiKey.trim()).join('[REDACTED]');
+  }
+  out = out
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
+    .replace(/sk-[A-Za-z0-9._-]{16,}/g, '[REDACTED_KEY]')
+    .replace(/(["']?(?:api[_-]?key|x-goog-api-key|authorization|token|secret)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED]');
+  return out.replace(/\s+/g, ' ').trim().slice(0, 260);
+}
+
+export function errorCodeToCategory(code?: AiErrorCode | null): AiErrorCategory {
+  switch (code) {
+    case 'invalid_key':
+      return 'key';
+    case 'model_not_found':
+      return 'model';
+    case 'quota_exceeded':
+    case 'rate_limited':
+      return 'quota';
+    case 'billing_error':
+      return 'billing';
+    case 'network_error':
+      return 'network';
+    case 'timeout':
+      return 'timeout';
+    case 'empty_response':
+      return 'format';
+    case 'invalid_request':
+      return 'format';
+    case 'payload_too_large':
+    case 'upstream_error':
+      return 'upstream';
+    default:
+      return 'upstream';
+  }
+}
+
+export function isFailoverEligibleError(err: AiProviderError): boolean {
+  switch (err.code) {
+    case 'timeout':
+    case 'network_error':
+    case 'upstream_error':
+    case 'quota_exceeded':
+    case 'billing_error':
+    case 'rate_limited':
+    case 'empty_response':
+    case 'model_not_found':
+    case 'invalid_key':
+      return true;
+    case 'payload_too_large':
+      return false;
+    case 'invalid_request':
+      // Allow failover when one provider rejects schema/format parameters that another supports
+      return err.httpStatus === 400 || err.httpStatus === 422;
+    default:
+      return true;
+  }
+}
+
+function isNetworkErrorLike(err: unknown): boolean {
+  const msg = String(
+    (err as { message?: string; code?: string; cause?: { code?: string; message?: string } })?.message ?? err ?? ''
+  ).toLowerCase();
+  const code = String(
+    (err as { code?: string; cause?: { code?: string } })?.code ??
+      (err as { cause?: { code?: string } })?.cause?.code ??
+      ''
+  ).toUpperCase();
+  if (
+    code === 'ENOTFOUND' ||
+    code === 'ECONNRESET' ||
+    code === 'ECONNREFUSED' ||
+    code === 'EAI_AGAIN' ||
+    code === 'ETIMEDOUT' ||
+    code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    code === 'UND_ERR_SOCKET'
+  ) {
+    return true;
+  }
+  return (
+    msg.includes('fetch failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network error') ||
+    msg.includes('networkerror') ||
+    msg.includes('socket hang up') ||
+    msg.includes('enotfound') ||
+    msg.includes('econnreset') ||
+    msg.includes('econnrefused') ||
+    msg.includes('dns')
+  );
+}
+
+function extractConciseErrorReason(rawBody: string, apiKey?: string): string {
+  const trimmed = (rawBody || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      error?: { message?: string; status?: string } | string;
+      message?: string;
+    };
+    const msg =
+      typeof parsed?.error === 'string'
+        ? parsed.error
+        : parsed?.error?.message || parsed?.message || '';
+    if (msg) return sanitizeProviderErrorText(msg, apiKey).slice(0, 140);
+  } catch {
+    // Plain-text body
+  }
+  return sanitizeProviderErrorText(trimmed, apiKey).slice(0, 140);
+}
+
 export function classifyHttpError(
   provider: AiProviderId,
   providerLabel: string,
   status: number,
   rawBody: string,
-  modelName?: string
+  modelName?: string,
+  apiKey?: string
 ): AiProviderError {
-  const lower = (rawBody || '').toLowerCase();
+  const safeBody = sanitizeProviderErrorText(rawBody || '', apiKey);
+  const lower = safeBody.toLowerCase();
   const suggestedModel = modelName ? suggestAlternativeModel(provider, modelName) : null;
+  const conciseReason = extractConciseErrorReason(rawBody, apiKey);
 
   // Invalid / expired / malformed API key (Gemini often returns HTTP 400 INVALID_ARGUMENT API_KEY_INVALID)
   if (
@@ -127,7 +248,8 @@ export function classifyHttpError(
     lower.includes('api key not valid') ||
     lower.includes('invalid api key') ||
     lower.includes('invalid_api_key') ||
-    lower.includes('unauthorized')
+    lower.includes('unauthorized') ||
+    lower.includes('user not found')
   ) {
     return new AiProviderError(
       `مفتاح API غير صالح أو منتهي الصلاحية لدى ${providerLabel}. يرجى التحقق من المفتاح المحفوظ في الإعدادات.`,
@@ -144,6 +266,24 @@ export function classifyHttpError(
       403,
       'invalid_key',
       { httpStatus: status }
+    );
+  }
+
+  // Billing / insufficient credits / payment required (OpenRouter 402, Gemini billing disabled)
+  if (
+    status === 402 ||
+    lower.includes('insufficient credits') ||
+    lower.includes('insufficient_funds') ||
+    lower.includes('payment required') ||
+    lower.includes('billing') ||
+    lower.includes('credit balance') ||
+    lower.includes('free tier is not available')
+  ) {
+    return new AiProviderError(
+      `لا يوجد رصيد كافٍ أو الفوترة غير مفعّلة لهذا الحساب لدى ${providerLabel}. يمكنك التبديل إلى نموذج مجاني أو مزود احتياطي مفعّل.`,
+      402,
+      'billing_error',
+      { httpStatus: status, suggestedModel }
     );
   }
 
@@ -194,6 +334,16 @@ export function classifyHttpError(
     );
   }
 
+  // Network / DNS / connectivity errors
+  if (isNetworkErrorLike(safeBody)) {
+    return new AiProviderError(
+      `تعذّر الاتصال بخادم ${providerLabel} بسبب مشكلة في الشبكة أو الوصول.`,
+      503,
+      'network_error',
+      { httpStatus: status || 503, suggestedModel }
+    );
+  }
+
   // Payload too large
   if (status === 413 || lower.includes('payload too large') || lower.includes('context length')) {
     return new AiProviderError(
@@ -205,7 +355,7 @@ export function classifyHttpError(
   }
 
   // Bad request (schema, unsupported parameter, invalid model format)
-  if (status === 400 || lower.includes('invalid_argument')) {
+  if (status === 400 || status === 422 || lower.includes('invalid_argument')) {
     const mentionsModel = lower.includes('model');
     if (mentionsModel) {
       const hint = suggestedModel ? ` النموذج المقترح: ${suggestedModel}.` : '';
@@ -216,9 +366,10 @@ export function classifyHttpError(
         { httpStatus: status, suggestedModel }
       );
     }
+    const reasonSuffix = conciseReason ? ` (${conciseReason})` : '';
     return new AiProviderError(
-      `تعذّر قبول صيغة الطلب لدى ${providerLabel}. تحقق من توافق النموذج وإعدادات الطلب ثم أعد المحاولة.`,
-      400,
+      `تعذّر قبول صيغة الطلب لدى ${providerLabel}. تحقق من توافق النموذج وإعدادات الطلب ثم أعد المحاولة.${reasonSuffix}`,
+      status === 422 ? 422 : 400,
       'invalid_request',
       { httpStatus: status, suggestedModel }
     );
@@ -226,8 +377,10 @@ export function classifyHttpError(
 
   // Upstream temporary unavailability / server errors
   if (status === 500 || status === 502 || status === 503 || lower.includes('overloaded') || lower.includes('unavailable')) {
+    const statusNote = status ? `HTTP ${status}` : '';
+    const detail = [statusNote, conciseReason].filter(Boolean).join(' — ');
     return new AiProviderError(
-      `خادم ${providerLabel} غير مستقر أو مزدحم حالياً. أعد المحاولة بعد قليل أو بدّل إلى نموذج/مزود آخر.`,
+      `خادم ${providerLabel} غير مستقر أو أرجع خطأً مؤقتاً${detail ? ` (${detail})` : ''}. أعد المحاولة بعد قليل أو بدّل إلى نموذج/مزود آخر.`,
       status === 503 ? 503 : 502,
       'upstream_error',
       { httpStatus: status, suggestedModel }
@@ -235,7 +388,7 @@ export function classifyHttpError(
   }
 
   return new AiProviderError(
-    `تعذّر الحصول على استجابة مكتملة من ${providerLabel}. يرجى المحاولة مجدداً.`,
+    `تعذّر الحصول على استجابة مكتملة من ${providerLabel}${status ? ` (HTTP ${status})` : ''}. يرجى المحاولة مجدداً.`,
     502,
     'upstream_error',
     { httpStatus: status }
@@ -349,7 +502,7 @@ async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promi
 
   const rawText = await res.text();
   if (!res.ok) {
-    throw classifyHttpError('gemini', 'Google Gemini', res.status, rawText, params.model);
+    throw classifyHttpError('gemini', 'Google Gemini', res.status, rawText, params.model, params.apiKey);
   }
 
   let parsed: {
@@ -371,7 +524,7 @@ async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promi
     );
   }
 
-  if (parsed.status === 'failed') {
+  if (parsed.status === 'failed' || parsed.status === 'incomplete') {
     throw new AiProviderError(
       'توقّفت عملية التوليد لدى Google Gemini قبل إكمال النص. أعد المحاولة أو عدّل الطلب.',
       502,
@@ -396,14 +549,29 @@ async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promi
 /**
  * Strictly allowlisted OpenRouter chat completions host (prevents SSRF).
  */
+function buildCompactJsonSchemaGuide(schema: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(schema);
+  } catch {
+    return '{}';
+  }
+}
+
 async function callOpenRouter(params: UnifiedAiCallParams): Promise<string> {
   const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
   const label = 'OpenRouter';
   const { timeoutMs } = resolveTaskSettings('openrouter', params.model, params.taskMode);
 
   const messages: Array<{ role: string; content: string }> = [];
-  if (params.systemInstruction) {
-    messages.push({ role: 'system', content: params.systemInstruction });
+  let systemContent = params.systemInstruction ?? '';
+  if (params.expectJson && params.jsonSchema) {
+    const schemaGuide = buildCompactJsonSchemaGuide(params.jsonSchema);
+    systemContent = systemContent
+      ? `${systemContent}\n\nالتزم التزاماً صارماً ببنية JSON التالية وأعد كائن JSON فقط بدون أي شرح أو علامات Markdown خارج الكائن:\n${schemaGuide}`
+      : `أعد كائن JSON صالحاً فقط يطابق البنية التالية بدون أي شرح إضافي:\n${schemaGuide}`;
+  }
+  if (systemContent) {
+    messages.push({ role: 'system', content: systemContent });
   }
   for (const h of (params.history ?? []).slice(-10)) {
     if ((h.role === 'user' || h.role === 'assistant') && h.content.trim()) {
@@ -462,7 +630,7 @@ async function callOpenRouter(params: UnifiedAiCallParams): Promise<string> {
       if (withJsonFormat && res.status === 400 && /response_format|json|unsupported/i.test(rawText)) {
         return executeAttempt(false);
       }
-      throw classifyHttpError('openrouter', label, res.status, rawText, params.model);
+      throw classifyHttpError('openrouter', label, res.status, rawText, params.model, params.apiKey);
     }
 
     let parsed: {
@@ -486,7 +654,8 @@ async function callOpenRouter(params: UnifiedAiCallParams): Promise<string> {
         label,
         typeof parsed.error.code === 'number' ? parsed.error.code : 502,
         parsed.error.message || rawText,
-        params.model
+        params.model,
+        params.apiKey
       );
     }
 
@@ -563,9 +732,25 @@ export async function runAiCompletion(params: UnifiedAiCallParams): Promise<stri
           }
         );
       }
-      const status = (err as { status?: number })?.status ?? 502;
+      const numericStatus = Number(
+        (err as { status?: number; statusCode?: number; code?: number })?.status ??
+          (err as { statusCode?: number })?.statusCode ??
+          0
+      );
+      if (!numericStatus && isNetworkErrorLike(err)) {
+        throw new AiProviderError(
+          'تعذّر الاتصال بخادم Google Gemini بسبب مشكلة في الشبكة أو الوصول.',
+          503,
+          'network_error',
+          {
+            httpStatus: 503,
+            suggestedModel: suggestAlternativeModel('gemini', params.model),
+          }
+        );
+      }
+      const status = numericStatus >= 400 && numericStatus < 600 ? numericStatus : 502;
       const msg = err instanceof Error ? err.message : String(err);
-      throw classifyHttpError('gemini', 'Google Gemini', status, msg, params.model);
+      throw classifyHttpError('gemini', 'Google Gemini', status, msg, params.model, params.apiKey);
     }
   }
 
@@ -617,7 +802,7 @@ export async function verifyGeminiModels(
 
   const rawText = await res.text();
   if (!res.ok) {
-    const classified = classifyHttpError('gemini', 'Google Gemini', res.status, rawText, checkedModel ?? undefined);
+    const classified = classifyHttpError('gemini', 'Google Gemini', res.status, rawText, checkedModel ?? undefined, apiKey);
     return {
       ok: false,
       provider: 'gemini',
@@ -737,7 +922,7 @@ export async function verifyOpenRouterModels(
 
   const rawText = await res.text();
   if (!res.ok) {
-    const classified = classifyHttpError('openrouter', 'OpenRouter', res.status, rawText, checkedModel ?? undefined);
+    const classified = classifyHttpError('openrouter', 'OpenRouter', res.status, rawText, checkedModel ?? undefined, apiKey ?? undefined);
     return {
       ok: false,
       provider: 'openrouter',
