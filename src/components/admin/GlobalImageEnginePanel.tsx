@@ -703,27 +703,50 @@ export function GlobalImageEnginePanel({
             {/* Provider toggles */}
             {providers.length > 0 && (
               <div className="space-y-1.5 pt-1">
-                <span className="text-[11px] text-ink-muted block">المصادر المشاركة في البحث:</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-ink-muted block">
+                    المصادر المشاركة في البحث ({providers.filter((p) => p.configured).length} جاهزة):
+                  </span>
+                  {searchAnalysis && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('sources')}
+                      className="text-[11px] text-accent hover:underline cursor-pointer"
+                    >
+                      عرض تفاصيل كل مصدر
+                    </button>
+                  )}
+                </div>
                 <div className="flex flex-wrap gap-1.5">
                   {providers.map((p) => {
                     const active = enabledProviders.includes(p.id);
+                    const hasError = Boolean(p.error);
                     return (
                       <button
                         key={p.id}
                         type="button"
                         disabled={!p.configured}
                         onClick={() => toggleProvider(p.id)}
-                        title={p.configured ? p.description : `يتطلب مفاتيح بيئة: ${p.requiresEnvKeys.join(', ')}`}
+                        title={
+                          p.error
+                            ? `${p.label}: ${p.error}`
+                            : p.configured
+                            ? p.description
+                            : `يتطلب مفاتيح بيئة: ${p.requiresEnvKeys.join(', ')}`
+                        }
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
                           !p.configured
                             ? 'opacity-45 cursor-not-allowed bg-surface-subtle border-border text-ink-muted'
+                            : hasError
+                            ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-300 cursor-pointer'
                             : active
                             ? 'bg-accent-soft border-accent text-accent cursor-pointer'
                             : 'bg-canvas border-border text-ink-secondary hover:text-ink cursor-pointer'
                         }`}
                       >
                         {p.label}
-                        {typeof p.count === 'number' && p.count > 0 ? ` (${p.count})` : ''}
+                        {typeof p.count === 'number' && !hasError && p.count > 0 ? ` (${p.count})` : ''}
+                        {hasError ? ' ⚠' : ''}
                         {!p.configured ? ' — يحتاج مفتاحاً' : ''}
                       </button>
                     );

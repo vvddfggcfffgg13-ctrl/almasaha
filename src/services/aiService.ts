@@ -128,6 +128,12 @@ async function buildErrorFromResponse(res: Response, fallback: string): Promise<
       { code: 'model_not_found', httpStatus: 404 }
     );
   }
+  if (res.status === 405) {
+    return new AiClientError(
+      'طريقة الطلب غير مدعومة (HTTP 405). تأكد من نشر دوال الخادم الخاصة بالمحرر الذكي.',
+      { code: 'invalid_request', httpStatus: 405 }
+    );
+  }
   if (res.status === 401) {
     return new AiClientError(
       'انتهت صلاحية الجلسة أو أنها غير صالحة. يرجى تسجيل الدخول بحساب المؤسس الأعلى مجدداً.',
@@ -465,6 +471,7 @@ export interface CreateSmartEditorJobInput {
   authorId?: string;
   toneNote?: string;
   previousTitle?: string;
+  targetArticleId?: string;
   currentDraft?: Partial<SmartEditorGeneratedDraft> | null;
   history?: AiChatMessage[];
   includeArchive?: boolean;

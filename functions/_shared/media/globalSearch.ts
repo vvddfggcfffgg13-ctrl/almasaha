@@ -57,7 +57,7 @@ export interface GlobalMediaRuntimeEnv {
   BING_SEARCH_API_KEY?: string;
 }
 
-const USER_AGENT = 'ALMASAHA-GlobalMediaEngine/2.0 (https://almasaha.press; editorial)';
+const USER_AGENT = 'ALMASAHA-GlobalMediaEngine/2.0 (https://almasaha.pages.dev; editorial)';
 const PROVIDER_TIMEOUT_MS = 8500;
 const HIGH_RES_MIN_PX = 1600;
 
@@ -328,8 +328,31 @@ async function fetchJsonWithTimeout(url: string, init: RequestInit = {}): Promis
       },
       signal: ctrl.signal,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      if (res.status === 403) {
+        throw new Error('HTTP 403 — المصدر يرفض الطلبات الآلية (حماية Cloudflare/Bot)');
+      }
+      if (res.status === 405) {
+        throw new Error('HTTP 405 — طريقة HTTP أو مسار API غير مدعوم من المصدر');
+      }
+      if (res.status === 410) {
+        throw new Error('HTTP 410 — نقطة نهاية API قديمة أو متقاعدة');
+      }
+      if (res.status === 429) {
+        throw new Error('HTTP 429 — تم تجاوز حد الطلبات المؤقت للمصدر');
+      }
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType && !contentType.includes('json')) {
+      throw new Error(`استجابة غير JSON من المصدر (${contentType.split(';')[0]})`);
+    }
     return await res.json();
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(`انتهت مهلة الاتصال (${Math.round(PROVIDER_TIMEOUT_MS / 1000)} ثوانٍ)`);
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -398,7 +421,7 @@ export function getGlobalImageProviderCatalog(
       category: 'open_no_key',
       configured: true,
       requiresEnvKeys: [],
-      defaultEnabled: false,
+      defaultEnabled: true,
     },
     {
       id: 'europeana',
@@ -449,14 +472,8 @@ async function searchWikimedia(
   page: number,
   preferredWide: boolean
 ): Promise<GlobalImageCandidate[]> {
-  const offset = Math.max(0, (page - 1) * 16);
-  const url =
-    'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*' +
-    `&generator=search&gsrnamespace=6&gsrlimit=16&gsroffset=${offset}` +
-    `&gsrsearch=${encodeURIComponent(`${query} filetype:bitmap`)}` +
-    '&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280';
-
-  const data = (await fetchJsonWithTimeout(url)) as {
+  type WikiResponse = {
+    error?: { code?: string; info?: string };
     query?: {
       pages?: Record<
         string,
@@ -482,6 +499,46 @@ async function searchWikimedia(
       >;
     };
   };
+
+  const offset = Math.max(0, (page - 1) * 16);
+  const searchUrl =
+    'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*' +
+    `&generator=search&gsrnamespace=6&gsrlimit=16&gsroffset=${offset}` +
+    `&gsrsearch=${encodeURIComponent(`${query} filetype:bitmap`)}` +
+    '&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280';
+
+  let data = (await fetchJsonWithTimeout(searchUrl)) as WikiResponse;
+  const pagesExist = data.query?.pages && Object.keys(data.query.pages).length > 0;
+
+  // Fallback to Commons Category listing when CirrusSearch is busy or returns 0 hits
+  if (data.error || !pagesExist) {
+    const firstWord = query
+      .split(/\s+/)
+      .map((w) => w.replace(/[^A-Za-z0-9_-]/g, ''))
+      .find((w) => w.length >= 3);
+    if (firstWord) {
+      const catTitle = `Category:${firstWord.charAt(0).toUpperCase()}${firstWord.slice(1)}`;
+      const catUrl =
+        'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*' +
+        `&generator=categorymembers&gcmtitle=${encodeURIComponent(catTitle)}&gcmtype=file&gcmlimit=16` +
+        '&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280';
+      try {
+        const catData = (await fetchJsonWithTimeout(catUrl)) as WikiResponse;
+        if (!catData.error && catData.query?.pages && Object.keys(catData.query.pages).length > 0) {
+          data = catData;
+        } else if (data.error) {
+          throw new Error(`Wikimedia API: ${data.error.info || data.error.code || 'خطأ في البحث'}`);
+        }
+      } catch (fallbackErr) {
+        if (data.error) {
+          throw new Error(`Wikimedia API: ${data.error.info || data.error.code || 'خدمة البحث مشغولة مؤقتاً'}`);
+        }
+        throw fallbackErr;
+      }
+    } else if (data.error) {
+      throw new Error(`Wikimedia API: ${data.error.info || data.error.code || 'خطأ في البحث'}`);
+    }
+  }
 
   const now = new Date().toISOString();
   const out: GlobalImageCandidate[] = [];
@@ -693,9 +750,11 @@ async function searchMetMuseum(
   queriesForScore: string[],
   preferredWide: boolean
 ): Promise<GlobalImageCandidate[]> {
-  const searchUrl = `https://collectionapi.metmuseum.org/public/collection/v1/search?hasImages=true&isPublicDomain=true&q=${encodeURIComponent(query)}`;
+  // Met retired /v1/search on 2026-10-01 (HTTP 410); /v1.1/search is the official Elastic-backed replacement.
+  // Object details remain on /v1/objects/{id}.
+  const searchUrl = `https://collectionapi.metmuseum.org/public/collection/v1.1/search?hasImages=true&isPublicDomain=true&q=${encodeURIComponent(query)}`;
   const searchRes = (await fetchJsonWithTimeout(searchUrl)) as { objectIDs?: number[] | null };
-  const ids = (searchRes.objectIDs || []).slice(0, 6);
+  const ids = (searchRes.objectIDs || []).slice(0, 8);
   if (ids.length === 0) return [];
 
   const now = new Date().toISOString();
@@ -765,7 +824,9 @@ async function searchArtInstituteChicago(
   const url =
     `https://api.artic.edu/api/v1/artworks/search?q=${encodeURIComponent(query)}` +
     `&query[term][is_public_domain]=true&fields=id,title,image_id,artist_title,date_display,medium_display&limit=10&page=${page}`;
-  const data = (await fetchJsonWithTimeout(url)) as {
+  const data = (await fetchJsonWithTimeout(url, {
+    headers: { 'AIC-User-Agent': USER_AGENT },
+  })) as {
     config?: { iiif_url?: string };
     data?: Array<{
       id?: number;
@@ -826,21 +887,30 @@ async function searchInternetArchive(
   page: number,
   preferredWide: boolean
 ): Promise<GlobalImageCandidate[]> {
-  const q = `(${query}) AND mediatype:(image)`;
-  const url =
-    `https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}` +
-    `&fl[]=identifier&fl[]=title&fl[]=description&fl[]=creator&fl[]=licenseurl&rows=10&page=${page}&output=json`;
-  const data = (await fetchJsonWithTimeout(url)) as {
-    response?: {
-      docs?: Array<{
-        identifier?: string;
-        title?: string;
-        description?: string;
-        creator?: string | string[];
-        licenseurl?: string;
-      }>;
+  const runIaQuery = async (rawQ: string) => {
+    const q = `(${rawQ}) AND mediatype:(image)`;
+    const url =
+      `https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}` +
+      `&fl[]=identifier&fl[]=title&fl[]=description&fl[]=creator&fl[]=licenseurl&rows=10&page=${page}&output=json`;
+    return (await fetchJsonWithTimeout(url)) as {
+      response?: {
+        docs?: Array<{
+          identifier?: string;
+          title?: string;
+          description?: string;
+          creator?: string | string[];
+          licenseurl?: string;
+        }>;
+      };
     };
   };
+  let data = await runIaQuery(query);
+  if (!data.response?.docs?.length) {
+    const shortQ = query.split(/\s+/).slice(0, 2).join(' ').trim();
+    if (shortQ && shortQ !== query) {
+      data = await runIaQuery(shortQ);
+    }
+  }
   const now = new Date().toISOString();
   const out: GlobalImageCandidate[] = [];
   for (const doc of data.response?.docs || []) {
@@ -1194,13 +1264,13 @@ function applyCandidateFilters(
 
   for (const item of items) {
     const urlKey = item.url.split('?')[0].toLowerCase().trim();
-    const titleKey = normalizeArabicSimple(item.title).slice(0, 60);
-    if (opts.excludeUrls.has(item.url) || seenUrls.has(urlKey) || (titleKey.length > 12 && seenTitles.has(titleKey))) {
+    const titleKey = normalizeArabicSimple(item.title);
+    if (opts.excludeUrls.has(item.url) || seenUrls.has(urlKey) || (titleKey.length > 24 && seenTitles.has(titleKey))) {
       dedupRemoved += 1;
       continue;
     }
     seenUrls.add(urlKey);
-    if (titleKey.length > 12) seenTitles.add(titleKey);
+    if (titleKey.length > 24) seenTitles.add(titleKey);
 
     if (opts.orientation === 'landscape' && item.orientation !== 'landscape') continue;
     if (opts.orientation === 'portrait' && item.orientation !== 'portrait') continue;

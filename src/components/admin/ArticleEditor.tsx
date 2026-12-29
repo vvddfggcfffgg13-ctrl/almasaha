@@ -5,8 +5,10 @@ import {
   Eye,
   Image as ImageIcon,
   Link2,
+  Palette,
   PenLine,
   Plus,
+  RotateCcw,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -26,6 +28,7 @@ import { ArticleBlockRenderer } from '../articles/ArticleBlockRenderer';
 import { PoemEditor } from './PoemEditor';
 import { DraftStatusBar, type DraftSaveState } from '../ui/DraftStatusBar';
 import { ImageCropModal } from './ImageCropModal';
+import { NonDestructiveImageEditor } from './NonDestructiveImageEditor';
 import { ArticleLinkModal } from './ArticleLinkModal';
 import { ArticleSourcesEditor } from './ArticleSourcesEditor';
 
@@ -129,6 +132,8 @@ export function ArticleEditor({
   const [loadingBlocks, setLoadingBlocks] = useState(Boolean(initial?.id));
   const [uploadingCover, setUploadingCover] = useState(false);
   const [globalMediaOpen, setGlobalMediaOpen] = useState(false);
+  const [designEditorOpen, setDesignEditorOpen] = useState(false);
+  const [originalCoverUrl, setOriginalCoverUrl] = useState(initial?.cover_image_url ?? '');
   const isFounder = role === 'founder';
 
   const [title, setTitle] = useState(initial?.title ?? '');
@@ -769,6 +774,47 @@ export function ArticleEditor({
     await uploadProcessedCover(blobEntry);
   };
 
+  const handleSaveDesignedCover = async (result: {
+    dataUrl: string;
+    width: number;
+    height: number;
+    label: string;
+    approve: boolean;
+  }) => {
+    const res = await fetch(result.dataUrl);
+    const blob = await res.blob();
+    const safeName = `designed-${Date.now()}.jpg`;
+    const blobEntry: StoredCoverBlob = {
+      blob,
+      fileName: safeName,
+      mimeType: blob.type || 'image/jpeg',
+    };
+    if (!originalCoverUrl && coverUrl) {
+      setOriginalCoverUrl(coverUrl);
+    }
+    if (!result.approve) {
+      toast('تم تجهيز النسخة المصممة دون اعتمادها على المقال. اضغط «اعتماد وحفظ كنسخة» لاعتمادها.', 'info');
+      return;
+    }
+    // Preserve original cover URL untouched; upload designed image as a brand-new independent file
+    setPendingCoverBlob(blobEntry);
+    setDesignEditorOpen(false);
+    await saveDraft<ArticleDraftData>({
+      key: draftKey,
+      scope: 'article',
+      ownerId: user?.id ?? 'guest',
+      recordId: initial?.id ?? 'new',
+      savedAt: Date.now(),
+      baseUpdatedAt: initial?.updated_at ?? null,
+      data: latestDraftRef.current.data,
+      coverImage: blobEntry,
+    });
+    const uploadedUrl = await uploadProcessedCover(blobEntry);
+    if (uploadedUrl) {
+      toast('تم حفظ النسخة المصممة بشكل مستقل واعتمادها، مع بقاء الصورة الأصلية محفوظة.', 'success');
+    }
+  };
+
   const handleSave = async (targetStatus: ArticleStatus) => {
     if (savingRef.current) return;
     if (!user) {
@@ -1380,6 +1426,32 @@ export function ArticleEditor({
                   <span>{uploadingCover ? 'جارٍ الرفع...' : effectiveCoverUrl ? 'استبدال الصورة' : 'رفع صورة من الجهاز'}</span>
                   <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={handleCoverUpload} disabled={uploadingCover} className="sr-only" />
                 </label>
+                {effectiveCoverUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setDesignEditorOpen(true)}
+                    disabled={uploadingCover}
+                    className="ios-tap min-h-[40px] px-3.5 rounded-full bg-surface-subtle hairline text-ink hover:text-accent text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>تحرير وتصميم الصورة</span>
+                  </button>
+                )}
+                {originalCoverUrl && coverUrl && originalCoverUrl !== coverUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverUrl(originalCoverUrl);
+                      setPendingCoverBlob(null);
+                      toast('تمت استعادة الصورة الأصلية.', 'info');
+                    }}
+                    disabled={uploadingCover}
+                    className="ios-tap min-h-[40px] px-3 rounded-full bg-surface-subtle text-ink-secondary hover:text-ink text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>الأصل</span>
+                  </button>
+                )}
                 {isFounder && (
                   <button
                     type="button"
@@ -1446,6 +1518,24 @@ export function ArticleEditor({
           onCancel={() => setCropFile(null)}
           onConfirm={(result) => void handleCropConfirm(result)}
         />
+      )}
+
+      {designEditorOpen && effectiveCoverUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start justify-center p-3 sm:p-5 overflow-y-auto"
+          dir="rtl"
+        >
+          <div className="w-full max-w-5xl my-auto">
+            <NonDestructiveImageEditor
+              imageUrl={effectiveCoverUrl}
+              imageTitle={title || 'غلاف المقال'}
+              defaultHeadline={title}
+              defaultSubtitle={subtitle || excerpt.slice(0, 80)}
+              onSaveVersion={handleSaveDesignedCover}
+              onClose={() => setDesignEditorOpen(false)}
+            />
+          </div>
+        </div>
       )}
 
       <ArticleLinkModal

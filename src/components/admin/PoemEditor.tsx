@@ -5,7 +5,9 @@ import {
   Eye,
   Feather,
   Image as ImageIcon,
+  Palette,
   PenLine,
+  RotateCcw,
   Send,
   SplitSquareHorizontal,
   Trash2,
@@ -48,6 +50,7 @@ import { PoemView } from '../articles/PoemView';
 import { PoemCover } from '../articles/PoemCover';
 import { DraftStatusBar, type DraftSaveState } from '../ui/DraftStatusBar';
 import { ImageCropModal } from './ImageCropModal';
+import { NonDestructiveImageEditor } from './NonDestructiveImageEditor';
 
 const GlobalImageEnginePanel = React.lazy(() =>
   import('./GlobalImageEnginePanel').then((m) => ({ default: m.GlobalImageEnginePanel }))
@@ -221,6 +224,8 @@ export function PoemEditor({
 
   // Image cropping & local draft autosave state
   const [cropFile, setCropFile] = useState<File | null>(null);
+  const [designEditorOpen, setDesignEditorOpen] = useState(false);
+  const [originalCoverUrl, setOriginalCoverUrl] = useState(initial?.cover_image_url ?? '');
   const [pendingCoverBlob, setPendingCoverBlob] = useState<StoredCoverBlob | null>(null);
   const [pendingCoverPreviewUrl, setPendingCoverPreviewUrl] = useState<string>('');
   const [draftHydrated, setDraftHydrated] = useState(false);
@@ -715,6 +720,46 @@ export function PoemEditor({
     setDraftSaveState('saved');
 
     await uploadProcessedCover(blobEntry);
+  };
+
+  const handleSaveDesignedCover = async (result: {
+    dataUrl: string;
+    width: number;
+    height: number;
+    label: string;
+    approve: boolean;
+  }) => {
+    const res = await fetch(result.dataUrl);
+    const blob = await res.blob();
+    const safeName = `designed-poem-${Date.now()}.jpg`;
+    const blobEntry: StoredCoverBlob = {
+      blob,
+      fileName: safeName,
+      mimeType: blob.type || 'image/jpeg',
+    };
+    if (!originalCoverUrl && coverUrl) {
+      setOriginalCoverUrl(coverUrl);
+    }
+    if (!result.approve) {
+      toast('تم تجهيز النسخة المصممة دون اعتمادها على القصيدة. اضغط «اعتماد وحفظ كنسخة» لاعتمادها.', 'info');
+      return;
+    }
+    setPendingCoverBlob(blobEntry);
+    setDesignEditorOpen(false);
+    await saveDraft<PoemDraftData>({
+      key: draftKey,
+      scope: 'poem',
+      ownerId: user?.id ?? 'guest',
+      recordId: initial?.id ?? 'new',
+      savedAt: Date.now(),
+      baseUpdatedAt: initial?.updated_at ?? null,
+      data: latestDraftRef.current.data,
+      coverImage: blobEntry,
+    });
+    const uploadedUrl = await uploadProcessedCover(blobEntry);
+    if (uploadedUrl) {
+      toast('تم حفظ النسخة المصممة بشكل مستقل واعتمادها، مع بقاء الصورة الأصلية محفوظة.', 'success');
+    }
   };
 
   const handleRemoveCover = () => {
@@ -1249,6 +1294,34 @@ export function PoemEditor({
                     />
                   </label>
 
+                  {effectiveCoverUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setDesignEditorOpen(true)}
+                      disabled={uploadingCover}
+                      className="ios-tap min-h-[40px] px-4 rounded-full bg-surface-subtle hairline text-ink hover:text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Palette className="w-3.5 h-3.5" />
+                      <span>تحرير وتصميم الصورة</span>
+                    </button>
+                  )}
+
+                  {originalCoverUrl && coverUrl && originalCoverUrl !== coverUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoverUrl(originalCoverUrl);
+                        setPendingCoverBlob(null);
+                        toast('تمت استعادة الصورة الأصلية.', 'info');
+                      }}
+                      disabled={uploadingCover}
+                      className="ios-tap min-h-[40px] px-3.5 rounded-full bg-surface-subtle text-ink-secondary hover:text-ink text-xs font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>العودة للأصل</span>
+                    </button>
+                  )}
+
                   {isFounder && (
                     <button
                       type="button"
@@ -1711,6 +1784,24 @@ export function PoemEditor({
           onCancel={() => setCropFile(null)}
           onConfirm={(result) => void handleCropConfirm(result)}
         />
+      )}
+
+      {designEditorOpen && effectiveCoverUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start justify-center p-3 sm:p-5 overflow-y-auto"
+          dir="rtl"
+        >
+          <div className="w-full max-w-5xl my-auto">
+            <NonDestructiveImageEditor
+              imageUrl={effectiveCoverUrl}
+              imageTitle={title || 'غلاف القصيدة'}
+              defaultHeadline={title}
+              defaultSubtitle={effectivePoetName || excerpt.slice(0, 70)}
+              onSaveVersion={handleSaveDesignedCover}
+              onClose={() => setDesignEditorOpen(false)}
+            />
+          </div>
+        </div>
       )}
 
       {isFounder && globalMediaOpen && (

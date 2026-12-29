@@ -52,7 +52,9 @@ const KV_JOB_PREFIX = 'almasaha:ai_editor_job:';
 const KV_JOBS_INDEX_KEY = 'almasaha:ai_editor_jobs_index:v1';
 const AUDIT_JOB_ENTITY_TYPE = 'ai_editor_job';
 const AUDIT_JOB_ACTION = 'ai_editor_job_sync';
-const MAX_STORED_JOBS = 40;
+const MAX_STORED_JOBS = 60;
+const AUDIT_LIST_PAGE_SIZE = 100;
+const AUDIT_LIST_MAX_PAGES = 6;
 const MAX_ATTEMPTS_PER_JOB = 20;
 const MAX_SAVE_RETRIES = 4;
 const ACTIVE_JOB_STALE_MS = 3 * 60 * 1000;
@@ -340,37 +342,99 @@ async function readJobFromAuditLogs(
   }
 }
 
+function compactJobForAudit(job: AiEditorJobRecord): AiEditorJobRecord {
+  // Once a draft is generated and saved, avoid duplicating a second full copy of blocks
+  // inside request.currentDraft so audit_logs payloads stay compact and fast to list.
+  if (job.status === 'saved' && job.result && job.request.currentDraft) {
+    return {
+      ...job,
+      request: {
+        ...job.request,
+        currentDraft: {
+          title: job.request.currentDraft.title,
+          targetKind: job.request.currentDraft.targetKind,
+          suggestedCategorySlug: job.request.currentDraft.suggestedCategorySlug,
+        },
+      },
+    };
+  }
+  return job;
+}
+
 async function listJobsFromAuditLogs(
   env: AiRuntimeEnv,
   ownerUserId: string,
   vaultAuth?: VaultAuthContext
-): Promise<AiEditorJobRecord[]> {
+): Promise<{ jobs: AiEditorJobRecord[]; ok: boolean; error: string | null }> {
   const sb = getSupabaseConfig(env);
-  if (!sb) return [];
+  if (!sb) {
+    return {
+      jobs: [],
+      ok: false,
+      error: 'إعدادات Supabase غير متوفرة على الخادم لقراءة سجل المهام الدائم.',
+    };
+  }
   const headers = getSupabaseWriteHeaders(sb, vaultAuth);
-  if (!headers) return [];
+  if (!headers) {
+    return {
+      jobs: [],
+      ok: false,
+      error: 'لا يتوفر رمز جلسة صالح لقراءة سجل المهام من قاعدة البيانات.',
+    };
+  }
+
+  const latestById = new Map<string, AiEditorJobRecord>();
   try {
-    const url = `${sb.url}/rest/v1/audit_logs?entity_type=eq.${encodeURIComponent(
-      AUDIT_JOB_ENTITY_TYPE
-    )}&actor_id=eq.${encodeURIComponent(ownerUserId)}&select=entity_id,details,created_at&order=created_at.desc&limit=120`;
-    const res = await fetchWithTimeout(url, { method: 'GET', headers });
-    if (!res.ok) return [];
-    const rows = (await res.json()) as Array<{ entity_id?: string; details?: { job?: unknown } }>;
-    if (!Array.isArray(rows)) return [];
-    const latestById = new Map<string, AiEditorJobRecord>();
-    for (const row of rows) {
-      const parsed = parseJobRecord(row?.details?.job);
-      if (!parsed || parsed.ownerUserId !== ownerUserId) continue;
-      const existing = latestById.get(parsed.id);
-      if (!existing || parsed.updatedAt >= existing.updatedAt) {
-        latestById.set(parsed.id, parsed);
+    // Paginate through audit_logs because authenticated JWTs only have SELECT/INSERT
+    // (no DELETE grant), so intermediate job snapshots accumulate and would otherwise
+    // push older jobs past a single limit=120 query.
+    for (let page = 0; page < AUDIT_LIST_MAX_PAGES; page++) {
+      const offset = page * AUDIT_LIST_PAGE_SIZE;
+      const url = `${sb.url}/rest/v1/audit_logs?entity_type=eq.${encodeURIComponent(
+        AUDIT_JOB_ENTITY_TYPE
+      )}&actor_id=eq.${encodeURIComponent(
+        ownerUserId
+      )}&select=entity_id,details,created_at&order=created_at.desc&limit=${AUDIT_LIST_PAGE_SIZE}&offset=${offset}`;
+      const res = await fetchWithTimeout(url, { method: 'GET', headers }, 16_000);
+      if (!res.ok) {
+        if (page === 0) {
+          return {
+            jobs: [],
+            ok: false,
+            error: `تعذّر قراءة سجل المحرر الذكي من قاعدة البيانات (HTTP ${res.status}).`,
+          };
+        }
+        break;
+      }
+      const rows = (await res.json()) as Array<{ entity_id?: string; details?: { job?: unknown } }>;
+      if (!Array.isArray(rows) || rows.length === 0) break;
+
+      for (const row of rows) {
+        const parsed = parseJobRecord(row?.details?.job);
+        if (!parsed || parsed.ownerUserId !== ownerUserId) continue;
+        const existing = latestById.get(parsed.id);
+        if (!existing || parsed.updatedAt >= existing.updatedAt) {
+          latestById.set(parsed.id, parsed);
+        }
+      }
+
+      if (rows.length < AUDIT_LIST_PAGE_SIZE || latestById.size >= MAX_STORED_JOBS) {
+        break;
       }
     }
-    return Array.from(latestById.values())
+
+    const jobs = Array.from(latestById.values())
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, MAX_STORED_JOBS);
+    return { jobs, ok: true, error: null };
   } catch {
-    return [];
+    return {
+      jobs: Array.from(latestById.values())
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, MAX_STORED_JOBS),
+      ok: latestById.size > 0,
+      error: 'انقطع الاتصال مؤقتاً أثناء تحميل سجل مهام المحرر الذكي.',
+    };
   }
 }
 
@@ -378,14 +442,13 @@ async function writeJobToAuditLogs(
   env: AiRuntimeEnv,
   job: AiEditorJobRecord,
   vaultAuth?: VaultAuthContext
-): Promise<boolean> {
+): Promise<{ ok: boolean; error?: string }> {
   const sb = getSupabaseConfig(env);
-  if (!sb) return false;
+  if (!sb) return { ok: false, error: 'إعدادات Supabase غير متوفرة على الخادم.' };
   const headers = getSupabaseWriteHeaders(sb, vaultAuth);
-  if (!headers) return false;
+  if (!headers) return { ok: false, error: 'لا يتوفر رمز جلسة صالح لحفظ المهمة في سجل قاعدة البيانات.' };
   try {
-    // Upsert-like cleanliness: delete older snapshots for the same job ID only after insert succeeds,
-    // keeping private audit_logs compact without risking data loss.
+    const compacted = compactJobForAudit(job);
     const insertRes = await fetchWithTimeout(`${sb.url}/rest/v1/audit_logs`, {
       method: 'POST',
       headers: { ...headers, Prefer: 'return=representation' },
@@ -394,13 +457,23 @@ async function writeJobToAuditLogs(
         action: AUDIT_JOB_ACTION,
         entity_type: AUDIT_JOB_ENTITY_TYPE,
         entity_id: job.id,
-        details: { schema: 1, job },
+        details: { schema: 1, job: compacted },
       }),
     });
-    if (!insertRes.ok) return false;
+    if (!insertRes.ok) {
+      const errDetail = sanitizeProviderErrorText(await insertRes.text().catch(() => ''));
+      return {
+        ok: false,
+        error: `تعذّر تثبيت سجل المهمة في قاعدة البيانات (HTTP ${insertRes.status})${
+          errDetail ? `: ${errDetail.slice(0, 90)}` : ''
+        }`,
+      };
+    }
     const insertedRows = (await insertRes.json().catch(() => [])) as Array<{ id?: string }>;
     const keepId = insertedRows?.[0]?.id;
-    if (keepId) {
+    // Only attempt old-snapshot cleanup when service_role is present; authenticated JWTs
+    // intentionally lack DELETE permission on public.audit_logs per existing RLS schema.
+    if (keepId && sb.serviceRoleKey) {
       void fetchWithTimeout(
         `${sb.url}/rest/v1/audit_logs?entity_type=eq.${encodeURIComponent(
           AUDIT_JOB_ENTITY_TYPE
@@ -409,9 +482,9 @@ async function writeJobToAuditLogs(
         6_000
       ).catch(() => {});
     }
-    return true;
+    return { ok: true };
   } catch {
-    return false;
+    return { ok: false, error: 'تعذّر الاتصال بقاعدة البيانات لحفظ سجل المهمة.' };
   }
 }
 
@@ -430,22 +503,28 @@ async function saveJobRecord(
     })),
   };
 
+  // Primary durable storage: Cloudflare KV if bound, else Supabase private audit_logs.
+  const wroteKv = await writeJobToKv(env, sanitized);
+  const auditWrite = await writeJobToAuditLogs(env, sanitized, vaultAuth);
+  const persisted = wroteKv || auditWrite.ok;
+
+  const finalRecord: AiEditorJobRecord = {
+    ...sanitized,
+    lastPersisted: persisted,
+    storageWarning: persisted
+      ? null
+      : auditWrite.error ||
+        'حُفظت المهمة مؤقتاً في ذاكرة الخادم فقط؛ قد لا تستمر بعد إعادة التشغيل ما لم يتوفر KV أو صلاحية حفظ سجل المهام.',
+  };
+
   // Always mirror locally in memory for fast reads in Node.js server.ts
-  memoryJobs.set(sanitized.id, JSON.stringify(sanitized));
-  memoryJobIndex = [sanitized.id, ...memoryJobIndex.filter((id) => id !== sanitized.id)].slice(
+  memoryJobs.set(finalRecord.id, JSON.stringify(finalRecord));
+  memoryJobIndex = [finalRecord.id, ...memoryJobIndex.filter((id) => id !== finalRecord.id)].slice(
     0,
     MAX_STORED_JOBS
   );
 
-  // Primary durable storage: Cloudflare KV if bound, else Supabase private audit_logs.
-  const wroteKv = await writeJobToKv(env, sanitized);
-  const wroteAudit = await writeJobToAuditLogs(env, sanitized, vaultAuth);
-
-  // Keep memory cache fresh even if both external backends fail temporarily in dev
-  if (!wroteKv && !wroteAudit) {
-    // Still return sanitized job; callers inspecting storageBackend see 'server_memory'
-  }
-  return sanitized;
+  return finalRecord;
 }
 
 async function loadJobRecord(
@@ -493,8 +572,8 @@ export async function listEditorJobsForOwner(
     }
   }
 
-  const auditJobs = await listJobsFromAuditLogs(env, ownerUserId, vaultAuth);
-  for (const job of auditJobs) {
+  const auditRes = await listJobsFromAuditLogs(env, ownerUserId, vaultAuth);
+  for (const job of auditRes.jobs) {
     const existing = byId.get(job.id);
     if (!existing || job.updatedAt >= existing.updatedAt) {
       byId.set(job.id, job);
@@ -519,7 +598,7 @@ export async function listEditorJobsForOwner(
 
   const jobs = Array.from(byId.values())
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, 25);
+    .slice(0, MAX_STORED_JOBS);
 
   const activeJob =
     jobs.find((j) => !j.cancelled && isJobInFlight(j)) ??
@@ -527,13 +606,21 @@ export async function listEditorJobsForOwner(
     null;
 
   const storageBackend = resolveJobStorageBackend(env, vaultAuth);
+  const persistent =
+    Boolean(env.AI_CONFIG_KV) || (storageBackend === 'supabase_vault' && auditRes.ok);
+  const storageWarning = persistent
+    ? null
+    : auditRes.error ||
+      'لا يتوفر تخزين خادم دائم مفعّل حالياً؛ ستبقى النسخة المحلية محفوظة في المتصفح مؤقتاً.';
+
   return {
     jobs,
     activeJob,
     stats: computeJobStats(jobs),
     storageBackend,
-    persistent: storageBackend !== 'server_memory',
+    persistent,
     serverDrivenExecution,
+    storageWarning,
   };
 }
 
@@ -632,6 +719,13 @@ export function normalizeEditorJobRequest(body: Record<string, unknown>): AiEdit
       ? (body.currentDraft as Partial<SmartEditorGeneratedDraft>)
       : null;
 
+  const rawTargetArticleId = sanitizeJobString(body.targetArticleId, 80);
+  const validTargetArticleId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    rawTargetArticleId
+  )
+    ? rawTargetArticleId
+    : undefined;
+
   return {
     taskType,
     prompt,
@@ -640,6 +734,7 @@ export function normalizeEditorJobRequest(body: Record<string, unknown>): AiEdit
     authorId: sanitizeJobString(body.authorId, 80) || undefined,
     toneNote: sanitizeJobString(body.toneNote, 600) || undefined,
     previousTitle: sanitizeJobString(body.previousTitle, 200) || undefined,
+    targetArticleId: validTargetArticleId,
     currentDraft: currentDraftRaw,
     history: sanitizeJobHistory(body.history, 10, 2200),
     includeArchive: body.includeArchive !== false,
@@ -980,6 +1075,22 @@ function buildBodyTextForArticle(draft: SmartEditorGeneratedDraft): string {
  * - Never creates duplicate drafts (reuses job.savedDraft?.id or deterministic slug).
  * - Verifies persistence via immediate readback SELECT before returning success.
  */
+function formatSaveHttpError(status: number, rawBody: string): string {
+  const cleaned = sanitizeProviderErrorText(rawBody).slice(0, 160);
+  if (status === 401) {
+    return 'انتهت صلاحية الجلسة أو أنها غير صالحة (HTTP 401). أعد تسجيل الدخول ثم أعد محاولة الحفظ.';
+  }
+  if (status === 403) {
+    return 'رفضت قاعدة البيانات صلاحية الحفظ (HTTP 403 / RLS). تأكد من أن الحساب يملك صلاحية المؤسس الأعلى.';
+  }
+  if (status === 409) {
+    return `تعارض في البيانات أثناء الحفظ (HTTP 409).${cleaned ? ` ${cleaned}` : ''}`;
+  }
+  return `تعذّر حفظ المسودة في قاعدة البيانات (HTTP ${status}). تم الاحتفاظ بالمحتوى لإعادة محاولة الحفظ.${
+    cleaned ? ` ${cleaned}` : ''
+  }`;
+}
+
 export async function saveGeneratedDraftToSupabase(
   env: AiRuntimeEnv,
   job: AiEditorJobRecord,
@@ -997,7 +1108,14 @@ export async function saveGeneratedDraftToSupabase(
     throw new Error('تعذّر التحقق من صلاحية الحفظ في قاعدة البيانات.');
   }
 
-  const readbackArticle = async (articleId: string): Promise<AiEditorSavedDraftMeta> => {
+  const draft = job.result;
+  const isPoem = draft.targetKind === 'poem';
+  const expectedBlocks = isPoem ? [] : buildServerArticleBlocks(draft);
+
+  const readbackArticle = async (
+    articleId: string,
+    updatedExisting: boolean
+  ): Promise<AiEditorSavedDraftMeta> => {
     const res = await fetchWithTimeout(
       `${sb.url}/rest/v1/articles?id=eq.${encodeURIComponent(
         articleId
@@ -1005,7 +1123,7 @@ export async function saveGeneratedDraftToSupabase(
       { method: 'GET', headers }
     );
     if (!res.ok) {
-      throw new Error('تعذّر تأكيد حفظ المسودة عند التحقق من قاعدة البيانات.');
+      throw new Error(formatSaveHttpError(res.status, await res.text().catch(() => '')));
     }
     const rows = (await res.json()) as Array<{
       id?: string;
@@ -1019,30 +1137,234 @@ export async function saveGeneratedDraftToSupabase(
     if (!row?.id || row.status !== 'draft') {
       throw new Error('لم يؤكّد الخادم بقاء المادة بحالة مسودة بعد الحفظ.');
     }
+
+    let blocksCount = 0;
+    if (!isPoem) {
+      const blkRes = await fetchWithTimeout(
+        `${sb.url}/rest/v1/article_blocks?article_id=eq.${encodeURIComponent(
+          row.id
+        )}&select=id`,
+        { method: 'GET', headers }
+      );
+      if (blkRes.ok) {
+        const blkRows = (await blkRes.json().catch(() => [])) as Array<{ id?: string }>;
+        blocksCount = Array.isArray(blkRows) ? blkRows.length : 0;
+      }
+      if (expectedBlocks.length > 0 && blocksCount === 0) {
+        throw new Error('حُفظ عنوان المسودة لكن تعذّر تأكيد حفظ فقرات النص. تم الاحتفاظ بالنص الكامل لإعادة الحفظ.');
+      }
+    }
+
     return {
       id: row.id,
       slug: row.slug,
-      title: row.title || job.result!.title,
-      kind: row.kind || job.result!.targetKind,
+      title: row.title || draft.title,
+      kind: row.kind || draft.targetKind,
       status: 'draft',
       is_visible: false,
       savedAt: new Date().toISOString(),
       verifiedByReadback: true,
+      updatedExisting,
+      blocksCount,
     };
   };
 
-  // 1. If already saved in an earlier attempt, verify via readback and return (idempotent)
+  // Helper: best-effort category UUID resolution
+  const resolveCategoryId = async (): Promise<string | null> => {
+    if (!draft.suggestedCategorySlug) return null;
+    try {
+      const catRes = await fetchWithTimeout(
+        `${sb.url}/rest/v1/categories?slug=eq.${encodeURIComponent(
+          draft.suggestedCategorySlug
+        )}&select=id&limit=1`,
+        { method: 'GET', headers },
+        6_000
+      );
+      if (catRes.ok) {
+        const catRows = (await catRes.json()) as Array<{ id?: string }>;
+        if (catRows?.[0]?.id) return catRows[0].id;
+      }
+    } catch {
+      // ignore non-fatal lookup error
+    }
+    return null;
+  };
+
+  const buildArticleWriteFields = (categoryId: string | null) => {
+    const bodyText = buildBodyTextForArticle(draft);
+    const keywordsLine =
+      draft.keywords?.length > 0 ? ` — الكلمات المفتاحية: ${draft.keywords.join('، ')}` : '';
+    const seoDescBase = (draft.seoDescription || draft.excerpt || '').slice(0, 290);
+    return {
+      title: draft.title.trim() || 'مسودة تحريرية جديدة',
+      subtitle: (draft.subtitle ?? '').trim(),
+      excerpt: (draft.excerpt ?? '').trim() || seoDescBase,
+      cover_image_url: (draft.suggestedCoverUrl ?? '').trim() || null,
+      cover_caption: (draft.coverCaption ?? '').trim(),
+      author_id: job.request.authorId || null,
+      category_id: categoryId,
+      kind: draft.targetKind,
+      poetry_type: isPoem ? draft.poetryType || 'قصيدة نثر' : null,
+      body_text: bodyText,
+      status: 'draft' as const,
+      is_featured: false,
+      is_editors_pick: false,
+      is_visible: false,
+      allow_comments: true,
+      reading_time_minutes: estimateReadingMinutes(bodyText),
+      published_at: null,
+      scheduled_at: null,
+      seo_title: (draft.seoTitle || draft.title || '').trim().slice(0, 160) || null,
+      seo_description: `${seoDescBase}${keywordsLine}`.slice(0, 320) || null,
+    };
+  };
+
+  const replaceBlocksSafely = async (articleId: string): Promise<void> => {
+    if (isPoem) return;
+    // Backup existing blocks in case replacement fails
+    let previousBlocks: Array<{
+      article_id: string;
+      block_order: number;
+      block_type: string;
+      content: Record<string, unknown>;
+    }> = [];
+    try {
+      const prevRes = await fetchWithTimeout(
+        `${sb.url}/rest/v1/article_blocks?article_id=eq.${encodeURIComponent(
+          articleId
+        )}&select=block_order,block_type,content&order=block_order.asc`,
+        { method: 'GET', headers }
+      );
+      if (prevRes.ok) {
+        const rows = (await prevRes.json().catch(() => [])) as Array<{
+          block_order: number;
+          block_type: string;
+          content: Record<string, unknown>;
+        }>;
+        if (Array.isArray(rows)) {
+          previousBlocks = rows.map((r) => ({
+            article_id: articleId,
+            block_order: r.block_order,
+            block_type: r.block_type,
+            content: r.content,
+          }));
+        }
+      }
+    } catch {
+      previousBlocks = [];
+    }
+
+    const delRes = await fetchWithTimeout(
+      `${sb.url}/rest/v1/article_blocks?article_id=eq.${encodeURIComponent(articleId)}`,
+      { method: 'DELETE', headers }
+    );
+    if (!delRes.ok) {
+      throw new Error(formatSaveHttpError(delRes.status, await delRes.text().catch(() => '')));
+    }
+
+    if (expectedBlocks.length > 0) {
+      const blockRows = expectedBlocks.map((b) => ({
+        article_id: articleId,
+        block_order: b.block_order,
+        block_type: b.block_type,
+        content: b.content,
+      }));
+      const blocksRes = await fetchWithTimeout(`${sb.url}/rest/v1/article_blocks`, {
+        method: 'POST',
+        headers: { ...headers, Prefer: 'return=minimal' },
+        body: JSON.stringify(blockRows),
+      });
+      if (!blocksRes.ok) {
+        // Restore previous blocks so the existing draft never ends up empty
+        if (previousBlocks.length > 0) {
+          void fetchWithTimeout(`${sb.url}/rest/v1/article_blocks`, {
+            method: 'POST',
+            headers: { ...headers, Prefer: 'return=minimal' },
+            body: JSON.stringify(previousBlocks),
+          }).catch(() => {});
+        }
+        throw new Error('تعذّر تحديث فقرات المسودة في قاعدة البيانات. تم الاحتفاظ بالنص الكامل لإعادة الحفظ.');
+      }
+    }
+  };
+
+  // 1. If already saved in an earlier attempt of THIS job, verify via readback and return (idempotent)
   if (job.savedDraft?.id) {
     try {
-      return await readbackArticle(job.savedDraft.id);
+      return await readbackArticle(job.savedDraft.id, Boolean(job.savedDraft.updatedExisting));
     } catch {
-      // Fall through to deterministic slug lookup below
+      // Fall through to target / deterministic slug lookup below
+    }
+  }
+
+  // 2. If revising an existing saved DRAFT (targetArticleId), UPDATE it instead of creating a duplicate!
+  if (job.request.targetArticleId) {
+    const checkRes = await fetchWithTimeout(
+      `${sb.url}/rest/v1/articles?id=eq.${encodeURIComponent(
+        job.request.targetArticleId
+      )}&select=id,status&limit=1`,
+      { method: 'GET', headers }
+    );
+    if (checkRes.ok) {
+      const rows = (await checkRes.json().catch(() => [])) as Array<{ id?: string; status?: string }>;
+      const targetRow = rows?.[0];
+      if (targetRow?.id) {
+        if (targetRow.status !== 'draft') {
+          throw new Error(
+            'المادة المرتبطة لم تعد بحالة مسودة (قد تكون منشورة). حُفظ النص المعدّل هنا ولن يُعدّل المقال المنشور تلقائياً.'
+          );
+        }
+        const categoryId = await resolveCategoryId();
+        const patchPayload = {
+          ...buildArticleWriteFields(categoryId),
+          updated_at: new Date().toISOString(),
+        };
+        const patchRes = await fetchWithTimeout(
+          `${sb.url}/rest/v1/articles?id=eq.${encodeURIComponent(targetRow.id)}`,
+          {
+            method: 'PATCH',
+            headers: { ...headers, Prefer: 'return=representation' },
+            body: JSON.stringify(patchPayload),
+          }
+        );
+        if (!patchRes.ok) {
+          throw new Error(formatSaveHttpError(patchRes.status, await patchRes.text().catch(() => '')));
+        }
+        await replaceBlocksSafely(targetRow.id);
+        const verified = await readbackArticle(targetRow.id, true);
+
+        void fetchWithTimeout(
+          `${sb.url}/rest/v1/audit_logs`,
+          {
+            method: 'POST',
+            headers: { ...headers, Prefer: 'return=minimal' },
+            body: JSON.stringify({
+              actor_id: job.ownerUserId,
+              action: 'update_article',
+              entity_type: 'articles',
+              entity_id: verified.id,
+              details: {
+                source: 'smart_editor',
+                generation_job_id: job.id,
+                updated_existing: true,
+                title: verified.title,
+                status: 'draft',
+                provider: job.winningProvider,
+                model: job.winningModel,
+              },
+            }),
+          },
+          6_000
+        ).catch(() => {});
+
+        return verified;
+      }
     }
   }
 
   const deterministicSlug = `ai-job-${job.id.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 12)}`;
 
-  // 2. Check if an article with the deterministic job slug already exists (prevents duplicates on retries)
+  // 3. Check if an article with the deterministic job slug already exists (prevents duplicates on retries)
   const existingRes = await fetchWithTimeout(
     `${sb.url}/rest/v1/articles?slug=eq.${encodeURIComponent(
       deterministicSlug
@@ -1058,69 +1380,16 @@ export async function saveGeneratedDraftToSupabase(
       status?: string;
     }>;
     if (existingRows?.[0]?.id && existingRows[0].status === 'draft') {
-      return {
-        id: existingRows[0].id,
-        slug: existingRows[0].slug,
-        title: existingRows[0].title || job.result.title,
-        kind: existingRows[0].kind || job.result.targetKind,
-        status: 'draft',
-        is_visible: false,
-        savedAt: new Date().toISOString(),
-        verifiedByReadback: true,
-      };
+      return readbackArticle(existingRows[0].id, false);
     }
   }
 
-  // 3. Best-effort category UUID resolution
-  const draft = job.result;
-  let categoryId: string | null = null;
-  if (draft.suggestedCategorySlug) {
-    try {
-      const catRes = await fetchWithTimeout(
-        `${sb.url}/rest/v1/categories?slug=eq.${encodeURIComponent(
-          draft.suggestedCategorySlug
-        )}&select=id&limit=1`,
-        { method: 'GET', headers },
-        6_000
-      );
-      if (catRes.ok) {
-        const catRows = (await catRes.json()) as Array<{ id?: string }>;
-        if (catRows?.[0]?.id) categoryId = catRows[0].id;
-      }
-    } catch {
-      categoryId = null;
-    }
-  }
-
-  const isPoem = draft.targetKind === 'poem';
-  const bodyText = buildBodyTextForArticle(draft);
-  const keywordsLine =
-    draft.keywords?.length > 0 ? ` — الكلمات المفتاحية: ${draft.keywords.join('، ')}` : '';
-  const seoDescBase = (draft.seoDescription || draft.excerpt || '').slice(0, 290);
-
+  // 4. Insert new draft record
+  const categoryId = await resolveCategoryId();
   const insertPayload = {
     slug: deterministicSlug,
-    title: draft.title.trim() || 'مسودة تحريرية جديدة',
-    subtitle: (draft.subtitle ?? '').trim(),
-    excerpt: (draft.excerpt ?? '').trim() || seoDescBase,
-    cover_image_url: (draft.suggestedCoverUrl ?? '').trim() || null,
-    cover_caption: (draft.coverCaption ?? '').trim(),
-    author_id: job.request.authorId || null,
     created_by: job.ownerUserId,
-    category_id: categoryId,
-    kind: draft.targetKind,
-    poetry_type: isPoem ? draft.poetryType || 'قصيدة نثر' : null,
-    body_text: bodyText,
-    status: 'draft',
-    is_featured: false,
-    is_editors_pick: false,
-    is_visible: false,
-    allow_comments: true,
-    reading_time_minutes: estimateReadingMinutes(bodyText),
-    published_at: null,
-    scheduled_at: null,
-    seo_title: (draft.seoTitle || draft.title || '').trim().slice(0, 160) || null,
-    seo_description: `${seoDescBase}${keywordsLine}`.slice(0, 320) || null,
+    ...buildArticleWriteFields(categoryId),
   };
 
   const articleRes = await fetchWithTimeout(`${sb.url}/rest/v1/articles`, {
@@ -1130,10 +1399,7 @@ export async function saveGeneratedDraftToSupabase(
   });
 
   if (!articleRes.ok) {
-    const errText = sanitizeProviderErrorText(await articleRes.text().catch(() => ''));
-    throw new Error(
-      `تعذّر حفظ المسودة في قاعدة البيانات${articleRes.status ? ` (${articleRes.status})` : ''}. تم الاحتفاظ بالمحتوى لإعادة محاولة الحفظ.${errText ? ` ${errText.slice(0, 100)}` : ''}`
-    );
+    throw new Error(formatSaveHttpError(articleRes.status, await articleRes.text().catch(() => '')));
   }
 
   const inserted = (await articleRes.json()) as Array<{ id?: string }>;
@@ -1142,36 +1408,36 @@ export async function saveGeneratedDraftToSupabase(
     throw new Error('لم يُرجع الخادم معرّف المسودة بعد الحفظ.');
   }
 
-  // 4. Insert article_blocks (for non-poems)
-  if (!isPoem) {
-    const blockRows = buildServerArticleBlocks(draft).map((b) => ({
+  // 5. Insert article_blocks (for non-poems)
+  if (!isPoem && expectedBlocks.length > 0) {
+    const blockRows = expectedBlocks.map((b) => ({
       article_id: savedId,
       block_order: b.block_order,
       block_type: b.block_type,
       content: b.content,
     }));
-    if (blockRows.length > 0) {
-      const blocksRes = await fetchWithTimeout(`${sb.url}/rest/v1/article_blocks`, {
-        method: 'POST',
-        headers: { ...headers, Prefer: 'return=minimal' },
-        body: JSON.stringify(blockRows),
-      });
-      if (!blocksRes.ok) {
-        // Delete partial article header so save retry stays clean and doesn't leave an empty draft
-        void fetchWithTimeout(
-          `${sb.url}/rest/v1/articles?id=eq.${encodeURIComponent(savedId)}`,
-          { method: 'DELETE', headers },
-          6_000
-        ).catch(() => {});
-        throw new Error('تعذّر حفظ فقرات المسودة في قاعدة البيانات. تم الاحتفاظ بالنص الكامل لإعادة الحفظ.');
-      }
+    const blocksRes = await fetchWithTimeout(`${sb.url}/rest/v1/article_blocks`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'return=minimal' },
+      body: JSON.stringify(blockRows),
+    });
+    if (!blocksRes.ok) {
+      // Delete partial article header so save retry stays clean and doesn't leave an empty draft
+      void fetchWithTimeout(
+        `${sb.url}/rest/v1/articles?id=eq.${encodeURIComponent(savedId)}`,
+        { method: 'DELETE', headers },
+        6_000
+      ).catch(() => {});
+      throw new Error(
+        `تعذّر حفظ فقرات المسودة في قاعدة البيانات (HTTP ${blocksRes.status}). تم الاحتفاظ بالنص الكامل لإعادة الحفظ.`
+      );
     }
   }
 
-  // 5. Mandatory readback verification
-  const verified = await readbackArticle(savedId);
+  // 6. Mandatory readback verification
+  const verified = await readbackArticle(savedId, false);
 
-  // 6. Tag in audit_logs so existing fetchSmartEditorArticleIds() detects it automatically
+  // 7. Tag in audit_logs so existing fetchSmartEditorArticleIds() detects it automatically
   void fetchWithTimeout(
     `${sb.url}/rest/v1/audit_logs`,
     {
@@ -1223,12 +1489,19 @@ export async function createOrReuseEditorJob(params: {
 
   // Prevent launching competing duplicate jobs for the same founder while one is actively running
   const now = Date.now();
+  const normalizedPrompt = params.request.prompt.trim().replace(/\s+/g, ' ');
   const competing = existingList.jobs.find((j) => {
     if (j.cancelled || !isJobInFlight(j)) return false;
     const updatedMs = Date.parse(j.updatedAt || j.createdAt || '');
     return j.leaseUntil > now || (Number.isFinite(updatedMs) && now - updatedMs < ACTIVE_JOB_STALE_MS);
   });
   if (competing) {
+    const samePrompt =
+      competing.request.taskType === params.request.taskType &&
+      competing.request.prompt.trim().replace(/\s+/g, ' ') === normalizedPrompt;
+    if (samePrompt) {
+      return { ok: true, job: competing, reused: true };
+    }
     return {
       ok: false,
       status: 409,
@@ -1670,7 +1943,7 @@ export async function advanceEditorJobStep(params: {
         ...workingJob,
         status: 'generated',
         stage: 'saving',
-        statusMessage: 'جارٍ حفظ المسودة...',
+        statusMessage: 'اكتمل التوليد — جارٍ الحفظ كمسودة...',
         winningProvider: cred.provider,
         winningKeyLabel: cred.label,
         winningModel: cred.model,
@@ -1687,7 +1960,7 @@ export async function advanceEditorJobStep(params: {
           model: cred.model,
           ok: true,
           durationMs: Date.now() - startedAt,
-          message: 'تم إعداد المادة التحريرية بالكامل وجارٍ حفظها كمسودة.',
+          message: 'اكتمل توليد المادة التحريرية بنجاح وجارٍ التحقق من حفظها كمسودة.',
         }),
       },
       params.vaultAuth

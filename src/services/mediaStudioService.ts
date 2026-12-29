@@ -26,9 +26,19 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
 }
 
 async function parseJson<T>(res: Response): Promise<T> {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    if (res.status === 405) {
+      throw new Error('HTTP 405 — نقطة نهاية API غير مهيّأة على الخادم لهذه الطريقة.');
+    }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} — تعذّر الاتصال بواجهة الخدمة.`);
+    }
+    throw new Error('أعاد الخادم صفحة غير متوقعة بدلاً من بيانات JSON. تحقّق من نشر دوال /api/media.');
+  }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok && !data?.error) {
-    throw new Error(`HTTP ${res.status}`);
+    throw new Error(res.status === 405 ? 'HTTP 405 — طريقة الطلب غير مدعومة.' : `HTTP ${res.status}`);
   }
   return data;
 }

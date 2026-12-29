@@ -142,8 +142,11 @@ function buildArticleBlocks(
   return validSources.length > 0 ? mergeSourcesBlock(base, validSources) : base;
 }
 
-const RECOVERY_STORAGE_KEY = 'almasaha_smart_editor_recovery_v1';
-const MAX_VERSION_SNAPSHOTS = 5;
+const RECOVERY_STORAGE_PREFIX = 'almasaha_smart_editor_recovery_v2';
+const HISTORY_CACHE_PREFIX = 'almasaha_smart_editor_history_v1';
+const LEGACY_RECOVERY_KEY = 'almasaha_smart_editor_recovery_v1';
+const MAX_VERSION_SNAPSHOTS = 8;
+const MAX_CACHED_JOBS = 60;
 
 interface DraftVersionSnapshot {
   id: string;
@@ -164,9 +167,19 @@ interface LocalRecoveryBackup {
   updatedAt: string;
 }
 
-function readLocalRecovery(): LocalRecoveryBackup | null {
+function getRecoveryKey(userId: string | undefined): string | null {
+  return userId ? `${RECOVERY_STORAGE_PREFIX}:${userId}` : null;
+}
+
+function getHistoryCacheKey(userId: string | undefined): string | null {
+  return userId ? `${HISTORY_CACHE_PREFIX}:${userId}` : null;
+}
+
+function readLocalRecovery(userId: string | undefined): LocalRecoveryBackup | null {
+  const key = getRecoveryKey(userId);
+  if (!key) return null;
   try {
-    const raw = window.localStorage.getItem(RECOVERY_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key) || window.localStorage.getItem(LEGACY_RECOVERY_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as LocalRecoveryBackup;
     if (!parsed || typeof parsed !== 'object') return null;
@@ -176,16 +189,87 @@ function readLocalRecovery(): LocalRecoveryBackup | null {
   }
 }
 
-function writeLocalRecovery(data: LocalRecoveryBackup | null): void {
+function writeLocalRecovery(userId: string | undefined, data: LocalRecoveryBackup | null): void {
+  const key = getRecoveryKey(userId);
+  if (!key) return;
   try {
     if (!data) {
-      window.localStorage.removeItem(RECOVERY_STORAGE_KEY);
+      window.localStorage.removeItem(key);
       return;
     }
-    window.localStorage.setItem(RECOVERY_STORAGE_KEY, JSON.stringify(data));
+    window.localStorage.setItem(key, JSON.stringify(data));
   } catch {
     // Non-fatal quota / storage error
   }
+}
+
+function readCachedJobs(userId: string | undefined): AiEditorJobRecord[] {
+  const key = getHistoryCacheKey(userId);
+  if (!key) return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is AiEditorJobRecord =>
+        Boolean(item && typeof item === 'object' && typeof (item as AiEditorJobRecord).id === 'string')
+      )
+      .filter((item) => !item.ownerUserId || item.ownerUserId === userId);
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedJobs(userId: string | undefined, jobs: AiEditorJobRecord[]): void {
+  const key = getHistoryCacheKey(userId);
+  if (!key) return;
+  try {
+    const scoped = jobs
+      .filter((j) => !j.ownerUserId || j.ownerUserId === userId)
+      .slice(0, MAX_CACHED_JOBS);
+    window.localStorage.setItem(key, JSON.stringify(scoped));
+  } catch {
+    // Non-fatal quota error: retry storing lighter snapshots without duplicate currentDraft
+    try {
+      const compact = jobs
+        .filter((j) => !j.ownerUserId || j.ownerUserId === userId)
+        .slice(0, 30)
+        .map((j) => ({
+          ...j,
+          request: {
+            ...j.request,
+            currentDraft: j.result
+              ? {
+                  title: j.request.currentDraft?.title,
+                  targetKind: j.request.currentDraft?.targetKind,
+                  suggestedCategorySlug: j.request.currentDraft?.suggestedCategorySlug,
+                }
+              : j.request.currentDraft,
+          },
+        }));
+      window.localStorage.setItem(key, JSON.stringify(compact));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function mergeJobLists(
+  primary: AiEditorJobRecord[],
+  secondary: AiEditorJobRecord[]
+): AiEditorJobRecord[] {
+  const byId = new Map<string, AiEditorJobRecord>();
+  for (const job of [...secondary, ...primary]) {
+    if (!job?.id) continue;
+    const existing = byId.get(job.id);
+    if (!existing || (job.updatedAt || '') >= (existing.updatedAt || '')) {
+      byId.set(job.id, job);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+    .slice(0, MAX_CACHED_JOBS);
 }
 
 function isJobActiveStatus(job: AiEditorJobRecord | null | undefined): boolean {
@@ -208,15 +292,16 @@ function jobStatusBadge(status: AiEditorJobStatus): { label: string; cls: string
     case 'switching_provider':
       return { label: 'تبديل تلقائي', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-200' };
     case 'generated':
+      return { label: 'اكتمل التوليد — غير محفوظ بعد', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-200' };
     case 'saving':
-      return { label: 'جارٍ الحفظ', cls: 'bg-accent-soft text-accent' };
+      return { label: 'جارٍ الحفظ في المسودات', cls: 'bg-accent-soft text-accent' };
     case 'saved':
-      return { label: 'محفوظة كمسودة', cls: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200' };
+      return { label: 'محفوظة كمسودة مؤكدة', cls: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200' };
     case 'recoverable_error':
-      return { label: 'بانتظار حفظ المسودة', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-200' };
+      return { label: 'تعذّر الحفظ — النص محفوظ', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-200' };
     case 'failed':
     default:
-      return { label: 'توقّفت', cls: 'bg-rose-500/12 text-rose-700 dark:text-rose-300' };
+      return { label: 'فشلت المهمة', cls: 'bg-rose-500/12 text-rose-700 dark:text-rose-300' };
   }
 }
 
@@ -254,7 +339,10 @@ export function SmartEditorPanel({
 
   const [activeJob, setActiveJob] = useState<AiEditorJobRecord | null>(null);
   const [recentJobs, setRecentJobs] = useState<AiEditorJobRecord[]>([]);
-  const [showRecentJobs, setShowRecentJobs] = useState(false);
+  const [showRecentJobs, setShowRecentJobs] = useState(true);
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'saved' | 'unsaved' | 'active' | 'failed'>('all');
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyStorageWarning, setHistoryStorageWarning] = useState<string | null>(null);
   const [retryingSaveOnly, setRetryingSaveOnly] = useState(false);
 
   // Version history / Undo & explicit overwrite confirmation
@@ -308,12 +396,13 @@ export function SmartEditorPanel({
     [categories]
   );
 
-  // Persist non-secret recovery state (NEVER keys or tokens)
+  // Persist non-secret recovery state scoped by user ID (NEVER keys or tokens)
   useEffect(() => {
+    if (role !== 'founder' || !user?.id) return;
     if (!prompt.trim() && !draft && !activeJobIdRef.current) {
       return;
     }
-    writeLocalRecovery({
+    writeLocalRecovery(user.id, {
       activeJobId: activeJobIdRef.current,
       taskType,
       prompt,
@@ -324,85 +413,82 @@ export function SmartEditorPanel({
       versionHistory: versionHistory.slice(0, MAX_VERSION_SNAPSHOTS),
       updatedAt: new Date().toISOString(),
     });
-  }, [taskType, prompt, length, preferredCategorySlug, toneNote, draft, savedDraftArticle, versionHistory]);
+  }, [role, user?.id, taskType, prompt, length, preferredCategorySlug, toneNote, draft, savedDraftArticle, versionHistory]);
 
   const hydrateAndNotifySavedDraft = useCallback(
-    async (job: AiEditorJobRecord) => {
+    async (job: AiEditorJobRecord, opts?: { silent?: boolean; force?: boolean }) => {
       const savedMeta = job.savedDraft;
       if (!savedMeta?.id) return;
-      if (handledSavedJobIdsRef.current.has(job.id)) return;
+      if (!opts?.silent && !opts?.force && handledSavedJobIdsRef.current.has(job.id)) return;
       handledSavedJobIdsRef.current.add(job.id);
 
       rememberSmartEditorArticleId(savedMeta.id);
 
       let hydrated: Article | null = null;
+      let readError = false;
       if (supabase) {
         try {
-          const { data } = await supabase
+          const { data, error: sbErr } = await supabase
             .from('articles')
             .select('*')
             .eq('id', savedMeta.id)
             .single();
-          if (data) hydrated = data as Article;
+          if (sbErr || !data) {
+            readError = true;
+            hydrated = null;
+          } else {
+            hydrated = data as Article;
+          }
         } catch {
+          readError = true;
           hydrated = null;
         }
-      }
-
-      if (!hydrated) {
-        hydrated = {
-          id: savedMeta.id,
-          slug: savedMeta.slug || `ai-job-${job.id.slice(0, 12)}`,
-          title: savedMeta.title,
-          subtitle: job.result?.subtitle || '',
-          excerpt: job.result?.excerpt || '',
-          cover_image_url: job.result?.suggestedCoverUrl || null,
-          cover_caption: job.result?.coverCaption || '',
-          author_id: job.request.authorId || null,
-          created_by: job.ownerUserId,
-          category_id: categoryBySlug.get(job.result?.suggestedCategorySlug || '')?.id ?? null,
-          kind: savedMeta.kind,
-          poetry_type: savedMeta.kind === 'poem' ? job.result?.poetryType || 'قصيدة نثر' : null,
-          body_text: savedMeta.kind === 'poem' ? job.result?.poemBody || '' : '',
-          status: 'draft',
-          is_featured: false,
-          is_editors_pick: false,
-          is_visible: false,
-          allow_comments: true,
-          reading_time_minutes: 5,
-          published_at: null,
-          scheduled_at: null,
-          views_count: 0,
-          seo_title: job.result?.seoTitle || savedMeta.title,
-          seo_description: job.result?.seoDescription || null,
-          created_at: savedMeta.savedAt,
-          updated_at: savedMeta.savedAt,
-        } as Article;
+      } else {
+        readError = true;
       }
 
       if (!mountedRef.current) return;
+
+      if (!hydrated) {
+        // Honest feedback: do NOT fabricate fake DB rows or claim complete readback when unavailable
+        setSaveError(
+          readError
+            ? `أكّد الخادم حفظ المسودة برقم (${savedMeta.id.slice(0, 8)})، لكن تعذّر قراءة تفاصيلها الآن من المتصفح. يمكنك فتح قائمة المسودات للتحقق منها.`
+            : null
+        );
+        return;
+      }
+
       setSavedDraftArticle(hydrated);
       setSaveError(null);
       setError(null);
       activeJobIdRef.current = null;
-      onDraftSaved(hydrated, false);
-      toast(
-        hydrated.kind === 'poem'
-          ? 'تم حفظ القصيدة تلقائياً في «المسودات ← مسودات المحرر الذكي».'
-          : 'تم حفظ المسودة تلقائياً في «المسودات ← مسودات المحرر الذكي».',
-        'success'
-      );
+      if (!opts?.silent) {
+        onDraftSaved(hydrated, false);
+        toast(
+          savedMeta.updatedExisting
+            ? `تم تحديث المسودة «${hydrated.title}» والتحقق من حفظها كمسودة مخفية.`
+            : hydrated.kind === 'poem'
+            ? 'تم حفظ القصيدة والتحقق منها في «المسودات ← القصائد» (مخفية عن القرّاء).'
+            : 'تم حفظ المسودة والتحقق منها في «المسودات ← المقالات» (مخفية عن القرّاء).',
+          'success'
+        );
+      }
     },
-    [categoryBySlug, onDraftSaved, toast]
+    [onDraftSaved, toast]
   );
 
   const applyJobState = useCallback(
     async (job: AiEditorJobRecord) => {
       if (!mountedRef.current) return;
       setActiveJob(job);
+      if (job.storageWarning) {
+        setHistoryStorageWarning(job.storageWarning);
+      }
       setRecentJobs((prev) => {
-        const filtered = prev.filter((item) => item.id !== job.id);
-        return [job, ...filtered].slice(0, 15);
+        const merged = mergeJobLists([job], prev);
+        writeCachedJobs(user?.id, merged);
+        return merged;
       });
 
       if (job.result) {
@@ -418,7 +504,7 @@ export function SmartEditorPanel({
         setGenerating(false);
         setSaveError(
           job.lastError ||
-            'تم إعداد النص بالكامل والاحتفاظ به، لكن تعذّر حفظه في المسودات حالياً. يمكنك إعادة محاولة الحفظ دون إعادة التوليد.'
+            'اكتمل توليد النص والاحتفاظ به، لكن تعذّر حفظه في المسودات حالياً. يمكنك إعادة محاولة الحفظ دون إعادة التوليد.'
         );
       } else if (job.status === 'failed') {
         activeJobIdRef.current = null;
@@ -428,7 +514,7 @@ export function SmartEditorPanel({
         }
       }
     },
-    [hydrateAndNotifySavedDraft]
+    [hydrateAndNotifySavedDraft, user?.id]
   );
 
   const monitorJobLoop = useCallback(
@@ -488,12 +574,50 @@ export function SmartEditorPanel({
     [applyJobState]
   );
 
-  // Restore draft backup & resume any active/recoverable server job on mount or reload
+  const refreshHistoryFromServer = useCallback(async () => {
+    if (role !== 'founder' || !user?.id) return;
+    setHistoryLoading(true);
+    try {
+      const cached = readCachedJobs(user.id);
+      if (cached.length > 0) {
+        setRecentJobs((prev) => mergeJobLists(prev, cached));
+      }
+      const list = await listSmartEditorJobs();
+      if (!mountedRef.current) return;
+      const merged = mergeJobLists(list.jobs, cached);
+      setRecentJobs(merged);
+      writeCachedJobs(user.id, merged);
+      setHistoryStorageWarning(
+        list.persistent
+          ? null
+          : list.storageWarning ||
+            'تخزين السجل على الخادم غير متاح حالياً؛ تم دمج النسخة المحلية المحفوظة لهذا الحساب لمنع فقدان الأعمال.'
+      );
+      return list;
+    } catch (err) {
+      if (mountedRef.current) {
+        const cached = readCachedJobs(user.id);
+        if (cached.length > 0) {
+          setRecentJobs((prev) => mergeJobLists(prev, cached));
+        }
+        setHistoryStorageWarning(
+          err instanceof Error
+            ? `تعذّر تحديث السجل من الخادم (${err.message}). عُرضت النسخة المحفوظة محلياً لهذا الحساب.`
+            : 'تعذّر تحديث السجل من الخادم. عُرضت النسخة المحفوظة محلياً لهذا الحساب.'
+        );
+      }
+      return null;
+    } finally {
+      if (mountedRef.current) setHistoryLoading(false);
+    }
+  }, [role, user?.id]);
+
+  // Restore draft backup, cached history & resume any active/recoverable server job on mount/login
   useEffect(() => {
-    if (role !== 'founder') return;
+    if (role !== 'founder' || !user?.id) return;
     let cancelled = false;
     (async () => {
-      const backup = readLocalRecovery();
+      const backup = readLocalRecovery(user.id);
       if (backup && !cancelled) {
         if (backup.taskType) setTaskType(backup.taskType);
         if (typeof backup.prompt === 'string' && backup.prompt) setPrompt(backup.prompt);
@@ -508,31 +632,73 @@ export function SmartEditorPanel({
         }
       }
 
-      try {
-        const list = await listSmartEditorJobs();
-        if (cancelled) return;
-        setRecentJobs(list.jobs);
+      const list = await refreshHistoryFromServer();
+      if (cancelled || !list) return;
 
-        const candidate = list.activeJob;
-        if (candidate) {
-          if (candidate.request?.prompt) setPrompt(candidate.request.prompt);
-          if (candidate.request?.taskType) setTaskType(candidate.request.taskType);
-          if (candidate.request?.length) setLength(candidate.request.length);
-          await applyJobState(candidate);
-          if (isJobActiveStatus(candidate)) {
-            void monitorJobLoop(candidate.id, list.serverDrivenExecution);
-          }
+      const candidate = list.activeJob;
+      if (candidate) {
+        if (candidate.request?.prompt) setPrompt(candidate.request.prompt);
+        if (candidate.request?.taskType) setTaskType(candidate.request.taskType);
+        if (candidate.request?.length) setLength(candidate.request.length);
+        await applyJobState(candidate);
+        if (isJobActiveStatus(candidate)) {
+          void monitorJobLoop(candidate.id, list.serverDrivenExecution);
         }
-      } catch {
-        // Non-fatal on mount; local recovery backup remains intact
       }
     })();
     return () => {
       cancelled = true;
     };
-    // Run once when founder session mounts
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [role]);
+  }, [role, user?.id]);
+
+  const filteredJobs = useMemo(() => {
+    return recentJobs.filter((job) => {
+      if (historyFilter === 'saved') return Boolean(job.savedDraft?.id) || job.status === 'saved';
+      if (historyFilter === 'unsaved') return Boolean(job.result) && !job.savedDraft?.id;
+      if (historyFilter === 'active') return isJobActiveStatus(job);
+      if (historyFilter === 'failed') return job.status === 'failed' || job.status === 'recoverable_error';
+      return true;
+    });
+  }, [recentJobs, historyFilter]);
+
+  const handleOpenJobFromHistory = async (job: AiEditorJobRecord) => {
+    if (draftRef.current && (!activeJob || activeJob.id !== job.id)) {
+      pushVersionSnapshot(
+        draftRef.current,
+        `قبل فتح سجل: ${(draftRef.current.title || 'مسودة').slice(0, 32)}`
+      );
+    }
+    setActiveJob(job);
+    setError(null);
+    setSaveError(null);
+    if (job.request?.taskType && job.request.taskType !== 'revision') {
+      setTaskType(job.request.taskType);
+    }
+    if (job.request?.prompt) setPrompt(job.request.prompt);
+    if (job.request?.length) setLength(job.request.length);
+    if (job.request?.categorySlug) setPreferredCategorySlug(job.request.categorySlug);
+    if (job.request?.toneNote) setToneNote(job.request.toneNote);
+    if (job.request?.authorId) setSelectedAuthorId(job.request.authorId);
+
+    if (job.result) {
+      setDraft(job.result);
+    }
+    if (job.savedDraft?.id) {
+      await hydrateAndNotifySavedDraft(job, { silent: true });
+    } else {
+      setSavedDraftArticle(null);
+    }
+    if (job.status === 'recoverable_error') {
+      setSaveError(
+        job.lastError ||
+          'اكتمل توليد النص والاحتفاظ به، لكن تعذّر حفظه في المسودات. يمكنك إعادة محاولة الحفظ الآن.'
+      );
+    } else if (job.status === 'failed' && !job.cancelled) {
+      setError(job.lastError || 'تعذّر إتمام هذه المهمة. يمكنك إعادة المحاولة.');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   // Double guard on client side (primary enforcement is strictly server-side)
   if (role !== 'founder') {
@@ -563,8 +729,8 @@ export function SmartEditorPanel({
     setError(null);
     setSaveError(null);
     setLastFailedMode(null);
-    writeLocalRecovery(null);
-    toast('تم بدء جلسة تحرير جديدة.', 'success');
+    writeLocalRecovery(user?.id, null);
+    toast('تم بدء جلسة تحرير جديدة (السجل السابق محفوظ بالكامل).', 'success');
   };
 
   const runGeneration = async (mode: 'new' | 'regenerate' | 'revision' = 'new') => {
@@ -597,7 +763,12 @@ export function SmartEditorPanel({
     setSaveError(null);
     setLastFailedMode(null);
     setPendingOverwriteMode(null);
-    setSavedDraftArticle(null);
+    // Preserve linked savedDraftArticle when revising/regenerating so we update the intended draft
+    // instead of creating a duplicate article! Only clear it when starting a brand new piece.
+    const preserveTargetId = mode === 'new' ? undefined : savedDraftArticle?.id;
+    if (mode === 'new') {
+      setSavedDraftArticle(null);
+    }
 
     try {
       const effectiveTaskType: AiContentTaskType = mode === 'revision' ? 'revision' : taskType;
@@ -615,6 +786,7 @@ export function SmartEditorPanel({
         authorId: selectedAuthorId || undefined,
         toneNote: toneNote.trim() || undefined,
         previousTitle: mode === 'regenerate' ? draft?.title : undefined,
+        targetArticleId: preserveTargetId,
         currentDraft: mode === 'revision' ? draft : undefined,
         history: history.slice(-10),
         includeArchive,
@@ -784,6 +956,32 @@ export function SmartEditorPanel({
       rememberSmartEditorArticleId(saved.id);
       setSavedDraftArticle(saved);
       setSaveError(null);
+      if (activeJob) {
+        const updatedJob: AiEditorJobRecord = {
+          ...activeJob,
+          status: 'saved',
+          stage: 'done',
+          statusMessage: 'تم حفظ المسودة والتحقق منها',
+          updatedAt: new Date().toISOString(),
+          savedDraft: {
+            id: saved.id,
+            slug: saved.slug,
+            title: saved.title,
+            kind: (saved.kind as SmartEditorGeneratedDraft['targetKind']) || draft.targetKind,
+            status: 'draft',
+            is_visible: false,
+            savedAt: new Date().toISOString(),
+            verifiedByReadback: true,
+            updatedExisting: Boolean(savedDraftArticle?.id),
+          },
+        };
+        setActiveJob(updatedJob);
+        setRecentJobs((prev) => {
+          const merged = mergeJobLists([updatedJob], prev);
+          writeCachedJobs(user?.id, merged);
+          return merged;
+        });
+      }
       toast(
         isPoem
           ? 'تم حفظ القصيدة فعلياً في «المسودات ← القصائد» ولن تُنشر تلقائياً.'
@@ -1124,85 +1322,167 @@ export function SmartEditorPanel({
         )}
       </section>
 
-      {/* Collapsible recent & recoverable jobs list */}
-      {recentJobs.length > 0 && (
+      {/* Visible, persistent history of previous & recoverable Smart Editor jobs */}
+      {(recentJobs.length > 0 || historyStorageWarning) && (
         <section className="admin-glass-panel p-4 space-y-3">
-          <button
-            type="button"
-            onClick={() => setShowRecentJobs((v) => !v)}
-            className="w-full flex items-center justify-between gap-2 text-right cursor-pointer"
-          >
-            <span className="text-xs font-bold text-ink flex items-center gap-2">
-              <Clock className="w-4 h-4 text-accent" />
-              <span>المهام الأخيرة والاستعادة ({recentJobs.length})</span>
-            </span>
-            {showRecentJobs ? (
-              <ChevronUp className="w-4 h-4 text-ink-muted" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-ink-muted" />
-            )}
-          </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRecentJobs((v) => !v)}
+              className="flex items-center gap-2 text-right cursor-pointer"
+            >
+              <Clock className="w-4 h-4 text-accent shrink-0" />
+              <span className="text-xs font-bold text-ink">
+                سجل مهام المحرر الذكي والاستعادة ({recentJobs.length})
+              </span>
+              {showRecentJobs ? (
+                <ChevronUp className="w-4 h-4 text-ink-muted" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-ink-muted" />
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={historyLoading}
+              onClick={() => void refreshHistoryFromServer()}
+              className="px-2.5 py-1 rounded-lg admin-glass-subtle-btn text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${historyLoading ? 'animate-spin' : ''}`} />
+              <span>تحديث السجل</span>
+            </button>
+          </div>
+
+          {historyStorageWarning && (
+            <div className="p-2.5 rounded-xl bg-amber-500/12 border border-amber-500/25 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>{historyStorageWarning}</span>
+            </div>
+          )}
+
           {showRecentJobs && (
-            <div className="space-y-2 pt-1">
-              {recentJobs.slice(0, 8).map((job) => {
-                const badge = jobStatusBadge(job.status);
-                const labelTitle =
-                  job.result?.title ||
-                  job.savedDraft?.title ||
-                  job.request.prompt.slice(0, 72);
-                return (
-                  <div
-                    key={job.id}
-                    className="p-3 rounded-xl bg-surface/70 hairline flex flex-wrap items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${badge.cls}`}>
-                          {badge.label}
-                        </span>
-                        <span className="text-xs font-semibold text-ink truncate">
-                          {labelTitle}
-                        </span>
+            <div className="space-y-3 pt-1">
+              {recentJobs.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {([
+                    { id: 'all', label: `الكل (${recentJobs.length})` },
+                    {
+                      id: 'saved',
+                      label: `محفوظة (${recentJobs.filter((j) => Boolean(j.savedDraft?.id) || j.status === 'saved').length})`,
+                    },
+                    {
+                      id: 'unsaved',
+                      label: `غير محفوظة (${recentJobs.filter((j) => Boolean(j.result) && !j.savedDraft?.id).length})`,
+                    },
+                    {
+                      id: 'active',
+                      label: `قيد التنفيذ (${recentJobs.filter((j) => isJobActiveStatus(j)).length})`,
+                    },
+                    {
+                      id: 'failed',
+                      label: `متوقفة (${recentJobs.filter((j) => j.status === 'failed' || j.status === 'recoverable_error').length})`,
+                    },
+                  ] as const).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setHistoryFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                        historyFilter === f.id
+                          ? 'bg-accent text-white'
+                          : 'bg-surface/75 hairline text-ink-secondary hover:text-ink'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {filteredJobs.length === 0 ? (
+                <p className="text-[11px] text-ink-muted py-2">
+                  لا توجد مهام مطابقة لهذا التصنيف حالياً.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-[380px] overflow-y-auto pl-1">
+                  {filteredJobs.map((job) => {
+                    const badge = jobStatusBadge(job.status);
+                    const labelTitle =
+                      job.result?.title ||
+                      job.savedDraft?.title ||
+                      job.request.prompt.slice(0, 72);
+                    const isCurrent = activeJob?.id === job.id;
+                    return (
+                      <div
+                        key={job.id}
+                        className={`p-3 rounded-xl flex flex-wrap items-center justify-between gap-2 transition-colors ${
+                          isCurrent
+                            ? 'bg-accent-soft/45 border border-accent/35'
+                            : 'bg-surface/70 hairline'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                            {job.request.targetArticleId && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-sky-500/12 text-sky-700 dark:text-sky-300 text-[10px] font-semibold">
+                                تعديل مسودة
+                              </span>
+                            )}
+                            <span className="text-xs font-semibold text-ink truncate">
+                              {labelTitle}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-ink-muted truncate">
+                            {job.statusMessage}
+                            {job.updatedAt ? ` · ${new Date(job.updatedAt).toLocaleString('ar-IQ', { dateStyle: 'short', timeStyle: 'short' })}` : ''}
+                            {job.failoverUsed ? ' · استخدمت مزوداً احتياطياً' : ''}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenJobFromHistory(job)}
+                            className="px-2.5 py-1 rounded-lg admin-glass-subtle-btn text-[11px] font-semibold cursor-pointer"
+                          >
+                            {isCurrent ? 'مفتوحة' : 'فتح'}
+                          </button>
+                          {job.result && !job.savedDraft && (
+                            <button
+                              type="button"
+                              disabled={retryingSaveOnly}
+                              onClick={() => void handleRetrySaveOnly(job.id)}
+                              className="px-2.5 py-1 rounded-lg bg-accent text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              حفظ كمسودة
+                            </button>
+                          )}
+                          {!job.result && (isJobActiveStatus(job) || job.status === 'failed') && (
+                            <button
+                              type="button"
+                              disabled={generating && activeJob?.id === job.id}
+                              onClick={() => void handleResumeJob(job)}
+                              className="px-2.5 py-1 rounded-lg admin-glass-subtle-btn text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              {job.status === 'failed' ? 'إعادة المحاولة' : 'متابعة'}
+                            </button>
+                          )}
+                          {job.savedDraft?.id && (
+                            <button
+                              type="button"
+                              onClick={() => void hydrateAndNotifySavedDraft(job, { force: true })}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 text-[11px] font-semibold cursor-pointer"
+                            >
+                              عرض المسودة
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-[11px] text-ink-muted truncate">
-                        {job.statusMessage}
-                        {job.failoverUsed ? ' · استخدمت مزوداً احتياطياً' : ''}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {job.result && !job.savedDraft && (
-                        <button
-                          type="button"
-                          disabled={retryingSaveOnly}
-                          onClick={() => void handleRetrySaveOnly(job.id)}
-                          className="px-2.5 py-1 rounded-lg bg-accent text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                        >
-                          حفظ المسودة الآن
-                        </button>
-                      )}
-                      {!job.result && (isJobActiveStatus(job) || job.status === 'failed') && (
-                        <button
-                          type="button"
-                          disabled={generating && activeJob?.id === job.id}
-                          onClick={() => void handleResumeJob(job)}
-                          className="px-2.5 py-1 rounded-lg admin-glass-subtle-btn text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                        >
-                          {job.status === 'failed' ? 'إعادة المحاولة' : 'متابعة'}
-                        </button>
-                      )}
-                      {job.savedDraft?.id && (
-                        <button
-                          type="button"
-                          onClick={() => void hydrateAndNotifySavedDraft(job)}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 text-[11px] font-semibold cursor-pointer"
-                        >
-                          عرض المسودة
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1310,14 +1590,23 @@ export function SmartEditorPanel({
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b admin-glass-divider">
             <div className="space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-sky-500/12 text-sky-700 dark:text-sky-300">
+                  التوليد: مكتمل
+                </span>
                 <span
                   className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold ${
                     savedDraftArticle
                       ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                      : saveError
+                      ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                       : 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
                   }`}
                 >
-                  {savedDraftArticle ? 'محفوظة في المسودات' : 'غير محفوظة في المسودات بعد'}
+                  {savedDraftArticle
+                    ? 'الحفظ: مؤكّد في المسودات'
+                    : saveError
+                    ? 'الحفظ: تعذّر (النص محفوظ على الشاشة)'
+                    : 'الحفظ: غير محفوظة بعد'}
                 </span>
                 <span className="text-[11px] text-ink-muted font-mono" dir="ltr">
                   {draft.providerLabel} · {draft.modelUsed}

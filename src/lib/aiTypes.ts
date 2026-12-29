@@ -406,6 +406,7 @@ export interface AiEditorJobRequest {
   authorId?: string;
   toneNote?: string;
   previousTitle?: string;
+  targetArticleId?: string;
   currentDraft?: Partial<SmartEditorGeneratedDraft> | null;
   history?: AiChatMessage[];
   includeArchive?: boolean;
@@ -450,6 +451,8 @@ export interface AiEditorSavedDraftMeta {
   is_visible: false;
   savedAt: string;
   verifiedByReadback: boolean;
+  updatedExisting?: boolean;
+  blocksCount?: number;
 }
 
 export interface AiEditorJobRecord {
@@ -485,6 +488,8 @@ export interface AiEditorJobRecord {
   lastErrorCode: AiErrorCode | null;
   recoverableReason: 'save_failed' | 'generation_retryable' | null;
   attempts: AiEditorJobAttempt[];
+  lastPersisted?: boolean;
+  storageWarning?: string | null;
 }
 
 export interface AiEditorJobStats {
@@ -504,6 +509,7 @@ export interface AiEditorJobsListResponse {
   storageBackend: AiStorageBackend;
   persistent: boolean;
   serverDrivenExecution: boolean;
+  storageWarning?: string | null;
 }
 
 export const AI_TASK_TYPE_OPTIONS: Array<{
