@@ -54,6 +54,25 @@ import {
 } from './functions/_shared/news/newsAIService.ts';
 import { runNewsPipeline } from './functions/_shared/news/pipeline.ts';
 import { readNewsConfig, type NewsRuntimeEnv } from './functions/_shared/news/vault.ts';
+import {
+  handleAiImageConfigRequest,
+  handleAiImageGenerateRequest,
+  handleFounderMediaLibraryItemRequest,
+  handleFounderMediaLibraryRequest,
+  handleGlobalMediaProvidersRequest,
+  handleGlobalMediaSearchRequest,
+  handleGlobalMediaValidateRequest,
+} from './functions/_shared/media/handlers.ts';
+import {
+  handleEditorialStudioBatchesRequest,
+  handleEditorialStudioBatchItemActionRequest,
+  handleEditorialStudioBatchRunRequest,
+  handleEditorialStudioConfigRequest,
+  handleEditorialStudioDuplicateCheckRequest,
+  handleEditorialStudioOverviewRequest,
+  handleEditorialStudioSchedulesRequest,
+} from './functions/_shared/editorialStudio/handlers.ts';
+import { runDueEditorialSchedules } from './functions/_shared/editorialStudio/studio.ts';
 
 dotenv.config();
 
@@ -75,8 +94,11 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     NEWS_GEMINI_API_KEY: process.env.NEWS_GEMINI_API_KEY,
     GNEWS_API_KEY: process.env.GNEWS_API_KEY,
     NEWS_API_KEY: process.env.NEWS_API_KEY,
-    PEXELS_API_KEY: process.env.PEXELS_API_KEY,
-    UNSPLASH_ACCESS_KEY: process.env.UNSPLASH_ACCESS_KEY,
+    EUROPEANA_API_KEY: process.env.EUROPEANA_API_KEY,
+    FLICKR_API_KEY: process.env.FLICKR_API_KEY,
+    GOOGLE_CSE_API_KEY: process.env.GOOGLE_CSE_API_KEY,
+    GOOGLE_CSE_CX: process.env.GOOGLE_CSE_CX,
+    BING_SEARCH_API_KEY: process.env.BING_SEARCH_API_KEY,
     OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
     AI_KEY_ENCRYPTION_SECRET: process.env.AI_KEY_ENCRYPTION_SECRET,
     NEWS_CRON_SECRET: process.env.NEWS_CRON_SECRET,
@@ -767,6 +789,163 @@ async function startServer() {
     }
   });
 
+  /* ==========================================================================
+   * FOUNDER-ONLY GLOBAL IMAGE ENGINE, AI IMAGE STUDIO & MEDIA RIGHTS LIBRARY
+   * ========================================================================== */
+  app.get('/api/media/global/providers', async (req, res) => {
+    try {
+      const webRes = await handleGlobalMediaProvidersRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر قراءة مصادر الصور العالمية.' });
+    }
+  });
+
+  app.post('/api/media/global/search', async (req, res) => {
+    try {
+      const webRes = await handleGlobalMediaSearchRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تنفيذ البحث العالمي عن الصور.' });
+    }
+  });
+
+  app.post('/api/media/global/validate', async (req, res) => {
+    try {
+      const webRes = await handleGlobalMediaValidateRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر التحقق من رابط الصورة.' });
+    }
+  });
+
+  app.get('/api/media/ai/config', async (req, res) => {
+    try {
+      const webRes = await handleAiImageConfigRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت قراءة إعدادات توليد الصور.' });
+    }
+  });
+
+  app.post('/api/media/ai/generate', async (req, res) => {
+    try {
+      const webRes = await handleAiImageGenerateRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر توليد الصورة حالياً.' });
+    }
+  });
+
+  app.all('/api/media/library', async (req, res) => {
+    try {
+      const webRes = await handleFounderMediaLibraryRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت قراءة أو حفظ مكتبة الصور.' });
+    }
+  });
+
+  app.all('/api/media/library/:id', async (req, res) => {
+    try {
+      const webRes = await handleFounderMediaLibraryItemRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث أو حذف عنصر المكتبة.' });
+    }
+  });
+
+  /* ==========================================================================
+   * FOUNDER-ONLY ALMASAHA AI EDITORIAL PRODUCTION STUDIO
+   * ========================================================================== */
+  let editorialSchedulerActive = false;
+
+  app.get('/api/editorial-studio/overview', async (req, res) => {
+    try {
+      const webRes = await handleEditorialStudioOverviewRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        { schedulerRunning: editorialSchedulerActive }
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل استوديو الإنتاج التحريري.' });
+    }
+  });
+
+  app.all('/api/editorial-studio/config', async (req, res) => {
+    try {
+      const webRes = await handleEditorialStudioConfigRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر حفظ إعدادات استوديو الإنتاج.' });
+    }
+  });
+
+  app.post('/api/editorial-studio/check-duplicates', async (req, res) => {
+    try {
+      const webRes = await handleEditorialStudioDuplicateCheckRequest(
+        toWebRequest(req),
+        buildRuntimeEnv()
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر فحص التكرار الدلالي.' });
+    }
+  });
+
+  app.all('/api/editorial-studio/batches', async (req, res) => {
+    try {
+      const webRes = await handleEditorialStudioBatchesRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة دفعات الإنتاج.' });
+    }
+  });
+
+  app.post('/api/editorial-studio/batches/:id/run', async (req, res) => {
+    try {
+      const webRes = await handleEditorialStudioBatchRunRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تشغيل دفعة الإنتاج.' });
+    }
+  });
+
+  app.post('/api/editorial-studio/batches/:id/items/:itemId/action', async (req, res) => {
+    try {
+      const webRes = await handleEditorialStudioBatchItemActionRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id,
+        req.params.itemId
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تنفيذ الإجراء على المادة.' });
+    }
+  });
+
+  app.all('/api/editorial-studio/schedules', async (req, res) => {
+    try {
+      const webRes = await handleEditorialStudioSchedulesRequest(
+        toWebRequest(req),
+        buildRuntimeEnv()
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة جداول الإنتاج.' });
+    }
+  });
+
   // Mount Vite middleware in development, static dist in production
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -806,6 +985,16 @@ async function startServer() {
       });
     } catch (err) {
       console.error('Newsroom background scheduler tick error:', err);
+    }
+  }, 60_000).unref();
+
+  // Toggleable, lock-guarded Express background Editorial Production Studio scheduler
+  editorialSchedulerActive = true;
+  setInterval(async () => {
+    try {
+      await runDueEditorialSchedules(buildRuntimeEnv());
+    } catch (err) {
+      console.error('Editorial Studio scheduler tick error:', err);
     }
   }, 60_000).unref();
 

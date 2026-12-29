@@ -1,0 +1,495 @@
+/**
+ * Shared types for ALMASAHA's Founder-exclusive Global Image Engine,
+ * AI Image Generation Studio, Non-Destructive Image Editor,
+ * Media & Rights Library, and AI Editorial Production Studio.
+ *
+ * NOTE: Pexels and Unsplash are intentionally excluded per editorial policy.
+ */
+
+export type GlobalImageProviderId =
+  | 'wikimedia'
+  | 'openverse'
+  | 'loc'
+  | 'met'
+  | 'artic'
+  | 'internet_archive'
+  | 'europeana'
+  | 'flickr'
+  | 'google_cse'
+  | 'bing';
+
+export type MediaOrientationFilter = 'all' | 'landscape' | 'portrait' | 'square' | 'wide_news';
+export type MediaStyleFilter = 'all' | 'photographic' | 'documentary' | 'artistic';
+export type MediaQualityFilter = 'relevance' | 'highest_quality' | 'highest_resolution';
+export type MediaLicenseFilter = 'all' | 'public_domain' | 'cc_free' | 'attribution_required' | 'check_rights';
+
+export type MediaRightsCategory =
+  | 'external_licensed'
+  | 'ai_generated'
+  | 'user_uploaded'
+  | 'reusable_open'
+  | 'rights_unclear';
+
+export interface GlobalImageProviderStatus {
+  id: GlobalImageProviderId;
+  label: string;
+  description: string;
+  category: 'open_no_key' | 'api_key_optional';
+  configured: boolean;
+  requiresEnvKeys: string[];
+  defaultEnabled: boolean;
+  count?: number;
+  error?: string;
+}
+
+export interface GlobalImageCandidate {
+  id: string;
+  url: string;
+  thumbUrl: string;
+  originalPageUrl?: string;
+  title: string;
+  alt: string;
+  caption: string;
+  provider: GlobalImageProviderId;
+  sourceName: string;
+  photographer?: string;
+  license: string;
+  licenseCode: 'public_domain' | 'cc_by' | 'cc_by_sa' | 'cc0' | 'open_access' | 'check_rights';
+  attributionText: string;
+  rightsCategory: MediaRightsCategory;
+  width?: number;
+  height?: number;
+  fileSizeBytes?: number;
+  isHighRes: boolean; // >= 1600px on longest side (true original, never upscaled)
+  orientation: 'landscape' | 'portrait' | 'square' | 'unknown';
+  styleHint: 'photographic' | 'documentary' | 'artistic';
+  matchScore: number;
+  qualityScore: number;
+  relevanceReason: string;
+  fetchedAt: string;
+}
+
+export interface ContentVisualAnalysis {
+  primaryTopic: string;
+  subTopics: string[];
+  entities: string[];
+  places: string[];
+  contentType: 'news' | 'article' | 'study' | 'investigation' | 'poem' | 'history' | 'science';
+  visualStyle: string;
+  searchQueries: string[];
+}
+
+export interface GlobalImageSearchRequest {
+  query?: string;
+  title?: string;
+  content?: string;
+  keywords?: string[];
+  contentType?: ContentVisualAnalysis['contentType'];
+  mode?: 'cover' | 'inline' | 'news';
+  orientation?: MediaOrientationFilter;
+  style?: MediaStyleFilter;
+  sortBy?: MediaQualityFilter;
+  license?: MediaLicenseFilter;
+  providers?: GlobalImageProviderId[];
+  excludeUrls?: string[];
+  page?: number;
+  limit?: number;
+}
+
+export interface GlobalImageSearchResponse {
+  ok: boolean;
+  analysis: ContentVisualAnalysis;
+  queriesUsed: string[];
+  results: GlobalImageCandidate[];
+  totalBeforeDedup: number;
+  dedupRemoved: number;
+  hasMore: boolean;
+  page: number;
+  providers: GlobalImageProviderStatus[];
+  warnings: string[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* AI Image Generation Studio (Clean images only — zero text/cards/logos)     */
+/* -------------------------------------------------------------------------- */
+
+export type AiImageModelId = 'gemini-3.1-flash-lite-image' | 'gemini-nano-banana-3';
+
+export type AiImageType =
+  | 'photorealistic'
+  | 'journalistic_editorial'
+  | 'documentary'
+  | 'cultural'
+  | 'historical_art'
+  | 'architectural'
+  | 'nature'
+  | 'philosophical'
+  | 'symbolic'
+  | 'scientific_illustration'
+  | 'literary_poetic'
+  | 'abstract';
+
+export type AiImageAspectRatio = '16:9' | '4:3' | '3:2' | '1:1' | '3:4' | '9:16';
+
+export interface AiImageGenerationRequest {
+  prompt: string;
+  mode: 'freeform' | 'from_content' | 'edit';
+  contentContext?: {
+    title?: string;
+    body?: string;
+    contentType?: ContentVisualAnalysis['contentType'];
+  };
+  sourceImageDataUrl?: string; // for edit / refine mode
+  model?: AiImageModelId;
+  imageType?: AiImageType;
+  artStyle?: string;
+  cameraAngle?: string;
+  lighting?: string;
+  colorPalette?: string;
+  mood?: string;
+  background?: string;
+  aspectRatio?: AiImageAspectRatio;
+  realismLevel?: 'high' | 'balanced' | 'stylized';
+  imageSize?: '1K' | '2K' | '4K';
+  count?: number; // 1..4
+}
+
+export interface AiGeneratedImageResult {
+  id: string;
+  dataUrl: string;
+  mimeType: string;
+  model: AiImageModelId;
+  promptUsed: string;
+  aspectRatio: AiImageAspectRatio;
+  imageType: AiImageType;
+  createdAt: string;
+  rightsCategory: 'ai_generated';
+  disclosureLabel: string;
+}
+
+export interface AiImageGenerationResponse {
+  ok: boolean;
+  images: AiGeneratedImageResult[];
+  promptUsed: string;
+  modelUsed: AiImageModelId;
+  error?: string;
+  missingKey?: boolean;
+  requiresPaidKey?: boolean;
+}
+
+export interface AiImageConfigStatus {
+  configured: boolean;
+  source: 'env_gemini' | 'env_news' | 'vault' | 'none';
+  defaultModel: AiImageModelId;
+  supportedModels: Array<{
+    id: AiImageModelId;
+    label: string;
+    description: string;
+    paidKeyRequired: boolean;
+    supportsSizes: string[];
+  }>;
+  envVarName: string;
+  note: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Non-Destructive Image Editor & Founder Media Library                       */
+/* -------------------------------------------------------------------------- */
+
+export interface ImageAdjustments {
+  brightness: number; // 50..150 (100 default)
+  contrast: number; // 50..150 (100 default)
+  saturation: number; // 0..200 (100 default)
+  hueRotate: number; // -180..180 (0 default)
+  warmth: number; // -50..50 (0 default)
+  shadows: number; // -50..50 (0 default)
+  highlights: number; // -50..50 (0 default)
+  blur: number; // 0..10 (0 default)
+  opacity: number; // 20..100 (100 default)
+  rotate: number; // 0 | 90 | 180 | 270 or -180..180
+  flipX: boolean;
+  flipY: boolean;
+  zoom: number; // 1..3
+  panX: number; // -1..1
+  panY: number; // -1..1
+  overlayColor: string;
+  overlayOpacity: number; // 0..0.7
+  gradientEnabled: boolean;
+  gradientColorEnd: string;
+}
+
+export const DEFAULT_IMAGE_ADJUSTMENTS: ImageAdjustments = {
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+  hueRotate: 0,
+  warmth: 0,
+  shadows: 0,
+  highlights: 0,
+  blur: 0,
+  opacity: 100,
+  rotate: 0,
+  flipX: false,
+  flipY: false,
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  overlayColor: '#000000',
+  overlayOpacity: 0,
+  gradientEnabled: false,
+  gradientColorEnd: '#1b2332',
+};
+
+export interface MediaAssetVersion {
+  id: string;
+  label: string;
+  url: string;
+  createdAt: string;
+  width?: number;
+  height?: number;
+  adjustments?: ImageAdjustments;
+  isOriginal: boolean;
+  isApproved: boolean;
+}
+
+export interface FounderMediaLibraryItem {
+  id: string;
+  title: string;
+  description: string;
+  originalUrl: string;
+  currentUrl: string;
+  thumbUrl: string;
+  rightsCategory: MediaRightsCategory;
+  sourceType: 'external_search' | 'ai_generated' | 'user_uploaded' | 'edited_copy';
+  provider?: string;
+  sourceName: string;
+  sourcePageUrl?: string;
+  photographer?: string;
+  license: string;
+  attributionText: string;
+  promptUsed?: string;
+  modelUsed?: string;
+  width?: number;
+  height?: number;
+  approvalStatus: 'draft' | 'approved' | 'archived';
+  linkedContentId?: string;
+  linkedContentType?: 'article' | 'poem' | 'news' | 'batch_item';
+  linkedContentTitle?: string;
+  versions: MediaAssetVersion[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* ALMASAHA AI Editorial Production Studio (Founder-only)                     */
+/* -------------------------------------------------------------------------- */
+
+export type EditorialStudioDomain =
+  | 'philosophy'
+  | 'thought'
+  | 'culture'
+  | 'society'
+  | 'literature'
+  | 'criticism'
+  | 'history'
+  | 'science'
+  | 'technology'
+  | 'studies'
+  | 'investigations'
+  | 'analysis'
+  | 'journalism'
+  | 'iraq'
+  | 'arab'
+  | 'global';
+
+export const EDITORIAL_STUDIO_DOMAINS: ReadonlyArray<{
+  id: EditorialStudioDomain;
+  labelAr: string;
+  categorySlug: string;
+}> = [
+  { id: 'philosophy', labelAr: 'الفلسفة', categorySlug: 'philosophy' },
+  { id: 'thought', labelAr: 'الفكر', categorySlug: 'philosophy' },
+  { id: 'culture', labelAr: 'الثقافة والفنون', categorySlug: 'culture-arts' },
+  { id: 'society', labelAr: 'المجتمع', categorySlug: 'society' },
+  { id: 'literature', labelAr: 'الأدب', categorySlug: 'literature' },
+  { id: 'criticism', labelAr: 'النقد الأدبي', categorySlug: 'literary-criticism' },
+  { id: 'history', labelAr: 'التاريخ والذاكرة', categorySlug: 'history' },
+  { id: 'science', labelAr: 'العلوم', categorySlug: 'contemporary-issues' },
+  { id: 'technology', labelAr: 'التكنولوجيا', categorySlug: 'contemporary-issues' },
+  { id: 'studies', labelAr: 'الدراسات والبحوث', categorySlug: 'studies-research' },
+  { id: 'investigations', labelAr: 'التحقيقات', categorySlug: 'contemporary-issues' },
+  { id: 'analysis', labelAr: 'التحليلات', categorySlug: 'opinion' },
+  { id: 'journalism', labelAr: 'المقال الصحفي', categorySlug: 'opinion' },
+  { id: 'iraq', labelAr: 'الشأن العراقي', categorySlug: 'iraqi-arab-figures' },
+  { id: 'arab', labelAr: 'الشأن العربي', categorySlug: 'contemporary-issues' },
+  { id: 'global', labelAr: 'الشأن العالمي', categorySlug: 'contemporary-issues' },
+];
+
+export type EditorialStudioItemStatus =
+  | 'planned'
+  | 'generating'
+  | 'searching_media'
+  | 'ready_draft'
+  | 'saved_to_db'
+  | 'published'
+  | 'failed'
+  | 'excluded';
+
+export interface DuplicateCheckMatch {
+  id: string;
+  title: string;
+  status: string;
+  similarityScore: number; // 0..100
+  reason: string;
+}
+
+export interface DuplicateCheckResult {
+  isDuplicate: boolean;
+  highestScore: number;
+  matches: DuplicateCheckMatch[];
+  checkedArchiveCount: number;
+  checkedAt: string;
+}
+
+export interface EditorialStudioPublishPolicy {
+  autoPublishEnabled: boolean; // ALWAYS false by default!
+  dailyPublishLimit: number;
+  allowedDomains: EditorialStudioDomain[];
+  requireReviewPassed: boolean;
+  requireVerifiedSources: boolean;
+  requireClearedImageRights: boolean;
+  requireCoverDesign: boolean;
+  blockIfDuplicateScoreAbove: number;
+}
+
+export interface EditorialStudioSettings {
+  defaultCount: number;
+  minWordCount: number;
+  depth: 'concise' | 'balanced' | 'deep';
+  language: 'ar';
+  editorialVoice: string;
+  targetAudience: string;
+  excludedTopics: string[];
+  citationStrictness: 'standard' | 'strict';
+  writingStyle: string;
+  autoSearchImages: boolean;
+  suggestAiImageIfNoMatch: boolean;
+  prepareCoverBlueprint: boolean;
+  publishPolicy: EditorialStudioPublishPolicy;
+}
+
+export interface EditorialStudioBatchItem {
+  id: string;
+  index: number;
+  domain: EditorialStudioDomain;
+  categorySlug: string;
+  plannedTopic: string;
+  angleNote: string;
+  title: string;
+  subtitle: string;
+  summary: string;
+  wordCount: number;
+  targetWordCount: number;
+  blocks: Array<{
+    block_type: 'paragraph' | 'heading' | 'quote' | 'list' | 'image';
+    text?: string;
+    title?: string;
+    items?: string[];
+    url?: string;
+    alt?: string;
+    caption?: string;
+  }>;
+  sources: Array<{ source_name: string; title: string; url: string }>;
+  duplicateCheck: DuplicateCheckResult;
+  qualityCheck: {
+    passed: boolean;
+    issues: string[];
+    checkedAt: string;
+  };
+  imageCandidate?: GlobalImageCandidate | null;
+  imageNeedsAiGeneration?: boolean;
+  imageUrl?: string;
+  imageRightsStatus?: MediaRightsCategory;
+  coverBlueprint?: {
+    title: string;
+    subtitle: string;
+    categoryLabel: string;
+    imageUrl?: string;
+    templateHint: string;
+    savedCoverUrl?: string;
+  };
+  savedArticleId?: string;
+  savedSlug?: string;
+  status: EditorialStudioItemStatus;
+  reviewStatus: 'pending' | 'approved' | 'needs_revision' | 'excluded';
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EditorialStudioBatch {
+  id: string;
+  requestText: string;
+  totalRequested: number;
+  domains: EditorialStudioDomain[];
+  minWordCount: number;
+  mode: 'instant' | 'scheduled';
+  scheduleId?: string;
+  status: 'planning' | 'running' | 'paused' | 'completed' | 'partial_failed' | 'failed';
+  completedCount: number;
+  failedCount: number;
+  savedCount: number;
+  items: EditorialStudioBatchItem[];
+  logs: Array<{ at: string; level: 'info' | 'warn' | 'error'; message: string }>;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EditorialStudioSchedule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  cadence: 'daily' | 'weekly' | 'monthly' | 'continuous';
+  intervalMinutes: number; // used when cadence === 'continuous'
+  runHourBaghdad: number; // 0..23
+  countPerRun: number;
+  dailyCap: number;
+  domains: EditorialStudioDomain[];
+  minWordCount: number;
+  promptTemplate: string;
+  lastRunAt: string | null;
+  lastRunStatus: 'never' | 'ok' | 'partial' | 'error';
+  lastRunSummary: string | null;
+  totalProduced: number;
+  errors: Array<{ at: string; message: string }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function createDefaultEditorialStudioSettings(): EditorialStudioSettings {
+  return {
+    defaultCount: 5,
+    minWordCount: 1000,
+    depth: 'deep',
+    language: 'ar',
+    editorialVoice: 'رصينة، تحليلية، واضحة، عراقية المنشأ وعربية الأفق',
+    targetAudience: 'قرّاء الفكر والثقافة والأدب والمعرفة في العراق والعالم العربي',
+    excludedTopics: [],
+    citationStrictness: 'strict',
+    writingStyle: 'متنوّع بين المقال التحليلي والتحقيق والدراسة حسب طبيعة كل موضوع',
+    autoSearchImages: true,
+    suggestAiImageIfNoMatch: true,
+    prepareCoverBlueprint: true,
+    publishPolicy: {
+      autoPublishEnabled: false,
+      dailyPublishLimit: 5,
+      allowedDomains: ['philosophy', 'culture', 'society', 'literature', 'history', 'science'],
+      requireReviewPassed: true,
+      requireVerifiedSources: true,
+      requireClearedImageRights: true,
+      requireCoverDesign: false,
+      blockIfDuplicateScoreAbove: 62,
+    },
+  };
+}

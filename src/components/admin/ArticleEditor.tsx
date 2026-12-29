@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Eye,
+  Image as ImageIcon,
   Link2,
   PenLine,
   Plus,
@@ -27,6 +28,10 @@ import { DraftStatusBar, type DraftSaveState } from '../ui/DraftStatusBar';
 import { ImageCropModal } from './ImageCropModal';
 import { ArticleLinkModal } from './ArticleLinkModal';
 import { ArticleSourcesEditor } from './ArticleSourcesEditor';
+
+const GlobalImageEnginePanel = React.lazy(() =>
+  import('./GlobalImageEnginePanel').then((m) => ({ default: m.GlobalImageEnginePanel }))
+);
 import {
   extractInlineLinks,
   getArticleLinkValidationError,
@@ -123,6 +128,8 @@ export function ArticleEditor({
   const savingRef = useRef(false);
   const [loadingBlocks, setLoadingBlocks] = useState(Boolean(initial?.id));
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [globalMediaOpen, setGlobalMediaOpen] = useState(false);
+  const isFounder = role === 'founder';
 
   const [title, setTitle] = useState(initial?.title ?? '');
   const [subtitle, setSubtitle] = useState(initial?.subtitle ?? '');
@@ -1373,6 +1380,16 @@ export function ArticleEditor({
                   <span>{uploadingCover ? 'جارٍ الرفع...' : effectiveCoverUrl ? 'استبدال الصورة' : 'رفع صورة من الجهاز'}</span>
                   <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={handleCoverUpload} disabled={uploadingCover} className="sr-only" />
                 </label>
+                {isFounder && (
+                  <button
+                    type="button"
+                    onClick={() => setGlobalMediaOpen(true)}
+                    className="ios-tap min-h-[40px] px-3.5 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>استوديو الصور</span>
+                  </button>
+                )}
                 {effectiveCoverUrl && (
                   <button
                     type="button"
@@ -1441,6 +1458,40 @@ export function ArticleEditor({
         onConfirm={handleConfirmLink}
         onRemoveKeepText={linkModal.mode === 'edit' ? handleRemoveLinkKeepText : undefined}
       />
+
+      {isFounder && globalMediaOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center p-3 sm:p-5 overflow-y-auto"
+          dir="rtl"
+        >
+          <div className="w-full max-w-6xl bg-canvas rounded-3xl p-4 sm:p-5 my-4">
+            <React.Suspense
+              fallback={
+                <div className="p-8 text-center text-sm text-ink-muted">جارٍ تحميل استوديو الصور...</div>
+              }
+            >
+              <GlobalImageEnginePanel
+                initialTitle={title}
+                initialContent={excerpt}
+                mode="cover"
+                compact
+                linkedContentId={initial?.id}
+                linkedContentType="article"
+                linkedContentTitle={title}
+                onClose={() => setGlobalMediaOpen(false)}
+                onSelectImage={(payload) => {
+                  setCoverUrl(payload.url);
+                  setPendingCoverBlob(null);
+                  setCoverCaption(
+                    `${payload.caption}${payload.attribution ? ` — ${payload.attribution}` : ''}`
+                  );
+                  setGlobalMediaOpen(false);
+                }}
+              />
+            </React.Suspense>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

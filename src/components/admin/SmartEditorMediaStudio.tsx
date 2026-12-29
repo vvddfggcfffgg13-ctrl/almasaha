@@ -7,12 +7,16 @@ import {
   Palette,
   Plus,
   Search,
+  Sliders,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { uploadMediaFileWithProgress } from '../../services/adminService';
 import { searchSmartEditorMedia } from '../../services/aiService';
+import { GlobalImageEnginePanel } from './GlobalImageEnginePanel';
+import { NonDestructiveImageEditor } from './NonDestructiveImageEditor';
 import {
   renderEditorialCoverPng,
   type EditorialCoverLayout,
@@ -58,7 +62,11 @@ export function SmartEditorMediaStudio({
   replaceTargetIndex,
   onClearReplaceTarget,
 }: SmartEditorMediaStudioProps) {
+  const { role } = useAuth();
+  const isFounder = role === 'founder';
   const { toast } = useToast();
+  const [globalEngineMode, setGlobalEngineMode] = useState<'cover' | 'inline' | null>(null);
+  const [coverEditorOpen, setCoverEditorOpen] = useState(false);
 
   // Cover search & studio state
   const [coverQuery, setCoverQuery] = useState('');
@@ -340,6 +348,26 @@ export function SmartEditorMediaStudio({
             <span>الغلاف التحريري (16:9 — مستقل عن الصور الداخلية)</span>
           </h3>
           <div className="flex flex-wrap items-center gap-1.5">
+            {isFounder && (
+              <button
+                type="button"
+                onClick={() => setGlobalEngineMode('cover')}
+                className="px-2.5 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>محرك الصور العالمي / AI</span>
+              </button>
+            )}
+            {isFounder && draft.suggestedCoverUrl && (
+              <button
+                type="button"
+                onClick={() => setCoverEditorOpen(true)}
+                className="px-2.5 py-1.5 rounded-lg admin-glass-subtle-btn text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>تحرير الغلاف</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -620,6 +648,16 @@ export function SmartEditorMediaStudio({
             )}
           </div>
           <div className="flex items-center gap-1.5">
+            {isFounder && (
+              <button
+                type="button"
+                onClick={() => setGlobalEngineMode('inline')}
+                className="px-2.5 py-1.5 rounded-lg bg-accent-soft text-accent text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>بحث عالمي / AI</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={uploadingInline}
@@ -721,6 +759,68 @@ export function SmartEditorMediaStudio({
           </div>
         )}
       </div>
+
+      {isFounder && globalEngineMode && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center p-3 sm:p-5 overflow-y-auto"
+          dir="rtl"
+        >
+          <div className="w-full max-w-6xl bg-canvas rounded-3xl p-4 sm:p-5 my-4">
+            <GlobalImageEnginePanel
+              initialTitle={draft.title}
+              initialContent={contentSnippet}
+              mode={globalEngineMode}
+              compact
+              linkedContentType="article"
+              linkedContentTitle={draft.title}
+              onClose={() => setGlobalEngineMode(null)}
+              onSelectImage={(payload) => {
+                if (globalEngineMode === 'cover') {
+                  onUpdateCover({
+                    suggestedCoverUrl: payload.url,
+                    coverCaption: `${payload.caption}${payload.attribution ? ` — ${payload.attribution}` : ''}`,
+                  });
+                } else {
+                  const block: SmartEditorBlock = {
+                    block_type: 'image',
+                    url: payload.url,
+                    alt: payload.alt,
+                    caption: `${payload.caption}${payload.attribution ? ` — ${payload.attribution}` : ''}`,
+                    sourceName: payload.sourceName,
+                  };
+                  if (replaceTargetIndex !== null) {
+                    onReplaceInlineImage(replaceTargetIndex, block);
+                    onClearReplaceTarget();
+                  } else {
+                    onInsertInlineImage(block);
+                  }
+                }
+                setGlobalEngineMode(null);
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {isFounder && coverEditorOpen && draft.suggestedCoverUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+          dir="rtl"
+        >
+          <div className="w-full max-w-5xl my-auto">
+            <NonDestructiveImageEditor
+              imageUrl={draft.suggestedCoverUrl}
+              imageTitle={draft.title || 'غلاف المقال'}
+              onSaveVersion={(result) => {
+                onUpdateCover({ suggestedCoverUrl: result.dataUrl });
+                setCoverEditorOpen(false);
+                toast('تم تطبيق النسخة المعدّلة كغلاف دون حذف الأصل.', 'success');
+              }}
+              onClose={() => setCoverEditorOpen(false)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

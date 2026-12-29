@@ -56,8 +56,11 @@ export interface NewsRuntimeEnv extends AiRuntimeEnv {
   NEWS_GEMINI_API_KEY?: string;
   GNEWS_API_KEY?: string;
   NEWS_API_KEY?: string;
-  PEXELS_API_KEY?: string;
-  UNSPLASH_ACCESS_KEY?: string;
+  EUROPEANA_API_KEY?: string;
+  FLICKR_API_KEY?: string;
+  GOOGLE_CSE_API_KEY?: string;
+  GOOGLE_CSE_CX?: string;
+  BING_SEARCH_API_KEY?: string;
 }
 
 const SITE_CONTROL_KEY = 'site_control';

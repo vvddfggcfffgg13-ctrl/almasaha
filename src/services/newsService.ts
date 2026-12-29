@@ -224,7 +224,7 @@ export interface NewsMediaCandidate {
   alt: string;
   title: string;
   sourceName: string;
-  provider: 'wikimedia' | 'pexels' | 'unsplash';
+  provider: string;
   license: string;
   attribution: string;
   width?: number;

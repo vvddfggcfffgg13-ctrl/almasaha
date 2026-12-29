@@ -48,6 +48,10 @@ import { PoemView } from '../articles/PoemView';
 import { PoemCover } from '../articles/PoemCover';
 import { DraftStatusBar, type DraftSaveState } from '../ui/DraftStatusBar';
 import { ImageCropModal } from './ImageCropModal';
+
+const GlobalImageEnginePanel = React.lazy(() =>
+  import('./GlobalImageEnginePanel').then((m) => ({ default: m.GlobalImageEnginePanel }))
+);
 import {
   buildDraftKey,
   deleteDraft,
@@ -168,6 +172,8 @@ export function PoemEditor({
   const [savingAction, setSavingAction] = useState<ArticleStatus | null>(null);
   const savingRef = useRef(false);
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [globalMediaOpen, setGlobalMediaOpen] = useState(false);
+  const isFounder = role === 'founder';
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [coverPreviewMode, setCoverPreviewMode] = useState<'hero' | 'card'>('hero');
   const [showExcerptOnCover, setShowExcerptOnCover] = useState(true);
@@ -1243,6 +1249,17 @@ export function PoemEditor({
                     />
                   </label>
 
+                  {isFounder && (
+                    <button
+                      type="button"
+                      onClick={() => setGlobalMediaOpen(true)}
+                      className="ios-tap min-h-[40px] px-4 rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>استوديو الصور العالمي / AI</span>
+                    </button>
+                  )}
+
                   {effectiveCoverUrl && (
                     <button
                       type="button"
@@ -1694,6 +1711,41 @@ export function PoemEditor({
           onCancel={() => setCropFile(null)}
           onConfirm={(result) => void handleCropConfirm(result)}
         />
+      )}
+
+      {isFounder && globalMediaOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center p-3 sm:p-5 overflow-y-auto"
+          dir="rtl"
+        >
+          <div className="w-full max-w-6xl bg-canvas rounded-3xl p-4 sm:p-5 my-4">
+            <React.Suspense
+              fallback={
+                <div className="p-8 text-center text-sm text-ink-muted">جارٍ تحميل استوديو الصور...</div>
+              }
+            >
+              <GlobalImageEnginePanel
+                initialTitle={title}
+                initialContent={excerpt || bodyText.slice(0, 400)}
+                initialContentType="poem"
+                mode="cover"
+                compact
+                linkedContentId={initial?.id}
+                linkedContentType="poem"
+                linkedContentTitle={title}
+                onClose={() => setGlobalMediaOpen(false)}
+                onSelectImage={(payload) => {
+                  setCoverUrl(payload.url);
+                  setPendingCoverBlob(null);
+                  setCoverCaption(
+                    `${payload.caption}${payload.attribution ? ` — ${payload.attribution}` : ''}`
+                  );
+                  setGlobalMediaOpen(false);
+                }}
+              />
+            </React.Suspense>
+          </div>
+        </div>
       )}
     </div>
   );

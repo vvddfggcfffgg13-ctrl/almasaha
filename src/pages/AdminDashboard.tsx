@@ -154,6 +154,16 @@ const NewsroomPanel = React.lazy(() =>
 const SiteControlPanel = React.lazy(() =>
   import('../components/admin/SiteControlPanel').then((m) => ({ default: m.SiteControlPanel }))
 );
+const GlobalImageEnginePanel = React.lazy(() =>
+  import('../components/admin/GlobalImageEnginePanel').then((m) => ({
+    default: m.GlobalImageEnginePanel,
+  }))
+);
+const EditorialStudioPanel = React.lazy(() =>
+  import('../components/admin/EditorialStudioPanel').then((m) => ({
+    default: m.EditorialStudioPanel,
+  }))
+);
 import type { AudioWork } from '../lib/audioWorksConfig';
 import type {
   AppRole,
@@ -208,7 +218,9 @@ type AdminTab =
   | 'smart-editor'
   | 'ai-settings'
   | 'newsroom'
-  | 'site-control';
+  | 'site-control'
+  | 'global-media'
+  | 'editorial-studio';
 
 const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'overview',
@@ -244,6 +256,8 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'ai-settings',
   'newsroom',
   'site-control',
+  'global-media',
+  'editorial-studio',
 ];
 
 interface ConfirmState {
@@ -1499,6 +1513,8 @@ export function AdminDashboard() {
     { id: 'newsroom', label: 'غرفة أخبار المساحة', icon: Newspaper, group: 'system', founderOnly: true },
     { id: 'site-control', label: 'إدارة الأزرار والأقسام', icon: SlidersHorizontal, group: 'system', founderOnly: true },
     { id: 'smart-editor', label: 'المحرر الذكي', icon: FileEdit, group: 'ai', founderOnly: true },
+    { id: 'editorial-studio', label: 'استوديو الإنتاج التحريري', icon: FolderKanban, group: 'ai', founderOnly: true },
+    { id: 'global-media', label: 'محرك الصور والاستوديو', icon: Eye, group: 'ai', founderOnly: true },
     { id: 'ai-settings', label: 'إعدادات الذكاء الاصطناعي', icon: ShieldCheck, group: 'ai', founderOnly: true },
   ];
 
@@ -4107,6 +4123,18 @@ export function AdminDashboard() {
               fallback={<AdminListSkeleton rows={4} />}
             >
               <SiteControlPanel />
+            </React.Suspense>
+          ) : effectiveTab === 'global-media' && role === 'founder' ? (
+            <React.Suspense
+              fallback={<AdminListSkeleton rows={4} />}
+            >
+              <GlobalImageEnginePanel />
+            </React.Suspense>
+          ) : effectiveTab === 'editorial-studio' && role === 'founder' ? (
+            <React.Suspense
+              fallback={<AdminListSkeleton rows={4} />}
+            >
+              <EditorialStudioPanel />
             </React.Suspense>
           ) : (
             /* 11. إعدادات المجلة والتواصل والصفحات الرسمية + النشرة البريدية */
