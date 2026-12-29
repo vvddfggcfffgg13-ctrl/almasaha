@@ -1595,6 +1595,7 @@ export async function fetchAuditLogs(): Promise<AuditLog[]> {
     .from('audit_logs')
     .select('*')
     .neq('entity_type', 'ai_vault_snapshot')
+    .neq('entity_type', 'ai_editor_job')
     .order('created_at', { ascending: false })
     .limit(80);
   if (error) throw error;

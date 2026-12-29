@@ -29,6 +29,7 @@ import {
   addAiKey,
   deleteAiKey,
   fetchAiConfig,
+  listSmartEditorJobs,
   reorderAiKeys,
   setActiveAiKey,
   testAiKeyConnection,
@@ -41,6 +42,7 @@ import {
 import {
   DEFAULT_AI_PROVIDER_CATALOG,
   type AiConfigResponse,
+  type AiEditorJobStats,
   type AiErrorCategory,
   type AiErrorCode,
   type AiModelsVerificationResponse,
@@ -180,13 +182,22 @@ export function AiSettingsPanel() {
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [reordering, setReordering] = useState(false);
   const [showDiagLogs, setShowDiagLogs] = useState(false);
+  const [jobStats, setJobStats] = useState<AiEditorJobStats | null>(null);
+  const [jobsStorageBackend, setJobsStorageBackend] = useState<string | null>(null);
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchAiConfig();
+      const [data, jobsData] = await Promise.all([
+        fetchAiConfig(),
+        listSmartEditorJobs().catch(() => null),
+      ]);
       setConfig(data);
+      if (jobsData) {
+        setJobStats(jobsData.stats);
+        setJobsStorageBackend(jobsData.storageBackend);
+      }
       applyLocalStatus({
         askAlmasahaEnabled: data.askAlmasahaEnabled,
         showAiBadge: data.showAiBadge,
@@ -1687,6 +1698,82 @@ export function AiSettingsPanel() {
             <strong>Settings → Environment variables</strong>. وتُحفظ حالة تشغيل/إيقاف «اسأل المساحة»
             تلقائياً ودائماً في جدول <code className="font-mono">site_settings</code> داخل Supabase.
           </p>
+        </section>
+      )}
+
+      {/* Smart Editor Async Jobs Monitoring (Founder-only, zero secrets) */}
+      {jobStats && (
+        <section className="admin-glass-panel p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+                <Activity className="w-4 h-4 text-accent" />
+                <span>مراقبة مهام المحرر الذكي</span>
+              </h3>
+              <p className="text-[11px] text-ink-muted mt-0.5">
+                مؤشرات المهام المحفوظة دون عرض أي مفاتيح أو أسرار أو نصوص داخلية.
+                {jobsStorageBackend
+                  ? ` · مخزن المهام: ${
+                      jobsStorageBackend === 'cloudflare_kv'
+                        ? 'Cloudflare KV دائم'
+                        : jobsStorageBackend === 'supabase_vault'
+                        ? 'قاعدة البيانات الدائمة'
+                        : 'ذاكرة محلية مؤقتة'
+                    }`
+                  : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadConfig()}
+              className="ios-tap px-3 py-1.5 rounded-xl admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>تحديث المؤشرات</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <div className="p-3 rounded-xl bg-surface/70 hairline text-center space-y-0.5">
+              <p className="text-lg font-bold text-ink tabular-nums">{jobStats.totalJobs}</p>
+              <p className="text-[11px] text-ink-muted">إجمالي المهام</p>
+            </div>
+            <div className="p-3 rounded-xl bg-emerald-500/10 hairline text-center space-y-0.5">
+              <p className="text-lg font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                {jobStats.succeededCount}
+              </p>
+              <p className="text-[11px] text-ink-muted">مهام مكتملة</p>
+            </div>
+            <div className="p-3 rounded-xl bg-rose-500/10 hairline text-center space-y-0.5">
+              <p className="text-lg font-bold text-rose-700 dark:text-rose-300 tabular-nums">
+                {jobStats.failedCount}
+              </p>
+              <p className="text-[11px] text-ink-muted">مهام فاشلة</p>
+            </div>
+            <div className="p-3 rounded-xl bg-sky-500/10 hairline text-center space-y-0.5">
+              <p className="text-lg font-bold text-sky-700 dark:text-sky-300 tabular-nums">
+                {jobStats.activeCount}
+              </p>
+              <p className="text-[11px] text-ink-muted">قيد التنفيذ</p>
+            </div>
+            <div className="p-3 rounded-xl bg-emerald-500/10 hairline text-center space-y-0.5">
+              <p className="text-lg font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                {jobStats.savedDraftsCount}
+              </p>
+              <p className="text-[11px] text-ink-muted">مسودات محفوظة</p>
+            </div>
+            <div className="p-3 rounded-xl bg-amber-500/10 hairline text-center space-y-0.5">
+              <p className="text-lg font-bold text-amber-800 dark:text-amber-200 tabular-nums">
+                {jobStats.unsavedGeneratedCount}
+              </p>
+              <p className="text-[11px] text-ink-muted">بانتظار الحفظ</p>
+            </div>
+          </div>
+          {jobStats.failoverEventsCount > 0 && (
+            <p className="text-[11px] text-ink-secondary">
+              عدد مرات التبديل التلقائي إلى مزود احتياطي في المهام المسجلة:{' '}
+              <strong className="tabular-nums">{jobStats.failoverEventsCount}</strong>
+            </p>
+          )}
         </section>
       )}
 

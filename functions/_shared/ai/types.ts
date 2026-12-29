@@ -410,12 +410,65 @@ export interface AskAlmasahaResponse {
 }
 
 export interface SmartEditorBlock {
-  block_type: 'paragraph' | 'heading2' | 'heading3' | 'quote' | 'list' | 'callout' | 'poem_stanza' | 'divider';
+  block_type: 'paragraph' | 'heading2' | 'heading3' | 'quote' | 'list' | 'callout' | 'poem_stanza' | 'divider' | 'image';
   text?: string;
   attribution?: string;
   title?: string;
   items?: string[];
   ordered?: boolean;
+  url?: string;
+  alt?: string;
+  caption?: string;
+  sourceName?: string;
+}
+
+export interface SmartEditorQualityReview {
+  topicAligned: boolean;
+  noSideTopics: boolean;
+  noFabricatedClaims: boolean;
+  noRepetition: boolean;
+  introConclusionLinked: boolean;
+  languageChecked: boolean;
+  styleMatched: boolean;
+  imagesRelevant: boolean;
+  issuesFound: string[];
+  fixesApplied: string[];
+  summary: string;
+}
+
+export interface SmartEditorRevisionMeta {
+  scope: 'intro' | 'paragraph' | 'conclusion' | 'delete_paragraph' | 'title' | 'style' | 'full_revision' | 'expand_point' | 'add_info';
+  targetParagraphIndex?: number | null;
+  preservedBlocksCount: number;
+  modifiedBlocksCount: number;
+  titlePreserved: boolean;
+  note: string;
+}
+
+export interface SmartMediaCandidate {
+  id: string;
+  url: string;
+  thumbUrl: string;
+  title: string;
+  alt: string;
+  caption: string;
+  source: 'wikimedia' | 'magazine_archive';
+  sourceName: string;
+  license?: string;
+  attribution?: string;
+  width?: number;
+  height?: number;
+  matchScore: number;
+  relevanceReason: string;
+}
+
+export interface SmartMediaSearchResponse {
+  ok: boolean;
+  mode: 'inline' | 'cover';
+  queriesUsed: string[];
+  results: SmartMediaCandidate[];
+  archiveSuggestions: SmartMediaCandidate[];
+  externalServiceError?: string;
 }
 
 export interface SmartEditorSource {
@@ -453,6 +506,16 @@ export interface SmartEditorGeneratedDraft {
   copyrightNotice: string;
   topicIdeas: SmartEditorTopicIdea[];
   editorialNotes?: string[];
+  /** Core locked topic sentence preserved across sequential revisions to prevent drift. */
+  topicFocus?: string;
+  /** Precise visual search queries tied to this exact article title/content. */
+  imageSearchKeywords?: string[];
+  /** Specific cover visual concept (distinct from inline images). */
+  coverVisualConcept?: string;
+  /** Internal pre-approval quality review checklist result. */
+  qualityReview?: SmartEditorQualityReview;
+  /** Deterministic server metadata describing what a revision touched vs preserved. */
+  revisionMeta?: SmartEditorRevisionMeta;
   providerLabel: string;
   modelUsed: string;
   failoverUsed?: boolean;
@@ -495,3 +558,139 @@ export interface GeminiServerCallParams {
 }
 
 export type GeminiServerCaller = (params: GeminiServerCallParams) => Promise<string>;
+
+export type AiEditorJobStatus =
+  | 'pending'
+  | 'processing'
+  | 'switching_provider'
+  | 'generated'
+  | 'saving'
+  | 'saved'
+  | 'recoverable_error'
+  | 'failed';
+
+export type AiEditorJobStage =
+  | 'queued'
+  | 'outline'
+  | 'draft'
+  | 'saving'
+  | 'done';
+
+export interface AiEditorJobRequest {
+  taskType: AiContentTaskType;
+  prompt: string;
+  length: 'short' | 'medium' | 'long';
+  categorySlug?: string;
+  authorId?: string;
+  toneNote?: string;
+  previousTitle?: string;
+  currentDraft?: Partial<SmartEditorGeneratedDraft> | null;
+  history?: AiChatMessage[];
+  includeArchive?: boolean;
+  categories: Array<{ slug: string; name_ar: string }>;
+}
+
+export interface AiEditorJobAttempt {
+  at: string;
+  phase: 'outline' | 'draft' | 'save';
+  provider?: AiProviderId;
+  keyLabel?: string;
+  model?: string;
+  ok: boolean;
+  errorCode?: AiErrorCode | null;
+  httpStatus?: number | null;
+  durationMs: number;
+  message: string;
+}
+
+export interface AiEditorJobOutline {
+  targetKind: SmartEditorGeneratedDraft['targetKind'];
+  title: string;
+  subtitle: string;
+  excerpt: string;
+  suggestedCategorySlug: string;
+  seoTitle: string;
+  seoDescription: string;
+  keywords: string[];
+  sections: Array<{ heading: string; keyPoints: string[] }>;
+  sources: SmartEditorSource[];
+  coverSuggestion: string;
+  provider: AiProviderId;
+  model: string;
+}
+
+export interface AiEditorSavedDraftMeta {
+  id: string;
+  slug?: string;
+  title: string;
+  kind: SmartEditorGeneratedDraft['targetKind'];
+  status: 'draft';
+  is_visible: false;
+  savedAt: string;
+  verifiedByReadback: boolean;
+}
+
+export interface AiEditorJobRecord {
+  id: string;
+  ownerUserId: string;
+  idempotencyKey: string;
+  status: AiEditorJobStatus;
+  stage: AiEditorJobStage;
+  statusMessage: string;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  cancelled: boolean;
+  request: AiEditorJobRequest;
+  /** True when the task uses chunked two-phase generation (outline -> full blocks). */
+  useChunkedGeneration: boolean;
+  /** Index into the ordered enabled provider chain. */
+  providerIndex: number;
+  /** Total providers available when job started. */
+  providerCount: number;
+  /** Active provider/model metadata (NO raw keys/secrets). */
+  currentProvider: AiProviderId | null;
+  currentKeyLabel: string | null;
+  currentModel: string | null;
+  /** Provider/model that produced the final generated draft. */
+  winningProvider: AiProviderId | null;
+  winningKeyLabel: string | null;
+  winningModel: string | null;
+  failoverUsed: boolean;
+  failoverCount: number;
+  /** Saved outline checkpoint for long chunked tasks so switching providers keeps the exact structure. */
+  outline: AiEditorJobOutline | null;
+  /** Generated structured draft persisted BEFORE saving to public.articles (never lost on save failure). */
+  result: SmartEditorGeneratedDraft | null;
+  /** Verified draft record in public.articles (status='draft', is_visible=false). */
+  savedDraft: AiEditorSavedDraftMeta | null;
+  /** Exact lease timestamp preventing concurrent duplicate execution of the same job. */
+  leaseUntil: number;
+  /** Bounded retry counts. */
+  saveAttempts: number;
+  lastError: string | null;
+  lastErrorCode: AiErrorCode | null;
+  recoverableReason: 'save_failed' | 'generation_retryable' | null;
+  attempts: AiEditorJobAttempt[];
+}
+
+export interface AiEditorJobStats {
+  totalJobs: number;
+  succeededCount: number;
+  failedCount: number;
+  activeCount: number;
+  savedDraftsCount: number;
+  unsavedGeneratedCount: number;
+  failoverEventsCount: number;
+}
+
+export interface AiEditorJobsListResponse {
+  jobs: AiEditorJobRecord[];
+  activeJob: AiEditorJobRecord | null;
+  stats: AiEditorJobStats;
+  storageBackend: AiStorageBackend;
+  persistent: boolean;
+  serverDrivenExecution: boolean;
+}
+

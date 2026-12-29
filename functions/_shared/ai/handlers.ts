@@ -1,6 +1,12 @@
 import { verifyFounderRequest } from './auth.ts';
 import { searchPublishedMagazine } from './arabicSearch.ts';
+import {
+  applySurgicalRevisionGuard,
+  detectRevisionScope,
+  runInternalQualityReview,
+} from './editorialGuard.ts';
 import { classifyReaderMessage } from './intents.ts';
+import { isSafeMediaUrl, searchEditorialMedia } from './mediaSearch.ts';
 import {
   ASK_ALMASHA_JSON_SCHEMA,
   buildAskAlmasahaSystemInstruction,
@@ -20,6 +26,16 @@ import {
   verifyOpenRouterModels,
 } from './providers.ts';
 import { checkRateLimit } from './rateLimit.ts';
+import {
+  advanceEditorJobStep,
+  cancelEditorJob,
+  createOrReuseEditorJob,
+  getEditorJobForOwner,
+  listEditorJobsForOwner,
+  normalizeEditorJobRequest,
+  retryEditorJob,
+  saveEditorJobDraftOnly,
+} from './jobs.ts';
 import {
   getProviderEntry,
   isValidProvider,
@@ -332,6 +348,7 @@ const VALID_BLOCK_TYPES = new Set<SmartEditorBlock['block_type']>([
   'callout',
   'poem_stanza',
   'divider',
+  'image',
 ]);
 
 const VALID_TARGET_KINDS = new Set<SmartEditorGeneratedDraft['targetKind']>([
@@ -1351,6 +1368,11 @@ export async function handleSmartEditorRequest(
       ? 'editor_long'
       : 'editor_short';
 
+  const detectedRevision =
+    taskType === 'revision' && currentDraftRaw
+      ? detectRevisionScope(prompt, Array.isArray(currentDraftRaw.blocks) ? currentDraftRaw.blocks : [])
+      : null;
+
   const systemInstruction = buildSmartEditorSystemInstruction(categories);
   const userPrompt = buildSmartEditorUserPrompt({
     taskType,
@@ -1362,6 +1384,7 @@ export async function handleSmartEditorRequest(
     toneNote,
     previousTitle,
     currentDraft: currentDraftRaw,
+    revisionScopeNote: detectedRevision?.scopeNote,
     archiveItems,
   });
 
@@ -1457,6 +1480,20 @@ export async function handleSmartEditorRequest(
           cleanBlock.items = sanitizeStringArray(b.items, 30, 500);
           cleanBlock.ordered = b.ordered === true;
         }
+        if (bt === 'image') {
+          const imgUrl = typeof b.url === 'string' && isSafeMediaUrl(b.url) ? b.url.trim() : '';
+          if (!imgUrl) return null;
+          cleanBlock.url = imgUrl;
+          if (typeof b.alt === 'string' && b.alt.trim()) {
+            cleanBlock.alt = b.alt.trim().slice(0, 250);
+          }
+          if (typeof b.caption === 'string' && b.caption.trim()) {
+            cleanBlock.caption = b.caption.trim().slice(0, 350);
+          }
+          if (typeof b.sourceName === 'string' && b.sourceName.trim()) {
+            cleanBlock.sourceName = b.sourceName.trim().slice(0, 120);
+          }
+        }
         return cleanBlock;
       })
       .filter((x): x is SmartEditorBlock => Boolean(x))
@@ -1505,7 +1542,7 @@ export async function handleSmartEditorRequest(
       sanitizeString(currentDraftRaw?.title, 220) ||
       'مسودة تحريرية جديدة';
 
-    const draft: SmartEditorGeneratedDraft = {
+    let draft: SmartEditorGeneratedDraft = {
       taskType,
       targetKind,
       title,
@@ -1530,12 +1567,28 @@ export async function handleSmartEditorRequest(
         sanitizeString(parsed.copyrightNotice, 400) ||
         'يُرجى التحقق البشري من دقة المراجع والروابط وحقوق النشر قبل الاعتماد النهائي للنشر.',
       topicIdeas,
+      topicFocus: sanitizeString(parsed.topicFocus, 260) || sanitizeString(currentDraftRaw?.topicFocus, 260) || title,
+      imageSearchKeywords: sanitizeStringArray(parsed.imageSearchKeywords, 6, 90),
+      coverVisualConcept: sanitizeString(parsed.coverVisualConcept, 500),
       providerLabel: providerEntry?.shortLabel ?? winningCredential.provider,
       modelUsed: winningCredential.model,
       failoverUsed: failoverRes.failoverUsed,
       attemptsCount: failoverRes.attemptsCount,
       attemptedProviders: failoverRes.attemptedProviders,
     };
+
+    if (taskType === 'revision' && currentDraftRaw) {
+      draft = applySurgicalRevisionGuard({
+        currentDraft: currentDraftRaw,
+        candidateDraft: draft,
+        revisionPrompt: prompt,
+      }).draft;
+    }
+
+    draft.qualityReview = runInternalQualityReview({
+      draft,
+      requestPrompt: prompt,
+    });
 
     return jsonResponse(draft, 200);
   } catch (err) {
@@ -1556,3 +1609,354 @@ export async function handleSmartEditorRequest(
     );
   }
 }
+
+/* ============================================================================
+ * 5. FOUNDER-ONLY DURABLE SMART EDITOR JOBS API
+ *    POST   /api/ai/editor/jobs            -> create job (returns 202 immediately)
+ *    GET    /api/ai/editor/jobs            -> list founder's jobs + stats
+ *    GET    /api/ai/editor/jobs/:id        -> fetch single job status/result
+ *    POST   /api/ai/editor/jobs/:id/step   -> execute ONE bounded durable step
+ *    POST   /api/ai/editor/jobs/:id/save   -> save-only retry (never regenerates)
+ *    POST   /api/ai/editor/jobs/:id/retry  -> retry failed/recoverable job
+ *    POST   /api/ai/editor/jobs/:id/cancel -> cancel active job safely
+ * ============================================================================ */
+export async function handleEditorJobsListRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  opts?: { serverDrivenExecution?: boolean }
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+  const payload = await listEditorJobsForOwner(
+    env,
+    auth.session.userId,
+    vaultAuth,
+    opts?.serverDrivenExecution === true
+  );
+  return jsonResponse(payload, 200);
+}
+
+export async function handleEditorJobCreateRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  opts?: {
+    serverDrivenExecution?: boolean;
+    onJobCreated?: (ctx: { jobId: string; ownerUserId: string; vaultAuth: VaultAuthContext }) => void;
+  }
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+
+  const rl = checkRateLimit(request, `ai-editor-job-create:${auth.session.userId}`, 16, 60_000);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: `يرجى الانتظار ${rl.retryAfterSec} ثانية قبل إرسال طلب جديد.` },
+      429,
+      { 'Retry-After': String(rl.retryAfterSec) }
+    );
+  }
+
+  const body = await readJsonBody(request);
+  if (!body) return jsonResponse({ error: 'صيغة الطلب غير صالحة.' }, 400);
+
+  const normalizedReq = normalizeEditorJobRequest(body);
+  if (!normalizedReq) {
+    return jsonResponse({ error: 'يرجى كتابة طلب تحريري واضح.' }, 400);
+  }
+
+  const idempotencyKey =
+    sanitizeString(body.idempotencyKey, 96) ||
+    sanitizeString(request.headers.get('X-Idempotency-Key'), 96) ||
+    `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+  const vaultAuth: VaultAuthContext = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+
+  const created = await createOrReuseEditorJob({
+    env,
+    ownerUserId: auth.session.userId,
+    idempotencyKey,
+    request: normalizedReq,
+    vaultAuth,
+  });
+
+  if (!created.ok) {
+    return jsonResponse(
+      {
+        error: created.error,
+        ...(created.activeJob ? { activeJob: created.activeJob } : {}),
+        serverDrivenExecution: opts?.serverDrivenExecution === true,
+      },
+      created.status
+    );
+  }
+
+  if (!created.reused && opts?.onJobCreated) {
+    opts.onJobCreated({
+      jobId: created.job.id,
+      ownerUserId: auth.session.userId,
+      vaultAuth,
+    });
+  }
+
+  return jsonResponse(
+    {
+      job: created.job,
+      reused: created.reused,
+      serverDrivenExecution: opts?.serverDrivenExecution === true,
+    },
+    created.reused ? 200 : 202
+  );
+}
+
+export async function handleEditorJobGetRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  jobId: string,
+  opts?: { serverDrivenExecution?: boolean }
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+
+  const cleanId = sanitizeString(jobId, 80);
+  if (!cleanId) return jsonResponse({ error: 'معرّف المهمة غير صالح.' }, 400);
+
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+  const job = await getEditorJobForOwner(env, cleanId, auth.session.userId, vaultAuth);
+  if (!job) {
+    return jsonResponse({ error: 'لم يُعثر على هذه المهمة أو لا تملك صلاحية الوصول إليها.' }, 404);
+  }
+  return jsonResponse(
+    { job, serverDrivenExecution: opts?.serverDrivenExecution === true },
+    200
+  );
+}
+
+export async function handleEditorJobStepRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  jobId: string,
+  geminiCaller?: GeminiServerCaller
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+
+  const cleanId = sanitizeString(jobId, 80);
+  if (!cleanId) return jsonResponse({ error: 'معرّف المهمة غير صالح.' }, 400);
+
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+
+  const stepRes = await advanceEditorJobStep({
+    env,
+    jobId: cleanId,
+    ownerUserId: auth.session.userId,
+    vaultAuth,
+    geminiCaller,
+    executionMode: 'step',
+  });
+
+  if (!stepRes.job) {
+    return jsonResponse({ error: 'لم يُعثر على هذه المهمة أو لا تملك صلاحية الوصول إليها.' }, 404);
+  }
+
+  return jsonResponse(
+    {
+      job: stepRes.job,
+      leaseActive: stepRes.leaseActive,
+      shouldContinue: stepRes.shouldContinue,
+    },
+    200
+  );
+}
+
+export async function handleEditorJobSaveRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  jobId: string
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+
+  const cleanId = sanitizeString(jobId, 80);
+  if (!cleanId) return jsonResponse({ error: 'معرّف المهمة غير صالح.' }, 400);
+
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+
+  const job = await saveEditorJobDraftOnly({
+    env,
+    jobId: cleanId,
+    ownerUserId: auth.session.userId,
+    vaultAuth,
+  });
+  if (!job) {
+    return jsonResponse({ error: 'لم يُعثر على هذه المهمة أو لا تملك صلاحية الوصول إليها.' }, 404);
+  }
+  if (!job.result) {
+    return jsonResponse({ error: 'لا توجد نتيجة مولّدة جاهزة للحفظ لهذه المهمة.', job }, 400);
+  }
+  return jsonResponse({ job }, job.status === 'saved' ? 200 : 502);
+}
+
+export async function handleEditorJobRetryRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  jobId: string,
+  opts?: {
+    serverDrivenExecution?: boolean;
+    onJobResumed?: (ctx: { jobId: string; ownerUserId: string; vaultAuth: VaultAuthContext }) => void;
+  }
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+
+  const cleanId = sanitizeString(jobId, 80);
+  if (!cleanId) return jsonResponse({ error: 'معرّف المهمة غير صالح.' }, 400);
+
+  const vaultAuth: VaultAuthContext = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+  const job = await retryEditorJob({
+    env,
+    jobId: cleanId,
+    ownerUserId: auth.session.userId,
+    vaultAuth,
+  });
+  if (!job) {
+    return jsonResponse({ error: 'لم يُعثر على هذه المهمة أو لا تملك صلاحية الوصول إليها.' }, 404);
+  }
+
+  if (job.status === 'pending' && opts?.onJobResumed) {
+    opts.onJobResumed({
+      jobId: job.id,
+      ownerUserId: auth.session.userId,
+      vaultAuth,
+    });
+  }
+
+  return jsonResponse(
+    { job, serverDrivenExecution: opts?.serverDrivenExecution === true },
+    job.status === 'pending' ? 202 : 200
+  );
+}
+
+export async function handleEditorJobCancelRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  jobId: string
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+
+  const cleanId = sanitizeString(jobId, 80);
+  if (!cleanId) return jsonResponse({ error: 'معرّف المهمة غير صالح.' }, 400);
+
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+  const job = await cancelEditorJob({
+    env,
+    jobId: cleanId,
+    ownerUserId: auth.session.userId,
+    vaultAuth,
+  });
+  if (!job) {
+    return jsonResponse({ error: 'لم يُعثر على هذه المهمة أو لا تملك صلاحية الوصول إليها.' }, 404);
+  }
+  return jsonResponse({ job }, 200);
+}
+
+/* ============================================================================
+ * 6. FOUNDER-ONLY TOPIC-MATCHED EDITORIAL MEDIA SEARCH
+ *    POST /api/ai/editor/media
+ *    Searches live Wikimedia Commons + curated ALMASAHA archive with strict
+ *    relevance scoring. Never returns fake images on failure.
+ * ============================================================================ */
+export async function handleEditorMediaSearchRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  geminiCaller?: GeminiServerCaller
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+
+  const rl = checkRateLimit(request, `ai-editor-media:${auth.session.userId}`, 25, 60_000);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: `يرجى الانتظار ${rl.retryAfterSec} ثانية قبل إعادة البحث عن الصور.` },
+      429,
+      { 'Retry-After': String(rl.retryAfterSec) }
+    );
+  }
+
+  const body = await readJsonBody(request);
+  if (!body) {
+    return jsonResponse({ error: 'صيغة الطلب غير صالحة.' }, 400);
+  }
+
+  const title = sanitizeString(body.title, 260);
+  const customQuery = sanitizeString(body.customQuery, 160);
+  if (!title && !customQuery) {
+    return jsonResponse({ error: 'يرجى تحديد عنوان المقال أو عبارة بحث واضحة للصور.' }, 400);
+  }
+
+  const contentSnippet = sanitizeString(body.contentSnippet, 900);
+  const categorySlug = sanitizeString(body.categorySlug, 80) || undefined;
+  const providedKeywords = sanitizeStringArray(body.keywords, 6, 80);
+  const mode: 'inline' | 'cover' = body.mode === 'cover' ? 'cover' : 'inline';
+  const excludeUrls = sanitizeStringArray(body.excludeUrls, 30, 500);
+  const useAiRefinement = body.useAiRefinement !== false;
+
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+
+  try {
+    const result = await searchEditorialMedia({
+      title,
+      contentSnippet,
+      customQuery: customQuery || undefined,
+      categorySlug,
+      providedKeywords,
+      mode,
+      excludeUrls,
+      useAiRefinement,
+      env,
+      vaultAuth,
+      geminiCaller,
+    });
+    return jsonResponse(result, result.ok ? 200 : 200);
+  } catch {
+    return jsonResponse(
+      {
+        ok: false,
+        mode,
+        queriesUsed: [],
+        results: [],
+        archiveSuggestions: [],
+        externalServiceError: 'تعذّر إتمام البحث عن الصور حالياً. يمكنك رفع صورة من جهازك أو إدخال رابط مباشر.',
+      },
+      200
+    );
+  }
+}
+
+

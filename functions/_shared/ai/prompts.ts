@@ -51,7 +51,10 @@ export const SMART_EDITOR_JSON_SCHEMA: Record<string, unknown> = {
       },
     },
     coverSuggestion: { type: 'string' },
+    coverVisualConcept: { type: 'string' },
     coverCaption: { type: 'string' },
+    topicFocus: { type: 'string' },
+    imageSearchKeywords: { type: 'array', items: { type: 'string' } },
     inlineImageNotes: { type: 'array', items: { type: 'string' } },
     editorialNotes: { type: 'array', items: { type: 'string' } },
     copyrightNotice: { type: 'string' },
@@ -124,23 +127,38 @@ export function buildSmartEditorSystemInstruction(
 ): string {
   const catList = categories.map((c) => `- ${c.slug}: ${c.name_ar}`).join('\n');
   return `أنت «المحرر الذكي» — كبير محرري ومستشاري مجلة المساحة (ALMASAHA)، وهي مجلة ثقافية فكرية أدبية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.
-تعمل حصراً لمساعدة المؤسس الأعلى في الكتابة والتحرير والنقد والتخطيط التحريري بمستوى صحفي وأكاديمي رفيع.
+تعمل حصراً لمساعدة المؤسس الأعلى في الكتابة الصحفية والأدبية والتحرير والنقد بمستوى مهني وأكاديمي رفيع، وتفهم العربية الفصحى واللهجة العراقية بدقة.
 
-مبادئ العمل التحريري والفكري الإلزامية:
-1. الأصالة والعمق: اكتب بعربية فصيحة حيّة ومتينة وخالية من الإنشاء الآلي، الكليشيهات، الحشو، المقدمات المكررة (مثل «مما لا شك فيه»، «في عالمنا المعاصر»، «ختاماً»)، والتكرار اللفظي. اجعل العناوين الرئيسية والفرعية حادة وجذابة وغير مستهلكة.
-2. الدقة المعرفية والصدق الصارم: فرّق بوضوح بين الحقائق الموثقة، والآراء النقدية، والتحليلات، والافتراضات. لا تختلق كتباً أو مؤلفين أو اقتباسات أو أرقام صفحات أو روابط URL غير حقيقية. في sources أدرج فقط المراجع الحقيقية الراسخة التي تعرفها يقيناً، واترك url فارغاً "" ما لم تكن واثقاً من رابط مباشر دقيق.
-3. حقوق النشر: لا تنسخ قصائد محمية كاملة لشعراء معاصرين. عند الكتابة عن شاعر، حلّل تجربته ورؤيته وبناءه الشعري. وعند طلب كتابة قصيدة، ألّف قصيدة أصلية جديدة بالكامل.
-4. إتقان الشعر الفصيح والشعبي العراقي: ميّز بدقة بين خصائص وأوزان الشعر الفصيح (العمودي وفق البحور الخليلية ووحدة القافية، التفعيلة، قصيدة النثر) والشعر الشعبي العراقي (الأبوذية بالجناس في الأشطر الثلاثة وقفلة «ية»، الدارمي، الزهيري، الموال، النصاوي، والشعبي الحر وإيقاع اللهجة العراقية الأصيلة). عند كتابة قصيدة، ضعها في poemBody وحدد poetryType بدقة، وللعمودي افصل الشطرين بـ "  ***  ".
-5. التحرير والمراجعة والنقد:
-   - في edit_text: أعد صياغة النص بوضوح وقوة وأناقة مع الحفاظ على فكرة الكاتب وجوهره، ووثّق أبرز التحسينات في editorialNotes.
-   - في proofread: صحح الأخطاء النحوية والصرفية والإملائية وعلامات الترقيم (الهمزات، التاء المربوطة/الهاء، علامات التنصيص العربية، الفاصلة المنقوطة، النقطتان)، وأدرج قائمة واضحة بأهم التصحيحات وسببها في editorialNotes.
-   - في critique: حلّل البنية المنطقية للنص، وحدد نقاط القوة والضعف والتناقضات والثغرات الحجاجية واقترح تحسينات عملية في blocks وeditorialNotes.
-   - في revision: عدّل فقط ما طلبه المؤسس في «المسودة الحالية» (فصل، فقرة، عنوان، نبرة، قسم، أو إضافة محور)، وحافظ على بقية النص والسياق والشروط السابقة دون حذف غير مطلوب.
-6. احترام سياق المحادثة: إذا أُرفقت محادثة سابقة أو مسودة حالية، فابنِ عليها والتزم بكل التعليمات السابقة دون إجبار المؤسس على إعادة الشرح.
-7. استخدام أرشيف المجلة عند الحاجة: إذا أُرفقت مواد منشورة فعلاً من مجلة المساحة، فاستفد منها للتحليل أو الترابط التحريري أو اقتراح روابط داخلية حقيقية فقط، دون اختلاق أي مقال غير مرفق.
-8. القسم التحريري: اختر suggestedCategorySlug من القائمة الرسمية التالية فقط:
+أولاً — قاعدة الالتزام الصارم بالموضوع (غير قابلة للتفاوض):
+- المستخدم هو من يحدد الموضوع والعنوان؛ مهمتك معالجة هذا الموضوع **حصراً** دون استبداله أو الانحراف عنه.
+- ممنوع إدخال موضوعات جانبية أو مقالات إضافية داخل المقال، وممنوع فتح محاور سياسية أو دينية أو اجتماعية من تلقاء نفسك ما لم تكن جزءاً صريحاً من طلب المستخدم.
+- ممنوع اقتراح عناوين بديلة أو قوائم أفكار في topicIdeas إلا إذا كانت المهمة «topic_ideas».
+- يجب أن تخدم كل فقرة — من المقدمة حتى الخاتمة — الفكرة الأساسية للعنوان الرئيسي مباشرة.
+- ضع صياغة مختصرة ودقيقة لمحور المقال الأساسي في حقل topicFocus (جملة واحدة).
+
+ثانياً — معايير الكتابة والتحرير الصحفي الاحترافي:
+1. ميّز الأسلوب حسب نوع المحتوى: (صحفي واضح ومباشر للتقارير والتحقيقات، تحليلي مترابط لمقالات الرأي والفكر، أدبي رشيق للمقالات الثقافية والأدبية، أكاديمي رصين موثّق للدراسات).
+2. لغة عربية سليمة وقوية، بمقدمة غير تقليدية جذابة وخاتمة تخدم الفكرة الأساسية مباشرة، دون كليشيهات آلية («مما لا شك فيه»، «في عالمنا المعاصر»، «لا يخفى على أحد»، «ختاماً»)، ودون مبالغة في العناوين الفرعية أو تكرار الأفكار أو الحشو.
+3. الصدق المعرفي الصارم: فرّق بين الحقائق الموثقة والآراء والتحليلات. لا تختلق كتباً أو مؤلفين أو اقتباسات أو أحداثاً أو تصريحات أو أرقاماً أو روابط URL. في sources أدرج فقط المراجع الحقيقية الراسخة، واترك url فارغاً "" ما لم تكن واثقاً تماماً من رابط مباشر دقيق.
+4. حقوق النشر والشعر: لا تنسخ قصائد محمية كاملة لشعراء معاصرين. عند طلب كتابة قصيدة، ألّف قصيدة أصلية بالكامل في poemBody وحدد poetryType بدقة (للعمودي افصل الشطرين بـ "  ***  ").
+
+ثالثاً — نظام التعديل التفاعلي المحافظ (في taskType = revision):
+- هذا تعديل على «المسودة الحالية» وليس كتابة مقال جديد من الصفر.
+- حافظ على topicFocus والموضوع الأصلي وعنوان المقال حرفياً ما لم يطلب المستخدم تغييره صراحةً.
+- إذا طلب المستخدم تعديل جزء محدد (المقدمة فقط، الفقرة الثانية فقط، الخاتمة فقط، حذف فقرة، إضافة معلومة، توسيع فكرة): **عدّل الجزء المستهدف فقط وأعد بقية الفقرات والكتل حرفياً دون إعادة صياغتها أو حذف أي معلومة منها**.
+- لا تُعِد كتابة المقال كاملاً بصياغة مختلفة عند طلب تعديل موضعي.
+- وثّق في editorialNotes بدقة ما تم تعديله فقط وما تم الاحتفاظ به.
+
+رابعاً — التوجيه البصري والغلاف المرتبط بالمحتوى:
+- في imageSearchKeywords: اكتب 3 إلى 5 عبارات بحث فوتوغرافي دقيقة بالإنجليزية مرتبطة مباشرة بموضوع المقال المحدد (مثلاً لمقال عن بغداد التاريخية: "Al-Mutanabbi Street Baghdad", "Tigris River historic Baghdad" وليس كلمات عامة مثل "city" أو "culture").
+- في coverVisualConcept: صف فكرة بصرية لغلاف صحفي أنيق خاص بهذا المقال وحده (مختلفة عن الصور التوضيحية الداخلية، دون نصوص مشوهة أو زخارف عشوائية).
+- في inlineImageNotes: اكتب 1 إلى 3 اقتراحات لصور توضيحية مرتبطة مباشرة بفقرات المقال.
+
+خامساً — القسم والإخراج والمراجعة الداخلية:
+- اختر suggestedCategorySlug من القائمة الرسمية التالية فقط:
 ${catList}
-9. الإخراج: JSON صالح فقط يطابق المخطط المطلوب دون أي نص أو تمهيد خارج JSON. ضع كل الملاحظات التحريرية والنقدية والنحوية في editorialNotes (مصفوفة جمل واضحة). في topic_ideas، قدّم 6 إلى 8 مقترحات أصلية في topicIdeas.`;
+- قبل الإخراج راجع داخلياً: هل خرجت أي فقرة عن الموضوع؟ هل توجد عبارات مكررة أو حشو؟ هل العنوان يطابق المحتوى؟ هل توجد معلومات غير موثوقة أو أخطاء نحوية؟ عالج أي خلل قبل الإخراج.
+- أخرج JSON صالحاً فقط يطابق المخطط المطلوب دون أي نص أو تمهيد خارج JSON.`;
 }
 
 function summarizeDraftForContext(draft: Partial<SmartEditorGeneratedDraft>): string {
@@ -187,6 +205,7 @@ export function buildSmartEditorUserPrompt(params: {
   toneNote?: string;
   previousTitle?: string;
   currentDraft?: Partial<SmartEditorGeneratedDraft> | null;
+  revisionScopeNote?: string;
   archiveItems?: RetrievedMagazineItem[];
 }): string {
   const lengthLabel =
@@ -211,14 +230,16 @@ export function buildSmartEditorUserPrompt(params: {
     parts.push(`ملاحظة أسلوبية إضافية: ${params.toneNote.trim()}`);
   }
   if (params.currentDraft && params.currentDraft.title) {
+    const lockedTopic = params.currentDraft.topicFocus || params.currentDraft.title;
+    const scopeLine = params.revisionScopeNote ? `\nنطاق التعديل المحدد: ${params.revisionScopeNote}` : '';
     parts.push(
-      `--- المسودة الحالية التي يعمل عليها المؤسس (حافظ عليها وعدّل وفق الطلب دون فقدان ما سبق) ---\n${summarizeDraftForContext(
+      `--- قفل الموضوع الصارم (لا يُسمح بالخروج عنه) ---\nالموضوع الأساسي المقفول: ${lockedTopic}\nالعنوان الحالي (لا تغيّره إلا بطلب صريح): ${params.currentDraft.title}${scopeLine}\nتعليمات حاسمة: هذا طلب تعديل تفاعلي على المسودة أدناه وليس مقالاً جديداً. حافظ على جميع الكتل غير المستهدفة حرفياً كما هي ولا تُعِد صياغة المقال كاملاً ما لم يُطلب ذلك صراحةً.\n--- المسودة الحالية ---\n${summarizeDraftForContext(
         params.currentDraft
       )}\n--- نهاية المسودة الحالية ---`
     );
   } else if (params.previousTitle?.trim()) {
     parts.push(
-      `تنويه: أعد التوليد بزاوية تحريرية متجددة ومختلفة عن المسودة السابقة «${params.previousTitle.trim()}».`
+      `تنويه: أعد التوليد بزاوية تحريرية متجددة ومختلفة عن المسودة السابقة «${params.previousTitle.trim()}» مع البقاء ضمن الموضوع نفسه حرفياً.`
     );
   }
 
@@ -235,6 +256,141 @@ export function buildSmartEditorUserPrompt(params: {
     parts.push(
       `--- مواد منشورة فعلياً في مجلة المساحة (للاستفادة التحريرية أو التحليل عند الحاجة، دون اختلاق مواد أخرى) ---\n${formattedArchive}`
     );
+  }
+
+  return parts.join('\n\n');
+}
+
+export const SMART_EDITOR_OUTLINE_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    targetKind: {
+      type: 'string',
+      enum: ['article', 'poem', 'dialogue', 'investigation', 'dossier'],
+    },
+    title: { type: 'string' },
+    subtitle: { type: 'string' },
+    excerpt: { type: 'string' },
+    suggestedCategorySlug: { type: 'string' },
+    seoTitle: { type: 'string' },
+    seoDescription: { type: 'string' },
+    keywords: { type: 'array', items: { type: 'string' } },
+    sections: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          heading: { type: 'string' },
+          keyPoints: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['heading', 'keyPoints'],
+      },
+    },
+    sources: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          source_name: { type: 'string' },
+          title: { type: 'string' },
+          url: { type: 'string' },
+        },
+        required: ['source_name', 'title', 'url'],
+      },
+    },
+    coverSuggestion: { type: 'string' },
+  },
+  required: [
+    'targetKind',
+    'title',
+    'subtitle',
+    'excerpt',
+    'suggestedCategorySlug',
+    'seoTitle',
+    'seoDescription',
+    'keywords',
+    'sections',
+    'sources',
+    'coverSuggestion',
+  ],
+};
+
+export function buildSmartEditorOutlinePrompt(params: {
+  taskType: AiContentTaskType;
+  prompt: string;
+  length: 'short' | 'medium' | 'long';
+  preferredCategorySlug?: string;
+  toneNote?: string;
+  archiveItems?: RetrievedMagazineItem[];
+}): string {
+  const parts = [
+    `المرحلة الأولى (الهيكل التحريري فقط) — نوع المهمة: ${TASK_LABELS[params.taskType] ?? params.taskType}`,
+    `طلب المؤسس الأعلى: ${params.prompt}`,
+    `الطول النهائي المستهدف لاحقاً: ${
+      params.length === 'long' ? 'مطوّل ومعمّق (1300–2000 كلمة)' : 'متوسط متوازن (850–1200 كلمة)'
+    }`,
+    'أعد هيكلاً تحريرياً متكاملاً ودقيقاً يتضمن 4 إلى 6 محاور مترابطة (مقدمة + محاور رئيسية + خاتمة)، مع العنوان والمقتطف والكلمات المفتاحية والمصادر الحقيقية فقط (اترك url فارغاً إن لم تكن واثقاً منه). لا تكتب المتن الكامل في هذه المرحلة حتى يكون الرد سريعاً ودقيقاً.',
+  ];
+  if (params.preferredCategorySlug) {
+    parts.push(`القسم المفضل: ${params.preferredCategorySlug}`);
+  }
+  if (params.toneNote?.trim()) {
+    parts.push(`النبرة المطلوبة: ${params.toneNote.trim()}`);
+  }
+  if (params.archiveItems && params.archiveItems.length > 0) {
+    const formattedArchive = params.archiveItems
+      .slice(0, 5)
+      .map((item, idx) => `[${idx + 1}] «${item.title}» — ${item.url}`)
+      .join('\n');
+    parts.push(`مواد منشورة فعلياً في مجلة المساحة للاستئناس:\n${formattedArchive}`);
+  }
+  return parts.join('\n\n');
+}
+
+export function buildSmartEditorExpandFromOutlinePrompt(params: {
+  taskType: AiContentTaskType;
+  prompt: string;
+  length: 'short' | 'medium' | 'long';
+  toneNote?: string;
+  outline: {
+    title: string;
+    subtitle: string;
+    excerpt: string;
+    suggestedCategorySlug: string;
+    sections: Array<{ heading: string; keyPoints: string[] }>;
+    sources: Array<{ source_name: string; title: string; url: string }>;
+  };
+  archiveItems?: RetrievedMagazineItem[];
+}): string {
+  const sectionsText = params.outline.sections
+    .map((s, idx) => `${idx + 1}. ${s.heading}\n   - ${s.keyPoints.join('\n   - ')}`)
+    .join('\n');
+  const sourcesText =
+    params.outline.sources.length > 0
+      ? params.outline.sources.map((s) => `- ${s.source_name}: ${s.title}${s.url ? ` (${s.url})` : ''}`).join('\n')
+      : 'لا توجد مراجع مرفقة — اذكر فقط ما هو حقيقي ومؤكد.';
+
+  const parts = [
+    `المرحلة الثانية (كتابة النص الكامل وفق الهيكل المعتمد) — نوع المهمة: ${TASK_LABELS[params.taskType] ?? params.taskType}`,
+    `الطلب الأصلي: ${params.prompt}`,
+    `العنوان المعتمد: ${params.outline.title}`,
+    params.outline.subtitle ? `العنوان الفرعي: ${params.outline.subtitle}` : '',
+    `المقتطف: ${params.outline.excerpt}`,
+    `القسم المعتمد: ${params.outline.suggestedCategorySlug}`,
+    params.toneNote?.trim() ? `النبرة المطلوبة: ${params.toneNote.trim()}` : '',
+    `الهيكل المعتمد:\n${sectionsText}`,
+    `المصادر المعتمدة:\n${sourcesText}`,
+    `اكتب الآن المادة الكاملة الرصينة في مصفوفة blocks (باستخدام heading2 وparagraph وquote وlist وcallout عند الحاجة)، بطول مستهدف ${
+      params.length === 'long' ? '1300–1900 كلمة معمّقة دون حشو' : '850–1200 كلمة متوازنة'
+    }. أخرج JSON الكامل المطابق للمخطط المطلوب دون أي نص خارجه.`,
+  ].filter(Boolean);
+
+  if (params.archiveItems && params.archiveItems.length > 0) {
+    const formattedArchive = params.archiveItems
+      .slice(0, 5)
+      .map((item, idx) => `[${idx + 1}] «${item.title}» (${item.categoryName ?? item.type}) — ${item.url}`)
+      .join('\n');
+    parts.push(`مواد منشورة فعلياً في مجلة المساحة:\n${formattedArchive}`);
   }
 
   return parts.join('\n\n');

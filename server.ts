@@ -11,8 +11,18 @@ import {
   handleAiModelsVerifyRequest,
   handleAiStatusRequest,
   handleAskAlmasahaRequest,
+  handleEditorJobCancelRequest,
+  handleEditorJobCreateRequest,
+  handleEditorJobGetRequest,
+  handleEditorJobRetryRequest,
+  handleEditorJobSaveRequest,
+  handleEditorJobsListRequest,
+  handleEditorJobStepRequest,
+  handleEditorMediaSearchRequest,
   handleSmartEditorRequest,
 } from './functions/_shared/ai/handlers.ts';
+import { advanceEditorJobStep } from './functions/_shared/ai/jobs.ts';
+import type { VaultAuthContext } from './functions/_shared/ai/vault.ts';
 import { extractGeminiInteractionText } from './functions/_shared/ai/providers.ts';
 import type { AiRuntimeEnv, GeminiServerCaller } from './functions/_shared/ai/types.ts';
 
@@ -251,7 +261,7 @@ async function startServer() {
     }
   });
 
-  // Founder-only Smart Editor generation endpoint
+  // Founder-only Smart Editor generation endpoint (kept for backward compatibility)
   app.post('/api/ai/editor', async (req, res) => {
     try {
       const webRes = await handleSmartEditorRequest(
@@ -262,6 +272,152 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ error: 'تعذّر توليد المسودة حالياً.' });
+    }
+  });
+
+  // Founder-only topic-matched editorial media search (Wikimedia Commons + ALMASAHA archive)
+  app.post('/api/ai/editor/media', async (req, res) => {
+    try {
+      const webRes = await handleEditorMediaSearchRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        geminiNodeCaller
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({
+        ok: false,
+        mode: 'inline',
+        queriesUsed: [],
+        results: [],
+        archiveSuggestions: [],
+        externalServiceError: 'تعذّر إتمام البحث عن الصور حالياً.',
+      });
+    }
+  });
+
+  // Genuine Node.js autonomous background job loop (returns 202 immediately without blocking browser)
+  const activeNodeJobLoops = new Set<string>();
+  const scheduleNodeJobLoop = (ctx: {
+    jobId: string;
+    ownerUserId: string;
+    vaultAuth: VaultAuthContext;
+  }) => {
+    if (activeNodeJobLoops.has(ctx.jobId)) return;
+    activeNodeJobLoops.add(ctx.jobId);
+    setImmediate(async () => {
+      try {
+        const env = buildRuntimeEnv();
+        for (let iter = 0; iter < 12; iter++) {
+          const step = await advanceEditorJobStep({
+            env,
+            jobId: ctx.jobId,
+            ownerUserId: ctx.ownerUserId,
+            vaultAuth: ctx.vaultAuth,
+            geminiCaller: geminiNodeCaller,
+            executionMode: 'node_background',
+          });
+          if (!step.shouldContinue || step.leaseActive || !step.job) break;
+        }
+      } catch (err) {
+        console.error('Smart Editor background job loop error:', err);
+      } finally {
+        activeNodeJobLoops.delete(ctx.jobId);
+      }
+    });
+  };
+
+  app.get('/api/ai/editor/jobs', async (req, res) => {
+    try {
+      const webRes = await handleEditorJobsListRequest(toWebRequest(req), buildRuntimeEnv(), {
+        serverDrivenExecution: true,
+      });
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر تحميل مهام المحرر الذكي.' });
+    }
+  });
+
+  app.post('/api/ai/editor/jobs', async (req, res) => {
+    try {
+      const webRes = await handleEditorJobCreateRequest(toWebRequest(req), buildRuntimeEnv(), {
+        serverDrivenExecution: true,
+        onJobCreated: scheduleNodeJobLoop,
+      });
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر إنشاء مهمة التوليد حالياً.' });
+    }
+  });
+
+  app.get('/api/ai/editor/jobs/:id', async (req, res) => {
+    try {
+      const webRes = await handleEditorJobGetRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id,
+        { serverDrivenExecution: true }
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر قراءة حالة المهمة.' });
+    }
+  });
+
+  app.post('/api/ai/editor/jobs/:id/step', async (req, res) => {
+    try {
+      const webRes = await handleEditorJobStepRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id,
+        geminiNodeCaller
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر تنفيذ خطوة المهمة.' });
+    }
+  });
+
+  app.post('/api/ai/editor/jobs/:id/save', async (req, res) => {
+    try {
+      const webRes = await handleEditorJobSaveRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر حفظ المسودة تلقائياً.' });
+    }
+  });
+
+  app.post('/api/ai/editor/jobs/:id/retry', async (req, res) => {
+    try {
+      const webRes = await handleEditorJobRetryRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id,
+        {
+          serverDrivenExecution: true,
+          onJobResumed: scheduleNodeJobLoop,
+        }
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر إعادة محاولة المهمة.' });
+    }
+  });
+
+  app.post('/api/ai/editor/jobs/:id/cancel', async (req, res) => {
+    try {
+      const webRes = await handleEditorJobCancelRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر إلغاء المهمة.' });
     }
   });
 

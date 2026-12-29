@@ -42,6 +42,8 @@ export interface UnifiedAiCallParams {
   jsonSchema?: Record<string, unknown>;
   expectJson?: boolean;
   taskMode?: AiTaskMode;
+  /** Optional explicit per-call timeout override (used by async job engine). */
+  timeoutMsOverride?: number;
   geminiCaller?: GeminiServerCaller;
 }
 
@@ -62,7 +64,8 @@ const DEPRECATED_GEMINI_MODELS = new Set([
 export function resolveTaskSettings(
   provider: AiProviderId,
   model: string,
-  taskMode: AiTaskMode = 'ask'
+  taskMode: AiTaskMode = 'ask',
+  timeoutMsOverride?: number
 ): { timeoutMs: number; thinkingLevel?: 'minimal' | 'low' | 'medium' } {
   const timeoutByMode: Record<AiTaskMode, number> = {
     test: 18_000,
@@ -70,7 +73,10 @@ export function resolveTaskSettings(
     editor_short: 42_000,
     editor_long: 56_000,
   };
-  const timeoutMs = timeoutByMode[taskMode] ?? 28_000;
+  const timeoutMs =
+    typeof timeoutMsOverride === 'number' && Number.isFinite(timeoutMsOverride) && timeoutMsOverride >= 5_000
+      ? Math.min(timeoutMsOverride, 180_000)
+      : timeoutByMode[taskMode] ?? 28_000;
 
   if (provider !== 'gemini') {
     return { timeoutMs };
@@ -560,7 +566,12 @@ function buildCompactJsonSchemaGuide(schema: Record<string, unknown>): string {
 async function callOpenRouter(params: UnifiedAiCallParams): Promise<string> {
   const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
   const label = 'OpenRouter';
-  const { timeoutMs } = resolveTaskSettings('openrouter', params.model, params.taskMode);
+  const { timeoutMs } = resolveTaskSettings(
+    'openrouter',
+    params.model,
+    params.taskMode,
+    params.timeoutMsOverride
+  );
 
   const messages: Array<{ role: string; content: string }> = [];
   let systemContent = params.systemInstruction ?? '';
@@ -691,7 +702,8 @@ export async function runAiCompletion(params: UnifiedAiCallParams): Promise<stri
     const { timeoutMs, thinkingLevel } = resolveTaskSettings(
       'gemini',
       params.model,
-      params.taskMode
+      params.taskMode,
+      params.timeoutMsOverride
     );
     const input = buildGeminiInputWithHistory(params.prompt, params.history) as string;
     const callParams: GeminiServerCallParams = {

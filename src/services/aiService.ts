@@ -3,6 +3,8 @@ import type {
   AiChatMessage,
   AiConfigResponse,
   AiContentTaskType,
+  AiEditorJobRecord,
+  AiEditorJobsListResponse,
   AiErrorCode,
   AiFailoverPolicy,
   AiKeyTestResponse,
@@ -12,6 +14,7 @@ import type {
   AskAlmasahaResponse,
   PublicAiStatusResponse,
   SmartEditorGeneratedDraft,
+  SmartMediaSearchResponse,
 } from '../lib/aiTypes';
 
 export class AiClientError extends Error {
@@ -61,7 +64,7 @@ async function fetchWithTimeout(
     if (externalSignal?.aborted) throw err;
     if ((err as { name?: string })?.name === 'AbortError') {
       throw new AiClientError(
-        `انتهت مهلة الاتصال بالخادم (${Math.round(timeoutMs / 1000)} ثانية). يمكنك إعادة المحاولة دون فقدان نصك.`,
+        'استغرقت الاستجابة وقتاً أطول من المعتاد. لا يزال طلبك محفوظاً ويمكن متابعته أو إعادة المحاولة دون فقدان النص.',
         { code: 'timeout', httpStatus: 504 }
       );
     }
@@ -446,3 +449,177 @@ export async function generateSmartDraft(input: {
   }
   return (await res.json()) as SmartEditorGeneratedDraft;
 }
+
+/* ============================================================================
+ * FOUNDER-ONLY DURABLE SMART EDITOR JOBS CLIENT
+ * Eliminates browser single-request timeout failures by decoupling job creation,
+ * bounded step execution (Cloudflare Pages) / server loop (Node.js), polling,
+ * and idempotent save-only retry.
+ * ============================================================================ */
+export interface CreateSmartEditorJobInput {
+  idempotencyKey?: string;
+  taskType: AiContentTaskType;
+  prompt: string;
+  length: 'short' | 'medium' | 'long';
+  categorySlug?: string;
+  authorId?: string;
+  toneNote?: string;
+  previousTitle?: string;
+  currentDraft?: Partial<SmartEditorGeneratedDraft> | null;
+  history?: AiChatMessage[];
+  includeArchive?: boolean;
+  categories?: Array<{ slug: string; name_ar: string }>;
+}
+
+export async function listSmartEditorJobs(): Promise<AiEditorJobsListResponse> {
+  const res = await founderFetch('/api/ai/editor/jobs', {
+    method: 'GET',
+    timeoutMs: 16_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر تحميل سجل مهام المحرر الذكي.');
+  }
+  return (await res.json()) as AiEditorJobsListResponse;
+}
+
+export async function createSmartEditorJob(
+  input: CreateSmartEditorJobInput
+): Promise<{ job: AiEditorJobRecord; reused: boolean; serverDrivenExecution: boolean }> {
+  const res = await founderFetch('/api/ai/editor/jobs', {
+    method: 'POST',
+    body: input,
+    timeoutMs: 20_000,
+  });
+  if (!res.ok) {
+    if (res.status === 409) {
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        activeJob?: AiEditorJobRecord;
+        serverDrivenExecution?: boolean;
+      } | null;
+      const conflictErr = new AiClientError(
+        data?.error || 'توجد مهمة قيد التنفيذ حالياً. انتظر اكتمالها قبل بدء مهمة جديدة.',
+        { httpStatus: 409 }
+      );
+      (
+        conflictErr as AiClientError & {
+          activeJob?: AiEditorJobRecord;
+          serverDrivenExecution?: boolean;
+        }
+      ).activeJob = data?.activeJob;
+      (
+        conflictErr as AiClientError & {
+          serverDrivenExecution?: boolean;
+        }
+      ).serverDrivenExecution = data?.serverDrivenExecution === true;
+      throw conflictErr;
+    }
+    throw await buildErrorFromResponse(res, 'تعذّر بدء المهمة التحريرية حالياً.');
+  }
+  return (await res.json()) as {
+    job: AiEditorJobRecord;
+    reused: boolean;
+    serverDrivenExecution: boolean;
+  };
+}
+
+export async function getSmartEditorJob(
+  jobId: string
+): Promise<{ job: AiEditorJobRecord; serverDrivenExecution: boolean }> {
+  const res = await founderFetch(`/api/ai/editor/jobs/${encodeURIComponent(jobId)}`, {
+    method: 'GET',
+    timeoutMs: 15_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر قراءة حالة المهمة التحريرية.');
+  }
+  return (await res.json()) as { job: AiEditorJobRecord; serverDrivenExecution: boolean };
+}
+
+export async function stepSmartEditorJob(
+  jobId: string
+): Promise<{ job: AiEditorJobRecord; leaseActive: boolean; shouldContinue: boolean }> {
+  const res = await founderFetch(`/api/ai/editor/jobs/${encodeURIComponent(jobId)}/step`, {
+    method: 'POST',
+    body: {},
+    timeoutMs: 56_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر متابعة تنفيذ المهمة حالياً.');
+  }
+  return (await res.json()) as {
+    job: AiEditorJobRecord;
+    leaseActive: boolean;
+    shouldContinue: boolean;
+  };
+}
+
+export async function saveSmartEditorJobDraft(jobId: string): Promise<{ job: AiEditorJobRecord }> {
+  const res = await founderFetch(`/api/ai/editor/jobs/${encodeURIComponent(jobId)}/save`, {
+    method: 'POST',
+    body: {},
+    timeoutMs: 25_000,
+  });
+  const data = (await res.json().catch(() => null)) as { job?: AiEditorJobRecord; error?: string } | null;
+  if (data?.job) {
+    return { job: data.job };
+  }
+  if (!res.ok) {
+    throw new AiClientError(data?.error || 'تعذّر حفظ المسودة حالياً — المحتوى ما زال محفوظاً.', {
+      httpStatus: res.status,
+    });
+  }
+  throw new AiClientError('لم تُعد الخدمة تأكيداً صالحاً لحفظ المسودة.');
+}
+
+export async function retrySmartEditorJob(
+  jobId: string
+): Promise<{ job: AiEditorJobRecord; serverDrivenExecution: boolean }> {
+  const res = await founderFetch(`/api/ai/editor/jobs/${encodeURIComponent(jobId)}/retry`, {
+    method: 'POST',
+    body: {},
+    timeoutMs: 22_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر إعادة محاولة المهمة حالياً.');
+  }
+  return (await res.json()) as { job: AiEditorJobRecord; serverDrivenExecution: boolean };
+}
+
+export async function cancelSmartEditorJob(jobId: string): Promise<{ job: AiEditorJobRecord }> {
+  const res = await founderFetch(`/api/ai/editor/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST',
+    body: {},
+    timeoutMs: 15_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر إلغاء المهمة حالياً.');
+  }
+  return (await res.json()) as { job: AiEditorJobRecord };
+}
+
+/* ============================================================================
+ * FOUNDER-ONLY TOPIC-MATCHED EDITORIAL MEDIA SEARCH
+ * ============================================================================ */
+export async function searchSmartEditorMedia(input: {
+  title: string;
+  contentSnippet?: string;
+  customQuery?: string;
+  categorySlug?: string;
+  keywords?: string[];
+  mode: 'inline' | 'cover';
+  excludeUrls?: string[];
+  useAiRefinement?: boolean;
+}): Promise<SmartMediaSearchResponse> {
+  const res = await founderFetch('/api/ai/editor/media', {
+    method: 'POST',
+    body: input,
+    timeoutMs: 22_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر البحث عن صور مطابقة للموضوع حالياً.');
+  }
+  return (await res.json()) as SmartMediaSearchResponse;
+}
+
+
