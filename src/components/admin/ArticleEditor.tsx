@@ -4,11 +4,14 @@ import {
   ArrowUp,
   Eye,
   Image as ImageIcon,
+  LayoutTemplate,
   Link2,
+  Monitor,
   Palette,
   PenLine,
   Plus,
   RotateCcw,
+  Smartphone,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -31,6 +34,15 @@ import { ImageCropModal } from './ImageCropModal';
 import { NonDestructiveImageEditor } from './NonDestructiveImageEditor';
 import { ArticleLinkModal } from './ArticleLinkModal';
 import { ArticleSourcesEditor } from './ArticleSourcesEditor';
+import { EditorialTemplateStudio } from './EditorialTemplateStudio';
+import { EditorialTemplatePreview } from './EditorialTemplatePreview';
+import {
+  clearArticleTemplateSnapshot,
+  getArticleTemplateSnapshot,
+  saveArticleTemplateSnapshot,
+} from '../../services/editorialTemplateService';
+import type { EditorialTemplateConfig } from '../../lib/editorialTemplates';
+import { kindLabel } from '../../lib/utils';
 
 const GlobalImageEnginePanel = React.lazy(() =>
   import('./GlobalImageEnginePanel').then((m) => ({ default: m.GlobalImageEnginePanel }))
@@ -126,6 +138,11 @@ export function ArticleEditor({
   const canPublish = isEditorOrHigher(role);
 
   const [preview, setPreview] = useState(false);
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [templateStudioOpen, setTemplateStudioOpen] = useState(false);
+  const [templateSnapshot, setTemplateSnapshot] = useState<EditorialTemplateConfig | null>(() =>
+    initial?.id || initial?.slug ? getArticleTemplateSnapshot(initial.id, initial.slug) : null
+  );
   const [saving, setSaving] = useState(false);
   const [savingAction, setSavingAction] = useState<ArticleStatus | null>(null);
   const savingRef = useRef(false);
@@ -924,6 +941,20 @@ export function ArticleEditor({
         void persistDraftNow(true);
       }
 
+      // Persist independent template snapshot keyed by saved article ID & slug
+      if (templateSnapshot) {
+        const snapRes = saveArticleTemplateSnapshot(
+          { id: saved.id, slug: saved.slug },
+          templateSnapshot
+        );
+        if (!snapRes.ok) {
+          toast(
+            snapRes.error || 'حُفظ المقال لكن تعذّر حفظ تصميم القالب محلياً في المتصفح.',
+            'info'
+          );
+        }
+      }
+
       setStatus(saved.status);
       setIsVisible(saved.is_visible);
 
@@ -973,11 +1004,19 @@ export function ArticleEditor({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setTemplateStudioOpen(true)}
+            className="ios-tap px-3.5 py-2 rounded-full bg-surface-subtle hairline text-xs font-medium text-ink hover:text-accent inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <LayoutTemplate className="w-3.5 h-3.5 text-accent" />
+            <span>{templateSnapshot ? `القالب: ${templateSnapshot.name}` : 'القوالب والتصميم'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setPreview((p) => !p)}
             className="ios-tap px-4 py-2 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
           >
             {preview ? <PenLine className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            <span>{preview ? 'المحرر' : 'معاينة'}</span>
+            <span>{preview ? 'المحرر' : 'معاينة القارئ'}</span>
           </button>
           <button
             type="button"
@@ -1040,13 +1079,77 @@ export function ArticleEditor({
           جارٍ تحميل محتوى المقال...
         </div>
       ) : preview ? (
-        <div className="max-w-3xl mx-auto ios-card-lg p-7 sm:p-10 space-y-6">
-          <h1 className="text-3xl sm:text-4xl font-bold text-ink text-center">{title || 'عنوان المقال'}</h1>
-          {subtitle && <p className="text-base text-ink-muted text-center">{subtitle}</p>}
-          {effectiveCoverUrl && (
-            <img src={effectiveCoverUrl} alt={title} referrerPolicy="no-referrer" className="w-full rounded-2xl aspect-[16/10] object-cover" />
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 max-w-5xl mx-auto">
+            <p className="text-xs text-ink-muted">
+              {templateSnapshot
+                ? `معاينة وفق النسخة المستقلة للقالب «${templateSnapshot.name}»`
+                : 'معاينة القارئ بالنسق القياسي لمجلة المساحة'}
+            </p>
+            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface hairline text-xs">
+              <button
+                type="button"
+                onClick={() => setPreviewViewport('desktop')}
+                className={`px-3 py-1 rounded-md inline-flex items-center gap-1.5 cursor-pointer ${
+                  previewViewport === 'desktop' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>كمبيوتر</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewViewport('mobile')}
+                className={`px-3 py-1 rounded-md inline-flex items-center gap-1.5 cursor-pointer ${
+                  previewViewport === 'mobile' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>هاتف</span>
+              </button>
+            </div>
+          </div>
+          {templateSnapshot ? (
+            <div className="max-w-5xl mx-auto">
+              <EditorialTemplatePreview
+                template={templateSnapshot}
+                mode={previewViewport}
+                data={{
+                  title: title || 'عنوان المقال',
+                  subtitle,
+                  excerpt,
+                  categoryName: categories.find((c) => c.id === categoryId)?.name_ar,
+                  kindLabel: kindLabel(kind),
+                  authorName: authors.find((a) => a.id === authorId)?.display_name || 'هيئة التحرير',
+                  dateIso: initial?.published_at || new Date().toISOString(),
+                  readingTimeMinutes: Math.max(1, Math.ceil(blocks.map((b) => b.content.text || '').join(' ').split(/\s+/).filter(Boolean).length / 180)),
+                  coverUrl: effectiveCoverUrl,
+                  coverCaption,
+                  blocks: mergeSourcesBlock(blocks, sources),
+                }}
+              />
+            </div>
+          ) : (
+            <div
+              className={`mx-auto ios-card-lg p-6 sm:p-10 space-y-6 ${
+                previewViewport === 'mobile' ? 'max-w-[390px] shadow-lg' : 'max-w-3xl'
+              }`}
+            >
+              <h1 className="text-3xl sm:text-4xl font-bold text-ink text-center leading-[1.28]">
+                {title || 'عنوان المقال'}
+              </h1>
+              {subtitle && <p className="text-base text-ink-muted text-center leading-[1.8]">{subtitle}</p>}
+              {effectiveCoverUrl && (
+                <img
+                  src={effectiveCoverUrl}
+                  alt={title}
+                  referrerPolicy="no-referrer"
+                  className="w-full rounded-2xl aspect-[16/10] object-cover"
+                />
+              )}
+              <ArticleBlockRenderer blocks={mergeSourcesBlock(blocks, sources)} />
+            </div>
           )}
-          <ArticleBlockRenderer blocks={mergeSourcesBlock(blocks, sources)} />
         </div>
       ) : (
         <div className="grid lg:grid-cols-12 gap-6">
@@ -1582,6 +1685,53 @@ export function ArticleEditor({
           </div>
         </div>
       )}
+      <EditorialTemplateStudio
+        open={templateStudioOpen}
+        onClose={() => setTemplateStudioOpen(false)}
+        userId={user?.id}
+        activeSnapshot={templateSnapshot}
+        canInsertStarterBlocks
+        previewData={{
+          title: title || 'عنوان المقال',
+          subtitle,
+          excerpt,
+          categoryName: categories.find((c) => c.id === categoryId)?.name_ar,
+          kindLabel: kindLabel(kind),
+          authorName: authors.find((a) => a.id === authorId)?.display_name || 'هيئة التحرير',
+          dateIso: initial?.published_at || new Date().toISOString(),
+          readingTimeMinutes: Math.max(1, Math.ceil(blocks.map((b) => b.content.text || '').join(' ').split(/\s+/).filter(Boolean).length / 180)),
+          coverUrl: effectiveCoverUrl,
+          coverCaption,
+          blocks: mergeSourcesBlock(blocks, sources),
+        }}
+        onApplyTemplate={(snapshot, insertStarter) => {
+          setTemplateSnapshot(snapshot);
+          if (initial?.id || initial?.slug) {
+            saveArticleTemplateSnapshot({ id: initial?.id, slug: initial?.slug }, snapshot);
+          }
+          if (insertStarter && snapshot.starterBlocks && snapshot.starterBlocks.length > 0) {
+            const hasExistingText = blocks.some((b) =>
+              b.block_type === 'list'
+                ? (b.content.items ?? []).some((x) => x.trim().length > 0)
+                : Boolean(b.content.text?.trim() || b.content.url?.trim())
+            );
+            const scaffold = snapshot.starterBlocks.map((sb, i) => ({
+              id: `tpl-${Date.now()}-${i}`,
+              block_order: hasExistingText ? blocks.length + i : i,
+              block_type: sb.block_type,
+              content: { ...sb.content },
+            }));
+            setBlocks((prev) => (hasExistingText ? [...prev, ...scaffold] : scaffold));
+          }
+        }}
+        onResetSnapshot={() => {
+          setTemplateSnapshot(null);
+          if (initial?.id || initial?.slug) {
+            clearArticleTemplateSnapshot({ id: initial?.id, slug: initial?.slug });
+          }
+        }}
+        onToast={(msg, type) => toast(msg, type ?? 'info')}
+      />
     </div>
   );
 }

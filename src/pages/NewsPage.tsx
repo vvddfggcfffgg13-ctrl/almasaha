@@ -72,10 +72,73 @@ export function NewsPage() {
     return NEWS_COUNTRIES.filter((c) => c.code === 'IQ' || fromItems.has(c.code));
   }, [items]);
 
-  const breakingItems = useMemo(() => items.filter((i) => i.isBreaking).slice(0, 4), [items]);
-  const lead = items[0] ?? null;
-  const secondaryWide = items.slice(1, 3);
-  const gridItems = items.slice(3);
+  const orderedUniqueItems = useMemo(() => {
+    const seen = new Set<string>();
+    const out: NewsItem[] = [];
+    for (const item of items) {
+      const key = item.id || item.slug;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    out.sort((a, b) => {
+      const ta = new Date(a.publishedAtIraq || a.publishedAt || 0).getTime();
+      const tb = new Date(b.publishedAtIraq || b.publishedAt || 0).getTime();
+      return tb - ta;
+    });
+    return out;
+  }, [items]);
+
+  const breakingItems = useMemo(
+    () => orderedUniqueItems.filter((i) => i.isBreaking).slice(0, 4),
+    [orderedUniqueItems]
+  );
+  const lead = orderedUniqueItems[0] ?? null;
+  const secondaryWide = orderedUniqueItems.slice(1, 3);
+  const gridItems = orderedUniqueItems.slice(3);
+
+  const groupedSections = useMemo(() => {
+    if (section !== 'all' || searchText.trim() || country !== 'all') return [];
+    const remaining = orderedUniqueItems.slice(3);
+    if (remaining.length < 4) return [];
+
+    const buckets: Array<{ id: NewsSectionViewId; title: string; items: NewsItem[] }> = [
+      { id: 'iraq', title: 'أخبار العراق', items: [] },
+      { id: 'arab', title: 'العالم العربي', items: [] },
+      { id: 'politics', title: 'السياسة', items: [] },
+      { id: 'economy', title: 'الاقتصاد', items: [] },
+      { id: 'security', title: 'الأمن', items: [] },
+      { id: 'technology', title: 'التكنولوجيا والعلوم', items: [] },
+      { id: 'culture', title: 'الثقافة والفنون', items: [] },
+      { id: 'sports', title: 'الرياضة', items: [] },
+      { id: 'society', title: 'المجتمع والتعليم', items: [] },
+      { id: 'world', title: 'أخبار دولية', items: [] },
+    ];
+    const bucketById = new Map(buckets.map((b) => [b.id, b]));
+    const assigned = new Set<string>();
+
+    for (const item of remaining) {
+      let target: NewsSectionViewId | null = null;
+      if (item.region === 'iraq' || item.countryCode === 'IQ') target = 'iraq';
+      else if (item.category === 'politics') target = 'politics';
+      else if (item.category === 'economy') target = 'economy';
+      else if (item.category === 'security') target = 'security';
+      else if (item.category === 'technology' || item.category === 'science') target = 'technology';
+      else if (item.category === 'culture' || item.category === 'art' || item.category === 'literature') target = 'culture';
+      else if (item.category === 'sports') target = 'sports';
+      else if (item.category === 'society' || item.category === 'education' || item.category === 'health') target = 'society';
+      else if (item.region === 'arab') target = 'arab';
+      else target = 'world';
+
+      const b = target ? bucketById.get(target) : null;
+      if (b && !assigned.has(item.id)) {
+        b.items.push(item);
+        assigned.add(item.id);
+      }
+    }
+
+    return buckets.filter((b) => b.items.length > 0);
+  }, [orderedUniqueItems, section, searchText, country]);
 
   const getMediaSrc = (item: NewsItem) => item.coverUrl || item.imageUrl || '';
 
@@ -351,8 +414,71 @@ export function NewsPage() {
             </div>
           )}
 
-          {/* 3. Uniform Landscape Grid */}
-          {gridItems.length > 0 && (
+          {/* 3. Independent Category-Grouped News Lists (when viewing 'all') OR Filtered Flat Grid */}
+          {groupedSections.length > 0 ? (
+            <div className="space-y-10">
+              {groupedSections.map((group) => (
+                <section key={group.id} className="space-y-4 pt-6 hairline-t">
+                  <div className="flex items-end justify-between gap-3">
+                    <h2 className="text-xl sm:text-2xl font-bold text-ink">{group.title}</h2>
+                    <button
+                      type="button"
+                      onClick={() => setSection(group.id)}
+                      className="text-xs font-semibold text-accent hover:opacity-80 cursor-pointer whitespace-nowrap"
+                    >
+                      عرض القسم ←
+                    </button>
+                  </div>
+                  <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-3 lg:overflow-visible no-scrollbar">
+                    {group.items.slice(0, 6).map((item) => {
+                      const src = getMediaSrc(item);
+                      return (
+                        <Link
+                          key={item.id}
+                          to={`/news/${item.slug}`}
+                          className="ios-tap group ios-card snap-start shrink-0 w-[80vw] sm:w-[46vw] lg:w-auto overflow-hidden flex flex-col hover:border-accent/40 transition-colors"
+                        >
+                          {src && (
+                            <div className="aspect-[16/10] bg-surface-subtle overflow-hidden">
+                              <img
+                                src={src}
+                                alt={item.imageAlt || item.title}
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                              />
+                            </div>
+                          )}
+                          <div className="p-4 sm:p-5 flex-1 flex flex-col space-y-2">
+                            <p className="text-[11px] text-ink-muted flex flex-wrap items-center gap-1.5">
+                              {item.isBreaking && (
+                                <span className="font-bold text-rose-600 dark:text-rose-400">عاجل ·</span>
+                              )}
+                              <span className="font-bold text-accent">
+                                {getNewsCategoryLabel(item.category)}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>{item.governorateNameAr || item.countryNameAr}</span>
+                            </p>
+                            <h3 className="text-[15px] font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
+                              {item.title}
+                            </h3>
+                            <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2 flex-1">
+                              {item.summary}
+                            </p>
+                            <p className="pt-2.5 hairline-t flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+                              <span className="truncate">{item.sourceName}</span>
+                              <span className="shrink-0">{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
+                            </p>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : gridItems.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {gridItems.map((item) => {
                 const src = getMediaSrc(item);
@@ -374,9 +500,9 @@ export function NewsPage() {
                       </div>
                     )}
                     <div className="p-5 flex-1 flex flex-col space-y-2.5">
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
+                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
                         {item.isBreaking && (
-                          <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold">عاجل</span>
+                          <span className="font-bold text-rose-600 dark:text-rose-400">عاجل ·</span>
                         )}
                         <span className="font-bold text-accent">
                           {getNewsCategoryLabel(item.category)}
@@ -389,14 +515,14 @@ export function NewsPage() {
                         )}
                         <span aria-hidden="true">·</span>
                         <span>{item.governorateNameAr || item.countryNameAr}</span>
-                      </div>
+                      </p>
                       <h3 className="text-base font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
                         {item.title}
                       </h3>
                       <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2 flex-1">
                         {item.summary}
                       </p>
-                      <div className="pt-2.5 hairline-t flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+                      <p className="pt-2.5 hairline-t flex items-center justify-between gap-2 text-[11px] text-ink-muted">
                         <span className="truncate">
                           {item.sourceName}
                           {item.additionalSources && item.additionalSources.length > 0
@@ -404,13 +530,13 @@ export function NewsPage() {
                             : ''}
                         </span>
                         <span className="shrink-0">{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
-                      </div>
+                      </p>
                     </div>
                   </Link>
                 );
               })}
             </div>
-          )}
+          ) : null}
         </div>
       )}
     </div>

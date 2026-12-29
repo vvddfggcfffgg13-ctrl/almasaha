@@ -5,15 +5,11 @@ import {
   fetchArticles,
   fetchAudioWorks,
   fetchAuthors,
-  fetchCategories,
-  fetchCategoryArticleCounts,
   fetchPodcastEpisodes,
   fetchVideos,
   peekArticles,
   peekAudioWorks,
   peekAuthors,
-  peekCategories,
-  peekCategoryArticleCounts,
   peekPodcastEpisodes,
   peekVideos,
 } from '../services/contentService';
@@ -21,16 +17,10 @@ import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { useSiteControl } from '../contexts/SiteControlContext';
 import { useAuth } from '../contexts/AuthContext';
 import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
-import {
-  EDITORIAL_CATEGORIES,
-  getCategoryRoute,
-  getCategoryVisual,
-} from '../lib/editorialCategories';
 import { isIraqiPopularPoem, resolvePoemPoetName } from '../lib/poetryConfig';
 import {
   canAccessAdmin,
   formatArabicDate,
-  formatNumber,
   kindLabel,
 } from '../lib/utils';
 import {
@@ -44,7 +34,6 @@ import {
   EditorialCardCover,
   EditorialSectionHeader,
 } from '../components/editorial/EditorialCard';
-import { CategoryIcon } from '../components/ui/CategoryIcon';
 import { EmptyState } from '../components/ui/EmptyState';
 import { NewsletterForm } from '../components/ui/NewsletterForm';
 import {
@@ -54,7 +43,7 @@ import {
 } from '../components/home/HomeMediaSections';
 import { normalizeHomepageMediaSettings, type HomeSectionKey } from '../lib/homepageMediaSettings';
 import type { AudioWork } from '../lib/audioWorksConfig';
-import type { Article, Author, Category, PodcastEpisode, VideoItem } from '../types/database';
+import type { Article, Author, PodcastEpisode, VideoItem } from '../types/database';
 
 interface LoadIssue {
   section: string;
@@ -71,92 +60,67 @@ const ARTICLES_PAGE_SIZE = 12;
 const INITIAL_LATEST_VISIBLE = 6;
 const MEDIA_INITIAL_LIMIT = 12;
 
-const TopicShelf = memo(function TopicShelf({
-  kicker,
-  title,
-  subtitle,
+/** Horizontal swipeable rail for diverse published literary works & poems (not a category repeat). */
+const LiteraryHighlightsRail = memo(function LiteraryHighlightsRail({
   items,
-  to,
-  featuredLayout = false,
-  toneClass = '',
 }: {
-  kicker?: string;
-  title: string;
-  subtitle: string;
   items: Article[];
-  to: string;
-  featuredLayout?: boolean;
-  toneClass?: string;
 }) {
   if (items.length === 0) return null;
-  const displayItems = items.slice(0, 3);
-  const useSplitLayout = featuredLayout && displayItems.length >= 3;
 
   return (
-    <section className={`home-section-cv space-y-6 ${toneClass}`}>
+    <section className="home-section-cv space-y-5">
       <EditorialSectionHeader
-        kicker={kicker}
-        title={title}
-        subtitle={subtitle}
-        to={to}
-        linkLabel="المزيد"
+        kicker="مختارات أدبية"
+        title="من الشعر والنصوص المنشورة"
+        subtitle="إسهامات مختارة من القصائد والأعمال الأدبية المنشورة"
+        to="/poetry"
+        linkLabel="الديوان"
       />
-      {useSplitLayout ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch">
-          <div className="lg:col-span-7">
-            <EditorialCard article={displayItems[0]} aspectClass="aspect-[16/10]" />
-          </div>
-          <div className="lg:col-span-5 flex flex-col gap-4 justify-between">
-            {displayItems.slice(1, 3).map((art) => {
-              const isPoem = art.kind === 'poem';
-              const byline = isPoem
-                ? resolvePoemPoetName(art) || art.author?.display_name || 'مجلة المساحة'
-                : art.author?.display_name || 'هيئة التحرير';
-              return (
-                <Link
-                  key={art.id}
-                  to={`/article/${art.slug}`}
-                  className="ios-tap editorial-card-hover ios-card group flex flex-row items-stretch overflow-hidden flex-1"
+      <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-4 lg:overflow-visible no-scrollbar">
+        {items.slice(0, 4).map((art) => {
+          const isPoem = art.kind === 'poem';
+          const isIraqi = isPoem && isIraqiPopularPoem(art);
+          const byline = isPoem
+            ? resolvePoemPoetName(art) || art.author?.display_name || 'مجلة المساحة'
+            : art.author?.display_name || 'هيئة التحرير';
+          return (
+            <Link
+              key={art.id}
+              to={`/article/${art.slug}`}
+              className="ios-tap editorial-card-hover ios-card group snap-start shrink-0 w-[76vw] sm:w-[46vw] lg:w-auto overflow-hidden flex flex-col"
+            >
+              <div className="overflow-hidden bg-surface-subtle">
+                <EditorialCardCover
+                  article={art}
+                  aspectClass="aspect-[4/3]"
+                  poemVariant="compact"
+                />
+              </div>
+              <div className="p-4 flex-1 flex flex-col gap-1.5">
+                <p className="text-[11px] font-semibold text-accent truncate">
+                  {isIraqi
+                    ? 'شعر شعبي عراقي'
+                    : isPoem
+                    ? art.poetry_type?.trim() || 'قصيدة'
+                    : art.category?.name_ar || kindLabel(art.kind)}
+                </p>
+                <h3
+                  className={`text-[15px] font-bold text-ink leading-[1.45] line-clamp-2 group-hover:text-accent transition-colors ${
+                    isPoem ? 'font-poetry text-base' : ''
+                  }`}
                 >
-                  <div className="w-36 sm:w-44 lg:w-40 xl:w-44 shrink-0 overflow-hidden bg-surface-subtle">
-                    <EditorialCardCover
-                      article={art}
-                      aspectClass="aspect-[16/10] sm:h-full"
-                      className="h-full"
-                      poemVariant="compact"
-                    />
-                  </div>
-                  <div className="p-3.5 sm:p-4 flex flex-col justify-center gap-1.5 min-w-0 flex-1">
-                    <p className="text-[11px] font-semibold text-accent truncate">
-                      {isPoem
-                        ? isIraqiPopularPoem(art)
-                          ? 'شعر شعبي عراقي'
-                          : art.poetry_type?.trim() || 'قصيدة'
-                        : art.category?.name_ar || kindLabel(art.kind)}
-                    </p>
-                    <h3
-                      className={`text-sm sm:text-[15px] font-bold text-ink leading-[1.45] line-clamp-2 group-hover:text-accent transition-colors ${
-                        isPoem ? 'font-poetry sm:text-base' : ''
-                      }`}
-                    >
-                      {art.title}
-                    </h3>
-                    <p className="mt-auto pt-1 text-[11px] text-ink-muted truncate">
-                      {byline}
-                    </p>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 lg:gap-6">
-          {displayItems.map((art) => (
-            <EditorialCard key={art.id} article={art} aspectClass="aspect-[16/10]" />
-          ))}
-        </div>
-      )}
+                  {art.title}
+                </h3>
+                <p className="mt-auto pt-2 hairline-t text-[11px] text-ink-muted flex items-center justify-between gap-2">
+                  <span className="truncate font-medium text-ink-secondary">{byline}</span>
+                  <span className="shrink-0">{formatArabicDate(art.published_at)}</span>
+                </p>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
     </section>
   );
 });
@@ -189,10 +153,6 @@ export function HomePage() {
   const [videos, setVideos] = useState<VideoItem[]>(
     () => peekVideos(undefined, { limit: MEDIA_INITIAL_LIMIT }) ?? []
   );
-  const [categories, setCategories] = useState<Category[]>(() => peekCategories() ?? []);
-  const [catCounts, setCatCounts] = useState<Record<string, number>>(
-    () => peekCategoryArticleCounts() ?? {}
-  );
   const [authors, setAuthors] = useState<Author[]>(
     () => peekAuthors({ includeCounts: false }) ?? []
   );
@@ -200,7 +160,6 @@ export function HomePage() {
   const hasInitialSnapshot = useMemo(() => {
     return (
       peekArticles(initialHomeArticlesQuery) !== undefined ||
-      peekCategories() !== undefined ||
       peekAudioWorks(undefined, { limit: MEDIA_INITIAL_LIMIT }) !== undefined ||
       peekPodcastEpisodes(undefined, { limit: MEDIA_INITIAL_LIMIT }) !== undefined ||
       peekVideos(undefined, { limit: MEDIA_INITIAL_LIMIT }) !== undefined
@@ -242,16 +201,8 @@ export function HomePage() {
           setLoading(false);
           return data;
         }),
-        fetchCategories(false, { forceRefresh }).then((data) => {
-          setCategories(data);
-          return data;
-        }),
         fetchAuthors({ includeCounts: false, forceRefresh }).then((data) => {
           setAuthors(data);
-          return data;
-        }),
-        fetchCategoryArticleCounts({ forceRefresh }).then((data) => {
-          setCatCounts(data);
           return data;
         }),
         fetchAudioWorks(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }).then((data) => {
@@ -267,13 +218,10 @@ export function HomePage() {
           return data;
         }),
       ])
-        .then(([artsRes, catsRes, authsRes]) => {
+        .then(([artsRes, authsRes]) => {
           const nextIssues: LoadIssue[] = [];
           if (artsRes.status === 'rejected') {
             nextIssues.push({ section: 'المقالات', detail: formatSupabaseError(artsRes.reason) });
-          }
-          if (catsRes.status === 'rejected') {
-            nextIssues.push({ section: 'الأقسام', detail: formatSupabaseError(catsRes.reason) });
           }
           if (authsRes.status === 'rejected') {
             nextIssues.push({ section: 'الكتّاب', detail: formatSupabaseError(authsRes.reason) });
@@ -351,25 +299,6 @@ export function HomePage() {
     [authors]
   );
 
-  // Curated topic shelves strictly from real published articles
-  const shelves = useMemo(() => {
-    const match = (predicate: (a: Article) => boolean) => articles.filter(predicate).slice(0, 3);
-    return {
-      philosophy: match((a) => a.category?.slug === 'philosophy'),
-      poetryAndLit: match(
-        (a) =>
-          (a.kind === 'poem' && !isIraqiPopularPoem(a)) ||
-          a.category?.slug === 'poetry' ||
-          a.category?.slug === 'literature' ||
-          a.category?.slug === 'literary-criticism'
-      ),
-      iraqiPoetry: match((a) => isIraqiPopularPoem(a)),
-      opinion: match((a) => a.category?.slug === 'opinion'),
-      dialogues: match((a) => a.kind === 'dialogue' || a.category?.slug === 'dialogues'),
-      dossiers: match((a) => a.kind === 'dossier' || a.category?.slug === 'special-dossiers'),
-    };
-  }, [articles]);
-
   const homeConfig = useMemo(
     () => normalizeHomepageMediaSettings(settings.homepage_media),
     [settings.homepage_media]
@@ -382,9 +311,24 @@ export function HomePage() {
     () => articles.filter((a) => a.is_editors_pick && a.id !== lead?.id).slice(0, 3),
     [articles, lead?.id]
   );
+  const featuredIds = useMemo(
+    () => new Set([lead?.id, ...featured.map((f) => f.id)].filter(Boolean) as string[]),
+    [lead?.id, featured]
+  );
+  const literaryHighlights = useMemo(
+    () =>
+      articles
+        .filter(
+          (a) =>
+            !featuredIds.has(a.id) &&
+            (a.kind === 'poem' || a.kind === 'dialogue' || a.kind === 'dossier')
+        )
+        .slice(0, 4),
+    [articles, featuredIds]
+  );
   const allLatest = useMemo(
-    () => articles.filter((a) => a.id !== lead?.id),
-    [articles, lead?.id]
+    () => articles.filter((a) => a.id !== lead?.id && !featured.some((f) => f.id === a.id)),
+    [articles, lead?.id, featured]
   );
   const latest = useMemo(
     () => allLatest.slice(0, visibleLatestCount),
@@ -392,7 +336,6 @@ export function HomePage() {
   );
   const canLoadMoreLatest = visibleLatestCount < allLatest.length || hasMoreRemote;
 
-  const displayCategories = categories.length > 0 ? categories : null;
   const hasAnyMedia =
     (homeConfig.showAudioWorks && audioWorks.length > 0) ||
     (homeConfig.showPodcasts && podcastEpisodes.length > 0) ||
@@ -642,58 +585,8 @@ export function HomePage() {
           </section>
         )}
 
-        {/* Dynamic Editorial Topic Shelves — alternating rhythm for magazine depth */}
-        <TopicShelf
-          kicker="فكر"
-          title="الفكر والفلسفة"
-          subtitle="قراءات تأملية وأسئلة المعنى في الفكر المعاصر"
-          items={shelves.philosophy}
-          to="/category/philosophy"
-          featuredLayout
-        />
-        {sectionEnabled('poetry') && (
-          <TopicShelf
-            kicker="أدب"
-            title="الشعر والأدب"
-            subtitle="قصائد فصيحة ونصوص سردية وقراءات في الجماليات العربية والعالمية"
-            items={shelves.poetryAndLit}
-            to="/poetry"
-            featuredLayout
-            toneClass="rounded-3xl bg-surface-subtle/50 p-5 sm:p-7 hairline"
-          />
-        )}
-        {sectionEnabled('iraqi_poetry') && (
-          <TopicShelf
-            kicker="تراث عراقي"
-            title="الشعر الشعبي العراقي"
-            subtitle="القصيدة الشعبية العمودية والحرة والأبوذية والدارمي والزهيري والنصاوي والعتابة"
-            items={shelves.iraqiPoetry}
-            to="/iraqi-poetry"
-            toneClass="rounded-3xl bg-amber-50/40 dark:bg-amber-950/10 p-5 sm:p-7 border border-amber-700/15 dark:border-amber-400/15"
-          />
-        )}
-        <TopicShelf
-          kicker="رأي"
-          title="المقال والرأي"
-          subtitle="مقالات هادئة ومسؤولة تقرأ التحولات الثقافية والعامة"
-          items={shelves.opinion}
-          to="/category/opinion"
-        />
-        <TopicShelf
-          kicker="لقاءات"
-          title="الحوارات"
-          subtitle="لقاءات فكرية وأدبية معمّقة مع الكتّاب والمفكرين"
-          items={shelves.dialogues}
-          to="/category/dialogues"
-          featuredLayout
-        />
-        <TopicShelf
-          kicker="تحرير"
-          title="ملفات خاصة"
-          subtitle="ملفات تحريرية جامعة لقضايا فكرية وأدبية وتاريخية"
-          items={shelves.dossiers}
-          to="/category/special-dossiers"
-        />
+        {/* Diverse published literary & poetry highlights (horizontal swipe on mobile) */}
+        <LiteraryHighlightsRail items={literaryHighlights} />
       </div>
     );
   };
@@ -843,71 +736,7 @@ export function HomePage() {
         homeConfig.sectionOrder.map((sectionKey) => renderSection(sectionKey))
       )}
 
-      {/* All Editorial Categories Showcase */}
-      {sectionEnabled('categories') && (
-      <section className="home-section-cv space-y-5">
-        <EditorialSectionHeader
-          kicker="الهيكل التحريري"
-          title="أقسام المجلة"
-          subtitle={
-            displayCategories
-              ? `${displayCategories.length} قسماً تحريرياً تغطي الفكر والأدب والثقافة والمجتمع`
-              : `الهيكل التحريري المعتمد لمجلة المساحة (${EDITORIAL_CATEGORIES.length} قسماً)`
-          }
-          to={showButton('categories') ? '/categories' : undefined}
-          linkLabel={showButton('categories') ? 'جميع الأقسام' : undefined}
-        />
-
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-          {(displayCategories ?? EDITORIAL_CATEGORIES.map((c) => ({ ...c, id: c.slug, is_active: true }))).map(
-            (cat) => {
-              const visual = getCategoryVisual(cat.slug);
-              const count = displayCategories ? (catCounts[cat.id] ?? 0) : 0;
-              return (
-                <Link
-                  key={cat.id}
-                  to={getCategoryRoute(cat.slug)}
-                  className={`ios-tap ios-card p-3 sm:p-5 bg-gradient-to-bl ${visual.gradientClass} flex items-start gap-2.5 sm:gap-3.5 group`}
-                >
-                  <div
-                    className={`w-8 h-8 sm:w-10 sm:h-10 rounded-xl ${visual.tintBgClass} ${visual.accentTextClass} flex items-center justify-center shrink-0`}
-                  >
-                    <CategoryIcon name={visual.icon} className="w-4 h-4 sm:w-5 sm:h-5" />
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-0.5 sm:space-y-1">
-                    <div className="flex items-center justify-between gap-1.5 sm:gap-2">
-                      <h3 className="font-bold text-xs sm:text-base text-ink truncate group-hover:text-accent transition-colors">
-                        {cat.name_ar}
-                      </h3>
-                      {displayCategories && count > 0 && (
-                        <span className="text-[10px] sm:text-[11px] font-medium tabular-nums text-ink-muted shrink-0">
-                          {formatNumber(count)}
-                        </span>
-                      )}
-                    </div>
-                    {cat.description && (
-                      <p className="hidden sm:block text-xs text-ink-muted line-clamp-2 leading-relaxed">
-                        {cat.description}
-                      </p>
-                    )}
-                  </div>
-                </Link>
-              );
-            }
-          )}
-        </div>
-
-        {!displayCategories && isStaff && (
-          <p className="text-xs text-ink-muted">
-            ملاحظة لإدارة التحرير: يمكنك تفعيل وحفظ الأقسام الـ {EDITORIAL_CATEGORIES.length} فعلياً في قاعدة البيانات بنقرة واحدة من{' '}
-            <Link to="/admin" className="text-accent font-medium underline underline-offset-2">
-              لوحة الإدارة ← الأقسام
-            </Link>
-            .
-          </p>
-        )}
-      </section>
-      )}
+      {/* Categories live in the sidebar drawer so the homepage stays pure editorial curation */}
 
       {/* Editorial Board */}
       {sectionEnabled('editorial_board') && board.length > 0 && (

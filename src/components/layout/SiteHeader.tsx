@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
   Bookmark,
   BookOpen,
+  ChevronDown,
   Feather,
   FileText,
   Headphones,
@@ -37,6 +38,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { useAiStatus } from '../../contexts/AiStatusContext';
 import { roleLabel } from '../../lib/utils';
 import { FOUNDER_PROFILE_PATH } from '../../lib/seo';
+import { EDITORIAL_CATEGORIES, getCategoryRoute } from '../../lib/editorialCategories';
 import { ThemeSelector } from '../ui/ThemeSelector';
 import { AppearancePanel } from '../ui/AppearancePanel';
 
@@ -76,6 +78,7 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
   const navigate = useNavigate();
   const prevPathRef = useRef(pathname);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const [categoriesExpanded, setCategoriesExpanded] = useState(false);
 
   // Close drawer automatically on route change
   useEffect(() => {
@@ -230,10 +233,45 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
                 استكشف واقرأ
               </p>
               {showButton('categories') && (
-                <NavLink to="/categories" onClick={onClose} className={linkClass}>
-                  <LayoutGrid className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-                  <span>الأقسام</span>
-                </NavLink>
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1">
+                    <NavLink to="/categories" onClick={onClose} className={(props) => `${linkClass(props)} flex-1`}>
+                      <LayoutGrid className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                      <span>الأقسام التحريرية</span>
+                    </NavLink>
+                    <button
+                      type="button"
+                      onClick={() => setCategoriesExpanded((prev) => !prev)}
+                      aria-expanded={categoriesExpanded}
+                      aria-label={categoriesExpanded ? 'إخفاء قائمة الأقسام' : 'عرض جميع الأقسام'}
+                      className="ios-tap w-9 h-9 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-subtle inline-flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform duration-200 ${categoriesExpanded ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                  </div>
+                  {categoriesExpanded && (
+                    <div className="pr-5 py-1 space-y-0.5">
+                      {EDITORIAL_CATEGORIES.map((cat) => (
+                        <NavLink
+                          key={cat.slug}
+                          to={getCategoryRoute(cat.slug)}
+                          onClick={onClose}
+                          className={({ isActive }) =>
+                            `block px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                              isActive
+                                ? 'bg-accent-soft text-accent font-semibold'
+                                : 'text-ink-muted hover:text-ink hover:bg-surface-subtle'
+                            }`
+                          }
+                        >
+                          {cat.name_ar}
+                        </NavLink>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
               {showButton('poetry') && (
                 <NavLink to="/poetry" onClick={onClose} className={linkClass}>

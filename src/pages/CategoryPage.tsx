@@ -16,9 +16,12 @@ import {
 import { canAccessAdmin } from '../lib/utils';
 import { applyPageSeo, buildBreadcrumbSchema, buildCollectionSchema } from '../lib/seo';
 import { useAuth } from '../contexts/AuthContext';
-import { EditorialCard } from '../components/editorial/EditorialCard';
+import { EditorialCard, EditorialCardCover } from '../components/editorial/EditorialCard';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
 import { EmptyState } from '../components/ui/EmptyState';
+import { formatArabicDate, kindLabel } from '../lib/utils';
+import { resolvePoemPoetName } from '../lib/poetryConfig';
+import { ArrowLeft } from 'lucide-react';
 import type { Article, Category } from '../types/database';
 
 export function CategoryPage() {
@@ -164,18 +167,26 @@ export function CategoryPage() {
         })}
       </nav>
 
-      {/* Editorial Category Header */}
-      <header className={`ios-card-lg p-6 sm:p-8 bg-gradient-to-bl ${visual.gradientClass} flex items-start gap-4 sm:gap-5`}>
-        <div
-          className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl ${visual.tintBgClass} ${visual.accentTextClass} flex items-center justify-center shrink-0`}
-        >
-          <CategoryIcon name={visual.icon} className="w-6 h-6 sm:w-7 sm:h-7" />
-        </div>
-        <div className="space-y-1.5 min-w-0">
-          <p className={`editorial-kicker ${visual.accentTextClass}`}>قسم تحريري</p>
-          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-ink">{title}</h1>
+      {/* Independent Broadsheet Category Header */}
+      <header className="pb-6 editorial-rule-subtle flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-2 max-w-3xl">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+            <span className={`font-semibold inline-flex items-center gap-1.5 ${visual.accentTextClass}`}>
+              <CategoryIcon name={visual.icon} className="w-3.5 h-3.5" />
+              <span>قسم مستقل</span>
+            </span>
+            {articles.length > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">{articles.length} مادة منشورة</span>
+              </>
+            )}
+          </div>
+          <h1 className="text-3xl sm:text-4xl lg:text-[2.6rem] font-bold tracking-tight text-ink leading-[1.2]">
+            {title}
+          </h1>
           {description && (
-            <p className="text-sm sm:text-base text-ink-secondary leading-[1.8] max-w-2xl">
+            <p className="text-sm sm:text-base text-ink-secondary leading-[1.85] max-w-2xl">
               {description}
             </p>
           )}
@@ -220,10 +231,66 @@ export function CategoryPage() {
           actionTo={isStaff ? '/admin' : '/categories'}
         />
       ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
-          {articles.map((art, idx) => (
-            <EditorialCard key={art.id} article={art} priority={idx < 3} />
-          ))}
+        <div className="space-y-8">
+          {articles.length >= 3 && (
+            <Link
+              to={`/article/${articles[0].slug}`}
+              className="ios-tap group block editorial-lead-card ios-card-lg overflow-hidden hairline"
+            >
+              <div className="grid lg:grid-cols-12 items-stretch">
+                <div className="lg:col-span-7 bg-surface-subtle overflow-hidden">
+                  <EditorialCardCover
+                    article={articles[0]}
+                    aspectClass="aspect-[16/10]"
+                    className="h-full transition-transform duration-500 group-hover:scale-[1.02]"
+                    poemVariant="card"
+                    priority
+                  />
+                </div>
+                <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-between gap-4">
+                  <div className="space-y-3">
+                    <p className="text-xs text-ink-muted flex items-center gap-2">
+                      <span className={`font-semibold ${visual.accentTextClass}`}>الأبرز في القسم</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{kindLabel(articles[0].kind)}</span>
+                      {articles[0].kind !== 'poem' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{articles[0].reading_time_minutes} د</span>
+                        </>
+                      )}
+                    </p>
+                    <h2 className="text-2xl sm:text-3xl font-bold text-ink leading-[1.3] line-clamp-3 group-hover:text-accent transition-colors">
+                      {articles[0].title}
+                    </h2>
+                    {(articles[0].subtitle || articles[0].excerpt) && (
+                      <p className="text-sm text-ink-secondary leading-[1.85] line-clamp-3">
+                        {articles[0].subtitle || articles[0].excerpt}
+                      </p>
+                    )}
+                  </div>
+                  <div className="pt-3 hairline-t flex items-center justify-between gap-3 text-xs text-ink-muted">
+                    <span className="font-semibold text-ink truncate">
+                      {articles[0].kind === 'poem'
+                        ? resolvePoemPoetName(articles[0]) || articles[0].author?.display_name || 'مجلة المساحة'
+                        : articles[0].author?.display_name || 'هيئة التحرير'}
+                      {' · '}
+                      {formatArabicDate(articles[0].published_at)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-accent font-semibold shrink-0">
+                      <span>اقرأ</span>
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </Link>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+            {(articles.length >= 3 ? articles.slice(1) : articles).map((art, idx) => (
+              <EditorialCard key={art.id} article={art} priority={idx < 3} />
+            ))}
+          </div>
         </div>
       )}
     </div>

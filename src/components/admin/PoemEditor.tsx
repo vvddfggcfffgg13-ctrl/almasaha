@@ -5,10 +5,13 @@ import {
   Eye,
   Feather,
   Image as ImageIcon,
+  LayoutTemplate,
+  Monitor,
   Palette,
   PenLine,
   RotateCcw,
   Send,
+  Smartphone,
   SplitSquareHorizontal,
   Trash2,
   Upload,
@@ -51,6 +54,14 @@ import { PoemCover } from '../articles/PoemCover';
 import { DraftStatusBar, type DraftSaveState } from '../ui/DraftStatusBar';
 import { ImageCropModal } from './ImageCropModal';
 import { NonDestructiveImageEditor } from './NonDestructiveImageEditor';
+import { EditorialTemplateStudio } from './EditorialTemplateStudio';
+import { EditorialTemplatePreview } from './EditorialTemplatePreview';
+import {
+  clearArticleTemplateSnapshot,
+  getArticleTemplateSnapshot,
+  saveArticleTemplateSnapshot,
+} from '../../services/editorialTemplateService';
+import type { EditorialTemplateConfig } from '../../lib/editorialTemplates';
 
 const GlobalImageEnginePanel = React.lazy(() =>
   import('./GlobalImageEnginePanel').then((m) => ({ default: m.GlobalImageEnginePanel }))
@@ -171,6 +182,11 @@ export function PoemEditor({
   }, [initial?.category_id, initialTrack, categories]);
 
   const [preview, setPreview] = useState(false);
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [templateStudioOpen, setTemplateStudioOpen] = useState(false);
+  const [templateSnapshot, setTemplateSnapshot] = useState<EditorialTemplateConfig | null>(() =>
+    initial?.id || initial?.slug ? getArticleTemplateSnapshot(initial.id, initial.slug) : null
+  );
   const [saving, setSaving] = useState(false);
   const [savingAction, setSavingAction] = useState<ArticleStatus | null>(null);
   const savingRef = useRef(false);
@@ -884,6 +900,20 @@ export function PoemEditor({
         void persistDraftNow(true);
       }
 
+      // Persist independent template snapshot keyed by saved poem ID & slug
+      if (templateSnapshot) {
+        const snapRes = saveArticleTemplateSnapshot(
+          { id: saved.id, slug: saved.slug },
+          templateSnapshot
+        );
+        if (!snapRes.ok) {
+          toast(
+            snapRes.error || 'حُفظت القصيدة لكن تعذّر حفظ تصميم القالب محلياً في المتصفح.',
+            'info'
+          );
+        }
+      }
+
       setStatus(saved.status);
       setIsVisible(saved.is_visible);
 
@@ -954,11 +984,19 @@ export function PoemEditor({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setTemplateStudioOpen(true)}
+            className="ios-tap min-h-[40px] px-3.5 rounded-full bg-surface-subtle hairline text-xs font-medium text-ink hover:text-accent inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <LayoutTemplate className="w-3.5 h-3.5 text-accent" />
+            <span>{templateSnapshot ? `القالب: ${templateSnapshot.name}` : 'القوالب والتصميم'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setPreview((p) => !p)}
             className="ios-tap min-h-[40px] px-4 rounded-full bg-surface-subtle text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
           >
             {preview ? <PenLine className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            <span>{preview ? 'العودة للمحرر' : 'معاينة'}</span>
+            <span>{preview ? 'العودة للمحرر' : 'معاينة القارئ'}</span>
           </button>
           <button
             type="button"
@@ -1017,40 +1055,99 @@ export function PoemEditor({
       />
 
       {preview ? (
-        <div className="max-w-3xl mx-auto ios-card-lg p-6 sm:p-10 space-y-6">
-          <div className="text-center space-y-2">
-            <p className="text-xs font-semibold text-accent">{specialty}</p>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink">
-              {title || 'عنوان القصيدة'}
-            </h1>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 max-w-5xl mx-auto">
+            <p className="text-xs text-ink-muted">
+              {templateSnapshot
+                ? `معاينة وفق النسخة المستقلة للقالب «${templateSnapshot.name}»`
+                : 'معاينة القصيدة بالنسق الأدبي القياسي'}
+            </p>
+            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface hairline text-xs">
+              <button
+                type="button"
+                onClick={() => setPreviewViewport('desktop')}
+                className={`px-3 py-1 rounded-md inline-flex items-center gap-1.5 cursor-pointer ${
+                  previewViewport === 'desktop' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>كمبيوتر</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewViewport('mobile')}
+                className={`px-3 py-1 rounded-md inline-flex items-center gap-1.5 cursor-pointer ${
+                  previewViewport === 'mobile' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>هاتف</span>
+              </button>
+            </div>
           </div>
-          <figure className="space-y-2">
-            <PoemCover
-              title={title || 'عنوان القصيدة'}
-              poetName={effectivePoetName}
-              excerpt={showExcerptOnCover ? excerpt : ''}
-              coverUrl={effectiveCoverUrl}
-              poetryType={effectivePoetryType}
-              categorySlug={selectedCategorySlug}
-              isIraqi={isIraqi}
-              variant="hero"
-              className="rounded-2xl shadow-sm"
-            />
-            {effectiveCoverUrl && coverCaption && (
-              <figcaption className="text-xs text-ink-muted text-center">
-                {coverCaption}
-              </figcaption>
-            )}
-          </figure>
-          <PoemView
-            title={title || 'عنوان القصيدة'}
-            body={bodyText}
-            poetryType={effectivePoetryType}
-            poetName={effectivePoetName}
-            categorySlug={selectedCategorySlug}
-            meta={currentMeta}
-            showRightsNotice
-          />
+          {templateSnapshot ? (
+            <div className="max-w-5xl mx-auto">
+              <EditorialTemplatePreview
+                template={templateSnapshot}
+                mode={previewViewport}
+                data={{
+                  title: title || 'عنوان القصيدة',
+                  subtitle: specialty,
+                  excerpt,
+                  categoryName: isIraqi ? 'الشعر الشعبي العراقي' : 'الشعر الفصيح',
+                  kindLabel: effectivePoetryType,
+                  authorName: effectivePoetName,
+                  dateIso: initial?.published_at || new Date().toISOString(),
+                  coverUrl: effectiveCoverUrl,
+                  coverCaption,
+                  isPoem: true,
+                  poetryType: effectivePoetryType,
+                  poemBody: bodyText,
+                  categorySlug: selectedCategorySlug,
+                }}
+              />
+            </div>
+          ) : (
+            <div
+              className={`mx-auto ios-card-lg p-6 sm:p-10 space-y-6 ${
+                previewViewport === 'mobile' ? 'max-w-[390px] shadow-lg' : 'max-w-3xl'
+              }`}
+            >
+              <div className="text-center space-y-2">
+                <p className="text-xs font-semibold text-accent">{specialty}</p>
+                <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink">
+                  {title || 'عنوان القصيدة'}
+                </h1>
+              </div>
+              <figure className="space-y-2">
+                <PoemCover
+                  title={title || 'عنوان القصيدة'}
+                  poetName={effectivePoetName}
+                  excerpt={showExcerptOnCover ? excerpt : ''}
+                  coverUrl={effectiveCoverUrl}
+                  poetryType={effectivePoetryType}
+                  categorySlug={selectedCategorySlug}
+                  isIraqi={isIraqi}
+                  variant="hero"
+                  className="rounded-2xl shadow-sm"
+                />
+                {effectiveCoverUrl && coverCaption && (
+                  <figcaption className="text-xs text-ink-muted text-center">
+                    {coverCaption}
+                  </figcaption>
+                )}
+              </figure>
+              <PoemView
+                title={title || 'عنوان القصيدة'}
+                body={bodyText}
+                poetryType={effectivePoetryType}
+                poetName={effectivePoetName}
+                categorySlug={selectedCategorySlug}
+                meta={currentMeta}
+                showRightsNotice
+              />
+            </div>
+          )}
         </div>
       ) : (
         <div className="grid lg:grid-cols-12 gap-5 items-start">
@@ -1838,6 +1935,41 @@ export function PoemEditor({
           </div>
         </div>
       )}
+      <EditorialTemplateStudio
+        open={templateStudioOpen}
+        onClose={() => setTemplateStudioOpen(false)}
+        userId={user?.id}
+        activeSnapshot={templateSnapshot}
+        isPoemEditor
+        previewData={{
+          title: title || 'عنوان القصيدة',
+          subtitle: specialty,
+          excerpt,
+          categoryName: isIraqi ? 'الشعر الشعبي العراقي' : 'الشعر الفصيح',
+          kindLabel: effectivePoetryType,
+          authorName: effectivePoetName,
+          dateIso: initial?.published_at || new Date().toISOString(),
+          coverUrl: effectiveCoverUrl,
+          coverCaption,
+          isPoem: true,
+          poetryType: effectivePoetryType,
+          poemBody: bodyText,
+          categorySlug: selectedCategorySlug,
+        }}
+        onApplyTemplate={(snapshot) => {
+          setTemplateSnapshot(snapshot);
+          if (initial?.id || initial?.slug) {
+            saveArticleTemplateSnapshot({ id: initial?.id, slug: initial?.slug }, snapshot);
+          }
+        }}
+        onResetSnapshot={() => {
+          setTemplateSnapshot(null);
+          if (initial?.id || initial?.slug) {
+            clearArticleTemplateSnapshot({ id: initial?.id, slug: initial?.slug });
+          }
+        }}
+        onToast={(msg, type) => toast(msg, type ?? 'info')}
+      />
     </div>
   );
 }

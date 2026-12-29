@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Bookmark, BookmarkCheck, Check, Copy, Share2, Flag } from 'lucide-react';
 import {
@@ -38,6 +38,19 @@ import { PoemView } from '../components/articles/PoemView';
 import { PoemCover } from '../components/articles/PoemCover';
 import { CommentsSection } from '../components/articles/CommentsSection';
 import { EditorialCard, EditorialSectionHeader } from '../components/editorial/EditorialCard';
+import { getArticleTemplateSnapshot } from '../services/editorialTemplateService';
+import {
+  getTemplateAspectClass,
+  getTemplateBodyTypographyClass,
+  getTemplateBodyWidthClass,
+  getTemplateCssVars,
+  getTemplatePaddingClass,
+  getTemplateRadiusClass,
+  getTemplateSurfaceStyles,
+  getTemplateTitleClasses,
+  type EditorialTemplateConfig,
+  type TemplateElementKey,
+} from '../lib/editorialTemplates';
 import type { Article, ReactionSummary, ReactionType } from '../types/database';
 
 export function ArticlePage() {
@@ -296,6 +309,11 @@ export function ArticlePage() {
     }
   };
 
+  const templateSnapshot = useMemo<EditorialTemplateConfig | null>(
+    () => (article ? getArticleTemplateSnapshot(article.id, article.slug) : null),
+    [article?.id, article?.slug]
+  );
+
   if (loading) {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12 space-y-8 animate-pulse" aria-busy="true">
@@ -335,63 +353,155 @@ export function ArticlePage() {
   const resolvedPoetName = isPoem ? resolvePoemPoetName(article) : article.author?.display_name;
   const headerSubtitle = isPoem ? getPoemDisplaySubtitle(article) : article.subtitle;
 
-  return (
-    <article className="animate-soft-enter">
-      {/* Thin Reading Progress Bar spanning full viewport below header */}
-      <div className="fixed top-14 lg:top-16 inset-x-0 h-[2.5px] z-30 bg-transparent pointer-events-none">
-        <div
-          className="h-full bg-accent transition-[width] duration-150"
-          style={{ width: `${readProgress}%` }}
+  const renderDefaultHero = () =>
+    isPoem ? (
+      <figure className="max-w-4xl mx-auto px-4 sm:px-6 mb-10 sm:mb-12 space-y-2.5">
+        <PoemCover
+          title={article.title}
+          poetName={resolvedPoetName}
+          excerpt={article.excerpt}
+          coverUrl={article.cover_image_url}
+          poetryType={article.poetry_type}
+          categorySlug={article.category?.slug}
+          variant="hero"
+          priority
+          className="rounded-2xl shadow-sm"
+        />
+        {article.cover_image_url && article.cover_caption && (
+          <figcaption className="text-xs text-ink-muted text-center">
+            {article.cover_caption}
+          </figcaption>
+        )}
+      </figure>
+    ) : (
+      article.cover_image_url && (
+        <figure className={`${isFeature ? 'max-w-6xl' : 'max-w-5xl'} mx-auto px-4 sm:px-6 mb-10 sm:mb-12 space-y-2.5`}>
+          <EditorialImage
+            src={article.cover_image_url}
+            alt={article.title}
+            aspectClass={isFeature ? 'aspect-[16/9]' : 'aspect-[16/10]'}
+            className="rounded-2xl shadow-sm"
+            categorySlug={article.category?.slug}
+            categoryName={article.category?.name_ar}
+            priority
+          />
+          {article.cover_caption && (
+            <figcaption className="text-xs text-ink-muted text-center">
+              {article.cover_caption}
+            </figcaption>
+          )}
+        </figure>
+      )
+    );
+
+  const renderArticleBodyContent = () =>
+    isPoem ? (
+      <div className={templateSnapshot ? '' : 'poem-sheet p-6 sm:p-10 lg:p-14'}>
+        <PoemView
+          title={article.title}
+          body={article.body_text || article.excerpt || ''}
+          poetryType={article.poetry_type}
+          poetName={resolvedPoetName}
+          categorySlug={article.category?.slug}
+          subtitle={article.subtitle}
+          tags={article.tags}
+          showRightsNotice
         />
       </div>
+    ) : article.blocks && article.blocks.length > 0 ? (
+      <ArticleBlockRenderer blocks={article.blocks} />
+    ) : (
+      <div className="reading-prose space-y-6 text-ink-secondary whitespace-pre-line">
+        <RichInlineText text={article.body_text || article.excerpt} />
+      </div>
+    );
 
-      {/* Article Header — Differentiated by content kind */}
-      <header
-        className={`${
-          isFeature ? 'max-w-5xl' : 'max-w-4xl'
-        } mx-auto px-4 sm:px-6 pt-10 sm:pt-14 pb-8 text-center space-y-5`}
-      >
-        <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-ink-muted">
-          {article.category && (
+  const renderTemplatedSection = (tpl: EditorialTemplateConfig) => {
+    const surface = getTemplateSurfaceStyles(tpl);
+    const cssVars = getTemplateCssVars(tpl);
+    const radiusClass = getTemplateRadiusClass(tpl.cardRadius);
+    const aspectClass = getTemplateAspectClass(tpl.heroAspect);
+    const paddingClass = getTemplatePaddingClass(tpl.paddingScale);
+    const isOverlay = tpl.heroPosition === 'overlay';
+    const isSplit = tpl.heroPosition === 'side_split';
+    const isCentered = tpl.titleAlign === 'center';
+    const elementOrder: TemplateElementKey[] =
+      tpl.elementOrder && tpl.elementOrder.length > 0
+        ? tpl.elementOrder
+        : ['kicker', 'title', 'subtitle', 'meta', 'hero', 'body'];
+
+    const renderDivider = () => {
+      if (tpl.dividerStyle === 'none') return null;
+      const lineColor = surface.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(17,24,39,0.14)';
+      if (tpl.dividerStyle === 'double') {
+        return (
+          <div className="my-6 space-y-1 max-w-4xl mx-auto" aria-hidden="true">
+            <div className="h-px w-full" style={{ backgroundColor: lineColor }} />
+            <div className="h-px w-full" style={{ backgroundColor: lineColor }} />
+          </div>
+        );
+      }
+      if (tpl.dividerStyle === 'ornament') {
+        return (
+          <div className="my-6 flex items-center justify-center gap-3" aria-hidden="true">
+            <span className="h-px w-14" style={{ backgroundColor: lineColor }} />
+            <span className="w-1.5 h-1.5 rotate-45 inline-block" style={{ backgroundColor: surface.accent }} />
+            <span className="h-px w-14" style={{ backgroundColor: lineColor }} />
+          </div>
+        );
+      }
+      return <div className="my-6 h-px w-full max-w-4xl mx-auto" style={{ backgroundColor: lineColor }} />;
+    };
+
+    const renderKicker = () => {
+      if (!tpl.showCategory && !tpl.showLogoMark) return null;
+      return (
+        <div
+          className={`flex flex-wrap items-center gap-2 text-xs ${isCentered ? 'justify-center' : 'justify-start'}`}
+          style={{ color: surface.muted }}
+        >
+          {tpl.showLogoMark && (
+            <span className="inline-flex items-center gap-1.5 font-bold" style={{ color: surface.fg }}>
+              <img
+                src={surface.isDark ? '/almasaha-symbol-ivory.svg' : '/almasaha-symbol-black.svg'}
+                alt="ALMASAHA"
+                className="w-4 h-4 shrink-0"
+              />
+              <span>المساحة</span>
+            </span>
+          )}
+          {tpl.showLogoMark && tpl.showCategory && article.category && <span aria-hidden="true">·</span>}
+          {tpl.showCategory && article.category && (
             <Link
               to={isPoem ? '/poetry' : `/category/${article.category.slug}`}
-              className="editorial-kicker hover:underline"
+              className="font-semibold hover:underline"
+              style={{ color: surface.accent }}
             >
               {article.category.name_ar}
             </Link>
           )}
           <span aria-hidden="true">·</span>
-          <span className={isFeature ? 'font-semibold text-ink-secondary' : ''}>
-            {isPoem ? article.poetry_type || 'قصيدة' : kindLabel(article.kind)}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>{formatArabicDate(article.published_at)}</span>
-          <span aria-hidden="true">·</span>
-          <span className="tabular-nums">{article.reading_time_minutes} دقائق قراءة</span>
+          <span>{isPoem ? article.poetry_type || 'قصيدة' : kindLabel(article.kind)}</span>
         </div>
+      );
+    };
 
-        <h1
-          className={`font-bold text-ink leading-[1.26] ${
-            isPoem
-              ? 'font-poetry text-3xl sm:text-5xl lg:text-[3.4rem]'
-              : isFeature
-              ? 'font-display text-3xl sm:text-5xl lg:text-[3.2rem] tracking-tight'
-              : 'font-display text-3xl sm:text-5xl leading-[1.28]'
-          }`}
+    const renderMeta = () => {
+      if (!tpl.showByline && !tpl.showDate) return null;
+      const centerMeta = tpl.bylineStyle === 'centered' || isCentered;
+      return (
+        <div
+          className={`flex flex-wrap items-center gap-3 text-xs ${
+            centerMeta ? 'justify-center' : 'justify-start'
+          } ${tpl.bylineStyle === 'editorial_bar' ? 'py-3 border-y' : 'pt-2'}`}
+          style={{
+            color: surface.muted,
+            borderColor: surface.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(17,24,39,0.14)',
+          }}
         >
-          {article.title}
-        </h1>
-
-        {headerSubtitle && (
-          <p className="text-base sm:text-lg text-ink-secondary leading-[1.85] max-w-2xl mx-auto">
-            {headerSubtitle}
-          </p>
-        )}
-
-        <div className="pt-3 flex flex-wrap items-center justify-center gap-4 text-xs text-ink-muted">
-          {article.author ? (
-            <Link to={`/author/${article.author.slug}`} className="flex items-center gap-2 text-ink hover:text-accent transition-colors">
-              <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm overflow-hidden">
+          {tpl.showByline && (article.author ? (
+            <Link to={`/author/${article.author.slug}`} className="flex items-center gap-2 hover:underline" style={{ color: surface.fg }}>
+              <span className="w-7 h-7 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-xs overflow-hidden">
                 {article.author.avatar_url ? (
                   <img
                     src={article.author.avatar_url}
@@ -408,81 +518,282 @@ export function ArticlePage() {
               <span className="font-semibold">{resolvedPoetName || article.author.display_name}</span>
             </Link>
           ) : resolvedPoetName ? (
-            <span className="flex items-center gap-2 text-ink">
-              <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm">
-                {resolvedPoetName.slice(0, 1)}
-              </span>
-              <span className="font-semibold">{resolvedPoetName}</span>
-            </span>
-          ) : null}
-          {resolvedPoetName && <span aria-hidden="true">·</span>}
+            <span className="font-semibold" style={{ color: surface.fg }}>{resolvedPoetName}</span>
+          ) : null)}
+          {tpl.showByline && tpl.showDate && <span aria-hidden="true">·</span>}
+          {tpl.showDate && <span>{formatArabicDate(article.published_at)}</span>}
+          {!isPoem && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{article.reading_time_minutes} دقائق قراءة</span>
+            </>
+          )}
+          <span aria-hidden="true">·</span>
           <span className="font-mono tabular-nums">{formatNumber(article.views_count)} قراءة</span>
         </div>
-      </header>
+      );
+    };
 
-      {/* Cover Image (Literary cover for poems; wide 16:9 for features; 16:10 for essays) */}
-      {isPoem ? (
-        <figure className="max-w-4xl mx-auto px-4 sm:px-6 mb-10 sm:mb-12 space-y-2.5">
-          <PoemCover
-            title={article.title}
-            poetName={resolvedPoetName}
-            excerpt={article.excerpt}
-            coverUrl={article.cover_image_url}
-            poetryType={article.poetry_type}
-            categorySlug={article.category?.slug}
-            variant="hero"
-            priority
-            className="rounded-2xl shadow-sm"
-          />
-          {article.cover_image_url && article.cover_caption && (
-            <figcaption className="text-xs text-ink-muted text-center">
-              {article.cover_caption}
-            </figcaption>
-          )}
-        </figure>
-      ) : (
-        article.cover_image_url && (
-          <figure className={`${isFeature ? 'max-w-6xl' : 'max-w-5xl'} mx-auto px-4 sm:px-6 mb-10 sm:mb-12 space-y-2.5`}>
-            <EditorialImage
-              src={article.cover_image_url}
-              alt={article.title}
-              aspectClass={isFeature ? 'aspect-[16/9]' : 'aspect-[16/10]'}
-              className="rounded-2xl shadow-sm"
+    const renderHero = (fullBleed = false) => {
+      if (tpl.heroPosition === 'none') return null;
+      if (isPoem) {
+        return (
+          <figure className={`${fullBleed ? 'w-full' : 'max-w-4xl mx-auto'} space-y-2.5`}>
+            <PoemCover
+              title={article.title}
+              poetName={resolvedPoetName}
+              excerpt={article.excerpt}
+              coverUrl={article.cover_image_url}
+              poetryType={article.poetry_type}
               categorySlug={article.category?.slug}
-              categoryName={article.category?.name_ar}
+              variant="hero"
               priority
+              className={fullBleed ? '' : `${radiusClass} shadow-sm`}
             />
-            {article.cover_caption && (
-              <figcaption className="text-xs text-ink-muted text-center">
+            {article.cover_image_url && article.cover_caption && (
+              <figcaption className={`text-xs ${isCentered ? 'text-center' : 'text-right'}`} style={{ color: surface.muted }}>
                 {article.cover_caption}
               </figcaption>
             )}
           </figure>
-        )
-      )}
+        );
+      }
+      if (!article.cover_image_url) return null;
+      return (
+        <figure className={`${fullBleed ? 'w-full' : 'max-w-5xl mx-auto'} space-y-2.5`}>
+          <EditorialImage
+            src={article.cover_image_url}
+            alt={article.title}
+            aspectClass={aspectClass === 'aspect-auto' ? 'aspect-[16/10]' : aspectClass}
+            className={fullBleed ? '' : `${radiusClass} shadow-sm`}
+            categorySlug={article.category?.slug}
+            categoryName={article.category?.name_ar}
+            priority
+          />
+          {article.cover_caption && (
+            <figcaption className={`text-xs ${isCentered ? 'text-center' : 'text-right'}`} style={{ color: surface.muted }}>
+              {article.cover_caption}
+            </figcaption>
+          )}
+        </figure>
+      );
+    };
 
-      {/* Body Content */}
-      <div className={`${isPoem ? 'max-w-4xl' : 'reading-container'} mx-auto px-4 sm:px-6 space-y-10`}>
-        {isPoem ? (
-          <div className="poem-sheet p-6 sm:p-10 lg:p-14">
-            <PoemView
-              title={article.title}
-              body={article.body_text || article.excerpt || ''}
-              poetryType={article.poetry_type}
-              poetName={resolvedPoetName}
-              categorySlug={article.category?.slug}
-              subtitle={article.subtitle}
-              tags={article.tags}
-              showRightsNotice
-            />
-          </div>
-        ) : article.blocks && article.blocks.length > 0 ? (
-          <ArticleBlockRenderer blocks={article.blocks} />
-        ) : (
-          <div className="reading-prose space-y-6 text-ink-secondary whitespace-pre-line">
-            <RichInlineText text={article.body_text || article.excerpt} />
+    return (
+      <div
+        className="w-full"
+        style={{
+          backgroundColor: surface.bg,
+          color: surface.fg,
+          ...(cssVars as CSSProperties),
+        }}
+      >
+        {tpl.heroPosition === 'top_full' && (
+          <div className="w-full">{renderHero(true)}</div>
+        )}
+
+        {isOverlay && (
+          <div className="relative w-full min-h-[340px] sm:min-h-[440px] flex items-end overflow-hidden bg-slate-900 text-white">
+            {article.cover_image_url && (
+              <img
+                src={article.cover_image_url}
+                alt={article.title}
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/15" />
+            <div className={`relative z-10 w-full max-w-5xl mx-auto ${paddingClass} space-y-4`}>
+              {tpl.showCategory && article.category && (
+                <Link
+                  to={isPoem ? '/poetry' : `/category/${article.category.slug}`}
+                  className="text-xs font-semibold tracking-wide text-white/90 hover:underline inline-block"
+                >
+                  {article.category.name_ar}
+                </Link>
+              )}
+              <h1 className={`${getTemplateTitleClasses(tpl, false)} text-white`} style={{ color: '#FFFFFF' }}>
+                {article.title}
+              </h1>
+              {tpl.showSubtitle && headerSubtitle && (
+                <p className={`text-base sm:text-lg text-white/85 leading-[1.85] max-w-2xl ${isCentered ? 'mx-auto text-center' : 'text-right'}`}>
+                  {headerSubtitle}
+                </p>
+              )}
+            </div>
           </div>
         )}
+
+        <div className={`max-w-6xl mx-auto ${paddingClass} space-y-7`}>
+          {isSplit ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+              <div className="lg:col-span-6 space-y-5">
+                {renderKicker()}
+                <h1 className={getTemplateTitleClasses(tpl, false)} style={{ color: surface.fg }}>
+                  {article.title}
+                </h1>
+                {tpl.showSubtitle && headerSubtitle && (
+                  <p className="text-base sm:text-lg leading-[1.85]" style={{ color: surface.muted }}>
+                    {headerSubtitle}
+                  </p>
+                )}
+                {renderMeta()}
+              </div>
+              <div className="lg:col-span-6">{renderHero(false)}</div>
+            </div>
+          ) : (
+            elementOrder
+              .filter((key) => key !== 'body')
+              .filter((key) => {
+                if (key === 'hero' && (tpl.heroPosition === 'top_full' || isOverlay || tpl.heroPosition === 'none')) {
+                  return false;
+                }
+                if (isOverlay && (key === 'kicker' || key === 'title' || key === 'subtitle')) {
+                  return false;
+                }
+                return true;
+              })
+              .map((key) => {
+                if (key === 'kicker') return <div key={key} className="max-w-4xl mx-auto">{renderKicker()}</div>;
+                if (key === 'title') {
+                  return (
+                    <h1
+                      key={key}
+                      className={`max-w-4xl mx-auto ${getTemplateTitleClasses(tpl, false)}`}
+                      style={{ color: surface.fg }}
+                    >
+                      {article.title}
+                    </h1>
+                  );
+                }
+                if (key === 'subtitle' && tpl.showSubtitle && headerSubtitle) {
+                  return (
+                    <p
+                      key={key}
+                      className={`text-base sm:text-lg leading-[1.85] max-w-2xl ${isCentered ? 'mx-auto text-center' : 'text-right max-w-4xl mx-auto'}`}
+                      style={{ color: surface.muted }}
+                    >
+                      {headerSubtitle}
+                    </p>
+                  );
+                }
+                if (key === 'meta') return <div key={key} className="max-w-4xl mx-auto">{renderMeta()}</div>;
+                if (key === 'hero') return <div key={key}>{renderHero(false)}</div>;
+                return null;
+              })
+          )}
+
+          {renderDivider()}
+
+          <div className={`${getTemplateBodyWidthClass(tpl)} mx-auto ${getTemplateBodyTypographyClass(tpl)}`}>
+            {renderArticleBodyContent()}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <article className="animate-soft-enter">
+      {/* Thin Reading Progress Bar spanning full viewport below header */}
+      <div className="fixed top-14 lg:top-16 inset-x-0 h-[2.5px] z-30 bg-transparent pointer-events-none">
+        <div
+          className="h-full bg-accent transition-[width] duration-150"
+          style={{ width: `${readProgress}%` }}
+        />
+      </div>
+
+      {templateSnapshot ? (
+        renderTemplatedSection(templateSnapshot)
+      ) : (
+        <>
+          {/* Article Header — Differentiated by content kind */}
+          <header
+            className={`${
+              isFeature ? 'max-w-5xl' : 'max-w-4xl'
+            } mx-auto px-4 sm:px-6 pt-10 sm:pt-14 pb-8 text-center space-y-5`}
+          >
+            <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-ink-muted">
+              {article.category && (
+                <Link
+                  to={isPoem ? '/poetry' : `/category/${article.category.slug}`}
+                  className="editorial-kicker hover:underline"
+                >
+                  {article.category.name_ar}
+                </Link>
+              )}
+              <span aria-hidden="true">·</span>
+              <span className={isFeature ? 'font-semibold text-ink-secondary' : ''}>
+                {isPoem ? article.poetry_type || 'قصيدة' : kindLabel(article.kind)}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{formatArabicDate(article.published_at)}</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{article.reading_time_minutes} دقائق قراءة</span>
+            </div>
+
+            <h1
+              className={`font-bold text-ink leading-[1.26] ${
+                isPoem
+                  ? 'font-poetry text-3xl sm:text-5xl lg:text-[3.4rem]'
+                  : isFeature
+                  ? 'font-display text-3xl sm:text-5xl lg:text-[3.2rem] tracking-tight'
+                  : 'font-display text-3xl sm:text-5xl leading-[1.28]'
+              }`}
+            >
+              {article.title}
+            </h1>
+
+            {headerSubtitle && (
+              <p className="text-base sm:text-lg text-ink-secondary leading-[1.85] max-w-2xl mx-auto">
+                {headerSubtitle}
+              </p>
+            )}
+
+            <div className="pt-3 flex flex-wrap items-center justify-center gap-4 text-xs text-ink-muted">
+              {article.author ? (
+                <Link to={`/author/${article.author.slug}`} className="flex items-center gap-2 text-ink hover:text-accent transition-colors">
+                  <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm overflow-hidden">
+                    {article.author.avatar_url ? (
+                      <img
+                        src={article.author.avatar_url}
+                        alt={article.author.display_name}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      (resolvedPoetName || article.author.display_name).slice(0, 1)
+                    )}
+                  </span>
+                  <span className="font-semibold">{resolvedPoetName || article.author.display_name}</span>
+                </Link>
+              ) : resolvedPoetName ? (
+                <span className="flex items-center gap-2 text-ink">
+                  <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm">
+                    {resolvedPoetName.slice(0, 1)}
+                  </span>
+                  <span className="font-semibold">{resolvedPoetName}</span>
+                </span>
+              ) : null}
+              {resolvedPoetName && <span aria-hidden="true">·</span>}
+              <span className="font-mono tabular-nums">{formatNumber(article.views_count)} قراءة</span>
+            </div>
+          </header>
+
+          {/* Cover Image */}
+          {renderDefaultHero()}
+
+          {/* Body Content */}
+          <div className={`${isPoem ? 'max-w-4xl' : 'reading-container'} mx-auto px-4 sm:px-6`}>
+            {renderArticleBodyContent()}
+          </div>
+        </>
+      )}
+
+      {/* Article Footer: Tags, Reactions, Author Bio & Comments */}
+      <div className={`${isPoem ? 'max-w-4xl' : 'reading-container'} mx-auto px-4 sm:px-6 pt-10 space-y-10`}>
 
         {/* Tags */}
         {article.tags && article.tags.length > 0 && (
