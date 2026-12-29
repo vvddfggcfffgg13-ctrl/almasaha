@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { AlertCircle, RefreshCw } from 'lucide-react';
+import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
 import {
   fetchArticles,
   fetchCategories,
@@ -26,14 +26,24 @@ export function CategoryPage() {
   const { role } = useAuth();
   const isStaff = canAccessAdmin(role);
 
+  const getSeededCategoryArticles = (targetSlug?: string): Article[] => {
+    const direct = peekArticles({ categorySlug: targetSlug, sortBy: 'latest', includeBody: false });
+    if (direct !== undefined) return direct;
+    if (!targetSlug) return [];
+    const home = peekArticles({ sortBy: 'latest', limit: 24, offset: 0, includeBody: false });
+    if (!home) return [];
+    return home.filter((a) => a.category?.slug === targetSlug);
+  };
+
   const cachedCats = peekCategories();
   const cachedArts = peekArticles({ categorySlug: slug, sortBy: 'latest', includeBody: false });
+  const initialArticles = cachedArts ?? getSeededCategoryArticles(slug);
 
   const [category, setCategory] = useState<Category | null>(
     () => cachedCats?.find((c) => c.slug === slug) ?? null
   );
   const [allCategories, setAllCategories] = useState<Category[]>(() => cachedCats ?? []);
-  const [articles, setArticles] = useState<Article[]>(() => cachedArts ?? []);
+  const [articles, setArticles] = useState<Article[]>(() => initialArticles);
   const [loading, setLoading] = useState<boolean>(
     () => isSupabaseConfigured && cachedArts === undefined
   );
@@ -64,11 +74,10 @@ export function CategoryPage() {
       if (!forceRefresh && nextCachedArts !== undefined) {
         setArticles(nextCachedArts);
         setLoading(false);
-      } else {
-        if (nextCachedArts === undefined) {
-          setArticles([]);
-          setLoading(true);
-        }
+      } else if (nextCachedArts === undefined) {
+        const seeded = getSeededCategoryArticles(slug);
+        if (seeded.length > 0) setArticles(seeded);
+        setLoading(true);
       }
       setError('');
 
@@ -190,13 +199,15 @@ export function CategoryPage() {
         </div>
       )}
 
-      {loading ? (
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="ios-card h-64 animate-pulse bg-surface-subtle" />
-          ))}
+      {loading && articles.length === 0 ? (
+        <div
+          className="ios-card p-6 sm:p-8 flex items-center justify-center gap-2.5 text-sm text-ink-muted"
+          aria-busy="true"
+        >
+          <Loader2 className="w-4 h-4 animate-spin text-accent shrink-0" />
+          <span>جارٍ تحميل مواد القسم...</span>
         </div>
-      ) : articles.length === 0 ? (
+      ) : !loading && articles.length === 0 ? (
         <EmptyState
           icon={<CategoryIcon name={visual.icon} className="w-7 h-7" />}
           title={`قسم «${title}» جاهز للنشر`}

@@ -6,7 +6,9 @@ import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { formatSupabaseError } from '../lib/supabase';
 import {
   applyPageSeo,
+  buildAboutSchema,
   buildBreadcrumbSchema,
+  FOUNDER_ATTRIBUTION,
   FOUNDER_FULL_NAME,
   FOUNDER_PROFILE_PATH,
   FOUNDER_ROLE,
@@ -87,27 +89,27 @@ export function StaticPage({
     }
     const pageMeta: Record<typeof page, { title: string; description: string; schemaType: string }> = {
       about: {
-        title: 'من نحن | مجلة المساحة',
+        title: 'من نحن - مجلة المساحة',
         description: settings.pages.about_intro,
         schemaType: 'AboutPage',
       },
       'editorial-board': {
-        title: 'هيئة التحرير | مجلة المساحة',
+        title: 'هيئة التحرير - مجلة المساحة',
         description: 'تعرّف على أعضاء هيئة التحرير في مجلة المساحة الثقافية والفكرية.',
         schemaType: 'CollectionPage',
       },
       privacy: {
-        title: 'سياسة الخصوصية | مجلة المساحة',
+        title: 'سياسة الخصوصية - مجلة المساحة',
         description: 'كيف تتعامل مجلة المساحة مع بيانات الحسابات والمراسلات والتعليقات والنشرة البريدية.',
         schemaType: 'WebPage',
       },
       terms: {
-        title: 'شروط الاستخدام | مجلة المساحة',
+        title: 'شروط الاستخدام - مجلة المساحة',
         description: 'القواعد والشروط المنظمة لاستخدام منصة مجلة المساحة وحقوق الملكية الفكرية.',
         schemaType: 'WebPage',
       },
       'editorial-policy': {
-        title: 'سياسة النشر | مجلة المساحة',
+        title: 'سياسة النشر - مجلة المساحة',
         description: 'المعايير التحريرية والضوابط المهنية المعتمدة للنشر في مجلة المساحة.',
         schemaType: 'WebPage',
       },
@@ -117,29 +119,25 @@ export function StaticPage({
       title: meta.title,
       description: meta.description,
       path: `/${page}`,
-      jsonLd: [
-        {
-          '@context': 'https://schema.org',
-          '@type': meta.schemaType,
-          name: meta.title,
-          description: meta.description,
-          url: `${SITE_ORIGIN}/${page}`,
-          inLanguage: 'ar',
-          isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
-          about: { '@id': `${SITE_ORIGIN}/#organization` },
-          ...(page === 'about'
-            ? {
-                mainEntity: {
-                  '@id': `${SITE_ORIGIN}/#organization`,
-                },
-              }
-            : {}),
-        },
-        buildBreadcrumbSchema([
-          { name: 'الرئيسية', path: '/' },
-          { name: meta.title.replace(/\s*\|\s*(?:مجلة\s+)?المساحة$/, ''), path: `/${page}` },
-        ]),
-      ],
+      jsonLd:
+        page === 'about'
+          ? buildAboutSchema(meta.description)
+          : [
+              {
+                '@context': 'https://schema.org',
+                '@type': meta.schemaType,
+                name: meta.title,
+                description: meta.description,
+                url: `${SITE_ORIGIN}/${page}`,
+                inLanguage: 'ar',
+                isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
+                about: { '@id': `${SITE_ORIGIN}/#organization` },
+              },
+              buildBreadcrumbSchema([
+                { name: 'الرئيسية', path: '/' },
+                { name: meta.title.replace(/\s*[|\-]\s*(?:مجلة\s+)?المساحة$/, ''), path: `/${page}` },
+              ]),
+            ],
     });
   }, [page, settings.pages.about_intro]);
 
@@ -261,7 +259,7 @@ export function StaticPage({
             <p className="text-xs font-semibold text-accent">المؤسس والإدارة</p>
             <h2 className="text-xl font-bold text-ink">{FOUNDER_FULL_NAME}</h2>
             <p className="text-sm sm:text-[15px] text-ink-secondary leading-relaxed">
-              {FOUNDER_ROLE}.
+              {FOUNDER_ATTRIBUTION}
             </p>
           </div>
           <div className="flex flex-wrap gap-2.5 shrink-0">

@@ -44,7 +44,6 @@ import {
   EditorialSectionHeader,
 } from '../components/editorial/EditorialCard';
 import { CategoryIcon } from '../components/ui/CategoryIcon';
-import { HomePageSkeleton } from '../components/ui/Skeleton';
 import { EmptyState } from '../components/ui/EmptyState';
 import { NewsletterForm } from '../components/ui/NewsletterForm';
 import {
@@ -177,33 +176,48 @@ export function HomePage() {
       }
 
       Promise.allSettled([
-        fetchArticles({ ...initialHomeArticlesQuery, forceRefresh }),
-        fetchCategories(false, { forceRefresh }),
-        fetchAuthors({ includeCounts: false, forceRefresh }),
-        fetchCategoryArticleCounts({ forceRefresh }),
-        fetchAudioWorks(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }),
-        fetchPodcastEpisodes(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }),
-        fetchVideos(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }),
+        fetchArticles({ ...initialHomeArticlesQuery, forceRefresh }).then((data) => {
+          setArticles(data);
+          setHasMoreRemote(data.length >= INITIAL_ARTICLES_FETCH);
+          setLoading(false);
+          return data;
+        }),
+        fetchCategories(false, { forceRefresh }).then((data) => {
+          setCategories(data);
+          return data;
+        }),
+        fetchAuthors({ includeCounts: false, forceRefresh }).then((data) => {
+          setAuthors(data);
+          return data;
+        }),
+        fetchCategoryArticleCounts({ forceRefresh }).then((data) => {
+          setCatCounts(data);
+          return data;
+        }),
+        fetchAudioWorks(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }).then((data) => {
+          setAudioWorks(data);
+          return data;
+        }),
+        fetchPodcastEpisodes(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }).then((data) => {
+          setPodcastEpisodes(data);
+          return data;
+        }),
+        fetchVideos(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }).then((data) => {
+          setVideos(data);
+          return data;
+        }),
       ])
-        .then(([artsRes, catsRes, authsRes, countsRes, audioRes, podRes, vidRes]) => {
+        .then(([artsRes, catsRes, authsRes]) => {
           const nextIssues: LoadIssue[] = [];
-          if (artsRes.status === 'fulfilled') {
-            setArticles(artsRes.value);
-            setHasMoreRemote(artsRes.value.length >= INITIAL_ARTICLES_FETCH);
-          } else {
+          if (artsRes.status === 'rejected') {
             nextIssues.push({ section: 'المقالات', detail: formatSupabaseError(artsRes.reason) });
           }
-
-          if (catsRes.status === 'fulfilled') setCategories(catsRes.value);
-          else nextIssues.push({ section: 'الأقسام', detail: formatSupabaseError(catsRes.reason) });
-
-          if (authsRes.status === 'fulfilled') setAuthors(authsRes.value);
-          else nextIssues.push({ section: 'الكتّاب', detail: formatSupabaseError(authsRes.reason) });
-
-          if (countsRes.status === 'fulfilled') setCatCounts(countsRes.value);
-          if (audioRes.status === 'fulfilled') setAudioWorks(audioRes.value);
-          if (podRes.status === 'fulfilled') setPodcastEpisodes(podRes.value);
-          if (vidRes.status === 'fulfilled') setVideos(vidRes.value);
+          if (catsRes.status === 'rejected') {
+            nextIssues.push({ section: 'الأقسام', detail: formatSupabaseError(catsRes.reason) });
+          }
+          if (authsRes.status === 'rejected') {
+            nextIssues.push({ section: 'الكتّاب', detail: formatSupabaseError(authsRes.reason) });
+          }
           setIssues(nextIssues);
         })
         .finally(() => setLoading(false));
@@ -317,8 +331,6 @@ export function HomePage() {
     [allLatest, visibleLatestCount]
   );
   const canLoadMoreLatest = visibleLatestCount < allLatest.length || hasMoreRemote;
-
-  if (loading) return <HomePageSkeleton />;
 
   const displayCategories = categories.length > 0 ? categories : null;
   const hasAnyMedia =
@@ -613,7 +625,15 @@ export function HomePage() {
       )}
 
       {/* Editorial & Media Content (ordered by Admin settings) or Clean Empty State */}
-      {!hasAnyContent ? (
+      {!hasAnyContent && loading ? (
+        <div
+          className="ios-card p-6 sm:p-8 flex items-center justify-center gap-2.5 text-sm text-ink-muted"
+          aria-busy="true"
+        >
+          <Loader2 className="w-4 h-4 animate-spin text-accent shrink-0" />
+          <span>جارٍ جلب أحدث المواد والمنشورات...</span>
+        </div>
+      ) : !hasAnyContent ? (
         <div className="space-y-6">
           <EmptyState
             icon={<BookOpen className="w-7 h-7" />}

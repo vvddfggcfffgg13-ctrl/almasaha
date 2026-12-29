@@ -6,7 +6,27 @@ export const SITE_NAME_AR = 'مجلة المساحة';
 export const SITE_SHORT_NAME = 'المساحة';
 export const SITE_NAME_FULL = 'مجلة المساحة | ALMASAHA';
 export const FOUNDER_FULL_NAME = 'مصطفى ناظم محمد';
-export const FOUNDER_ROLE = 'مؤسس ومدير مجلة المساحة الثقافية';
+export const FOUNDER_ROLE = 'مؤسس ومطور ومدير تحرير مجلة المساحة';
+export const FOUNDER_ATTRIBUTION =
+  'تأسيس وتطوير وإدارة: مصطفى ناظم محمد — طالب لغة عربية ومطور ويب';
+export const FOUNDER_DESCRIPTION =
+  'مصطفى ناظم محمد، مؤسس ومطور ومدير تحرير مجلة المساحة، وطالب بكالوريوس لغة عربية في العراق، يمتلك مهارات في تطوير المواقع والأدب العربي وإدارة المشاريع الثقافية.';
+export const FOUNDER_KNOWS_ABOUT = [
+  'تطوير المواقع',
+  'الأدب العربي',
+  'الشعر العربي',
+  'إدارة المشاريع الثقافية',
+  'اللغة العربية',
+];
+export const SITE_ALTERNATE_NAMES = [
+  'مجلة المساحة الثقافية',
+  'مجلة المساحة الثقافية العراقية',
+  'Al-Masaha Magazine',
+  'ALMASAHA',
+  SITE_SHORT_NAME,
+];
+export const DEFAULT_ORG_DESCRIPTION =
+  'مجلة ثقافية أدبية عراقية إلكترونية تُعنى بالأدب والشعر والثقافة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
 export const FOUNDER_PROFILE_PATH = '/founder';
 export const OFFICIAL_EMAIL = 'fdm42143@gmail.com';
 export const DEFAULT_META_DESCRIPTION =
@@ -86,7 +106,7 @@ export function normalizePageTitle(title: string): string {
   if (trimmed.includes(SITE_NAME_AR) || trimmed.includes(SITE_SHORT_NAME)) {
     return trimmed;
   }
-  return `${trimmed} | ${SITE_NAME_AR}`;
+  return `${trimmed} - ${SITE_NAME_AR}`;
 }
 
 function upsertMeta(attr: 'name' | 'property', key: string, content: string): void {
@@ -242,13 +262,35 @@ const PUBLISHER_REF = {
   '@id': `${SITE_ORIGIN}/#organization`,
 };
 
-const PUBLISHER_ORG = {
-  '@type': 'Organization',
+const FOUNDER_REF = {
+  '@id': `${SITE_ORIGIN}/#founder`,
+};
+
+const FOUNDER_PERSON_ENTITY: Record<string, unknown> = {
+  '@type': 'Person',
+  '@id': `${SITE_ORIGIN}/#founder`,
+  name: FOUNDER_FULL_NAME,
+  jobTitle: FOUNDER_ROLE,
+  url: FOUNDER_PROFILE_URL,
+  description: FOUNDER_DESCRIPTION,
+  nationality: {
+    '@type': 'Country',
+    name: 'العراق',
+  },
+  knowsAbout: FOUNDER_KNOWS_ABOUT,
+  worksFor: PUBLISHER_REF,
+  affiliation: PUBLISHER_REF,
+};
+
+const PUBLISHER_ORG: Record<string, unknown> = {
+  '@type': 'NewsMediaOrganization',
   '@id': `${SITE_ORIGIN}/#organization`,
   name: SITE_NAME_AR,
-  alternateName: [SITE_SHORT_NAME, 'ALMASAHA', SITE_NAME_FULL],
+  alternateName: SITE_ALTERNATE_NAMES,
   url: `${SITE_ORIGIN}/`,
   email: OFFICIAL_EMAIL,
+  description: DEFAULT_ORG_DESCRIPTION,
+  inLanguage: 'ar',
   logo: {
     '@type': 'ImageObject',
     '@id': `${SITE_ORIGIN}/#logo`,
@@ -259,58 +301,73 @@ const PUBLISHER_ORG = {
     caption: SITE_NAME_FULL,
   },
   image: DEFAULT_OG_IMAGE,
-  founder: {
-    '@type': 'Person',
-    '@id': `${SITE_ORIGIN}/#founder`,
-    name: FOUNDER_FULL_NAME,
-    jobTitle: FOUNDER_ROLE,
-    url: FOUNDER_PROFILE_URL,
-    description: `${FOUNDER_FULL_NAME}، ${FOUNDER_ROLE}، ${DEFAULT_META_DESCRIPTION}`,
-    worksFor: PUBLISHER_REF,
-    affiliation: PUBLISHER_REF,
-  },
-  editor: {
-    '@id': `${SITE_ORIGIN}/#founder`,
-  },
+  founder: FOUNDER_REF,
+  editor: FOUNDER_REF,
 };
 
-export function buildFounderSchema(): Array<Record<string, unknown>> {
-  const founderDescription =
-    'مصطفى ناظم محمد، مؤسس ومدير مجلة المساحة الثقافية، مجلة ثقافية فكرية معاصرة عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
-  const person: Record<string, unknown> = {
-    '@type': 'Person',
-    '@id': `${SITE_ORIGIN}/#founder`,
-    name: FOUNDER_FULL_NAME,
-    jobTitle: FOUNDER_ROLE,
-    url: FOUNDER_PROFILE_URL,
-    description: founderDescription,
-    worksFor: PUBLISHER_REF,
-    affiliation: PUBLISHER_REF,
-  };
-
-  const profilePage: Record<string, unknown> = {
+export function buildAboutSchema(description?: string): Record<string, unknown> {
+  const desc = cleanMetaText(description, 220) || DEFAULT_ORG_DESCRIPTION;
+  return {
     '@context': 'https://schema.org',
-    '@type': 'ProfilePage',
-    '@id': `${FOUNDER_PROFILE_URL}#profilepage`,
-    url: FOUNDER_PROFILE_URL,
-    name: `${FOUNDER_FULL_NAME} | مؤسس ومدير مجلة المساحة`,
-    description: founderDescription,
-    inLanguage: 'ar',
-    isPartOf: {
-      '@id': `${SITE_ORIGIN}/#website`,
-    },
-    about: PUBLISHER_REF,
-    mainEntity: person,
+    '@graph': [
+      {
+        ...PUBLISHER_ORG,
+        description: desc,
+      },
+      { ...FOUNDER_PERSON_ENTITY },
+      {
+        '@type': 'AboutPage',
+        '@id': `${SITE_ORIGIN}/about#aboutpage`,
+        name: `من نحن - ${SITE_NAME_AR}`,
+        description: desc,
+        url: `${SITE_ORIGIN}/about`,
+        inLanguage: 'ar',
+        isPartOf: {
+          '@id': `${SITE_ORIGIN}/#website`,
+        },
+        about: PUBLISHER_REF,
+        mainEntity: PUBLISHER_REF,
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'الرئيسية', item: `${SITE_ORIGIN}/` },
+          { '@type': 'ListItem', position: 2, name: 'من نحن', item: `${SITE_ORIGIN}/about` },
+        ],
+      },
+    ],
   };
+}
 
-  return [
-    profilePage,
-    buildBreadcrumbSchema([
-      { name: 'الرئيسية', path: '/' },
-      { name: 'من نحن', path: '/about' },
-      { name: FOUNDER_FULL_NAME, path: FOUNDER_PROFILE_PATH },
-    ]),
-  ];
+export function buildFounderSchema(): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      { ...PUBLISHER_ORG },
+      { ...FOUNDER_PERSON_ENTITY },
+      {
+        '@type': 'ProfilePage',
+        '@id': `${FOUNDER_PROFILE_URL}#profilepage`,
+        url: FOUNDER_PROFILE_URL,
+        name: `${FOUNDER_FULL_NAME} - ${FOUNDER_ROLE}`,
+        description: FOUNDER_DESCRIPTION,
+        inLanguage: 'ar',
+        isPartOf: {
+          '@id': `${SITE_ORIGIN}/#website`,
+        },
+        about: PUBLISHER_REF,
+        mainEntity: FOUNDER_REF,
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'الرئيسية', item: `${SITE_ORIGIN}/` },
+          { '@type': 'ListItem', position: 2, name: 'من نحن', item: `${SITE_ORIGIN}/about` },
+          { '@type': 'ListItem', position: 3, name: FOUNDER_FULL_NAME, item: FOUNDER_PROFILE_URL },
+        ],
+      },
+    ],
+  };
 }
 
 export function buildBreadcrumbSchema(
@@ -329,7 +386,7 @@ export function buildBreadcrumbSchema(
 }
 
 export function buildHomeSchema(description?: string): Record<string, unknown> {
-  const desc = cleanMetaText(description, 220) || DEFAULT_META_DESCRIPTION;
+  const desc = cleanMetaText(description, 220) || DEFAULT_ORG_DESCRIPTION;
   return {
     '@context': 'https://schema.org',
     '@graph': [
@@ -337,12 +394,13 @@ export function buildHomeSchema(description?: string): Record<string, unknown> {
         ...PUBLISHER_ORG,
         description: desc,
       },
+      { ...FOUNDER_PERSON_ENTITY },
       {
         '@type': 'WebSite',
         '@id': `${SITE_ORIGIN}/#website`,
         url: `${SITE_ORIGIN}/`,
         name: SITE_NAME_AR,
-        alternateName: ['ALMASAHA', 'مجلة المساحة الثقافية', SITE_SHORT_NAME],
+        alternateName: SITE_ALTERNATE_NAMES,
         description: desc,
         inLanguage: 'ar',
         publisher: PUBLISHER_REF,
@@ -355,8 +413,8 @@ export function buildHomeSchema(description?: string): Record<string, unknown> {
       {
         '@type': 'Periodical',
         '@id': `${SITE_ORIGIN}/#periodical`,
-        name: SITE_NAME_FULL,
-        alternateName: [SITE_NAME_AR, SITE_SHORT_NAME, 'ALMASAHA'],
+        name: SITE_NAME_AR,
+        alternateName: ['مجلة المساحة الثقافية', 'مجلة المساحة الثقافية العراقية', 'Al-Masaha Magazine', 'ALMASAHA'],
         url: `${SITE_ORIGIN}/`,
         description: desc,
         inLanguage: 'ar',
@@ -484,7 +542,7 @@ export function buildPersonSchema(author: Author): Array<Record<string, unknown>
     '@type': 'ProfilePage',
     '@id': url,
     url,
-    name: `${author.display_name} | ${SITE_NAME_AR}`,
+    name: `${author.display_name} - ${SITE_NAME_AR}`,
     description: desc || `صفحة الكاتب ${author.display_name} في ${SITE_NAME_AR}.`,
     inLanguage: 'ar',
     isPartOf: {

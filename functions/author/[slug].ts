@@ -60,7 +60,7 @@ export async function onRequestGet(context: {
   }
 
   return rewriteHtmlResponse(context.next, {
-    title: `${row.display_name} | مجلة المساحة`,
+    title: `${row.display_name} - مجلة المساحة`,
     description,
     canonicalUrl,
     type: 'profile',
@@ -73,7 +73,7 @@ export async function onRequestGet(context: {
         '@type': 'ProfilePage',
         '@id': canonicalUrl,
         url: canonicalUrl,
-        name: `${row.display_name} | مجلة المساحة`,
+        name: `${row.display_name} - مجلة المساحة`,
         description,
         inLanguage: 'ar',
         isPartOf: { '@id': `${origin}/#website` },

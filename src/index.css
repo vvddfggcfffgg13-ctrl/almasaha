@@ -402,12 +402,12 @@ html[data-bg-preset] body {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
 .animate-soft-enter {
-  animation: softEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: softEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Improves scroll smoothness on long vertical magazine pages without altering visual identity */
@@ -1056,6 +1056,74 @@ html[data-bg-preset] body {
   box-shadow: -12px 0 40px rgba(4, 18, 42, 0.24);
 }
 
+/* Scoped blue-glass CSS variables for the portaled mobile admin drawer (zero canvas background) */
+.admin-glass-drawer-tokens {
+  --bg-canvas: #eaf2fc;
+  --bg-surface: rgba(255, 255, 255, 0.86);
+  --bg-surface-subtle: rgba(219, 234, 254, 0.62);
+  --text-ink: #0f172a;
+  --text-secondary: #243b5c;
+  --text-muted: #4b6587;
+  --border-hairline: rgba(37, 99, 235, 0.14);
+  --border-strong: rgba(37, 99, 235, 0.26);
+  --brand-accent: #1d4ed8;
+  --brand-accent-hover: #1e40af;
+  --brand-accent-soft: rgba(29, 78, 216, 0.11);
+  --admin-glass-strong-bg: rgba(244, 249, 255, 0.96);
+  --admin-glass-hover: rgba(37, 99, 235, 0.08);
+  --admin-glass-active-bg: rgba(29, 108, 242, 0.14);
+  --admin-glass-active-border: rgba(29, 108, 242, 0.28);
+  --admin-glass-active-text: #0f4cb5;
+  --admin-glass-border: rgba(37, 99, 235, 0.14);
+  --admin-glass-border-strong: rgba(37, 99, 235, 0.24);
+  --admin-glass-divider: rgba(37, 99, 235, 0.12);
+  --admin-subtle-bg: rgba(226, 238, 252, 0.78);
+  color: #0f172a;
+}
+
+.dark .admin-glass-drawer-tokens {
+  --bg-canvas: #071120;
+  --bg-surface: rgba(14, 30, 56, 0.86);
+  --bg-surface-subtle: rgba(24, 48, 86, 0.65);
+  --text-ink: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #93a7c4;
+  --border-hairline: rgba(125, 175, 245, 0.17);
+  --border-strong: rgba(125, 175, 245, 0.28);
+  --brand-accent: #3b82f6;
+  --brand-accent-hover: #60a5fa;
+  --brand-accent-soft: rgba(59, 130, 246, 0.18);
+  --admin-glass-strong-bg: rgba(11, 24, 46, 0.96);
+  --admin-glass-hover: rgba(96, 165, 250, 0.12);
+  --admin-glass-active-bg: rgba(59, 130, 246, 0.22);
+  --admin-glass-active-border: rgba(96, 165, 250, 0.36);
+  --admin-glass-active-text: #bfdbfe;
+  --admin-glass-border: rgba(125, 175, 245, 0.17);
+  --admin-glass-border-strong: rgba(125, 175, 245, 0.28);
+  --admin-glass-divider: rgba(125, 175, 245, 0.14);
+  --admin-subtle-bg: rgba(28, 52, 92, 0.72);
+  color: #f1f5f9;
+}
+
+.admin-mobile-drawer-panel {
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+}
+
+.admin-mobile-drawer-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.admin-mobile-drawer-scroll button {
+  touch-action: pan-y;
+}
+
 .admin-glass-stat {
   background-color: var(--admin-glass-stat-bg);
   backdrop-filter: blur(16px) saturate(145%);
@@ -1119,12 +1187,12 @@ button.admin-glass-stat:hover {
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: none;
   }
 }
 
 .admin-drawer-enter {
-  animation: adminDrawerIn 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: adminDrawerIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

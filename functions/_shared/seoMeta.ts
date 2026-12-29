@@ -41,12 +41,29 @@ export const DEFAULT_ORIGIN = 'https://almasaha.pages.dev';
 export const SITE_NAME_AR = 'مجلة المساحة';
 export const SITE_NAME_FULL = 'مجلة المساحة | ALMASAHA';
 export const DEFAULT_DESCRIPTION =
-  'مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+  'مجلة ثقافية أدبية عراقية إلكترونية تُعنى بالأدب والشعر والثقافة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+export const SITE_ALTERNATE_NAMES = [
+  'مجلة المساحة الثقافية',
+  'مجلة المساحة الثقافية العراقية',
+  'Al-Masaha Magazine',
+  'ALMASAHA',
+  'المساحة',
+];
+export const OFFICIAL_EMAIL = 'fdm42143@gmail.com';
 export const FOUNDER_FULL_NAME = 'مصطفى ناظم محمد';
-export const FOUNDER_ROLE = 'مؤسس ومدير مجلة المساحة الثقافية';
-export const FOUNDER_SEO_TITLE = 'مصطفى ناظم محمد | مؤسس ومدير مجلة المساحة';
+export const FOUNDER_ROLE = 'مؤسس ومطور ومدير تحرير مجلة المساحة';
+export const FOUNDER_ATTRIBUTION =
+  'تأسيس وتطوير وإدارة: مصطفى ناظم محمد — طالب لغة عربية ومطور ويب';
+export const FOUNDER_SEO_TITLE = 'مصطفى ناظم محمد - مؤسس ومطور ومدير تحرير مجلة المساحة';
 export const FOUNDER_SEO_DESCRIPTION =
-  'مصطفى ناظم محمد، مؤسس ومدير مجلة المساحة الثقافية، مجلة ثقافية فكرية معاصرة عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+  'مصطفى ناظم محمد، مؤسس ومطور ومدير تحرير مجلة المساحة، وطالب بكالوريوس لغة عربية في العراق، يمتلك مهارات في تطوير المواقع والأدب العربي وإدارة المشاريع الثقافية.';
+export const FOUNDER_KNOWS_ABOUT = [
+  'تطوير المواقع',
+  'الأدب العربي',
+  'الشعر العربي',
+  'إدارة المشاريع الثقافية',
+  'اللغة العربية',
+];
 export const AUDIO_WORKS_SHOW_SLUG = 'songs-and-audio-poetry';
 
 function extractHostname(raw?: string): string {
@@ -120,6 +137,49 @@ export function cleanText(text?: string | null, maxLength = 160): string {
   const sliced = plain.slice(0, maxLength - 1);
   const lastSpace = sliced.lastIndexOf(' ');
   return `${(lastSpace > 80 ? sliced.slice(0, lastSpace) : sliced).trim()}…`;
+}
+
+export function buildOrganizationLd(origin: string): Record<string, unknown> {
+  return {
+    '@type': 'NewsMediaOrganization',
+    '@id': `${origin}/#organization`,
+    name: SITE_NAME_AR,
+    alternateName: SITE_ALTERNATE_NAMES,
+    url: `${origin}/`,
+    email: OFFICIAL_EMAIL,
+    description: DEFAULT_DESCRIPTION,
+    inLanguage: 'ar',
+    logo: {
+      '@type': 'ImageObject',
+      '@id': `${origin}/#logo`,
+      url: `${origin}/icon-512.png`,
+      contentUrl: `${origin}/icon-512.png`,
+      width: 512,
+      height: 512,
+      caption: SITE_NAME_FULL,
+    },
+    image: `${origin}/og-image.png`,
+    founder: { '@id': `${origin}/#founder` },
+    editor: { '@id': `${origin}/#founder` },
+  };
+}
+
+export function buildFounderPersonLd(origin: string): Record<string, unknown> {
+  return {
+    '@type': 'Person',
+    '@id': `${origin}/#founder`,
+    name: FOUNDER_FULL_NAME,
+    jobTitle: FOUNDER_ROLE,
+    url: `${origin}/founder`,
+    description: FOUNDER_SEO_DESCRIPTION,
+    nationality: {
+      '@type': 'Country',
+      name: 'العراق',
+    },
+    knowsAbout: FOUNDER_KNOWS_ABOUT,
+    worksFor: { '@id': `${origin}/#organization` },
+    affiliation: { '@id': `${origin}/#organization` },
+  };
 }
 
 export function buildBreadcrumbLd(

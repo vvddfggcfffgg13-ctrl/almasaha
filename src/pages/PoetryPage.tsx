@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Feather, PenLine, ScrollText, Search } from 'lucide-react';
+import { ArrowLeft, Feather, Loader2, PenLine, ScrollText, Search } from 'lucide-react';
 import {
   fetchArticles,
   fetchAuthors,
@@ -23,9 +23,14 @@ import type { Article, Author } from '../types/database';
 
 export function PoetryPage() {
   const cachedPoems = peekArticles({ kind: 'poem' });
+  const seededPoems =
+    cachedPoems ??
+    (peekArticles({ sortBy: 'latest', limit: 24, offset: 0, includeBody: false })?.filter(
+      (a) => a.kind === 'poem'
+    ) ?? []);
   const cachedPoets = peekAuthors({ poetsOnly: true });
 
-  const [allPoems, setAllPoems] = useState<Article[]>(() => cachedPoems ?? []);
+  const [allPoems, setAllPoems] = useState<Article[]>(() => seededPoems);
   const [poets, setPoets] = useState<Author[]>(() => cachedPoets ?? []);
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('الكل');
@@ -42,12 +47,13 @@ export function PoetryPage() {
         '/poetry'
       ),
     });
-    Promise.allSettled([fetchArticles({ kind: 'poem' }), fetchAuthors({ poetsOnly: true })])
-      .then(([pRes, ptsRes]) => {
-        if (pRes.status === 'fulfilled') setAllPoems(pRes.value);
-        if (ptsRes.status === 'fulfilled') setPoets(ptsRes.value);
-      })
+    fetchArticles({ kind: 'poem' })
+      .then((data) => setAllPoems(data))
+      .catch(() => {})
       .finally(() => setLoading(false));
+    fetchAuthors({ poetsOnly: true })
+      .then((data) => setPoets(data))
+      .catch(() => {});
   }, []);
 
   const classicalPoems = useMemo(
@@ -137,13 +143,15 @@ export function PoetryPage() {
       </div>
 
       {/* Poems List */}
-      {loading ? (
-        <div className="grid md:grid-cols-2 gap-5">
-          {[1, 2].map((n) => (
-            <div key={n} className="ios-card h-56 animate-pulse bg-surface-subtle" />
-          ))}
+      {loading && filteredPoems.length === 0 ? (
+        <div
+          className="ios-card p-6 sm:p-8 flex items-center justify-center gap-2.5 text-sm text-ink-muted"
+          aria-busy="true"
+        >
+          <Loader2 className="w-4 h-4 animate-spin text-accent shrink-0" />
+          <span>جارٍ تحميل القصائد الفصيحة...</span>
         </div>
-      ) : filteredPoems.length === 0 ? (
+      ) : !loading && filteredPoems.length === 0 ? (
         <EmptyState
           icon={<Feather className="w-7 h-7" />}
           title="لا توجد قصائد حالياً"

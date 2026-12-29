@@ -20,6 +20,7 @@
     <link rel="alternate" type="application/rss+xml" title="مجلة المساحة — RSS" href="https://almasaha.pages.dev/rss.xml" />
     <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
     <link rel="describedby" type="text/plain" title="LLMs Guide" href="/llms.txt" />
+    <link rel="describedby" type="text/plain" title="LLMs Full Guide" href="/llms-full.txt" />
 
     <!-- Official Brand Favicons & App Icons -->
     <link rel="shortcut icon" href="/favicon.ico" />
@@ -74,13 +75,14 @@
         "@context": "https://schema.org",
         "@graph": [
           {
-            "@type": "Organization",
+            "@type": "NewsMediaOrganization",
             "@id": "https://almasaha.pages.dev/#organization",
             "name": "مجلة المساحة",
-            "alternateName": ["المساحة", "ALMASAHA", "مجلة المساحة | ALMASAHA"],
+            "alternateName": ["مجلة المساحة الثقافية", "مجلة المساحة الثقافية العراقية", "Al-Masaha Magazine", "ALMASAHA", "المساحة"],
             "url": "https://almasaha.pages.dev/",
             "email": "fdm42143@gmail.com",
-            "description": "مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.",
+            "description": "مجلة ثقافية أدبية عراقية إلكترونية تُعنى بالأدب والشعر والثقافة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.",
+            "inLanguage": "ar",
             "logo": {
               "@type": "ImageObject",
               "@id": "https://almasaha.pages.dev/#logo",
@@ -92,21 +94,35 @@
             },
             "image": "https://almasaha.pages.dev/og-image.png",
             "founder": {
-              "@type": "Person",
-              "@id": "https://almasaha.pages.dev/#founder",
-              "name": "مصطفى ناظم محمد",
-              "jobTitle": "مؤسس ومدير مجلة المساحة الثقافية",
-              "url": "https://almasaha.pages.dev/founder",
-              "description": "مصطفى ناظم محمد، مؤسس ومدير مجلة المساحة الثقافية، مجلة ثقافية فكرية معاصرة عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.",
-              "worksFor": {
-                "@id": "https://almasaha.pages.dev/#organization"
-              },
-              "affiliation": {
-                "@id": "https://almasaha.pages.dev/#organization"
-              }
+              "@id": "https://almasaha.pages.dev/#founder"
             },
             "editor": {
               "@id": "https://almasaha.pages.dev/#founder"
+            }
+          },
+          {
+            "@type": "Person",
+            "@id": "https://almasaha.pages.dev/#founder",
+            "name": "مصطفى ناظم محمد",
+            "jobTitle": "مؤسس ومطور ومدير تحرير مجلة المساحة",
+            "url": "https://almasaha.pages.dev/founder",
+            "description": "مصطفى ناظم محمد، مؤسس ومطور ومدير تحرير مجلة المساحة، وطالب بكالوريوس لغة عربية في العراق، يمتلك مهارات في تطوير المواقع والأدب العربي وإدارة المشاريع الثقافية.",
+            "nationality": {
+              "@type": "Country",
+              "name": "العراق"
+            },
+            "knowsAbout": [
+              "تطوير المواقع",
+              "الأدب العربي",
+              "الشعر العربي",
+              "إدارة المشاريع الثقافية",
+              "اللغة العربية"
+            ],
+            "worksFor": {
+              "@id": "https://almasaha.pages.dev/#organization"
+            },
+            "affiliation": {
+              "@id": "https://almasaha.pages.dev/#organization"
             }
           },
           {
@@ -114,8 +130,8 @@
             "@id": "https://almasaha.pages.dev/#website",
             "url": "https://almasaha.pages.dev/",
             "name": "مجلة المساحة",
-            "alternateName": ["ALMASAHA", "مجلة المساحة الثقافية", "المساحة"],
-            "description": "مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.",
+            "alternateName": ["مجلة المساحة الثقافية", "مجلة المساحة الثقافية العراقية", "Al-Masaha Magazine", "ALMASAHA", "المساحة"],
+            "description": "مجلة ثقافية أدبية عراقية إلكترونية تُعنى بالأدب والشعر والثقافة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.",
             "inLanguage": "ar",
             "publisher": {
               "@id": "https://almasaha.pages.dev/#organization"
@@ -129,10 +145,10 @@
           {
             "@type": "Periodical",
             "@id": "https://almasaha.pages.dev/#periodical",
-            "name": "مجلة المساحة | ALMASAHA",
-            "alternateName": ["مجلة المساحة", "المساحة", "ALMASAHA"],
+            "name": "مجلة المساحة",
+            "alternateName": ["مجلة المساحة الثقافية", "مجلة المساحة الثقافية العراقية", "Al-Masaha Magazine", "ALMASAHA"],
             "url": "https://almasaha.pages.dev/",
-            "description": "مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.",
+            "description": "مجلة ثقافية أدبية عراقية إلكترونية تُعنى بالأدب والشعر والثقافة.",
             "inLanguage": "ar",
             "publisher": {
               "@id": "https://almasaha.pages.dev/#organization"
@@ -241,7 +257,7 @@
       <main dir="rtl" lang="ar">
         <h1>مجلة المساحة | ALMASAHA</h1>
         <p>مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. تُعنى بالأدب والشعر الفصيح والشعر الشعبي العراقي والفلسفة والنقد والحوارات والملفات الخاصة والبودكاست والأغاني والشعر الصوتي والمرئيات.</p>
-        <p>المؤسس والمدير: <a href="https://almasaha.pages.dev/founder">مصطفى ناظم محمد</a></p>
+        <p>تأسيس وتطوير وإدارة: <a href="https://almasaha.pages.dev/founder">مصطفى ناظم محمد</a> — طالب لغة عربية ومطور ويب</p>
         <nav aria-label="أقسام مجلة المساحة">
           <a href="https://almasaha.pages.dev/">الرئيسية</a> |
           <a href="https://almasaha.pages.dev/categories">الأقسام</a> |

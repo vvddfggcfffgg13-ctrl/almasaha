@@ -61,7 +61,7 @@ export async function onRequestGet(context: {
   }
 
   return rewriteHtmlResponse(context.next, {
-    title: `${row.title} | مجلة المساحة`,
+    title: `${row.title} - مجلة المساحة`,
     description,
     canonicalUrl,
     type: 'website',

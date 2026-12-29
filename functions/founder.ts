@@ -1,6 +1,8 @@
 import {
-  DEFAULT_DESCRIPTION,
+  buildFounderPersonLd,
+  buildOrganizationLd,
   escapeHtml,
+  FOUNDER_ATTRIBUTION,
   FOUNDER_FULL_NAME,
   FOUNDER_ROLE,
   FOUNDER_SEO_DESCRIPTION,
@@ -27,41 +29,36 @@ export async function onRequestGet(context: {
     imageUrl: `${origin}/og-image.png`,
     twitterImageUrl: `${origin}/twitter-card.png`,
     imageAlt: `${FOUNDER_FULL_NAME} — ${FOUNDER_ROLE}`,
-    jsonLd: [
-      {
-        '@context': 'https://schema.org',
-        '@type': 'ProfilePage',
-        '@id': `${canonicalUrl}#profilepage`,
-        url: canonicalUrl,
-        name: FOUNDER_SEO_TITLE,
-        description: FOUNDER_SEO_DESCRIPTION,
-        inLanguage: 'ar',
-        isPartOf: { '@id': `${origin}/#website` },
-        about: { '@id': `${origin}/#organization` },
-        mainEntity: {
-          '@type': 'Person',
-          '@id': `${origin}/#founder`,
-          name: FOUNDER_FULL_NAME,
-          jobTitle: FOUNDER_ROLE,
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@graph': [
+        buildOrganizationLd(origin),
+        buildFounderPersonLd(origin),
+        {
+          '@type': 'ProfilePage',
+          '@id': `${canonicalUrl}#profilepage`,
           url: canonicalUrl,
-          description: `${FOUNDER_FULL_NAME}، ${FOUNDER_ROLE}، ${DEFAULT_DESCRIPTION}`,
-          worksFor: { '@id': `${origin}/#organization` },
-          affiliation: { '@id': `${origin}/#organization` },
+          name: FOUNDER_SEO_TITLE,
+          description: FOUNDER_SEO_DESCRIPTION,
+          inLanguage: 'ar',
+          isPartOf: { '@id': `${origin}/#website` },
+          about: { '@id': `${origin}/#organization` },
+          mainEntity: { '@id': `${origin}/#founder` },
         },
-      },
-      {
-        '@context': 'https://schema.org',
-        '@type': 'BreadcrumbList',
-        itemListElement: [
-          { '@type': 'ListItem', position: 1, name: 'الرئيسية', item: `${origin}/` },
-          { '@type': 'ListItem', position: 2, name: 'من نحن', item: `${origin}/about` },
-          { '@type': 'ListItem', position: 3, name: FOUNDER_FULL_NAME, item: canonicalUrl },
-        ],
-      },
-    ],
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'الرئيسية', item: `${origin}/` },
+            { '@type': 'ListItem', position: 2, name: 'من نحن', item: `${origin}/about` },
+            { '@type': 'ListItem', position: 3, name: FOUNDER_FULL_NAME, item: canonicalUrl },
+          ],
+        },
+      ],
+    },
     noscriptHtml: `<main dir="rtl" lang="ar">
   <h1>${escapeHtml(FOUNDER_FULL_NAME)} — ${escapeHtml(FOUNDER_ROLE)}</h1>
   <p>${escapeHtml(FOUNDER_SEO_DESCRIPTION)}</p>
+  <p>${escapeHtml(FOUNDER_ATTRIBUTION)}</p>
   ${renderNoscriptNav(origin)}
 </main>`,
   });

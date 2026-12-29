@@ -24,6 +24,7 @@ interface SitemapEntry {
 }
 
 const DEFAULT_ORIGIN = 'https://almasaha.pages.dev';
+const DEFAULT_STATIC_LASTMOD = '2026-12-28';
 
 const AUDIO_WORKS_SHOW_SLUG = 'songs-and-audio-poetry';
 
@@ -124,6 +125,7 @@ function categoryRoute(slug: string): string {
 
 const SITEMAP_HEADERS: Record<string, string> = {
   'Content-Type': 'application/xml; charset=utf-8',
+  'Access-Control-Allow-Origin': '*',
   'Cache-Control': 'public, max-age=600, s-maxage=600',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -172,6 +174,7 @@ export async function onRequestGet(context: { env: SitemapEnv }): Promise<Respon
   for (const page of CORE_STATIC_PATHS) {
     add({
       loc: `${origin}${page.path}`,
+      lastmod: DEFAULT_STATIC_LASTMOD,
       changefreq: page.changefreq,
       priority: page.priority,
     });

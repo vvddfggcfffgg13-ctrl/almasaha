@@ -1,9 +1,10 @@
 /**
  * Lightweight, zero-dependency SWR cache + in-flight request deduplicator.
  * - Memory layer: instant synchronous access during SPA navigation (0ms).
- * - Optional sessionStorage layer: safe public catalog snapshots only
- *   (settings, categories, authors, public lists) so full reloads stay smooth.
- * - Never persists private user/admin records to Web Storage.
+ * - Optional Web Storage layer: safe public catalog snapshots ONLY (`pub:*`)
+ *   persisted in localStorage so returning visitors & new tabs render real
+ *   content immediately before background revalidation.
+ * - Never persists private user/admin records (`priv:*`) to Web Storage.
  */
 
 interface CacheEntry<T> {
@@ -15,14 +16,45 @@ interface CacheEntry<T> {
 const MEMORY_CACHE = new Map<string, CacheEntry<unknown>>();
 const IN_FLIGHT = new Map<string, Promise<unknown>>();
 const STORAGE_PREFIX = 'almasaha_swr_v1:';
+const MAX_PERSIST_AGE_MS = 7 * 24 * 60 * 60_000;
+const MAX_PERSIST_BYTES = 450_000;
+
+function getPersistStorage(): Storage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    if (window.localStorage) return window.localStorage;
+  } catch {
+    // Fallback below if localStorage is blocked
+  }
+  try {
+    if (window.sessionStorage) return window.sessionStorage;
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function isSafePublicKey(key: string): boolean {
+  return key.startsWith('pub:');
+}
 
 function safeStorageGet<T>(key: string): CacheEntry<T> | null {
+  if (!isSafePublicKey(key)) return null;
   try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return null;
-    const raw = window.sessionStorage.getItem(STORAGE_PREFIX + key);
+    const storage = getPersistStorage();
+    if (!storage) return null;
+    const raw =
+      storage.getItem(STORAGE_PREFIX + key) ??
+      (typeof window !== 'undefined' && storage !== window.sessionStorage
+        ? window.sessionStorage?.getItem(STORAGE_PREFIX + key) ?? null
+        : null);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CacheEntry<T>;
     if (!parsed || typeof parsed.timestamp !== 'number' || !('value' in parsed)) {
+      return null;
+    }
+    if (Date.now() - parsed.timestamp > MAX_PERSIST_AGE_MS) {
+      storage.removeItem(STORAGE_PREFIX + key);
       return null;
     }
     return parsed;
@@ -32,30 +64,49 @@ function safeStorageGet<T>(key: string): CacheEntry<T> | null {
 }
 
 function safeStorageSet<T>(key: string, entry: CacheEntry<T>): void {
+  if (!isSafePublicKey(key)) return;
   try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
-    window.sessionStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(entry));
+    const storage = getPersistStorage();
+    if (!storage) return;
+    const serialized = JSON.stringify(entry);
+    if (serialized.length > MAX_PERSIST_BYTES) return;
+    storage.setItem(STORAGE_PREFIX + key, serialized);
   } catch {
     // Ignore storage quota or private-mode errors gracefully
   }
 }
 
 function safeStorageRemoveByPrefix(prefix?: string): void {
+  if (typeof window === 'undefined') return;
+  const fullPrefix = STORAGE_PREFIX + (prefix ?? '');
+  const storages: Storage[] = [];
   try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
-    const fullPrefix = STORAGE_PREFIX + (prefix ?? '');
-    const keysToRemove: string[] = [];
-    for (let i = 0; i < window.sessionStorage.length; i++) {
-      const k = window.sessionStorage.key(i);
-      if (k && k.startsWith(fullPrefix)) {
-        keysToRemove.push(k);
-      }
-    }
-    for (const k of keysToRemove) {
-      window.sessionStorage.removeItem(k);
+    if (window.localStorage) storages.push(window.localStorage);
+  } catch {
+    // Ignore
+  }
+  try {
+    if (window.sessionStorage && window.sessionStorage !== window.localStorage) {
+      storages.push(window.sessionStorage);
     }
   } catch {
-    // Ignore storage errors
+    // Ignore
+  }
+  for (const storage of storages) {
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (k && k.startsWith(fullPrefix)) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        storage.removeItem(k);
+      }
+    } catch {
+      // Ignore storage errors
+    }
   }
 }
 

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useSiteSettings } from '../../contexts/SiteSettingsContext';
-import { FOUNDER_FULL_NAME, FOUNDER_PROFILE_PATH, FOUNDER_ROLE } from '../../lib/seo';
+import { FOUNDER_FULL_NAME, FOUNDER_PROFILE_PATH } from '../../lib/seo';
 
 export function SiteFooter() {
   const { settings, contactEmail } = useSiteSettings();
@@ -97,13 +97,14 @@ export function SiteFooter() {
         <div className="pt-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-right text-xs text-ink-muted leading-relaxed">
           <p>{settings.general.copyright || '© 2026 مجلة المساحة | ALMASAHA — جميع الحقوق محفوظة.'}</p>
           <p>
-            {FOUNDER_ROLE}:{' '}
+            تأسيس وتطوير وإدارة:{' '}
             <Link
               to={FOUNDER_PROFILE_PATH}
               className="font-semibold text-ink hover:text-accent transition-colors"
             >
               {founderName}
-            </Link>
+            </Link>{' '}
+            — طالب لغة عربية ومطور ويب
           </p>
         </div>
       </div>

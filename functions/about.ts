@@ -1,7 +1,9 @@
 import {
-  buildBreadcrumbLd,
+  buildFounderPersonLd,
+  buildOrganizationLd,
   DEFAULT_DESCRIPTION,
   escapeHtml,
+  FOUNDER_ATTRIBUTION,
   renderNoscriptNav,
   resolveOrigin,
   rewriteHtmlResponse,
@@ -16,7 +18,7 @@ export async function onRequestGet(context: {
   const canonicalUrl = `${origin}/about`;
 
   return rewriteHtmlResponse(context.next, {
-    title: 'من نحن | مجلة المساحة',
+    title: 'من نحن - مجلة المساحة',
     description: DEFAULT_DESCRIPTION,
     canonicalUrl,
     type: 'website',
@@ -24,25 +26,35 @@ export async function onRequestGet(context: {
     imageUrl: `${origin}/og-image.png`,
     twitterImageUrl: `${origin}/twitter-card.png`,
     imageAlt: 'مجلة المساحة | ALMASAHA — من نحن',
-    jsonLd: [
-      {
-        '@context': 'https://schema.org',
-        '@type': 'AboutPage',
-        name: 'من نحن | مجلة المساحة',
-        description: DEFAULT_DESCRIPTION,
-        url: canonicalUrl,
-        inLanguage: 'ar',
-        isPartOf: { '@id': `${origin}/#website` },
-        mainEntity: { '@id': `${origin}/#organization` },
-      },
-      buildBreadcrumbLd(origin, [
-        { name: 'الرئيسية', path: '/' },
-        { name: 'من نحن', path: '/about' },
-      ]),
-    ],
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@graph': [
+        buildOrganizationLd(origin),
+        buildFounderPersonLd(origin),
+        {
+          '@type': 'AboutPage',
+          '@id': `${canonicalUrl}#aboutpage`,
+          name: 'من نحن - مجلة المساحة',
+          description: DEFAULT_DESCRIPTION,
+          url: canonicalUrl,
+          inLanguage: 'ar',
+          isPartOf: { '@id': `${origin}/#website` },
+          about: { '@id': `${origin}/#organization` },
+          mainEntity: { '@id': `${origin}/#organization` },
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'الرئيسية', item: `${origin}/` },
+            { '@type': 'ListItem', position: 2, name: 'من نحن', item: canonicalUrl },
+          ],
+        },
+      ],
+    },
     noscriptHtml: `<main dir="rtl" lang="ar">
   <h1>من نحن — مجلة المساحة</h1>
   <p>${escapeHtml(DEFAULT_DESCRIPTION)}</p>
+  <p>${escapeHtml(FOUNDER_ATTRIBUTION)}</p>
   ${renderNoscriptNav(origin)}
 </main>`,
   });

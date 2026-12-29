@@ -116,53 +116,45 @@ export function CategoriesPage() {
         </div>
       )}
 
-      {loading ? (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div key={n} className="ios-card h-32 animate-pulse bg-surface-subtle" />
-          ))}
-        </div>
-      ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {list.map((cat) => {
-            const visual = getCategoryVisual(cat.slug);
-            const count = isUsingLiveCategories ? (counts[cat.id] ?? 0) : 0;
-            return (
-              <Link
-                key={cat.id}
-                to={getCategoryRoute(cat.slug)}
-                className={`ios-tap ios-card p-6 bg-gradient-to-bl ${visual.gradientClass} flex flex-col justify-between gap-4 group`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div
-                    className={`w-11 h-11 rounded-2xl ${visual.tintBgClass} ${visual.accentTextClass} flex items-center justify-center shrink-0`}
-                  >
-                    <CategoryIcon name={visual.icon} className="w-5 h-5" />
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs text-ink-muted">
-                    {isUsingLiveCategories && countsLoaded && (
-                      <span className="tabular-nums font-medium">
-                        {count > 0 ? `${formatNumber(count)} مادة` : 'جديد'}
-                      </span>
-                    )}
-                    <ChevronLeft className="w-4 h-4 group-hover:text-accent transition-colors" />
-                  </div>
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {list.map((cat) => {
+          const visual = getCategoryVisual(cat.slug);
+          const count = isUsingLiveCategories ? (counts[cat.id] ?? 0) : 0;
+          return (
+            <Link
+              key={cat.id}
+              to={getCategoryRoute(cat.slug)}
+              className={`ios-tap ios-card p-6 bg-gradient-to-bl ${visual.gradientClass} flex flex-col justify-between gap-4 group`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div
+                  className={`w-11 h-11 rounded-2xl ${visual.tintBgClass} ${visual.accentTextClass} flex items-center justify-center shrink-0`}
+                >
+                  <CategoryIcon name={visual.icon} className="w-5 h-5" />
                 </div>
-                <div className="space-y-1.5">
-                  <h2 className="text-lg font-bold text-ink group-hover:text-accent transition-colors">
-                    {cat.name_ar}
-                  </h2>
-                  {cat.description && (
-                    <p className="text-xs sm:text-sm text-ink-muted leading-relaxed line-clamp-2">
-                      {cat.description}
-                    </p>
+                <div className="flex items-center gap-1.5 text-xs text-ink-muted">
+                  {isUsingLiveCategories && countsLoaded && count > 0 && (
+                    <span className="tabular-nums font-medium">
+                      {`${formatNumber(count)} مادة`}
+                    </span>
                   )}
+                  <ChevronLeft className="w-4 h-4 group-hover:text-accent transition-colors" />
                 </div>
-              </Link>
-            );
-          })}
-        </div>
-      )}
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-bold text-ink group-hover:text-accent transition-colors">
+                  {cat.name_ar}
+                </h2>
+                {cat.description && (
+                  <p className="text-xs sm:text-sm text-ink-muted leading-relaxed line-clamp-2">
+                    {cat.description}
+                  </p>
+                )}
+              </div>
+            </Link>
+          );
+        })}
+      </div>
     </div>
   );
 }

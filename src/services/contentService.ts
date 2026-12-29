@@ -77,6 +77,7 @@ function shouldPersistArticlesQuery(options?: FetchArticlesOptions): boolean {
   if (!options) return false;
   if (options.offset && options.offset > 0) return false;
   if (options.excludeId) return false;
+  if (options.kind === 'poem') return true;
   if (options.includeBody !== false) return false;
   return (options.limit ?? 0) > 0 && (options.limit ?? 0) <= 60;
 }

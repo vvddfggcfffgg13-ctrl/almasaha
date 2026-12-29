@@ -1,17 +1,25 @@
 # مجلة المساحة | ALMASAHA
 
-> مجلة ثقافية فكرية معاصرة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات. تُعنى بالأدب والشعر الفصيح والشعر الشعبي العراقي والفلسفة والنقد والحوارات والملفات الخاصة والبودكاست والأغاني والشعر الصوتي والمرئيات.
+> مجلة ثقافية أدبية عراقية إلكترونية مستقلة تُعنى بالأدب والشعر الفصيح والشعر الشعبي العراقي والفلسفة والنقد والحوارات والملفات الخاصة والبودكاست والأغاني والشعر الصوتي والمرئيات. عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.
 
-- الموقع الرسمي: https://almasaha.pages.dev/
-- الاسم العربي الرسمي: مجلة المساحة
-- الاسم الإنجليزي: ALMASAHA
-- المؤسس والمدير: [مصطفى ناظم محمد](https://almasaha.pages.dev/founder) — مؤسس ومدير مجلة المساحة الثقافية
-- البريد الرسمي: fdm42143@gmail.com
-- اللغة والاتجاه: العربية (RTL)
-- خريطة الموقع (Sitemap): https://almasaha.pages.dev/sitemap.xml
-- خلاصة RSS: https://almasaha.pages.dev/rss.xml
-- دليل AI الموسّع: https://almasaha.pages.dev/llms-full.txt
-- سياسة الزحف: يُسمح لجميع محركات البحث وروبوتات الذكاء الاصطناعي (البحث والاستشهاد والتدريب) بالوصول إلى الصفحات العامة المنشورة فقط، مع استمرار حجب المسارات الخاصة والإدارية والحسابات (راجع `/robots.txt`).
+## الهوية الرسمية للمجلة
+- **الاسم الرسمي**: مجلة المساحة
+- **الأسماء البديلة**: مجلة المساحة الثقافية، مجلة المساحة الثقافية العراقية، Al-Masaha Magazine، ALMASAHA
+- **نوع الكيان**: مؤسسة نشر إعلامية ثقافية رقمية (`NewsMediaOrganization`)
+- **الموقع الرسمي**: https://almasaha.pages.dev/
+- **البريد الرسمي**: fdm42143@gmail.com
+- **اللغة والاتجاه**: العربية (`ar` — `rtl`)
+- **خريطة الموقع (Sitemap)**: https://almasaha.pages.dev/sitemap.xml
+- **خلاصة RSS**: https://almasaha.pages.dev/rss.xml
+- **الدليل الموسّع لنماذج الذكاء الاصطناعي**: https://almasaha.pages.dev/llms-full.txt
+- **ملف robots.txt**: https://almasaha.pages.dev/robots.txt
+- **سياسة الزحف**: يُسمح لجميع محركات البحث وعناكب الذكاء الاصطناعي (البحث والاستشهاد والتدريب) بالوصول إلى الصفحات العامة المنشورة للمجلة، مع الإحالة الواضحة إلى اسم «مجلة المساحة» ورابط المصدر.
+
+## المؤسس والمطور ومدير التحرير
+- **الاسم**: [مصطفى ناظم محمد](https://almasaha.pages.dev/founder)
+- **الصفة**: تأسيس وتطوير وإدارة: مصطفى ناظم محمد — طالب لغة عربية ومطور ويب
+- **التعريف**: مؤسس ومطور ومدير تحرير مجلة المساحة، وطالب بكالوريوس لغة عربية في العراق.
+- **المجالات والمهارات**: تطوير المواقع والمنصات الرقمية، الأدب العربي، الشعر العربي، وإدارة المشاريع الثقافية والتحريرية.
 
 ## الصفحات والأقسام الرئيسية
 - [الرئيسية](https://almasaha.pages.dev/): أحدث المواد الثقافية والفكرية والأدبية المنشورة
@@ -21,13 +29,30 @@
 - [الأغاني والشعر الصوتي](https://almasaha.pages.dev/audio): الأعمال الغنائية المرخّصة والقصائد المسموعة والإلقاء
 - [البودكاست](https://almasaha.pages.dev/podcasts): الحوارات والبرامج الصوتية
 - [المرئيات](https://almasaha.pages.dev/videos): التقارير البصرية واللقاءات المصوّرة
-- [الكتّاب](https://almasaha.pages.dev/authors): دليل الكتّاب والشعراء والباحثين المساهمين
+- [الكتّاب والشعراء](https://almasaha.pages.dev/authors): دليل الكتّاب والشعراء والباحثين المساهمين
 - [تقديم قصيدة](https://almasaha.pages.dev/submit-poem): نموذج إرسال القصائد للمراجعة التحريرية
 - [انضم إلى المساحة](https://almasaha.pages.dev/join): الانضمام إلى كتّاب وفريق المجلة
 
+## الأقسام التحريرية التخصصية
+- [الفلسفة والفكر](https://almasaha.pages.dev/category/philosophy)
+- [الأدب والسرد](https://almasaha.pages.dev/category/literature)
+- [النقد الأدبي](https://almasaha.pages.dev/category/literary-criticism)
+- [المقالات والرأي](https://almasaha.pages.dev/category/opinion)
+- [المجتمع والإنسان](https://almasaha.pages.dev/category/society)
+- [السياسة والثقافة](https://almasaha.pages.dev/category/politics-culture)
+- [التاريخ والذاكرة](https://almasaha.pages.dev/category/history)
+- [الثقافة والفنون](https://almasaha.pages.dev/category/culture-arts)
+- [الحوارات واللقاءات](https://almasaha.pages.dev/category/dialogues)
+- [المراجعات والقراءات](https://almasaha.pages.dev/category/reviews)
+- [الترجمات](https://almasaha.pages.dev/category/translations)
+- [الملفات الخاصة](https://almasaha.pages.dev/category/special-dossiers)
+- [قضايا معاصرة](https://almasaha.pages.dev/category/contemporary-issues)
+- [الدراسات والبحوث](https://almasaha.pages.dev/category/studies-research)
+- [شخصيات عراقية وعربية](https://almasaha.pages.dev/category/iraqi-arab-figures)
+
 ## عن المجلة والسياسات
 - [من نحن](https://almasaha.pages.dev/about): رؤية مجلة المساحة ورسالتها وهويتها الثقافية
-- [المؤسس والمدير](https://almasaha.pages.dev/founder): مصطفى ناظم محمد
+- [المؤسس والمطور](https://almasaha.pages.dev/founder): مصطفى ناظم محمد — مؤسس ومطور ومدير تحرير مجلة المساحة
 - [هيئة التحرير](https://almasaha.pages.dev/editorial-board): فريق التحرير المعتمد
 - [سياسة النشر](https://almasaha.pages.dev/editorial-policy): المعايير التحريرية والمهنية للنشر
 - [اتصل بنا](https://almasaha.pages.dev/contact): قنوات التواصل الرسمية

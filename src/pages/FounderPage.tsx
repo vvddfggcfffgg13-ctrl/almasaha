@@ -7,6 +7,7 @@ import { shareContent } from '../lib/utils';
 import {
   applyPageSeo,
   buildFounderSchema,
+  FOUNDER_DESCRIPTION,
   FOUNDER_FULL_NAME,
   FOUNDER_PROFILE_PATH,
   FOUNDER_ROLE,
@@ -14,9 +15,8 @@ import {
 } from '../lib/seo';
 import { ShareButtons } from '../components/ui/ShareButtons';
 
-const FOUNDER_SEO_TITLE = 'مصطفى ناظم محمد | مؤسس ومدير مجلة المساحة';
-const FOUNDER_SEO_DESCRIPTION =
-  'مصطفى ناظم محمد، مؤسس ومدير مجلة المساحة الثقافية، مجلة ثقافية فكرية معاصرة عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
+const FOUNDER_SEO_TITLE = `${FOUNDER_FULL_NAME} - ${FOUNDER_ROLE}`;
+const FOUNDER_SEO_DESCRIPTION = FOUNDER_DESCRIPTION;
 
 export function FounderPage() {
   const { contactEmail } = useSiteSettings();

@@ -54,7 +54,7 @@ export async function onRequestGet(context: {
   }
 
   const baseTitle = (row.seo_title || row.title || '').trim();
-  const title = baseTitle.includes('المساحة') ? baseTitle : `${baseTitle} | مجلة المساحة`;
+  const title = baseTitle.includes('المساحة') ? baseTitle : `${baseTitle} - مجلة المساحة`;
   const description =
     cleanText(row.seo_description || row.excerpt || row.subtitle || row.body_text, 160) ||
     DEFAULT_DESCRIPTION;

@@ -134,9 +134,11 @@ async function main() {
     entries.push(entry);
   };
 
+  const buildDate = new Date().toISOString().split('T')[0];
   for (const page of CORE_STATIC_PATHS) {
     add({
       loc: `${origin}${page.path}`,
+      lastmod: buildDate,
       changefreq: page.changefreq,
       priority: page.priority,
     });
