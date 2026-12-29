@@ -54,6 +54,7 @@ export interface PublicAiKeyMetadata {
   label: string;
   provider: AiProviderId;
   model: string;
+  enabled: boolean;
   maskedKey: string;
   createdAt: string;
   updatedAt: string;
@@ -62,6 +63,16 @@ export interface PublicAiKeyMetadata {
   lastErrorCode?: AiErrorCode | null;
   lastError: string | null;
   isActive: boolean;
+}
+
+export interface AiProviderStateSummary {
+  provider: AiProviderId;
+  label: string;
+  keysCount: number;
+  enabledCount: number;
+  hasActiveKey: boolean;
+  activeModel: string | null;
+  envConfigured: boolean;
 }
 
 export interface EnvFallbackStatus {
@@ -76,8 +87,15 @@ export interface PublicAiStatusResponse {
   showAiBadge: boolean;
 }
 
+export type AiStorageBackend = 'cloudflare_kv' | 'supabase_vault' | 'server_memory';
+export type AiFlagsStorageBackend = 'site_settings' | 'cloudflare_kv' | 'server_memory';
+
 export interface AiConfigResponse {
-  storageBackend: 'cloudflare_kv' | 'server_memory';
+  storageBackend: AiStorageBackend;
+  persistent: boolean;
+  flagsStorageBackend: AiFlagsStorageBackend;
+  flagsPersistent: boolean;
+  anonAskVaultReady: boolean;
   encryptionReady: boolean;
   encryptionSecretConfigured?: boolean;
   activeKeyId: string | null;
@@ -87,6 +105,7 @@ export interface AiConfigResponse {
   askAlmasahaEnabled: boolean;
   showAiBadge: boolean;
   keys: PublicAiKeyMetadata[];
+  providerStates: AiProviderStateSummary[];
   envFallbacks: EnvFallbackStatus[];
   providers: AiProviderCatalogEntry[];
   warnings: string[];

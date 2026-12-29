@@ -4,6 +4,8 @@ export interface VerifiedFounderSession {
   userId: string;
   email: string;
   role: 'founder';
+  /** Server-only verified JWT for RLS-scoped Supabase vault/settings calls. Never expose or log. */
+  token: string;
 }
 
 export interface AuthCheckResult {
@@ -152,6 +154,7 @@ export async function verifyFounderRequest(
       userId: authUser.id,
       email: authUser.email ?? '',
       role: 'founder',
+      token,
     },
   };
 }

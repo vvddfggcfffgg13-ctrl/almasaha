@@ -312,15 +312,27 @@ export function AiSettingsPanel() {
         model: chosenModel,
         apiKey: trimmedKey,
         setActive: newSetActive,
+        enabled: true,
       });
+      const verifiedRecord = updated.keys.find(
+        (k) => k.label === resolvedLabel && k.provider === newProvider && k.model === chosenModel
+      );
+      if (!verifiedRecord) {
+        throw new Error('لم يتم التحقق من حفظ المفتاح الجديد ضمن السجلات المسترجعة من الخادم.');
+      }
       setConfig(updated);
       setError(null);
       setNewLabel('');
       setNewApiKey('');
       setCustomModel('');
-      const okMsg = `تم حفظ المفتاح «${resolvedLabel}» مشفّراً على الخادم بنجاح (إجمالي المفاتيح المحفوظة: ${updated.keys.length}).`;
+      const storageNote = updated.persistent
+        ? updated.storageBackend === 'cloudflare_kv'
+          ? 'في Cloudflare KV بشكل دائم ومشفّر'
+          : 'في خزنة Supabase بشكل دائم ومشفّر'
+        : 'في ذاكرة الخادم المؤقتة فقط (غير دائم بعد إعادة التشغيل)';
+      const okMsg = `تم حفظ المفتاح «${resolvedLabel}» ${storageNote} بنجاح (إجمالي المفاتيح المحفوظة: ${updated.keys.length}).`;
       setSaveFeedback({ type: 'success', text: okMsg });
-      toast('تم حفظ المفتاح مشفّراً على الخادم بنجاح.', 'success');
+      toast('تم التحقق من حفظ المفتاح مشفّراً على الخادم بنجاح.', 'success');
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'تعذّر حفظ المفتاح على الخادم.';
       setSaveFeedback({ type: 'error', text: errMsg });
@@ -405,6 +417,31 @@ export function AiSettingsPanel() {
     setEditApiKey('');
   };
 
+  const handleToggleKeyEnabled = async (record: PublicAiKeyMetadata, nextEnabled: boolean) => {
+    setBusyId(record.id);
+    try {
+      const updated = await updateAiKey({
+        id: record.id,
+        enabled: nextEnabled,
+      });
+      const verified = updated.keys.find((k) => k.id === record.id);
+      if (!verified || verified.enabled !== nextEnabled) {
+        throw new Error('لم يتم التحقق من تحديث حالة تفعيل المفتاح على الخادم.');
+      }
+      setConfig(updated);
+      toast(
+        nextEnabled
+          ? `تم تفعيل المفتاح «${record.label}».`
+          : `تم إيقاف المفتاح «${record.label}» دون حذفه.`,
+        'success'
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة المفتاح.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingKey) return;
@@ -422,11 +459,15 @@ export function AiSettingsPanel() {
         model: chosenModel,
         apiKey: editApiKey.trim() || undefined,
       });
+      const verified = updated.keys.find((k) => k.id === editingKey.id);
+      if (!verified || verified.provider !== editProvider || verified.model !== chosenModel) {
+        throw new Error('لم يتم التحقق من حفظ تعديلات المفتاح على الخادم.');
+      }
       setConfig(updated);
       setEditingKey(null);
       setEditApiKey('');
       setEditCustomModel('');
-      toast('تم تحديث إعدادات المفتاح بنجاح.', 'success');
+      toast('تم التحقق من تحديث إعدادات المفتاح وحفظها بنجاح.', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تحديث المفتاح.', 'error');
     } finally {
@@ -439,12 +480,15 @@ export function AiSettingsPanel() {
     setSavingFlags('ask');
     try {
       const updated = await updateAiFlags({ askAlmasahaEnabled: nextEnabled });
+      if (updated.askAlmasahaEnabled !== nextEnabled) {
+        throw new Error('لم يتم تأكيد تغيير حالة مساعد «اسأل المساحة» من الخادم.');
+      }
       setConfig(updated);
       applyLocalStatus({ askAlmasahaEnabled: updated.askAlmasahaEnabled });
       toast(
         nextEnabled
-          ? 'تم تشغيل مساعد «اسأل المساحة» للزوار.'
-          : 'تم إيقاف مساعد «اسأل المساحة» للزوار مع بقاء «المحرر الذكي» فعالاً.',
+          ? 'تم تشغيل مساعد «اسأل المساحة» للزوار وحفظ القرار بنجاح.'
+          : 'تم إيقاف مساعد «اسأل المساحة» لجميع الزوار وحفظ القرار بنجاح (يبقى «المحرر الذكي» فعالاً).',
         'success'
       );
     } catch (err) {
@@ -459,6 +503,9 @@ export function AiSettingsPanel() {
     setSavingFlags('badge');
     try {
       const updated = await updateAiFlags({ showAiBadge: nextShow });
+      if (updated.showAiBadge !== nextShow) {
+        throw new Error('لم يتم تأكيد تغيير خيار العلامة من الخادم.');
+      }
       setConfig(updated);
       applyLocalStatus({ showAiBadge: updated.showAiBadge });
       toast(
@@ -648,35 +695,89 @@ export function AiSettingsPanel() {
         </div>
 
         {config && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="p-3.5 rounded-xl bg-surface/65 hairline space-y-1">
-              <p className="text-[11px] text-ink-muted">آلية التخزين الآمن</p>
-              <p className="text-xs font-bold text-ink flex items-center gap-1.5">
-                <Server className="w-3.5 h-3.5 text-accent" />
-                {config.storageBackend === 'cloudflare_kv'
-                  ? 'Cloudflare KV (مشفّر AES-256)'
-                  : 'ذاكرة الخادم المشفّرة (محلياً)'}
-              </p>
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3.5 rounded-xl bg-surface/65 hairline space-y-1">
+                <p className="text-[11px] text-ink-muted">آلية التخزين الآمن للمفاتيح</p>
+                <p className="text-xs font-bold text-ink flex items-center gap-1.5">
+                  <Server className="w-3.5 h-3.5 text-accent" />
+                  {config.storageBackend === 'cloudflare_kv'
+                    ? 'Cloudflare KV (دائم ومشفّر AES-256)'
+                    : config.storageBackend === 'supabase_vault'
+                    ? config.persistent
+                      ? 'Supabase Vault (دائم ومشفّر AES-256)'
+                      : 'Supabase Vault (بانتظار مفتاح التشفير)'
+                    : 'ذاكرة الخادم المؤقتة (غير دائم محلياً)'}
+                </p>
+                <p className="text-[10px] text-ink-muted">
+                  حالة «اسأل المساحة»:{' '}
+                  {config.flagsStorageBackend === 'site_settings'
+                    ? 'محفوظة دائماً في Supabase'
+                    : config.flagsStorageBackend === 'cloudflare_kv'
+                    ? 'محفوظة دائماً في Cloudflare KV'
+                    : 'ذاكرة مؤقتة'}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-surface/65 hairline space-y-1">
+                <p className="text-[11px] text-ink-muted">المزود النشط حالياً</p>
+                <p className="text-xs font-bold text-ink">
+                  {config.activeProvider
+                    ? `${config.providers.find((p) => p.id === config.activeProvider)?.shortLabel ?? config.activeProvider} — ${config.activeModel}`
+                    : 'غير مفعّل'}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-surface/65 hairline space-y-1">
+                <p className="text-[11px] text-ink-muted">مصدر المفتاح النشط</p>
+                <p className="text-xs font-bold text-ink">
+                  {config.activeSource === 'vault'
+                    ? 'مفتاح محفوظ في الخزنة المشفّرة'
+                    : config.activeSource === 'env'
+                    ? 'مفتاح بيئة الخادم الافتراضي'
+                    : 'لا يوجد مفتاح مفعّل'}
+                </p>
+              </div>
             </div>
-            <div className="p-3.5 rounded-xl bg-surface/65 hairline space-y-1">
-              <p className="text-[11px] text-ink-muted">المزود النشط حالياً</p>
-              <p className="text-xs font-bold text-ink">
-                {config.activeProvider
-                  ? `${config.providers.find((p) => p.id === config.activeProvider)?.shortLabel ?? config.activeProvider} — ${config.activeModel}`
-                  : 'غير مفعّل'}
-              </p>
-            </div>
-            <div className="p-3.5 rounded-xl bg-surface/65 hairline space-y-1">
-              <p className="text-[11px] text-ink-muted">مصدر المفتاح النشط</p>
-              <p className="text-xs font-bold text-ink">
-                {config.activeSource === 'vault'
-                  ? 'مفتاح محفوظ في الخزنة المشفّرة'
-                  : config.activeSource === 'env'
-                  ? 'مفتاح بيئة الخادم الافتراضي'
-                  : 'لا يوجد مفتاح مفعّل'}
-              </p>
-            </div>
-          </div>
+
+            {config.providerStates && config.providerStates.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {config.providerStates.map((ps) => (
+                  <div
+                    key={ps.provider}
+                    className="p-3.5 rounded-xl bg-surface/55 hairline flex items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-xs font-bold text-ink">{ps.label}</p>
+                      <p className="text-[11px] text-ink-muted truncate" dir="ltr">
+                        {ps.activeModel ? ps.activeModel : 'لا يوجد نموذج نشط'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="px-2 py-0.5 rounded-md bg-surface-subtle text-ink-secondary text-[10px] font-medium">
+                        {ps.enabledCount}/{ps.keysCount} مفعّل
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                          ps.hasActiveKey
+                            ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                            : ps.enabledCount > 0 || ps.envConfigured
+                            ? 'bg-accent-soft text-accent'
+                            : 'bg-surface-subtle text-ink-muted'
+                        }`}
+                      >
+                        {ps.hasActiveKey
+                          ? 'نشط'
+                          : ps.enabledCount > 0
+                          ? 'جاهز'
+                          : ps.envConfigured
+                          ? 'بيئة الخادم'
+                          : 'غير مهيّأ'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
 
         {config?.warnings.map((w, idx) => (
@@ -987,6 +1088,11 @@ export function AiSettingsPanel() {
                             نشط
                           </span>
                         )}
+                        {k.enabled === false && (
+                          <span className="px-2 py-0.5 rounded-md bg-surface-subtle text-ink-muted text-[11px] font-semibold">
+                            موقوف
+                          </span>
+                        )}
                         <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${st.cls}`}>
                           {st.label}
                         </span>
@@ -1037,6 +1143,15 @@ export function AiSettingsPanel() {
                           تفعيل
                         </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleToggleKeyEnabled(k, k.enabled === false)}
+                        className="ios-tap min-h-[34px] px-3 rounded-lg admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Power className="w-3.5 h-3.5" />
+                        <span>{k.enabled === false ? 'تشغيل' : 'إيقاف'}</span>
+                      </button>
                       <button
                         type="button"
                         disabled={isBusy}
@@ -1227,12 +1342,12 @@ export function AiSettingsPanel() {
           </div>
           <p className="text-[11px] text-ink-muted leading-relaxed">
             ملاحظة Cloudflare Pages: المتغيرات المضافة محلياً أو في بيئة المعاينة لا تنتقل تلقائياً
-            إلى الموقع المنشور. عند النشر على Cloudflare Pages، أضف{' '}
-            <code className="font-mono">GEMINI_API_KEY</code> و
-            <code className="font-mono">OPENROUTER_API_KEY</code> (اختياري) و
-            <code className="font-mono">AI_KEY_ENCRYPTION_SECRET</code> يدوياً في{' '}
-            <strong>Settings → Environment variables</strong> مع ربط KV باسم{' '}
-            <code className="font-mono">AI_CONFIG_KV</code> لحفظ المفاتيح بشكل دائم.
+            إلى الموقع المنشور. لحفظ المفاتيح بشكل دائم وآمن بعد إعادة النشر وإعادة التشغيل، اضبط{' '}
+            <code className="font-mono">AI_KEY_ENCRYPTION_SECRET</code> (16 حرفاً على الأقل) مع ربط{' '}
+            <code className="font-mono">AI_CONFIG_KV</code> (الخيار المفضّل) أو إضافة{' '}
+            <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> في{' '}
+            <strong>Settings → Environment variables</strong>. وتُحفظ حالة تشغيل/إيقاف «اسأل المساحة»
+            تلقائياً ودائماً في جدول <code className="font-mono">site_settings</code> داخل Supabase.
           </p>
         </section>
       )}

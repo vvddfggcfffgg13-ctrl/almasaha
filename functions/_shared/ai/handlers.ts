@@ -192,7 +192,13 @@ export async function handleAiStatusRequest(
   env: AiRuntimeEnv
 ): Promise<Response> {
   const status = await getPublicAiStatus(env);
-  return jsonResponse(status, 200);
+  return jsonResponse(
+    {
+      askAlmasahaEnabled: status.askAlmasahaEnabled,
+      showAiBadge: status.showAiBadge,
+    },
+    status.statusUnavailable ? 503 : 200
+  );
 }
 
 /* ============================================================================
@@ -207,6 +213,15 @@ export async function handleAskAlmasahaRequest(
   geminiCaller?: GeminiServerCaller
 ): Promise<Response> {
   const status = await getPublicAiStatus(env);
+  if (status.statusUnavailable) {
+    return jsonResponse(
+      {
+        error: 'تعذّر التحقق من حالة مساعد اسأل المساحة حالياً. الخدمة متوقفة مؤقتاً للحماية.',
+        disabled: true,
+      },
+      503
+    );
+  }
   if (!status.askAlmasahaEnabled) {
     return jsonResponse(
       {
@@ -510,11 +525,15 @@ export async function handleAiConfigRequest(
     return jsonResponse({ error: auth.error }, auth.status);
   }
 
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
   const method = request.method.toUpperCase();
 
   try {
     if (method === 'GET') {
-      const cfg = await getPublicAiConfig(env);
+      const cfg = await getPublicAiConfig(env, vaultAuth);
       return jsonResponse(cfg, 200);
     }
 
@@ -524,26 +543,36 @@ export async function handleAiConfigRequest(
     }
 
     if (method === 'POST') {
-      const cfg = await addKeyToVault(env, {
-        label: sanitizeString(body.label, 80),
-        provider: body.provider,
-        model: sanitizeString(body.model, 120),
-        apiKey: typeof body.apiKey === 'string' ? body.apiKey : '',
-        setActive: body.setActive === true,
-      });
+      const cfg = await addKeyToVault(
+        env,
+        {
+          label: sanitizeString(body.label, 80),
+          provider: body.provider,
+          model: sanitizeString(body.model, 120),
+          apiKey: typeof body.apiKey === 'string' ? body.apiKey : '',
+          setActive: body.setActive === true,
+          enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
+        },
+        vaultAuth
+      );
       return jsonResponse(cfg, 201);
     }
 
     if (method === 'PUT') {
       const id = sanitizeString(body.id, 64);
       if (!id) return jsonResponse({ error: 'معرّف المفتاح مطلوب.' }, 400);
-      const cfg = await updateKeyInVault(env, {
-        id,
-        label: typeof body.label === 'string' ? body.label : undefined,
-        provider: body.provider,
-        model: typeof body.model === 'string' ? body.model : undefined,
-        apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
-      });
+      const cfg = await updateKeyInVault(
+        env,
+        {
+          id,
+          label: typeof body.label === 'string' ? body.label : undefined,
+          provider: body.provider,
+          model: typeof body.model === 'string' ? body.model : undefined,
+          apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
+          enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+        },
+        vaultAuth
+      );
       return jsonResponse(cfg, 200);
     }
 
@@ -561,36 +590,41 @@ export async function handleAiConfigRequest(
           body.activeKeyId === null || body.activeKeyId === ''
             ? null
             : sanitizeString(body.activeKeyId, 64);
-        await setActiveKeyInVault(env, keyId);
+        await setActiveKeyInVault(env, keyId, vaultAuth);
       }
 
       if (hasFlagUpdates) {
-        const cfg = await updatePublicAiFlags(env, {
-          askAlmasahaEnabled:
-            typeof body.askAlmasahaEnabled === 'boolean'
-              ? body.askAlmasahaEnabled
-              : undefined,
-          showAiBadge:
-            typeof body.showAiBadge === 'boolean' ? body.showAiBadge : undefined,
-        });
+        const cfg = await updatePublicAiFlags(
+          env,
+          {
+            askAlmasahaEnabled:
+              typeof body.askAlmasahaEnabled === 'boolean'
+                ? body.askAlmasahaEnabled
+                : undefined,
+            showAiBadge:
+              typeof body.showAiBadge === 'boolean' ? body.showAiBadge : undefined,
+          },
+          vaultAuth
+        );
         return jsonResponse(cfg, 200);
       }
 
-      const cfg = await getPublicAiConfig(env);
+      const cfg = await getPublicAiConfig(env, vaultAuth);
       return jsonResponse(cfg, 200);
     }
 
     if (method === 'DELETE') {
       const id = sanitizeString(body.id, 64);
       if (!id) return jsonResponse({ error: 'معرّف المفتاح مطلوب.' }, 400);
-      const cfg = await deleteKeyFromVault(env, id);
+      const cfg = await deleteKeyFromVault(env, id, vaultAuth);
       return jsonResponse(cfg, 200);
     }
 
     return jsonResponse({ error: 'الطريقة غير مدعومة.' }, 405);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'تعذّر تحديث إعدادات الذكاء الاصطناعي.';
-    return jsonResponse({ error: msg }, 400);
+    const status = method === 'GET' ? 503 : 400;
+    return jsonResponse({ error: msg }, status);
   }
 }
 
@@ -615,15 +649,19 @@ export async function handleAiConfigTestRequest(
     );
   }
 
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
   const body = await readJsonBody(request);
   const keyId = sanitizeString(body?.keyId, 64);
 
   const credential = keyId
-    ? await resolveCredentialById(env, keyId).catch(() => null)
-    : await resolveActiveCredential(env);
+    ? await resolveCredentialById(env, keyId, vaultAuth).catch(() => null)
+    : await resolveActiveCredential(env, vaultAuth);
 
   if (!credential) {
-    const config = await getPublicAiConfig(env);
+    const config = await getPublicAiConfig(env, vaultAuth).catch(() => undefined);
     return jsonResponse(
       {
         ok: false,
@@ -650,9 +688,9 @@ export async function handleAiConfigTestRequest(
     const latencyMs = Date.now() - startedAt;
 
     if (credential.keyId) {
-      await recordKeyTestResult(env, credential.keyId, 'ok', null, null);
+      await recordKeyTestResult(env, credential.keyId, 'ok', null, null, vaultAuth).catch(() => {});
     }
-    const config = await getPublicAiConfig(env);
+    const config = await getPublicAiConfig(env, vaultAuth).catch(() => undefined);
     return jsonResponse(
       {
         ok: true,
@@ -681,10 +719,11 @@ export async function handleAiConfigTestRequest(
         credential.keyId,
         isQuota ? 'quota_exceeded' : 'error',
         message,
-        errorCode
-      );
+        errorCode,
+        vaultAuth
+      ).catch(() => {});
     }
-    const config = await getPublicAiConfig(env);
+    const config = await getPublicAiConfig(env, vaultAuth).catch(() => undefined);
     return jsonResponse(
       {
         ok: false,
@@ -734,10 +773,14 @@ export async function handleAiModelsVerifyRequest(
   let apiKey = transientApiKey;
   let targetModel = checkedModel;
 
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
   if (!apiKey) {
     const cred = keyId
-      ? await resolveCredentialById(env, keyId).catch(() => null)
-      : await resolveActiveCredential(env);
+      ? await resolveCredentialById(env, keyId, vaultAuth).catch(() => null)
+      : await resolveActiveCredential(env, vaultAuth);
 
     if (cred && (!resolvedProvider || cred.provider === resolvedProvider)) {
       resolvedProvider = cred.provider;
@@ -843,7 +886,11 @@ export async function handleSmartEditorRequest(
     clientCategories.length > 0 ? clientCategories : DEFAULT_EDITORIAL_CATEGORIES;
   const categoryMap = new Map(categories.map((c) => [c.slug, c.name_ar]));
 
-  const credential = await resolveActiveCredential(env);
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+  const credential = await resolveActiveCredential(env, vaultAuth);
   if (!credential) {
     return jsonResponse(
       {
@@ -1055,8 +1102,9 @@ export async function handleSmartEditorRequest(
           credential.keyId,
           err.code === 'quota_exceeded' ? 'quota_exceeded' : 'error',
           err.message,
-          err.code
-        );
+          err.code,
+          vaultAuth
+        ).catch(() => {});
       }
       return jsonResponse(
         {

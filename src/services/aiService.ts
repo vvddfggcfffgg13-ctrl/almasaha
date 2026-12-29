@@ -16,16 +16,23 @@ export class AiClientError extends Error {
   public readonly code?: AiErrorCode;
   public readonly httpStatus?: number;
   public readonly suggestedModel?: string | null;
+  public readonly disabled?: boolean;
 
   constructor(
     message: string,
-    opts?: { code?: AiErrorCode; httpStatus?: number; suggestedModel?: string | null }
+    opts?: {
+      code?: AiErrorCode;
+      httpStatus?: number;
+      suggestedModel?: string | null;
+      disabled?: boolean;
+    }
   ) {
     super(message);
     this.name = 'AiClientError';
     this.code = opts?.code;
     this.httpStatus = opts?.httpStatus;
     this.suggestedModel = opts?.suggestedModel ?? null;
+    this.disabled = opts?.disabled;
   }
 }
 
@@ -96,12 +103,14 @@ async function buildErrorFromResponse(res: Response, fallback: string): Promise<
         code?: AiErrorCode;
         httpStatus?: number;
         suggestedModel?: string | null;
+        disabled?: boolean;
       };
       if (data?.error && typeof data.error === 'string') {
         return new AiClientError(data.error, {
           code: data.code,
           httpStatus: data.httpStatus ?? res.status,
           suggestedModel: data.suggestedModel ?? null,
+          disabled: data.disabled === true,
         });
       }
     } catch {
@@ -265,6 +274,7 @@ export async function addAiKey(input: {
   model: string;
   apiKey: string;
   setActive?: boolean;
+  enabled?: boolean;
 }): Promise<AiConfigResponse> {
   const res = await founderFetch('/api/ai/config', {
     method: 'POST',
@@ -283,6 +293,7 @@ export async function updateAiKey(input: {
   provider?: AiProviderId;
   model?: string;
   apiKey?: string;
+  enabled?: boolean;
 }): Promise<AiConfigResponse> {
   const res = await founderFetch('/api/ai/config', {
     method: 'PUT',

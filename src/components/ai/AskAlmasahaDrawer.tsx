@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAiStatus } from '../../contexts/AiStatusContext';
-import { askAlmasaha } from '../../services/aiService';
+import { askAlmasaha, AiClientError } from '../../services/aiService';
 import type { AiChatMessage, AskAlmasahaResponse } from '../../lib/aiTypes';
 
 const SUGGESTED_QUESTIONS = [
@@ -81,7 +81,7 @@ interface AskAlmasahaContentProps {
 }
 
 export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaContentProps) {
-  const { askAlmasahaEnabled, showAiBadge, loaded } = useAiStatus();
+  const { askAlmasahaEnabled, showAiBadge, loaded, applyLocalStatus } = useAiStatus();
   const [question, setQuestion] = useState('');
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -90,11 +90,18 @@ export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaCon
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (mode === 'drawer') {
+    if (mode === 'drawer' && loaded && askAlmasahaEnabled) {
       const t = window.setTimeout(() => inputRef.current?.focus(), 80);
       return () => window.clearTimeout(t);
     }
-  }, [mode]);
+  }, [mode, loaded, askAlmasahaEnabled]);
+
+  useEffect(() => {
+    if (loaded && !askAlmasahaEnabled) {
+      abortRef.current?.abort();
+      setSubmitting(false);
+    }
+  }, [loaded, askAlmasahaEnabled]);
 
   useEffect(() => {
     if (turns.length > 0) {
@@ -160,6 +167,12 @@ export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaCon
       );
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') return;
+      if (err instanceof AiClientError && err.disabled) {
+        applyLocalStatus({ askAlmasahaEnabled: false });
+        setSubmitting(false);
+        onClose?.();
+        return;
+      }
       const msg =
         err instanceof Error
           ? err.message
@@ -181,6 +194,10 @@ export function AskAlmasahaContent({ mode, onClose, onNavigate }: AskAlmasahaCon
     onNavigate?.();
     if (mode === 'drawer') onClose?.();
   };
+
+  if (!loaded || !askAlmasahaEnabled) {
+    return null;
+  }
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -479,7 +496,7 @@ export function AskAlmasahaDrawer({ open, onClose }: { open: boolean; onClose: (
     };
   }, [open, onClose]);
 
-  if (loaded && !askAlmasahaEnabled) {
+  if (!loaded || !askAlmasahaEnabled) {
     return null;
   }
 

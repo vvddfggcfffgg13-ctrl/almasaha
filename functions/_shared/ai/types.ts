@@ -167,6 +167,8 @@ export interface StoredAiKeyRecord {
   label: string;
   provider: AiProviderId;
   model: string;
+  /** Independent enable/disable state for this provider key (defaults to true for legacy records). */
+  enabled?: boolean;
   maskedKey: string;
   /** AES-GCM encrypted payload (base64 iv:ciphertext) */
   encryptedKey: string;
@@ -194,6 +196,8 @@ export interface AiVaultState {
 export interface PublicAiStatusResponse {
   askAlmasahaEnabled: boolean;
   showAiBadge: boolean;
+  /** True when the authoritative persistent status could not be read (fail-closed signal). */
+  statusUnavailable?: boolean;
 }
 
 export interface PublicAiKeyMetadata {
@@ -201,6 +205,7 @@ export interface PublicAiKeyMetadata {
   label: string;
   provider: AiProviderId;
   model: string;
+  enabled: boolean;
   maskedKey: string;
   createdAt: string;
   updatedAt: string;
@@ -211,6 +216,16 @@ export interface PublicAiKeyMetadata {
   isActive: boolean;
 }
 
+export interface AiProviderStateSummary {
+  provider: AiProviderId;
+  label: string;
+  keysCount: number;
+  enabledCount: number;
+  hasActiveKey: boolean;
+  activeModel: string | null;
+  envConfigured: boolean;
+}
+
 export interface EnvFallbackStatus {
   provider: AiProviderId;
   model: string;
@@ -218,8 +233,15 @@ export interface EnvFallbackStatus {
   configured: boolean;
 }
 
+export type AiStorageBackend = 'cloudflare_kv' | 'supabase_vault' | 'server_memory';
+export type AiFlagsStorageBackend = 'site_settings' | 'cloudflare_kv' | 'server_memory';
+
 export interface AiConfigResponse {
-  storageBackend: 'cloudflare_kv' | 'server_memory';
+  storageBackend: AiStorageBackend;
+  persistent: boolean;
+  flagsStorageBackend: AiFlagsStorageBackend;
+  flagsPersistent: boolean;
+  anonAskVaultReady: boolean;
   encryptionReady: boolean;
   encryptionSecretConfigured?: boolean;
   activeKeyId: string | null;
@@ -229,6 +251,7 @@ export interface AiConfigResponse {
   askAlmasahaEnabled: boolean;
   showAiBadge: boolean;
   keys: PublicAiKeyMetadata[];
+  providerStates: AiProviderStateSummary[];
   envFallbacks: EnvFallbackStatus[];
   providers: AiProviderCatalogEntry[];
   warnings: string[];
@@ -254,6 +277,7 @@ export interface AiRuntimeEnv {
   SUPABASE_URL?: string;
   VITE_SUPABASE_ANON_KEY?: string;
   SUPABASE_ANON_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
   VITE_SITE_URL?: string;
   GEMINI_API_KEY?: string;
   OPENROUTER_API_KEY?: string;

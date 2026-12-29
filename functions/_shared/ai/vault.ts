@@ -12,8 +12,11 @@ import {
   isValidProvider,
   type AiConfigResponse,
   type AiErrorCode,
+  type AiFlagsStorageBackend,
   type AiProviderId,
+  type AiProviderStateSummary,
   type AiRuntimeEnv,
+  type AiStorageBackend,
   type AiVaultState,
   type EnvFallbackStatus,
   type PublicAiKeyMetadata,
@@ -23,9 +26,28 @@ import {
 } from './types.ts';
 
 const KV_VAULT_KEY = 'almasaha:ai_vault:v1';
+const KV_PUBLIC_FLAGS_KEY = 'almasaha:ai_public_flags:v1';
+const SITE_SETTINGS_FLAGS_KEY = 'ai_public_status';
+const AUDIT_VAULT_ENTITY_TYPE = 'ai_vault_snapshot';
+const AUDIT_VAULT_ACTION = 'ai_vault_sync';
+const AUDIT_VAULT_ENTITY_ID = 'ai_vault_v1';
+const SUPABASE_FETCH_TIMEOUT_MS = 10_000;
 
-// In-memory encrypted vault fallback for local Node.js runtime when Cloudflare KV is not bound.
+/** Optional verified caller context used strictly on the server for RLS-scoped Supabase persistence. */
+export interface VaultAuthContext {
+  accessToken: string;
+  userId: string;
+}
+
+interface PublicFlagsPayload {
+  askAlmasahaEnabled: boolean;
+  showAiBadge: boolean;
+  updatedAt: string;
+}
+
+// In-memory encrypted vault fallback ONLY for local Node.js dev when neither KV nor Supabase exists.
 let memoryVaultJson: string | null = null;
+let memoryPublicFlags: PublicFlagsPayload | null = null;
 
 function createEmptyVault(): AiVaultState {
   return {
@@ -43,47 +65,516 @@ function getEncryptionSecret(env: AiRuntimeEnv): string | null {
   return s.length >= 16 ? s : null;
 }
 
-async function readVault(env: AiRuntimeEnv): Promise<AiVaultState> {
-  let raw: string | null = null;
-  if (env.AI_CONFIG_KV) {
-    raw = await env.AI_CONFIG_KV.get(KV_VAULT_KEY);
-  } else {
-    raw = memoryVaultJson;
+function getSupabaseConfig(env: AiRuntimeEnv): {
+  url: string;
+  anonKey: string;
+  serviceRoleKey: string;
+} | null {
+  const url = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const anonKey = (env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!url || !anonKey) return null;
+  if (url.includes('YOUR_PROJECT_ID') || anonKey.includes('YOUR_SUPABASE_ANON_KEY')) {
+    return null;
   }
-  if (!raw) return createEmptyVault();
-  try {
-    const parsed = JSON.parse(raw) as Partial<AiVaultState>;
-    if (!parsed || !Array.isArray(parsed.keys)) return createEmptyVault();
+  return { url, anonKey, serviceRoleKey };
+}
+
+function resolveVaultStorageBackend(
+  env: AiRuntimeEnv,
+  authCtx?: VaultAuthContext
+): AiStorageBackend {
+  if (env.AI_CONFIG_KV) return 'cloudflare_kv';
+  const sb = getSupabaseConfig(env);
+  if (sb && (sb.serviceRoleKey || authCtx?.accessToken)) {
+    return 'supabase_vault';
+  }
+  return 'server_memory';
+}
+
+function resolveFlagsStorageBackend(env: AiRuntimeEnv): AiFlagsStorageBackend {
+  if (getSupabaseConfig(env)) return 'site_settings';
+  if (env.AI_CONFIG_KV) return 'cloudflare_kv';
+  return 'server_memory';
+}
+
+function normalizeVaultState(parsed: unknown): AiVaultState {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('بنية خزنة إعدادات الذكاء الاصطناعي غير صالحة.');
+  }
+  const obj = parsed as Partial<AiVaultState>;
+  if (!Array.isArray(obj.keys)) {
+    throw new Error('قائمة المفاتيح في خزنة الإعدادات تالفة أو غير صالحة.');
+  }
+  const keys: StoredAiKeyRecord[] = obj.keys.map((raw) => {
+    const rec = raw as StoredAiKeyRecord;
     return {
-      version: 1,
-      activeKeyId: typeof parsed.activeKeyId === 'string' ? parsed.activeKeyId : null,
-      keys: parsed.keys,
-      askAlmasahaEnabled:
-        typeof parsed.askAlmasahaEnabled === 'boolean' ? parsed.askAlmasahaEnabled : true,
-      showAiBadge: typeof parsed.showAiBadge === 'boolean' ? parsed.showAiBadge : true,
-      updatedAt: parsed.updatedAt || new Date().toISOString(),
+      ...rec,
+      enabled: typeof rec.enabled === 'boolean' ? rec.enabled : true,
     };
-  } catch {
-    return createEmptyVault();
+  });
+  return {
+    version: 1,
+    activeKeyId: typeof obj.activeKeyId === 'string' ? obj.activeKeyId : null,
+    keys,
+    askAlmasahaEnabled:
+      typeof obj.askAlmasahaEnabled === 'boolean' ? obj.askAlmasahaEnabled : true,
+    showAiBadge: typeof obj.showAiBadge === 'boolean' ? obj.showAiBadge : true,
+    updatedAt: typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : new Date().toISOString(),
+  };
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = SUPABASE_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-async function writeVault(env: AiRuntimeEnv, vault: AiVaultState): Promise<void> {
+/* ============================================================================
+ * PUBLIC FLAGS STORAGE (non-secret booleans ONLY)
+ * Persisted in existing public.site_settings (key = 'ai_public_status')
+ * and mirrored in Cloudflare KV when bound.
+ * Never exposes keys or secrets.
+ * ============================================================================ */
+async function readPublicFlagsFromSiteSettings(
+  env: AiRuntimeEnv
+): Promise<{ found: boolean; flags: PublicFlagsPayload | null }> {
+  const sb = getSupabaseConfig(env);
+  if (!sb) return { found: false, flags: null };
+
+  const res = await fetchWithTimeout(
+    `${sb.url}/rest/v1/site_settings?key=eq.${encodeURIComponent(
+      SITE_SETTINGS_FLAGS_KEY
+    )}&select=key,value,updated_at&limit=1`,
+    {
+      method: 'GET',
+      headers: {
+        apikey: sb.serviceRoleKey || sb.anonKey,
+        Authorization: `Bearer ${sb.serviceRoleKey || sb.anonKey}`,
+        Accept: 'application/json',
+      },
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error('تعذّر قراءة حالة مساعد اسأل المساحة من قاعدة البيانات.');
+  }
+
+  const rows = (await res.json()) as Array<{
+    key?: string;
+    value?: Record<string, unknown> | null;
+    updated_at?: string;
+  }>;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { found: false, flags: null };
+  }
+  const value = rows[0]?.value;
+  if (!value || typeof value !== 'object') {
+    throw new Error('بيانات حالة مساعد اسأل المساحة غير صالحة في قاعدة البيانات.');
+  }
+
+  return {
+    found: true,
+    flags: {
+      askAlmasahaEnabled: value.askAlmasahaEnabled !== false,
+      showAiBadge: value.showAiBadge !== false,
+      updatedAt:
+        (typeof value.updatedAt === 'string' && value.updatedAt) ||
+        rows[0]?.updated_at ||
+        new Date().toISOString(),
+    },
+  };
+}
+
+async function writePublicFlagsToSiteSettings(
+  env: AiRuntimeEnv,
+  flags: PublicFlagsPayload,
+  authCtx?: VaultAuthContext
+): Promise<boolean> {
+  const sb = getSupabaseConfig(env);
+  if (!sb) return false;
+  const bearer = sb.serviceRoleKey || authCtx?.accessToken || '';
+  if (!bearer) return false;
+
+  const payload = {
+    key: SITE_SETTINGS_FLAGS_KEY,
+    value: {
+      askAlmasahaEnabled: flags.askAlmasahaEnabled,
+      showAiBadge: flags.showAiBadge,
+      updatedAt: flags.updatedAt,
+    },
+    ...(authCtx?.userId ? { updated_by: authCtx.userId } : {}),
+  };
+
+  const res = await fetchWithTimeout(
+    `${sb.url}/rest/v1/site_settings?on_conflict=key`,
+    {
+      method: 'POST',
+      headers: {
+        apikey: sb.serviceRoleKey || sb.anonKey,
+        Authorization: `Bearer ${bearer}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=representation',
+      },
+      body: JSON.stringify(payload),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error('تعذّر حفظ حالة مساعد اسأل المساحة في قاعدة البيانات.');
+  }
+
+  // Read-back verification to guarantee the persisted toggle matches what was requested.
+  const verify = await readPublicFlagsFromSiteSettings(env);
+  if (
+    !verify.found ||
+    !verify.flags ||
+    verify.flags.askAlmasahaEnabled !== flags.askAlmasahaEnabled ||
+    verify.flags.showAiBadge !== flags.showAiBadge
+  ) {
+    throw new Error('فشل التحقق من حفظ حالة مساعد اسأل المساحة بعد الكتابة.');
+  }
+  return true;
+}
+
+async function readPublicFlagsFromKv(env: AiRuntimeEnv): Promise<PublicFlagsPayload | null> {
+  if (!env.AI_CONFIG_KV) return null;
+  const raw = await env.AI_CONFIG_KV.get(KV_PUBLIC_FLAGS_KEY);
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as Partial<PublicFlagsPayload>;
+  if (typeof parsed?.askAlmasahaEnabled !== 'boolean') return null;
+  return {
+    askAlmasahaEnabled: parsed.askAlmasahaEnabled,
+    showAiBadge: typeof parsed.showAiBadge === 'boolean' ? parsed.showAiBadge : true,
+    updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+  };
+}
+
+async function writePublicFlagsToKv(
+  env: AiRuntimeEnv,
+  flags: PublicFlagsPayload
+): Promise<boolean> {
+  if (!env.AI_CONFIG_KV) return false;
+  const serialized = JSON.stringify(flags);
+  await env.AI_CONFIG_KV.put(KV_PUBLIC_FLAGS_KEY, serialized);
+  const check = await readPublicFlagsFromKv(env);
+  if (
+    !check ||
+    check.askAlmasahaEnabled !== flags.askAlmasahaEnabled ||
+    check.showAiBadge !== flags.showAiBadge
+  ) {
+    throw new Error('فشل التحقق من حفظ حالة المساعد في Cloudflare KV.');
+  }
+  return true;
+}
+
+/**
+ * Authoritative read for public assistant flags.
+ * Fails closed (`askAlmasahaEnabled: false`, `statusUnavailable: true`) if reading persistent storage fails.
+ */
+async function readAuthoritativePublicFlags(
+  env: AiRuntimeEnv
+): Promise<{ flags: PublicFlagsPayload; statusUnavailable: boolean; hasAnyDurableRecord: boolean }> {
+  const sb = getSupabaseConfig(env);
+  let dbFlags: PublicFlagsPayload | null = null;
+  let dbError = false;
+  let kvFlags: PublicFlagsPayload | null = null;
+  let kvError = false;
+
+  if (sb) {
+    try {
+      const res = await readPublicFlagsFromSiteSettings(env);
+      if (res.found && res.flags) {
+        dbFlags = res.flags;
+      }
+    } catch {
+      dbError = true;
+    }
+  }
+
+  if (env.AI_CONFIG_KV) {
+    try {
+      kvFlags = await readPublicFlagsFromKv(env);
+      if (!kvFlags) {
+        // Legacy fallback: read flags stored inside the KV vault JSON if standalone key doesn't exist yet
+        const rawVault = await env.AI_CONFIG_KV.get(KV_VAULT_KEY);
+        if (rawVault) {
+          const parsed = JSON.parse(rawVault) as Partial<AiVaultState>;
+          if (typeof parsed?.askAlmasahaEnabled === 'boolean') {
+            kvFlags = {
+              askAlmasahaEnabled: parsed.askAlmasahaEnabled,
+              showAiBadge: typeof parsed.showAiBadge === 'boolean' ? parsed.showAiBadge : true,
+              updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+            };
+          }
+        }
+      }
+    } catch {
+      kvError = true;
+    }
+  }
+
+  // If BOTH durable sources exist, prefer the most recently updated snapshot;
+  // if timestamps tie, fail closed when either says disabled.
+  if (dbFlags && kvFlags) {
+    const dbTs = Date.parse(dbFlags.updatedAt) || 0;
+    const kvTs = Date.parse(kvFlags.updatedAt) || 0;
+    if (dbTs > kvTs) return { flags: dbFlags, statusUnavailable: false, hasAnyDurableRecord: true };
+    if (kvTs > dbTs) return { flags: kvFlags, statusUnavailable: false, hasAnyDurableRecord: true };
+    return {
+      flags: {
+        askAlmasahaEnabled: dbFlags.askAlmasahaEnabled && kvFlags.askAlmasahaEnabled,
+        showAiBadge: dbFlags.showAiBadge && kvFlags.showAiBadge,
+        updatedAt: dbFlags.updatedAt || kvFlags.updatedAt,
+      },
+      statusUnavailable: false,
+      hasAnyDurableRecord: true,
+    };
+  }
+
+  if (dbFlags) {
+    if (kvError && dbFlags.askAlmasahaEnabled) {
+      return {
+        flags: { ...dbFlags, askAlmasahaEnabled: false },
+        statusUnavailable: true,
+        hasAnyDurableRecord: true,
+      };
+    }
+    return { flags: dbFlags, statusUnavailable: false, hasAnyDurableRecord: true };
+  }
+  if (kvFlags) {
+    if (dbError && kvFlags.askAlmasahaEnabled) {
+      return {
+        flags: { ...kvFlags, askAlmasahaEnabled: false },
+        statusUnavailable: true,
+        hasAnyDurableRecord: true,
+      };
+    }
+    return { flags: kvFlags, statusUnavailable: false, hasAnyDurableRecord: true };
+  }
+
+  // If a durable backend is configured and reading it failed, FAIL CLOSED so disable state cannot be bypassed.
+  if (dbError || kvError) {
+    return {
+      flags: {
+        askAlmasahaEnabled: false,
+        showAiBadge: true,
+        updatedAt: new Date().toISOString(),
+      },
+      statusUnavailable: true,
+      hasAnyDurableRecord: false,
+    };
+  }
+
+  // Local dev memory fallback when no durable backend is configured
+  if (memoryPublicFlags) {
+    return { flags: memoryPublicFlags, statusUnavailable: false, hasAnyDurableRecord: false };
+  }
+
+  return {
+    flags: {
+      askAlmasahaEnabled: true,
+      showAiBadge: true,
+      updatedAt: new Date().toISOString(),
+    },
+    statusUnavailable: false,
+    hasAnyDurableRecord: false,
+  };
+}
+
+/* ============================================================================
+ * ENCRYPTED VAULT STORAGE (keys, models, activeKeyId)
+ * Tier 1: Cloudflare KV (AI_CONFIG_KV)
+ * Tier 2: Existing private Supabase table public.audit_logs (admin-only RLS)
+ *         storing ONLY AES-256-GCM encrypted key payloads (never raw keys).
+ * Tier 3: Server memory fallback (local dev only when neither KV nor Supabase exists).
+ * ============================================================================ */
+async function readVaultFromSupabase(
+  env: AiRuntimeEnv,
+  authCtx?: VaultAuthContext
+): Promise<{ found: boolean; vault: AiVaultState | null }> {
+  const sb = getSupabaseConfig(env);
+  if (!sb) return { found: false, vault: null };
+  const bearer = sb.serviceRoleKey || authCtx?.accessToken || '';
+  if (!bearer) return { found: false, vault: null };
+
+  const res = await fetchWithTimeout(
+    `${sb.url}/rest/v1/audit_logs?entity_type=eq.${encodeURIComponent(
+      AUDIT_VAULT_ENTITY_TYPE
+    )}&entity_id=eq.${encodeURIComponent(
+      AUDIT_VAULT_ENTITY_ID
+    )}&select=id,details,created_at&order=created_at.desc&limit=1`,
+    {
+      method: 'GET',
+      headers: {
+        apikey: sb.serviceRoleKey || sb.anonKey,
+        Authorization: `Bearer ${bearer}`,
+        Accept: 'application/json',
+      },
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error('تعذّر قراءة خزنة مفاتيح الذكاء الاصطناعي من قاعدة البيانات.');
+  }
+
+  const rows = (await res.json()) as Array<{
+    id?: string;
+    details?: { vault?: unknown } | null;
+    created_at?: string;
+  }>;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { found: false, vault: null };
+  }
+
+  const rawVault = rows[0]?.details?.vault;
+  if (!rawVault) {
+    throw new Error('سجل خزنة مفاتيح الذكاء الاصطناعي في قاعدة البيانات غير مكتمل.');
+  }
+
+  return {
+    found: true,
+    vault: normalizeVaultState(rawVault),
+  };
+}
+
+async function writeVaultToSupabase(
+  env: AiRuntimeEnv,
+  vault: AiVaultState,
+  authCtx?: VaultAuthContext
+): Promise<void> {
+  const sb = getSupabaseConfig(env);
+  if (!sb) {
+    throw new Error('إعدادات Supabase غير متوفرة لحفظ المفاتيح.');
+  }
+  const bearer = sb.serviceRoleKey || authCtx?.accessToken || '';
+  if (!bearer) {
+    throw new Error('يتطلب حفظ المفاتيح جلسة المؤسس الأعلى أو مفتاح خدمة الخادم.');
+  }
+
+  const res = await fetchWithTimeout(`${sb.url}/rest/v1/audit_logs`, {
+    method: 'POST',
+    headers: {
+      apikey: sb.serviceRoleKey || sb.anonKey,
+      Authorization: `Bearer ${bearer}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation',
+    },
+    body: JSON.stringify({
+      actor_id: authCtx?.userId ?? null,
+      action: AUDIT_VAULT_ACTION,
+      entity_type: AUDIT_VAULT_ENTITY_TYPE,
+      entity_id: AUDIT_VAULT_ENTITY_ID,
+      details: {
+        schema: 1,
+        vault,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error('تعذّر حفظ خزنة المفاتيح المشفّرة في قاعدة البيانات.');
+  }
+
+  // Read-back verification so success is never reported unless actually stored.
+  const verify = await readVaultFromSupabase(env, authCtx);
+  if (
+    !verify.found ||
+    !verify.vault ||
+    verify.vault.updatedAt !== vault.updatedAt ||
+    verify.vault.keys.length !== vault.keys.length
+  ) {
+    throw new Error('فشل التحقق من حفظ المفاتيح في قاعدة البيانات بعد الكتابة.');
+  }
+}
+
+/**
+ * Reads vault strictly: throws on I/O, network, or corruption errors
+ * so a transient failure NEVER returns an empty vault and risks wiping saved keys.
+ */
+async function readVault(env: AiRuntimeEnv, authCtx?: VaultAuthContext): Promise<AiVaultState> {
+  const backend = resolveVaultStorageBackend(env, authCtx);
+
+  let vault: AiVaultState | null = null;
+  if (backend === 'cloudflare_kv' && env.AI_CONFIG_KV) {
+    const raw = await env.AI_CONFIG_KV.get(KV_VAULT_KEY);
+    if (raw) {
+      vault = normalizeVaultState(JSON.parse(raw));
+    }
+  } else if (backend === 'supabase_vault') {
+    const res = await readVaultFromSupabase(env, authCtx);
+    if (res.found && res.vault) {
+      vault = res.vault;
+    }
+  } else if (memoryVaultJson) {
+    vault = normalizeVaultState(JSON.parse(memoryVaultJson));
+  }
+
+  const base = vault ?? createEmptyVault();
+
+  // Merge authoritative public flags so public status is never lost on vault fallback
+  const flagsRes = await readAuthoritativePublicFlags(env);
+  if (!flagsRes.statusUnavailable && flagsRes.hasAnyDurableRecord) {
+    base.askAlmasahaEnabled = flagsRes.flags.askAlmasahaEnabled;
+    base.showAiBadge = flagsRes.flags.showAiBadge;
+  } else if (flagsRes.statusUnavailable) {
+    base.askAlmasahaEnabled = false;
+  } else if (memoryPublicFlags) {
+    base.askAlmasahaEnabled = memoryPublicFlags.askAlmasahaEnabled;
+    base.showAiBadge = memoryPublicFlags.showAiBadge;
+  }
+
+  return base;
+}
+
+async function writeVault(
+  env: AiRuntimeEnv,
+  vault: AiVaultState,
+  authCtx?: VaultAuthContext
+): Promise<void> {
   vault.updatedAt = new Date().toISOString();
   const serialized = JSON.stringify(vault);
-  if (env.AI_CONFIG_KV) {
+  const backend = resolveVaultStorageBackend(env, authCtx);
+
+  if (backend === 'cloudflare_kv' && env.AI_CONFIG_KV) {
     await env.AI_CONFIG_KV.put(KV_VAULT_KEY, serialized);
-  } else {
-    memoryVaultJson = serialized;
+    const readbackRaw = await env.AI_CONFIG_KV.get(KV_VAULT_KEY);
+    if (!readbackRaw) {
+      throw new Error('فشل التحقق من حفظ خزنة المفاتيح في Cloudflare KV.');
+    }
+    const readback = normalizeVaultState(JSON.parse(readbackRaw));
+    if (readback.updatedAt !== vault.updatedAt || readback.keys.length !== vault.keys.length) {
+      throw new Error('عدم تطابق البيانات المحفوظة عند التحقق في Cloudflare KV.');
+    }
+    return;
   }
+
+  if (backend === 'supabase_vault') {
+    await writeVaultToSupabase(env, vault, authCtx);
+    return;
+  }
+
+  memoryVaultJson = serialized;
 }
 
 function toPublicKey(record: StoredAiKeyRecord, activeKeyId: string | null): PublicAiKeyMetadata {
+  const isEnabled = record.enabled !== false;
   return {
     id: record.id,
     label: record.label,
     provider: record.provider,
     model: record.model,
+    enabled: isEnabled,
     maskedKey: record.maskedKey,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
@@ -91,7 +582,7 @@ function toPublicKey(record: StoredAiKeyRecord, activeKeyId: string | null): Pub
     lastStatus: record.lastStatus,
     lastErrorCode: record.lastErrorCode ?? null,
     lastError: record.lastError,
-    isActive: record.id === activeKeyId,
+    isActive: isEnabled && record.id === activeKeyId,
   };
 }
 
@@ -112,13 +603,57 @@ function getEnvFallbacks(env: AiRuntimeEnv): EnvFallbackStatus[] {
   ];
 }
 
-export async function getPublicAiConfig(env: AiRuntimeEnv): Promise<AiConfigResponse> {
-  const vault = await readVault(env);
+function buildProviderStates(
+  visibleKeys: StoredAiKeyRecord[],
+  activeRecord: StoredAiKeyRecord | null,
+  envFallbacks: EnvFallbackStatus[]
+): AiProviderStateSummary[] {
+  return AI_PROVIDER_CATALOG.map((catalog) => {
+    const providerKeys = visibleKeys.filter((k) => k.provider === catalog.id);
+    const enabledKeys = providerKeys.filter((k) => k.enabled !== false);
+    const hasActive = Boolean(activeRecord && activeRecord.provider === catalog.id);
+    const envConfigured = envFallbacks.some((f) => f.provider === catalog.id && f.configured);
+    return {
+      provider: catalog.id,
+      label: catalog.label,
+      keysCount: providerKeys.length,
+      enabledCount: enabledKeys.length,
+      hasActiveKey: hasActive,
+      activeModel: hasActive
+        ? activeRecord!.model
+        : enabledKeys[0]?.model ?? (envConfigured ? getDefaultModel(catalog.id) : null),
+      envConfigured,
+    };
+  });
+}
+
+function requireDurableEncryptionSecret(env: AiRuntimeEnv, backend: AiStorageBackend): string | null {
+  const secret = getEncryptionSecret(env);
+  if ((backend === 'cloudflare_kv' || backend === 'supabase_vault') && !secret) {
+    throw new Error(
+      'لحفظ المفاتيح بشكل دائم وآمن ومشفّر، يرجى إضافة المتغير AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في إعدادات بيئة الخادم (Cloudflare Pages / .env) أولاً.'
+    );
+  }
+  return secret;
+}
+
+export async function getPublicAiConfig(
+  env: AiRuntimeEnv,
+  authCtx?: VaultAuthContext
+): Promise<AiConfigResponse> {
+  const vault = await readVault(env, authCtx);
   const envFallbacks = getEnvFallbacks(env);
-  const storageBackend: 'cloudflare_kv' | 'server_memory' = env.AI_CONFIG_KV
-    ? 'cloudflare_kv'
-    : 'server_memory';
+  const storageBackend = resolveVaultStorageBackend(env, authCtx);
+  const flagsStorageBackend = resolveFlagsStorageBackend(env);
   const hasSecret = Boolean(getEncryptionSecret(env));
+  const sb = getSupabaseConfig(env);
+  const persistent = storageBackend !== 'server_memory' && hasSecret;
+  const flagsPersistent = flagsStorageBackend !== 'server_memory';
+  const anonAskVaultReady =
+    Boolean(env.AI_CONFIG_KV) ||
+    Boolean(storageBackend === 'supabase_vault' && sb?.serviceRoleKey) ||
+    envFallbacks.some((f) => f.configured);
+
   const warnings: string[] = [];
 
   if (storageBackend === 'cloudflare_kv' && !hasSecret) {
@@ -126,9 +661,19 @@ export async function getPublicAiConfig(env: AiRuntimeEnv): Promise<AiConfigResp
       'يُوصى بإضافة السر AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في إعدادات Cloudflare Pages لتشفير المفاتيح المخزنة في KV بصورة دائمة وثابتة.'
     );
   }
+  if (storageBackend === 'supabase_vault' && !hasSecret) {
+    warnings.push(
+      'يتطلب الحفظ الدائم المشفّر في خزنة Supabase إضافة السر AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في متغيرات بيئة الخادم. لن تُحفظ مفاتيح جديدة قبل ضبطه.'
+    );
+  }
+  if (storageBackend === 'supabase_vault' && !sb?.serviceRoleKey && !envFallbacks.some((f) => f.configured)) {
+    warnings.push(
+      'تُحفظ المفاتيح بشكل دائم ومشفّر في Supabase لحساب المؤسس والمحرر الذكي. لتمكين مساعد «اسأل المساحة» للزوار من استخدام المفتاح المحفوظ، اربط Cloudflare KV باسم AI_CONFIG_KV أو أضف SUPABASE_SERVICE_ROLE_KEY في أسرار الخادم.'
+    );
+  }
   if (storageBackend === 'server_memory') {
     warnings.push(
-      'تُحفظ المفاتيح حالياً في ذاكرة الخادم المؤقتة المشفّرة (بدون التخزين في المتصفح). عند النشر على Cloudflare Pages اربط مساحة KV باسم AI_CONFIG_KV لحفظ المفاتيح بشكل دائم.'
+      'تُحفظ المفاتيح حالياً في ذاكرة الخادم المؤقتة المشفّرة (ستفقد بعد إعادة التشغيل). لحفظ دائم، اربط Supabase أو Cloudflare KV باسم AI_CONFIG_KV مع السر AI_KEY_ENCRYPTION_SECRET.'
     );
   }
 
@@ -136,16 +681,17 @@ export async function getPublicAiConfig(env: AiRuntimeEnv): Promise<AiConfigResp
   const hasGeminiEnvKey = envFallbacks.some((f) => f.provider === 'gemini' && f.configured);
   if (!hasGeminiVaultKey && !hasGeminiEnvKey) {
     warnings.push(
-      'مفتاح Google Gemini (GEMINI_API_KEY) غير مضبوط حالياً. أضف المفتاح من النموذج أدناه أو اضبط المتغير GEMINI_API_KEY يدوياً في Cloudflare Pages لتفعيل Gemini.'
+      'مفتاح Google Gemini (GEMINI_API_KEY) غير مضبوط حالياً. أضف المفتاح من النموذج أدناه أو اضبط المتغير GEMINI_API_KEY يدوياً في بيئة الخادم.'
     );
   }
 
   const visibleKeys = vault.keys.filter((k) => isValidProvider(k.provider));
+  const activeRecord =
+    visibleKeys.find((k) => k.id === vault.activeKeyId && k.enabled !== false) ?? null;
 
   let activeSource: 'vault' | 'env' | 'none' = 'none';
   let activeProvider: AiProviderId | null = null;
   let activeModel: string | null = null;
-  const activeRecord = visibleKeys.find((k) => k.id === vault.activeKeyId) ?? null;
 
   if (activeRecord) {
     activeSource = 'vault';
@@ -167,8 +713,14 @@ export async function getPublicAiConfig(env: AiRuntimeEnv): Promise<AiConfigResp
     }
   }
 
+  const providerStates = buildProviderStates(visibleKeys, activeRecord, envFallbacks);
+
   return {
     storageBackend,
+    persistent,
+    flagsStorageBackend,
+    flagsPersistent,
+    anonAskVaultReady,
     encryptionReady: storageBackend === 'server_memory' || hasSecret,
     encryptionSecretConfigured: hasSecret,
     activeKeyId: activeRecord ? activeRecord.id : null,
@@ -178,6 +730,7 @@ export async function getPublicAiConfig(env: AiRuntimeEnv): Promise<AiConfigResp
     askAlmasahaEnabled: vault.askAlmasahaEnabled,
     showAiBadge: vault.showAiBadge,
     keys: visibleKeys.map((k) => toPublicKey(k, activeRecord?.id ?? null)),
+    providerStates,
     envFallbacks,
     providers: AI_PROVIDER_CATALOG,
     warnings,
@@ -185,37 +738,94 @@ export async function getPublicAiConfig(env: AiRuntimeEnv): Promise<AiConfigResp
 }
 
 export async function getPublicAiStatus(env: AiRuntimeEnv): Promise<PublicAiStatusResponse> {
-  const vault = await readVault(env);
+  const res = await readAuthoritativePublicFlags(env);
+  if (res.statusUnavailable) {
+    return {
+      askAlmasahaEnabled: false,
+      showAiBadge: res.flags.showAiBadge,
+      statusUnavailable: true,
+    };
+  }
   return {
-    askAlmasahaEnabled: vault.askAlmasahaEnabled,
-    showAiBadge: vault.showAiBadge,
+    askAlmasahaEnabled: res.flags.askAlmasahaEnabled,
+    showAiBadge: res.flags.showAiBadge,
   };
 }
 
 export async function updatePublicAiFlags(
   env: AiRuntimeEnv,
-  flags: { askAlmasahaEnabled?: boolean; showAiBadge?: boolean }
+  flags: { askAlmasahaEnabled?: boolean; showAiBadge?: boolean },
+  authCtx?: VaultAuthContext
 ): Promise<AiConfigResponse> {
-  const vault = await readVault(env);
-  if (typeof flags.askAlmasahaEnabled === 'boolean') {
-    vault.askAlmasahaEnabled = flags.askAlmasahaEnabled;
+  const currentFlags = await readAuthoritativePublicFlags(env);
+  const nextFlags: PublicFlagsPayload = {
+    askAlmasahaEnabled:
+      typeof flags.askAlmasahaEnabled === 'boolean'
+        ? flags.askAlmasahaEnabled
+        : currentFlags.statusUnavailable
+        ? false
+        : currentFlags.flags.askAlmasahaEnabled,
+    showAiBadge:
+      typeof flags.showAiBadge === 'boolean'
+        ? flags.showAiBadge
+        : currentFlags.flags.showAiBadge,
+    updatedAt: new Date().toISOString(),
+  };
+
+  let persistedAnywhere = false;
+  if (getSupabaseConfig(env)) {
+    const wrote = await writePublicFlagsToSiteSettings(env, nextFlags, authCtx);
+    if (wrote) persistedAnywhere = true;
   }
-  if (typeof flags.showAiBadge === 'boolean') {
-    vault.showAiBadge = flags.showAiBadge;
+  if (env.AI_CONFIG_KV) {
+    const wrote = await writePublicFlagsToKv(env, nextFlags);
+    if (wrote) persistedAnywhere = true;
   }
-  await writeVault(env, vault);
-  return getPublicAiConfig(env);
+  if (!persistedAnywhere) {
+    memoryPublicFlags = nextFlags;
+  } else {
+    memoryPublicFlags = null;
+  }
+
+  // Also keep the vault copy in sync if durable vault exists (and never fail/wipe keys on error)
+  try {
+    const backend = resolveVaultStorageBackend(env, authCtx);
+    if (backend === 'cloudflare_kv' && env.AI_CONFIG_KV) {
+      const raw = await env.AI_CONFIG_KV.get(KV_VAULT_KEY);
+      if (raw) {
+        const parsed = normalizeVaultState(JSON.parse(raw));
+        parsed.askAlmasahaEnabled = nextFlags.askAlmasahaEnabled;
+        parsed.showAiBadge = nextFlags.showAiBadge;
+        await writeVault(env, parsed, authCtx);
+      }
+    } else if (backend === 'server_memory' && memoryVaultJson) {
+      const parsed = normalizeVaultState(JSON.parse(memoryVaultJson));
+      parsed.askAlmasahaEnabled = nextFlags.askAlmasahaEnabled;
+      parsed.showAiBadge = nextFlags.showAiBadge;
+      await writeVault(env, parsed, authCtx);
+    }
+  } catch {
+    // Public flags are already verified & persisted in site_settings/KV_PUBLIC_FLAGS_KEY.
+  }
+
+  return getPublicAiConfig(env, authCtx);
 }
 
 export async function resolveActiveCredential(
-  env: AiRuntimeEnv
+  env: AiRuntimeEnv,
+  authCtx?: VaultAuthContext
 ): Promise<ResolvedActiveCredential | null> {
-  const vault = await readVault(env);
+  let vault: AiVaultState | null = null;
+  try {
+    vault = await readVault(env, authCtx);
+  } catch {
+    vault = null;
+  }
   const secret = getEncryptionSecret(env);
 
-  if (vault.activeKeyId) {
+  if (vault?.activeKeyId) {
     const record = vault.keys.find(
-      (k) => k.id === vault.activeKeyId && isValidProvider(k.provider)
+      (k) => k.id === vault!.activeKeyId && isValidProvider(k.provider) && k.enabled !== false
     );
     if (record) {
       try {
@@ -237,8 +847,16 @@ export async function resolveActiveCredential(
   }
 
   const envMap: Array<{ provider: AiProviderId; key: string; label: string }> = [
-    { provider: 'gemini', key: (env.GEMINI_API_KEY ?? '').trim(), label: 'مفتاح الخادم الافتراضي (Gemini)' },
-    { provider: 'openrouter', key: (env.OPENROUTER_API_KEY ?? '').trim(), label: 'مفتاح الخادم الافتراضي (OpenRouter)' },
+    {
+      provider: 'gemini',
+      key: (env.GEMINI_API_KEY ?? '').trim(),
+      label: 'مفتاح الخادم الافتراضي (Gemini)',
+    },
+    {
+      provider: 'openrouter',
+      key: (env.OPENROUTER_API_KEY ?? '').trim(),
+      label: 'مفتاح الخادم الافتراضي (OpenRouter)',
+    },
   ];
 
   for (const item of envMap) {
@@ -259,9 +877,10 @@ export async function resolveActiveCredential(
 
 export async function resolveCredentialById(
   env: AiRuntimeEnv,
-  keyId: string
+  keyId: string,
+  authCtx?: VaultAuthContext
 ): Promise<ResolvedActiveCredential | null> {
-  const vault = await readVault(env);
+  const vault = await readVault(env, authCtx);
   const record = vault.keys.find((k) => k.id === keyId && isValidProvider(k.provider));
   if (!record) return null;
   const plainKey = await decryptApiKey(record.encryptedKey, getEncryptionSecret(env));
@@ -308,7 +927,9 @@ export async function addKeyToVault(
     model?: string;
     apiKey: string;
     setActive?: boolean;
-  }
+    enabled?: boolean;
+  },
+  authCtx?: VaultAuthContext
 ): Promise<AiConfigResponse> {
   if (!isValidProvider(input.provider)) {
     throw new Error('مزود الذكاء الاصطناعي غير صالح.');
@@ -322,18 +943,17 @@ export async function addKeyToVault(
   if (!isAllowedModelForProvider(input.provider, model)) {
     throw new Error('اسم النموذج المختار غير صالح أو غير مدعوم.');
   }
-  if (env.AI_CONFIG_KV && !getEncryptionSecret(env)) {
+
+  const backend = resolveVaultStorageBackend(env, authCtx);
+  const secret = requireDurableEncryptionSecret(env, backend);
+
+  const vault = await readVault(env, authCtx);
+  if (vault.keys.length >= 20) {
     throw new Error(
-      'لحفظ المفاتيح بأمان في Cloudflare KV يرجى إضافة السر AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في إعدادات بيئة Cloudflare أولاً.'
+      'تم الوصول إلى الحد الأقصى للمفاتيح المحفوظة (20 مفتاحاً). احذف مفتاحاً غير مستخدم أولاً.'
     );
   }
 
-  const vault = await readVault(env);
-  if (vault.keys.length >= 20) {
-    throw new Error('تم الوصول إلى الحد الأقصى للمفاتيح المحفوظة (20 مفتاحاً). احذف مفتاحاً غير مستخدم أولاً.');
-  }
-
-  const secret = getEncryptionSecret(env);
   const keyFingerprint = await fingerprintApiKey(cleanKey);
   const duplicate = await findDuplicateKeyRecord(vault.keys, keyFingerprint, cleanKey, secret);
   if (duplicate) {
@@ -344,11 +964,13 @@ export async function addKeyToVault(
 
   const encryptedKey = await encryptApiKey(cleanKey, secret);
   const now = new Date().toISOString();
+  const isEnabled = input.enabled !== false;
   const newRecord: StoredAiKeyRecord = {
     id: generateKeyId(),
     label: cleanLabel,
     provider: input.provider,
     model,
+    enabled: isEnabled,
     maskedKey: maskApiKey(cleanKey),
     encryptedKey,
     keyFingerprint,
@@ -360,12 +982,12 @@ export async function addKeyToVault(
   };
 
   vault.keys.push(newRecord);
-  if (input.setActive || !vault.activeKeyId) {
+  if (isEnabled && (input.setActive || !vault.activeKeyId)) {
     vault.activeKeyId = newRecord.id;
   }
 
-  await writeVault(env, vault);
-  return getPublicAiConfig(env);
+  await writeVault(env, vault, authCtx);
+  return getPublicAiConfig(env, authCtx);
 }
 
 export async function updateKeyInVault(
@@ -376,9 +998,11 @@ export async function updateKeyInVault(
     provider?: unknown;
     model?: string;
     apiKey?: string;
-  }
+    enabled?: boolean;
+  },
+  authCtx?: VaultAuthContext
 ): Promise<AiConfigResponse> {
-  const vault = await readVault(env);
+  const vault = await readVault(env, authCtx);
   const idx = vault.keys.findIndex((k) => k.id === input.id);
   if (idx === -1) {
     throw new Error('المفتاح غير موجود.');
@@ -402,6 +1026,9 @@ export async function updateKeyInVault(
     throw new Error('اسم النموذج المختار غير صالح أو غير مدعوم.');
   }
 
+  const nextEnabled =
+    typeof input.enabled === 'boolean' ? input.enabled : current.enabled !== false;
+
   let nextEncrypted = current.encryptedKey;
   let nextMasked = current.maskedKey;
   let nextFingerprint = current.keyFingerprint;
@@ -412,19 +1039,13 @@ export async function updateKeyInVault(
     if (cleanKey.length < 10 || cleanKey.length > 512) {
       throw new Error('مفتاح API البديل غير صالح.');
     }
-    if (env.AI_CONFIG_KV && !getEncryptionSecret(env)) {
-      throw new Error(
-        'لحفظ المفاتيح بأمان في Cloudflare KV يرجى إضافة السر AI_KEY_ENCRYPTION_SECRET أولاً.'
-      );
-    }
-    const secret = getEncryptionSecret(env);
+    const backend = resolveVaultStorageBackend(env, authCtx);
+    const secret = requireDurableEncryptionSecret(env, backend);
     const candidateFp = await fingerprintApiKey(cleanKey);
     const otherKeys = vault.keys.filter((k) => k.id !== current.id);
     const duplicate = await findDuplicateKeyRecord(otherKeys, candidateFp, cleanKey, secret);
     if (duplicate) {
-      throw new Error(
-        `المفتاح البديل محفوظ مسبقاً باسم «${duplicate.label}».`
-      );
+      throw new Error(`المفتاح البديل محفوظ مسبقاً باسم «${duplicate.label}».`);
     }
     nextEncrypted = await encryptApiKey(cleanKey, secret);
     nextMasked = maskApiKey(cleanKey);
@@ -440,6 +1061,7 @@ export async function updateKeyInVault(
         : current.label,
     provider: nextProvider,
     model: nextModel,
+    enabled: nextEnabled,
     encryptedKey: nextEncrypted,
     maskedKey: nextMasked,
     keyFingerprint: nextFingerprint,
@@ -448,43 +1070,58 @@ export async function updateKeyInVault(
     lastError: statusReset || nextModel !== current.model ? null : current.lastError,
   };
 
-  await writeVault(env, vault);
-  return getPublicAiConfig(env);
+  if (!nextEnabled && vault.activeKeyId === current.id) {
+    const nextEnabledKey = vault.keys.find((k) => k.id !== current.id && k.enabled !== false);
+    vault.activeKeyId = nextEnabledKey?.id ?? null;
+  } else if (nextEnabled && !vault.activeKeyId) {
+    vault.activeKeyId = current.id;
+  }
+
+  await writeVault(env, vault, authCtx);
+  return getPublicAiConfig(env, authCtx);
 }
 
 export async function setActiveKeyInVault(
   env: AiRuntimeEnv,
-  keyId: string | null
+  keyId: string | null,
+  authCtx?: VaultAuthContext
 ): Promise<AiConfigResponse> {
-  const vault = await readVault(env);
+  const vault = await readVault(env, authCtx);
   if (keyId === null || keyId === '') {
     vault.activeKeyId = null;
   } else {
-    const exists = vault.keys.some((k) => k.id === keyId);
-    if (!exists) {
+    const idx = vault.keys.findIndex((k) => k.id === keyId);
+    if (idx === -1) {
       throw new Error('المفتاح المطلوب تفعيله غير موجود.');
     }
+    // Activating a key also ensures its independent enabled state is true
+    vault.keys[idx] = {
+      ...vault.keys[idx],
+      enabled: true,
+      updatedAt: new Date().toISOString(),
+    };
     vault.activeKeyId = keyId;
   }
-  await writeVault(env, vault);
-  return getPublicAiConfig(env);
+  await writeVault(env, vault, authCtx);
+  return getPublicAiConfig(env, authCtx);
 }
 
 export async function deleteKeyFromVault(
   env: AiRuntimeEnv,
-  keyId: string
+  keyId: string,
+  authCtx?: VaultAuthContext
 ): Promise<AiConfigResponse> {
-  const vault = await readVault(env);
+  const vault = await readVault(env, authCtx);
   const nextKeys = vault.keys.filter((k) => k.id !== keyId);
   if (nextKeys.length === vault.keys.length) {
     throw new Error('المفتاح غير موجود.');
   }
   vault.keys = nextKeys;
   if (vault.activeKeyId === keyId) {
-    vault.activeKeyId = nextKeys[0]?.id ?? null;
+    vault.activeKeyId = nextKeys.find((k) => k.enabled !== false)?.id ?? null;
   }
-  await writeVault(env, vault);
-  return getPublicAiConfig(env);
+  await writeVault(env, vault, authCtx);
+  return getPublicAiConfig(env, authCtx);
 }
 
 export async function recordKeyTestResult(
@@ -492,9 +1129,10 @@ export async function recordKeyTestResult(
   keyId: string,
   status: 'ok' | 'error' | 'quota_exceeded',
   errorMessage: string | null,
-  errorCode: AiErrorCode | null = null
+  errorCode: AiErrorCode | null = null,
+  authCtx?: VaultAuthContext
 ): Promise<void> {
-  const vault = await readVault(env);
+  const vault = await readVault(env, authCtx);
   const idx = vault.keys.findIndex((k) => k.id === keyId);
   if (idx === -1) return;
   vault.keys[idx] = {
@@ -505,5 +1143,5 @@ export async function recordKeyTestResult(
     lastError: errorMessage ? errorMessage.slice(0, 400) : null,
     updatedAt: new Date().toISOString(),
   };
-  await writeVault(env, vault);
+  await writeVault(env, vault, authCtx);
 }
