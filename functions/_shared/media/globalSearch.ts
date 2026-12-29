@@ -39,6 +39,10 @@
  */
 
 import { validateSafeExternalUrl } from '../news/rss.ts';
+import {
+  resolveSearchEntity,
+  verifyAndScoreCandidate,
+} from './arabicEntityResolver.ts';
 import type {
   ContentVisualAnalysis,
   GlobalImageCandidate,
@@ -813,94 +817,124 @@ async function searchWikimedia(
   queriesForScore: string[],
   page: number,
   preferredWide: boolean,
-  arQuery?: string
+  arQuery?: string,
+  options?: {
+    commonsCategories?: string[];
+    extraEnQueries?: string[];
+    frQuery?: string;
+    isHistorical?: boolean;
+  }
 ): Promise<GlobalImageCandidate[]> {
+  type WikiPage = {
+    pageid?: number;
+    title?: string;
+    matchedCategory?: string;
+    imageinfo?: Array<{
+      url?: string;
+      thumburl?: string;
+      descriptionurl?: string;
+      width?: number;
+      height?: number;
+      size?: number;
+      mime?: string;
+      extmetadata?: {
+        ImageDescription?: { value?: string };
+        Artist?: { value?: string };
+        LicenseShortName?: { value?: string };
+        LicenseUrl?: { value?: string };
+        ObjectName?: { value?: string };
+        Categories?: { value?: string };
+      };
+    }>;
+  };
   type WikiResponse = {
     error?: { code?: string; info?: string };
-    query?: {
-      pages?: Record<
-        string,
-        {
-          pageid?: number;
-          title?: string;
-          imageinfo?: Array<{
-            url?: string;
-            thumburl?: string;
-            descriptionurl?: string;
-            width?: number;
-            height?: number;
-            size?: number;
-            mime?: string;
-            extmetadata?: {
-              ImageDescription?: { value?: string };
-              Artist?: { value?: string };
-              LicenseShortName?: { value?: string };
-              LicenseUrl?: { value?: string };
-              ObjectName?: { value?: string };
-            };
-          }>;
-        }
-      >;
-    };
+    query?: { pages?: Record<string, WikiPage> };
   };
 
-  const offset = Math.max(0, (page - 1) * 14);
+  const offset = Math.max(0, (page - 1) * 16);
   const runSearch = async (q: string) => {
     const url =
       'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*' +
-      `&generator=search&gsrnamespace=6&gsrlimit=14&gsroffset=${offset}` +
+      `&generator=search&gsrnamespace=6&gsrlimit=16&gsroffset=${offset}` +
       `&gsrsearch=${encodeURIComponent(`${q} filetype:bitmap`)}` +
       '&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280';
     return (await fetchJsonWithTimeout(url)) as WikiResponse;
   };
 
-  let data = await runSearch(query);
-  let pagesExist = Boolean(data.query?.pages && Object.keys(data.query.pages).length > 0);
+  const runCategory = async (catName: string): Promise<WikiPage[]> => {
+    const cleanCat = catName.replace(/^Category:/i, '').trim();
+    if (!cleanCat) return [];
+    const catUrl =
+      'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*' +
+      `&generator=categorymembers&gcmtitle=${encodeURIComponent(`Category:${cleanCat}`)}` +
+      '&gcmtype=file&gcmlimit=24&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280';
+    const catData = (await fetchJsonWithTimeout(catUrl)) as WikiResponse;
+    if (catData.error || !catData.query?.pages) return [];
+    return Object.values(catData.query.pages).map((pg) => ({
+      ...pg,
+      matchedCategory: cleanCat,
+    }));
+  };
 
-  if ((data.error || !pagesExist) && arQuery && arQuery !== query) {
-    try {
-      const arData = await runSearch(arQuery);
-      if (!arData.error && arData.query?.pages && Object.keys(arData.query.pages).length > 0) {
-        data = arData;
-        pagesExist = true;
+  const collected = new Map<string, WikiPage>();
+  const addPage = (pg: WikiPage) => {
+    const key = String(pg.pageid || pg.title || '');
+    if (!key) return;
+    const prev = collected.get(key);
+    if (!prev || (!prev.matchedCategory && pg.matchedCategory)) {
+      collected.set(key, pg);
+    }
+  };
+
+  // 1) Fetch authoritative Wikimedia Commons category members FIRST (highest precision!)
+  const categories = (options?.commonsCategories || []).slice(0, 2);
+  let lastError: unknown = null;
+  if (categories.length > 0 && page === 1) {
+    const catTasks = await Promise.allSettled(categories.map((c) => runCategory(c)));
+    for (const r of catTasks) {
+      if (r.status === 'fulfilled') {
+        for (const pg of r.value) addPage(pg);
+      } else {
+        lastError = r.reason;
       }
-    } catch {
-      // continue to category fallback
     }
   }
 
-  if (data.error || !pagesExist) {
-    const firstWord = query
-      .split(/\s+/)
-      .map((w) => w.replace(/[^A-Za-z0-9_-]/g, ''))
-      .find((w) => w.length >= 3);
-    if (firstWord) {
-      const catTitle = `Category:${firstWord.charAt(0).toUpperCase()}${firstWord.slice(1)}`;
-      const catUrl =
-        'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*' +
-        `&generator=categorymembers&gcmtitle=${encodeURIComponent(catTitle)}&gcmtype=file&gcmlimit=14` +
-        '&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280';
-      try {
-        const catData = (await fetchJsonWithTimeout(catUrl)) as WikiResponse;
-        if (!catData.error && catData.query?.pages && Object.keys(catData.query.pages).length > 0) {
-          data = catData;
-        } else if (data.error) {
-          throw new ProviderHttpError(`Wikimedia API: ${data.error.info || data.error.code || 'مشغول مؤقتاً'}`, 503);
-        }
-      } catch (fallbackErr) {
-        if (data.error) {
-          throw new ProviderHttpError(`Wikimedia API: ${data.error.info || data.error.code || 'مشغول مؤقتاً'}`, 503);
-        }
-        throw fallbackErr;
+  // 2) Run targeted canonical search queries (EN + AR + FR/alt transliterations)
+  const searchList = Array.from(
+    new Set(
+      [
+        query,
+        ...(options?.extraEnQueries || []).slice(0, 2),
+        arQuery || '',
+        options?.frQuery || '',
+      ]
+        .map((q) => String(q || '').trim())
+        .filter((q) => q.length >= 2)
+    )
+  ).slice(0, 4);
+
+  const searchTasks = await Promise.allSettled(searchList.map((q) => runSearch(q)));
+  for (const r of searchTasks) {
+    if (r.status === 'fulfilled') {
+      if (!r.value.error && r.value.query?.pages) {
+        for (const pg of Object.values(r.value.query.pages)) addPage(pg);
+      } else if (r.value.error) {
+        lastError = new ProviderHttpError(`Wikimedia API: ${r.value.error.info || r.value.error.code || 'مشغول مؤقتاً'}`, 503);
       }
-    } else if (data.error) {
-      throw new ProviderHttpError(`Wikimedia API: ${data.error.info || data.error.code || 'خطأ في البحث'}`, 503);
+    } else {
+      lastError = r.reason;
     }
+  }
+
+  if (collected.size === 0 && lastError) {
+    throw lastError instanceof Error ? lastError : new ProviderHttpError('Wikimedia API غير متاح مؤقتاً', 503);
   }
 
   const now = new Date().toISOString();
   const out: GlobalImageCandidate[] = [];
-  for (const p of Object.values(data.query?.pages || {})) {
+  for (const p of collected.values()) {
     const info = p.imageinfo?.[0];
     if (!info || !info.mime || !/^image\/(jpeg|png|webp)$/i.test(info.mime)) continue;
     const rawName = (p.title || '').replace(/^File:/i, '');
@@ -912,13 +946,14 @@ async function searchWikimedia(
 
     const w = info.width || 0;
     const h = info.height || 0;
-    if (w < 500 || h < 320) continue;
+    if (w < 320 || h < 240) continue;
 
     const desc = stripHtml(info.extmetadata?.ImageDescription?.value || '');
     const artist = stripHtml(info.extmetadata?.Artist?.value || '') || 'Wikimedia Commons';
+    const catsMeta = stripHtml(info.extmetadata?.Categories?.value || '');
     const rawLicense = stripHtml(info.extmetadata?.LicenseShortName?.value || 'CC / Wikimedia');
     const licenseUrl = stripHtml(info.extmetadata?.LicenseUrl?.value || '') || undefined;
-    const cleanTitle = stripHtml(info.extmetadata?.ObjectName?.value || rawName.replace(/\.[a-z0-9]+$/i, '')).slice(0, 120);
+    const cleanTitle = stripHtml(info.extmetadata?.ObjectName?.value || rawName.replace(/\.[a-z0-9]+$/i, '')).slice(0, 140);
 
     const { code, rights, verification } = classifyLicense(rawLicense);
     const orientation = detectOrientation(w, h);
@@ -929,7 +964,12 @@ async function searchWikimedia(
       orientation,
       preferredWide,
     });
-    const match = computeMatchScore(`${cleanTitle} ${desc}`, queriesForScore, 10);
+    const match = computeMatchScore(`${cleanTitle} ${desc} ${catsMeta}`, queriesForScore, p.matchedCategory ? 24 : 10);
+    const looksHistorical =
+      Boolean(options?.isHistorical) ||
+      /\b(18\d\d|19[0-8]\d|historic|vintage|archive|engraving|painting|portrait|black and white)\b/i.test(
+        `${cleanTitle} ${desc} ${catsMeta}`
+      );
 
     out.push({
       id: `wikimedia:${p.pageid || rawName}`,
@@ -938,7 +978,7 @@ async function searchWikimedia(
       originalPageUrl: info.descriptionurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(p.title || '')}`,
       title: cleanTitle,
       alt: cleanTitle,
-      caption: desc ? desc.slice(0, 180) : cleanTitle,
+      caption: desc ? desc.slice(0, 220) : cleanTitle,
       provider: 'wikimedia',
       sourceName: 'Wikimedia Commons',
       photographer: artist.slice(0, 100),
@@ -948,8 +988,13 @@ async function searchWikimedia(
       attributionText: `${artist.slice(0, 80)} — Wikimedia Commons (${rawLicense})`,
       rightsCategory: rights,
       editorialVerificationStatus: verification,
-      imageType: /painting|engraving|drawing|illustration/i.test(`${cleanTitle} ${desc}`) ? 'artwork' : 'documentary',
+      imageType: /painting|engraving|drawing|illustration/i.test(`${cleanTitle} ${desc}`)
+        ? 'artwork'
+        : looksHistorical
+        ? 'historical'
+        : 'documentary',
       queryMatched: query,
+      matchedCategory: p.matchedCategory,
       width: w,
       height: h,
       fileSizeBytes: info.size,
@@ -966,37 +1011,66 @@ async function searchWikimedia(
 }
 
 async function searchWikipediaPageImages(
-  lang: 'ar' | 'en',
+  lang: 'ar' | 'en' | 'fr',
   query: string,
   queriesForScore: string[],
-  preferredWide: boolean
+  preferredWide: boolean,
+  exactTitle?: string
 ): Promise<GlobalImageCandidate[]> {
-  const host = lang === 'ar' ? 'ar.wikipedia.org' : 'en.wikipedia.org';
-  const url =
-    `https://${host}/w/api.php?action=query&format=json&origin=*` +
-    `&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=12` +
-    `&prop=pageimages|extracts|info&exintro=1&explaintext=1&exchars=180` +
-    `&piprop=thumbnail|original&pithumbsize=1000&inprop=url`;
-
-  const data = (await fetchJsonWithTimeout(url)) as {
-    query?: {
-      pages?: Record<
-        string,
-        {
-          pageid?: number;
-          title?: string;
-          extract?: string;
-          fullurl?: string;
-          thumbnail?: { source?: string; width?: number; height?: number };
-          original?: { source?: string; width?: number; height?: number };
-        }
-      >;
-    };
+  const host = lang === 'ar' ? 'ar.wikipedia.org' : lang === 'fr' ? 'fr.wikipedia.org' : 'en.wikipedia.org';
+  type WpPage = {
+    pageid?: number;
+    title?: string;
+    extract?: string;
+    fullurl?: string;
+    thumbnail?: { source?: string; width?: number; height?: number };
+    original?: { source?: string; width?: number; height?: number };
   };
+  type WpResp = { query?: { pages?: Record<string, WpPage> } };
+
+  const collected = new Map<string, WpPage>();
+  const addPages = (data?: WpResp | null) => {
+    for (const p of Object.values(data?.query?.pages || {})) {
+      if (!p.title) continue;
+      collected.set(String(p.pageid || p.title), p);
+    }
+  };
+
+  // 1) Fetch exact resolved Wikipedia article first (guaranteed right identity!)
+  const tasks: Array<Promise<WpResp>> = [];
+  if (exactTitle && exactTitle.trim()) {
+    const exactUrl =
+      `https://${host}/w/api.php?action=query&format=json&origin=*&redirects=1` +
+      `&titles=${encodeURIComponent(exactTitle.trim())}` +
+      `&prop=pageimages|extracts|info&exintro=1&explaintext=1&exchars=220` +
+      `&piprop=thumbnail|original&pithumbsize=1200&inprop=url`;
+    tasks.push(fetchJsonWithTimeout(exactUrl) as Promise<WpResp>);
+  }
+
+  // 2) Also search Wikipedia for closely matching articles
+  const searchUrl =
+    `https://${host}/w/api.php?action=query&format=json&origin=*` +
+    `&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=10` +
+    `&prop=pageimages|extracts|info&exintro=1&explaintext=1&exchars=220` +
+    `&piprop=thumbnail|original&pithumbsize=1000&inprop=url`;
+  tasks.push(fetchJsonWithTimeout(searchUrl) as Promise<WpResp>);
+
+  const settled = await Promise.allSettled(tasks);
+  let hadSuccess = false;
+  let lastErr: unknown = null;
+  for (const s of settled) {
+    if (s.status === 'fulfilled') {
+      hadSuccess = true;
+      addPages(s.value);
+    } else {
+      lastErr = s.reason;
+    }
+  }
+  if (!hadSuccess && lastErr) throw lastErr;
 
   const now = new Date().toISOString();
   const out: GlobalImageCandidate[] = [];
-  for (const p of Object.values(data.query?.pages || {})) {
+  for (const p of collected.values()) {
     const origUrl = (p.original?.source || p.thumbnail?.source || '').trim();
     const thumbUrl = (p.thumbnail?.source || origUrl).trim();
     if (!origUrl || !checkSafeExternalUrl(origUrl).ok) continue;
@@ -1004,10 +1078,10 @@ async function searchWikipediaPageImages(
 
     const w = p.original?.width || p.thumbnail?.width || 0;
     const h = p.original?.height || p.thumbnail?.height || 0;
-    if (w > 0 && h > 0 && (w < 300 || h < 220)) continue;
+    if (w > 0 && h > 0 && (w < 240 || h < 180)) continue;
 
     const title = stripHtml(p.title || query).slice(0, 120);
-    const extract = stripHtml(p.extract || '').slice(0, 180);
+    const extract = stripHtml(p.extract || '').slice(0, 220);
     const orientation = detectOrientation(w, h);
     const { score: qualityScore, isHighRes } = computeQualityScore({
       width: w,
@@ -1027,12 +1101,12 @@ async function searchWikipediaPageImages(
       alt: title,
       caption: extract || title,
       provider: lang === 'ar' ? 'wikipedia_ar' : 'wikipedia_en',
-      sourceName: lang === 'ar' ? 'ويكيبيديا العربية' : 'Wikipedia (EN)',
+      sourceName: lang === 'ar' ? 'ويكيبيديا العربية' : lang === 'fr' ? 'Wikipedia (FR)' : 'Wikipedia (EN)',
       photographer: 'Wikimedia / Wikipedia',
       license: 'تحقّق من ترخيص Wikimedia في صفحة المقال',
       licenseUrl: p.fullurl,
       licenseCode: 'check_rights',
-      attributionText: `${lang === 'ar' ? 'ويكيبيديا العربية' : 'Wikipedia'} — ${title} (راجع ترخيص الملف الأصلي)`,
+      attributionText: `${lang === 'ar' ? 'ويكيبيديا العربية' : lang === 'fr' ? 'Wikipedia (FR)' : 'Wikipedia'} — ${title} (راجع ترخيص الملف الأصلي)`,
       rightsCategory: 'rights_unclear',
       editorialVerificationStatus: 'needs_rights_review',
       imageType: 'editorial',
@@ -2486,6 +2560,13 @@ async function runSingleProviderAdapter(
   ctx: {
     enQuery: string;
     arQuery: string;
+    frQuery?: string;
+    extraEnQueries?: string[];
+    commonsCategories?: string[];
+    wikiArTitle?: string;
+    wikiEnTitle?: string;
+    wikiFrTitle?: string;
+    isHistorical?: boolean;
     queriesForScore: string[];
     page: number;
     preferredWide: boolean;
@@ -2504,14 +2585,54 @@ async function runSingleProviderAdapter(
     let items: GlobalImageCandidate[] = [];
     switch (prov.id) {
       case 'wikimedia':
-        items = await searchWikimedia(ctx.enQuery, ctx.queriesForScore, ctx.page, ctx.preferredWide, ctx.arQuery);
+        items = await searchWikimedia(
+          ctx.enQuery,
+          ctx.queriesForScore,
+          ctx.page,
+          ctx.preferredWide,
+          ctx.arQuery,
+          {
+            commonsCategories: ctx.commonsCategories,
+            extraEnQueries: ctx.extraEnQueries,
+            frQuery: ctx.frQuery,
+            isHistorical: ctx.isHistorical,
+          }
+        );
         break;
       case 'wikipedia_ar':
-        items = await searchWikipediaPageImages('ar', ctx.arQuery || ctx.enQuery, ctx.queriesForScore, ctx.preferredWide);
+        items = await searchWikipediaPageImages(
+          'ar',
+          ctx.arQuery || ctx.enQuery,
+          ctx.queriesForScore,
+          ctx.preferredWide,
+          ctx.wikiArTitle
+        );
         break;
-      case 'wikipedia_en':
-        items = await searchWikipediaPageImages('en', ctx.enQuery, ctx.queriesForScore, ctx.preferredWide);
+      case 'wikipedia_en': {
+        const enItems = await searchWikipediaPageImages(
+          'en',
+          ctx.enQuery,
+          ctx.queriesForScore,
+          ctx.preferredWide,
+          ctx.wikiEnTitle
+        );
+        items = [...enItems];
+        if (ctx.frQuery || ctx.wikiFrTitle) {
+          try {
+            const frItems = await searchWikipediaPageImages(
+              'fr',
+              ctx.frQuery || ctx.enQuery,
+              ctx.queriesForScore,
+              ctx.preferredWide,
+              ctx.wikiFrTitle
+            );
+            items.push(...frItems);
+          } catch {
+            // Optional multilingual bonus; never fails EN Wikipedia
+          }
+        }
         break;
+      }
       case 'cleveland':
         items = await searchClevelandMuseum(ctx.enQuery, ctx.queriesForScore, ctx.page, ctx.preferredWide);
         break;
@@ -2694,13 +2815,20 @@ function applyCandidateFilters(
   }
 
   filtered.sort((a, b) => {
+    const aRank = a.rankScore ?? a.matchScore * 0.68 + a.qualityScore * 0.32;
+    const bRank = b.rankScore ?? b.matchScore * 0.68 + b.qualityScore * 0.32;
+    const aVerifiedBoost = a.identityStatus === 'verified' ? 18 : a.identityStatus === 'likely' ? 8 : 0;
+    const bVerifiedBoost = b.identityStatus === 'verified' ? 18 : b.identityStatus === 'likely' ? 8 : 0;
+
     if (opts.sortBy === 'highest_resolution') {
+      // Still keep verified identity ahead of uncertain matches!
+      if (aVerifiedBoost !== bVerifiedBoost) return bVerifiedBoost - aVerifiedBoost;
       return Math.max(b.width || 0, b.height || 0) - Math.max(a.width || 0, a.height || 0);
     }
     if (opts.sortBy === 'highest_quality') {
-      return b.qualityScore + b.matchScore * 0.45 - (a.qualityScore + a.matchScore * 0.45);
+      return bRank + bVerifiedBoost + b.qualityScore * 0.25 - (aRank + aVerifiedBoost + a.qualityScore * 0.25);
     }
-    return b.matchScore * 0.68 + b.qualityScore * 0.32 - (a.matchScore * 0.68 + a.qualityScore * 0.32);
+    return bRank + bVerifiedBoost - (aRank + aVerifiedBoost);
   });
 
   return { filtered, dedupRemoved };
@@ -2710,7 +2838,7 @@ export async function runGlobalImageSearch(
   req: GlobalImageSearchRequest,
   env: GlobalMediaRuntimeEnv = {}
 ): Promise<GlobalImageSearchResponse> {
-  const analysis = analyzeContentForVisualSearch({
+  const baseAnalysis = analyzeContentForVisualSearch({
     query: req.query,
     title: req.title,
     content: req.content,
@@ -2718,8 +2846,49 @@ export async function runGlobalImageSearch(
     contentType: req.contentType || (req.mode === 'news' ? 'news' : 'article'),
   });
 
-  const enQuery = analysis.bilingualQueries?.en?.[0] || analysis.searchQueries[0] || 'Baghdad Iraq heritage';
-  const arQuery = analysis.bilingualQueries?.ar?.[0] || (isArabicText(req.query || '') ? (req.query || '').trim() : '');
+  const explicitQuery = String(req.overrideEntityName || req.query || req.title || '').trim();
+  const resolvedEntity = await resolveSearchEntity({
+    query: explicitQuery || baseAnalysis.primaryTopic,
+    overrideEntityName: req.overrideEntityName,
+    overrideQueries: req.overrideQueries,
+    enableLiveWikidata: true,
+  });
+
+  const enQuery =
+    resolvedEntity.searchQueriesEn[0] ||
+    resolvedEntity.canonicalEn ||
+    baseAnalysis.bilingualQueries?.en?.[0] ||
+    explicitQuery ||
+    'Baghdad Iraq heritage';
+  const arQuery =
+    resolvedEntity.searchQueriesAr[0] ||
+    (isArabicText(resolvedEntity.canonicalAr) ? resolvedEntity.canonicalAr : '') ||
+    (isArabicText(explicitQuery) ? explicitQuery : '');
+  const frQuery = resolvedEntity.searchQueriesFr[0] || resolvedEntity.canonicalFr || undefined;
+
+  const queriesForScore = Array.from(
+    new Set([
+      ...resolvedEntity.searchQueriesEn,
+      ...resolvedEntity.searchQueriesAr,
+      ...resolvedEntity.searchQueriesFr,
+      ...(resolvedEntity.englishAliases || []).slice(0, 4),
+      ...(resolvedEntity.arabicAliases || []).slice(0, 3),
+    ])
+  ).filter(Boolean);
+
+  const analysis: ContentVisualAnalysis = {
+    ...baseAnalysis,
+    primaryTopic: resolvedEntity.canonicalAr || resolvedEntity.canonicalEn || baseAnalysis.primaryTopic,
+    entities: Array.from(new Set([resolvedEntity.canonicalAr, resolvedEntity.canonicalEn, ...baseAnalysis.entities])).filter(Boolean),
+    searchQueries: queriesForScore.slice(0, 8),
+    bilingualQueries: {
+      ar: resolvedEntity.searchQueriesAr.slice(0, 4),
+      en: resolvedEntity.searchQueriesEn.slice(0, 4),
+      fr: resolvedEntity.searchQueriesFr.slice(0, 3),
+    },
+    resolvedEntity,
+  };
+
   const page = Math.max(1, Math.min(10, Number(req.page || 1)));
   const limit = Math.max(4, Math.min(60, Number(req.limit || 24)));
   const preferredWide = req.mode === 'cover' || req.mode === 'news' || req.orientation === 'wide_news';
@@ -2740,7 +2909,14 @@ export async function runGlobalImageSearch(
       runSingleProviderAdapter(prov, {
         enQuery,
         arQuery,
-        queriesForScore: analysis.searchQueries,
+        frQuery,
+        extraEnQueries: resolvedEntity.searchQueriesEn.slice(1, 3),
+        commonsCategories: resolvedEntity.commonsCategories,
+        wikiArTitle: resolvedEntity.wikiArTitle,
+        wikiEnTitle: resolvedEntity.wikiEnTitle,
+        wikiFrTitle: resolvedEntity.wikiFrTitle,
+        isHistorical: resolvedEntity.isHistorical,
+        queriesForScore,
         page,
         preferredWide,
         env,
@@ -2768,13 +2944,31 @@ export async function runGlobalImageSearch(
     rawAll.push(...r.items);
   }
 
+  // Strictly verify identity on EVERY candidate before filtering & ranking!
+  const verifiedAll = rawAll.map((item) => verifyAndScoreCandidate(item, resolvedEntity));
+  const acceptedRaw = verifiedAll.filter(
+    (item) => item.identityStatus === 'verified' || item.identityStatus === 'likely'
+  );
+  const uncertainRaw = verifiedAll.filter((item) => item.identityStatus === 'uncertain');
+  const excludedIrrelevantCount = verifiedAll.filter((item) => item.identityStatus === 'rejected').length;
+
   const excludeSet = new Set((req.excludeUrls || []).map((u) => String(u || '').trim()).filter(Boolean));
-  const { filtered, dedupRemoved } = applyCandidateFilters(rawAll, {
+  const { filtered, dedupRemoved } = applyCandidateFilters(acceptedRaw, {
     orientation: req.orientation || 'all',
     style: req.style || 'all',
     imageType: req.imageType || 'all',
     license: req.license || 'all',
     sortBy: req.sortBy || 'relevance',
+    minWidth: Number(req.minWidth || 0),
+    excludeUrls: excludeSet,
+  });
+
+  const { filtered: lowConfidenceFiltered } = applyCandidateFilters(uncertainRaw, {
+    orientation: req.orientation || 'all',
+    style: req.style || 'all',
+    imageType: req.imageType || 'all',
+    license: req.license || 'all',
+    sortBy: 'relevance',
     minWidth: Number(req.minWidth || 0),
     excludeUrls: excludeSet,
   });
@@ -2811,12 +3005,20 @@ export async function runGlobalImageSearch(
     };
   });
 
+  // Return verified/likely results strictly first; only include uncertain if caller explicitly requested
+  const returnedResults = req.includeLowConfidence
+    ? [...filtered, ...lowConfidenceFiltered].slice(0, limit)
+    : filtered.slice(0, limit);
+
   return {
-    ok: filtered.length > 0 || warnings.length < activeProviders.length,
+    ok: returnedResults.length > 0 || lowConfidenceFiltered.length > 0 || warnings.length < activeProviders.length,
     analysis,
+    resolvedEntity,
     queriesUsed: analysis.searchQueries,
     bilingualQueries: analysis.bilingualQueries,
-    results: filtered.slice(0, limit),
+    results: returnedResults,
+    lowConfidenceResults: lowConfidenceFiltered.slice(0, 18),
+    excludedIrrelevantCount,
     totalBeforeDedup: rawAll.length,
     dedupRemoved,
     hasMore: filtered.length > limit || rawAll.length >= 16,

@@ -56,6 +56,7 @@ import type {
   MediaRightsCategory,
   MediaStyleFilter,
   PinterestSearchHandoff,
+  ResolvedSearchEntity,
 } from '../../lib/mediaStudioTypes';
 
 export interface SelectedMediaPayload {
@@ -217,14 +218,20 @@ export function GlobalImageEnginePanel({
   const [imageTypeFilter, setImageTypeFilter] = useState<MediaImageTypeFilter>('all');
   const [licenseFilter, setLicenseFilter] = useState<MediaLicenseFilter>('all');
   const [minWidth, setMinWidth] = useState<number>(0);
-  const [sortBy, setSortBy] = useState<MediaQualityFilter>('highest_quality');
+  const [sortBy, setSortBy] = useState<MediaQualityFilter>('relevance');
   const [excludedProviders, setExcludedProviders] = useState<GlobalImageProviderId[]>([]);
   const [resultSourceFilter, setResultSourceFilter] = useState<string>('all');
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [searchResults, setSearchResults] = useState<GlobalImageCandidate[]>([]);
+  const [lowConfidenceResults, setLowConfidenceResults] = useState<GlobalImageCandidate[]>([]);
+  const [showLowConfidence, setShowLowConfidence] = useState(false);
+  const [excludedIrrelevantCount, setExcludedIrrelevantCount] = useState(0);
+  const [resolvedEntity, setResolvedEntity] = useState<ResolvedSearchEntity | null>(null);
+  const [entityOverrideDraft, setEntityOverrideDraft] = useState('');
+  const [editingEntity, setEditingEntity] = useState(false);
   const [searchAnalysis, setSearchAnalysis] = useState<ContentVisualAnalysis | null>(null);
-  const [bilingualQueries, setBilingualQueries] = useState<{ ar: string[]; en: string[] } | null>(null);
+  const [bilingualQueries, setBilingualQueries] = useState<{ ar: string[]; en: string[]; fr?: string[] } | null>(null);
   const [pinterestHandoff, setPinterestHandoff] = useState<PinterestSearchHandoff | null>(null);
   const [searchWarnings, setSearchWarnings] = useState<string[]>([]);
   const [dedupStats, setDedupStats] = useState<{ totalBefore: number; removed: number } | null>(
@@ -335,12 +342,13 @@ export function GlobalImageEnginePanel({
     void loadLibrary();
   }, [loadProviders, loadAiConfig, loadLibrary]);
 
-  const runSearch = async (targetPage = 1, append = false) => {
+  const runSearch = async (targetPage = 1, append = false, overrideEntityName?: string) => {
     if (append) {
       setLoadingMore(true);
     } else {
       setSearching(true);
       setSearchWarnings([]);
+      setShowLowConfidence(false);
     }
     try {
       const res = await searchGlobalImages({
@@ -357,13 +365,22 @@ export function GlobalImageEnginePanel({
         sortBy,
         providers: enabledProviders.length > 0 ? enabledProviders : undefined,
         excludeProviders: excludedProviders.length > 0 ? excludedProviders : undefined,
+        overrideEntityName: overrideEntityName?.trim() || undefined,
         page: targetPage,
         limit: 24,
       });
       setSearchAnalysis(res.analysis);
+      setResolvedEntity(res.resolvedEntity || res.analysis?.resolvedEntity || null);
+      setEntityOverrideDraft(res.resolvedEntity?.canonicalAr || res.resolvedEntity?.canonicalEn || searchQuery.trim());
+      setEditingEntity(false);
       setBilingualQueries(res.bilingualQueries || null);
       setPinterestHandoff(res.pinterestHandoff || null);
       setSearchWarnings(res.warnings || []);
+      setExcludedIrrelevantCount(res.excludedIrrelevantCount || 0);
+      setLowConfidenceResults(append ? (prev) => {
+        const seen = new Set(prev.map((p) => p.url));
+        return [...prev, ...(res.lowConfidenceResults || []).filter((r) => !seen.has(r.url))];
+      } : res.lowConfidenceResults || []);
       setDedupStats({ totalBefore: res.totalBeforeDedup, removed: res.dedupRemoved });
       setPage(res.page);
       setHasMore(res.hasMore);
@@ -375,7 +392,12 @@ export function GlobalImageEnginePanel({
         return [...prev, ...res.results.filter((r) => !seen.has(r.url))];
       });
       if (!append && res.results.length === 0) {
-        toast('لم يُعثر على نتائج مطابقة في المصادر المفعّلة حالياً. جرّب عبارة أخرى أو فعّل مصادر إضافية.', 'info');
+        toast(
+          (res.lowConfidenceResults?.length || 0) > 0
+            ? 'لم تُعثر على نتائج عالية الثقة، ولكن توجد نتائج غير مؤكدة الهوية للمراجعة اليدوية أدناه.'
+            : 'لم يُعثر على نتائج مطابقة لهوية الموضوع في المصادر المفعّلة حالياً. جرّب تعديل الاسم أو تفعيل مصادر أخرى.',
+          'info'
+        );
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تنفيذ البحث العالمي عن الصور.', 'error');
@@ -949,9 +971,104 @@ export function GlobalImageEnginePanel({
             )}
           </div>
 
-          {/* Analysis, Bilingual Queries & Source Filter */}
+          {/* Entity Understanding, Bilingual Queries & Source Filter */}
           {searchAnalysis && (
-            <div className="p-3 rounded-xl bg-surface-subtle hairline text-xs text-ink-secondary space-y-2">
+            <div className="p-3.5 rounded-xl bg-surface-subtle hairline text-xs text-ink-secondary space-y-2.5">
+              {resolvedEntity && (
+                <div className="space-y-2 pb-2 border-b border-border/50">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-soft text-accent">
+                          {resolvedEntity.entityKindLabelAr}
+                        </span>
+                        <strong className="text-ink text-xs">{resolvedEntity.canonicalAr}</strong>
+                        {resolvedEntity.canonicalEn && resolvedEntity.canonicalEn !== resolvedEntity.canonicalAr && (
+                          <span className="text-[11px] font-mono text-ink-muted" dir="ltr">
+                            ({resolvedEntity.canonicalEn})
+                          </span>
+                        )}
+                        {resolvedEntity.canonicalFr && (
+                          <span className="text-[10px] font-mono text-ink-muted" dir="ltr">
+                            · FR: {resolvedEntity.canonicalFr}
+                          </span>
+                        )}
+                        {resolvedEntity.historicalPeriod && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/15 text-amber-800 dark:text-amber-300 font-medium">
+                            {resolvedEntity.historicalPeriod}
+                          </span>
+                        )}
+                        <span className="text-[10px] text-ink-muted">
+                          ({resolvedEntity.resolutionSource === 'curated+wikidata'
+                            ? 'قاموس موثّق + Wikidata'
+                            : resolvedEntity.resolutionSource === 'curated'
+                            ? 'قاموس موثّق'
+                            : resolvedEntity.resolutionSource === 'wikidata'
+                            ? 'Wikidata مباشر'
+                            : 'بحث مباشر بالنص'})
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-ink-secondary leading-relaxed">
+                        {resolvedEntity.contextAr}
+                      </p>
+                      {resolvedEntity.disambiguationNoteAr && (
+                        <p className="text-[10px] text-ink-muted">
+                          ضبط الهوية: {resolvedEntity.disambiguationNoteAr}
+                        </p>
+                      )}
+                      {(resolvedEntity.englishAliases.length > 0 || resolvedEntity.commonsCategories.length > 0) && (
+                        <p className="text-[10px] text-ink-muted">
+                          صيغ البحث المعتمدة:{' '}
+                          <span dir="ltr" className="font-mono">
+                            {resolvedEntity.englishAliases.slice(0, 4).join(' · ')}
+                          </span>
+                          {resolvedEntity.commonsCategories.length > 0 && (
+                            <>
+                              {' '}| تصنيف الأرشيف:{' '}
+                              <span dir="ltr" className="font-mono text-emerald-700 dark:text-emerald-300">
+                                {resolvedEntity.commonsCategories.slice(0, 2).join(', ')}
+                              </span>
+                            </>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingEntity((prev) => !prev)}
+                      className="px-2.5 py-1 rounded-lg bg-canvas hover:bg-accent-soft text-[11px] font-semibold text-ink hover:text-accent border border-border cursor-pointer shrink-0"
+                    >
+                      {editingEntity ? 'إلغاء' : 'تعديل الاسم / إعادة البحث'}
+                    </button>
+                  </div>
+                  {editingEntity && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={entityOverrideDraft}
+                        onChange={(e) => setEntityOverrideDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && entityOverrideDraft.trim()) {
+                            e.preventDefault();
+                            void runSearch(1, false, entityOverrideDraft.trim());
+                          }
+                        }}
+                        placeholder="عدّل اسم الشخصية أو الموضوع لإعادة البحث بدقة..."
+                        className="flex-1 min-w-[200px] min-h-[34px] px-3 rounded-lg bg-canvas hairline text-xs text-ink"
+                      />
+                      <button
+                        type="button"
+                        disabled={searching || !entityOverrideDraft.trim()}
+                        onClick={() => void runSearch(1, false, entityOverrideDraft.trim())}
+                        className="min-h-[34px] px-3.5 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        إعادة البحث بدقة
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span>
@@ -959,12 +1076,18 @@ export function GlobalImageEnginePanel({
                   </span>
                   {bilingualQueries && (bilingualQueries.ar.length > 0 || bilingualQueries.en.length > 0) && (
                     <span className="text-ink-muted text-[11px]">
-                      (عربي: {bilingualQueries.ar.slice(0, 2).join(' · ') || '—'} | EN: {bilingualQueries.en.slice(0, 2).join(' · ') || '—'})
+                      (عربي: {bilingualQueries.ar.slice(0, 2).join(' · ') || '—'} | EN: {bilingualQueries.en.slice(0, 2).join(' · ') || '—'}
+                      {bilingualQueries.fr?.length ? ` | FR: ${bilingualQueries.fr.slice(0, 1).join(' · ')}` : ''})
                     </span>
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                  <span className="font-semibold text-ink">{displayedResults.length} / {searchResults.length} نتيجة</span>
+                  <span className="font-semibold text-ink">{displayedResults.length} / {searchResults.length} نتيجة موثّقة</span>
+                  {excludedIrrelevantCount > 0 && (
+                    <span className="text-rose-700 dark:text-rose-300 font-semibold">
+                      استُبعد {excludedIrrelevantCount} غير مرتبط
+                    </span>
+                  )}
                   {highResCount > 0 && (
                     <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
                       {highResCount} عالية الدقة (≥1600px)
@@ -1130,10 +1253,25 @@ export function GlobalImageEnginePanel({
                                 {vBadge.label}
                               </span>
                             )}
+                            {item.identityStatus === 'verified' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                                هوية موثّقة
+                              </span>
+                            )}
+                            {item.identityStatus === 'likely' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                                مطابقة مرجحة
+                              </span>
+                            )}
                             <span className="text-[10px] text-ink-muted">
-                              تطابق {item.matchScore}%
+                              تطابق {item.identityConfidence ?? item.matchScore}%
                             </span>
                           </div>
+                          {item.entityMatchReason && (
+                            <p className="text-[10px] text-ink-muted line-clamp-1">
+                              {item.entityMatchReason}
+                            </p>
+                          )}
                           {item.photographer && (
                             <p className="text-[11px] text-ink-secondary line-clamp-1">
                               المصوّر/المصدر: {item.photographer}
@@ -1250,6 +1388,95 @@ export function GlobalImageEnginePanel({
                 </p>
               </div>
             )
+          )}
+
+          {lowConfidenceResults.length > 0 && (
+            <div className="ios-card p-3.5 border border-amber-500/25 bg-amber-500/5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-amber-900 dark:text-amber-200">
+                  <strong>نتائج منخفضة الثقة / غير مؤكدة الهوية ({lowConfidenceResults.length}):</strong>{' '}
+                  <span className="text-[11px] opacity-85">
+                    مفصولة عن النتائج الرئيسية لمنع عرض صور غير مرتبطة — راجعها يدوياً قبل الاعتماد.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLowConfidence((v) => !v)}
+                  className="px-3 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 text-[11px] font-semibold cursor-pointer"
+                >
+                  {showLowConfidence ? 'إخفاء' : 'عرض للمراجعة اليدوية'}
+                </button>
+              </div>
+              {showLowConfidence && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {lowConfidenceResults.map((item) => {
+                    const safeImgUrl = isSafeHttpUrl(item.thumbUrl) ? item.thumbUrl : isSafeHttpUrl(item.url) ? item.url : '';
+                    return (
+                      <div key={item.id} className="rounded-xl bg-canvas hairline overflow-hidden flex flex-col justify-between">
+                        <div>
+                          <div className="relative aspect-[16/10] bg-surface-subtle overflow-hidden">
+                            {safeImgUrl && (
+                              <img
+                                src={safeImgUrl}
+                                alt={item.alt}
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                onClick={() => setLightboxItem(item)}
+                                className="w-full h-full object-cover cursor-zoom-in opacity-90"
+                              />
+                            )}
+                            <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px]">
+                              {item.sourceName}
+                            </span>
+                          </div>
+                          <div className="p-2.5 space-y-1">
+                            <p className="text-[11px] font-semibold text-ink line-clamp-2">{item.title}</p>
+                            <p className="text-[10px] text-amber-800 dark:text-amber-300">
+                              ثقة منخفضة ({item.identityConfidence ?? item.matchScore}%) — {item.entityMatchReason || 'هوية غير مؤكدة'}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="p-2.5 pt-0 flex gap-1.5">
+                          {isSafeHttpUrl(item.originalPageUrl) && (
+                            <a
+                              href={item.originalPageUrl}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              className="px-2.5 py-1 rounded-lg bg-surface-subtle text-[10px] font-semibold text-ink-secondary hover:text-ink inline-flex items-center gap-1"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              <span>تحقّق من المصدر</span>
+                            </a>
+                          )}
+                          {onSelectImage && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectImage({
+                                  url: item.url,
+                                  alt: item.alt,
+                                  caption: item.caption || item.title,
+                                  license: item.license,
+                                  attribution: item.attributionText,
+                                  rightsCategory: item.rightsCategory,
+                                  sourceName: item.sourceName,
+                                  width: item.width,
+                                  height: item.height,
+                                });
+                                toast('تم اختيار الصورة بعد المراجعة اليدوية.', 'info');
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-amber-600/90 text-white text-[10px] font-semibold cursor-pointer"
+                            >
+                              اعتماد يدوياً
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}

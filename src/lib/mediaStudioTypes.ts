@@ -125,7 +125,52 @@ export interface GlobalImageCandidate {
   matchScore: number;
   qualityScore: number;
   relevanceReason: string;
+  identityStatus?: 'verified' | 'likely' | 'uncertain' | 'rejected';
+  identityConfidence?: number;
+  entityMatchReason?: string;
+  matchedCategory?: string;
+  rankScore?: number;
+  sourceReliabilityScore?: number;
   fetchedAt: string;
+}
+
+export type ResolvedEntityKind =
+  | 'person'
+  | 'place'
+  | 'monument'
+  | 'event'
+  | 'historical_topic'
+  | 'work'
+  | 'theme';
+
+export interface ResolvedSearchEntity {
+  originalQuery: string;
+  entityKind: ResolvedEntityKind;
+  entityKindLabelAr: string;
+  canonicalAr: string;
+  canonicalEn: string;
+  canonicalFr?: string;
+  arabicAliases: string[];
+  englishAliases: string[];
+  otherAliases: string[];
+  historicalPeriod?: string;
+  contextAr: string;
+  disambiguationNoteAr?: string;
+  keywords: string[];
+  excludeTerms: string[];
+  commonsCategories: string[];
+  wikiArTitle?: string;
+  wikiEnTitle?: string;
+  wikiFrTitle?: string;
+  wikidataId?: string;
+  searchQueriesAr: string[];
+  searchQueriesEn: string[];
+  searchQueriesFr: string[];
+  anchorTokenGroups: string[][];
+  isHistorical: boolean;
+  isIraqiOrArab: boolean;
+  resolutionSource: 'curated' | 'wikidata' | 'curated+wikidata' | 'fallback';
+  resolutionConfidence: 'high' | 'medium' | 'low';
 }
 
 export interface PinterestSearchLink {
@@ -155,7 +200,9 @@ export interface ContentVisualAnalysis {
   bilingualQueries?: {
     ar: string[];
     en: string[];
+    fr?: string[];
   };
+  resolvedEntity?: ResolvedSearchEntity;
 }
 
 export interface GlobalImageSearchRequest {
@@ -174,6 +221,9 @@ export interface GlobalImageSearchRequest {
   excludeProviders?: GlobalImageProviderId[];
   minWidth?: number;
   excludeUrls?: string[];
+  overrideEntityName?: string;
+  overrideQueries?: string[];
+  includeLowConfidence?: boolean;
   page?: number;
   limit?: number;
 }
@@ -181,12 +231,16 @@ export interface GlobalImageSearchRequest {
 export interface GlobalImageSearchResponse {
   ok: boolean;
   analysis: ContentVisualAnalysis;
+  resolvedEntity?: ResolvedSearchEntity;
   queriesUsed: string[];
   bilingualQueries?: {
     ar: string[];
     en: string[];
+    fr?: string[];
   };
   results: GlobalImageCandidate[];
+  lowConfidenceResults?: GlobalImageCandidate[];
+  excludedIrrelevantCount?: number;
   totalBeforeDedup: number;
   dedupRemoved: number;
   hasMore: boolean;
