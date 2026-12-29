@@ -174,12 +174,24 @@ export async function runStudioBatchItemAction(
   batchId: string,
   itemId: string,
   payload: {
-    action: 'generate' | 'regenerate' | 'exclude' | 'restore' | 'set_image' | 'set_cover' | 'edit';
+    action: 'generate' | 'regenerate' | 'expand' | 'exclude' | 'restore' | 'set_image' | 'set_cover' | 'edit';
     imageUrl?: string;
     imageRightsStatus?: string;
     savedCoverUrl?: string;
     title?: string;
     summary?: string;
+    existingTitle?: string;
+    existingSummary?: string;
+    existingBlocks?: Array<{
+      block_type: 'paragraph' | 'heading' | 'quote' | 'list' | 'image';
+      title?: string;
+      text?: string;
+      items?: string[];
+      url?: string;
+      alt?: string;
+      caption?: string;
+    }>;
+    targetWordCount?: number;
   }
 ): Promise<EditorialStudioBatch> {
   const data = await fetchStudioJson<{ ok: boolean; batch?: EditorialStudioBatch; error?: string }>(

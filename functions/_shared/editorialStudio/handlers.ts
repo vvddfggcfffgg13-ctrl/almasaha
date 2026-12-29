@@ -284,23 +284,40 @@ export async function handleEditorialStudioBatchItemActionRequest(
     const va = { userId: auth.session.userId, accessToken: auth.session.token };
 
     const parsed = await readBody<{
-      action?: 'generate' | 'regenerate' | 'exclude' | 'restore' | 'set_image' | 'set_cover' | 'edit';
+      action?: 'generate' | 'regenerate' | 'expand' | 'exclude' | 'restore' | 'set_image' | 'set_cover' | 'edit';
       imageUrl?: string;
       imageRightsStatus?: string;
       savedCoverUrl?: string;
       title?: string;
       summary?: string;
+      existingTitle?: string;
+      existingSummary?: string;
+      existingBlocks?: Array<{
+        block_type: 'paragraph' | 'heading' | 'quote' | 'list' | 'image';
+        title?: string;
+        text?: string;
+        items?: string[];
+        url?: string;
+        alt?: string;
+        caption?: string;
+      }>;
+      targetWordCount?: number;
     }>(request);
     if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400);
     const body = parsed.data;
 
-    if (body.action === 'generate' || body.action === 'regenerate') {
+    if (body.action === 'generate' || body.action === 'regenerate' || body.action === 'expand') {
       const batch = await generateSingleBatchItem({
         env,
         vaultAuth: va,
         batchId,
         itemId,
         regenerate: body.action === 'regenerate',
+        expand: body.action === 'expand',
+        existingTitle: body.existingTitle,
+        existingSummary: body.existingSummary,
+        existingBlocks: body.existingBlocks,
+        targetWordCount: body.targetWordCount,
       });
       if (!batch) return json({ ok: false, error: 'الدفعة أو المادة غير موجودة.' }, 404);
       return json({ ok: true, batch });

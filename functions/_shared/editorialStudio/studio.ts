@@ -130,6 +130,38 @@ const ARTICLE_JSON_SCHEMA: Record<string, unknown> = {
   required: ['title', 'summary', 'blocks'],
 };
 
+const CONTINUATION_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    blocks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          block_type: { type: 'string' },
+          title: { type: 'string' },
+          text: { type: 'string' },
+          items: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['block_type'],
+      },
+    },
+    sources: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          source_name: { type: 'string' },
+          title: { type: 'string' },
+          url: { type: 'string' },
+        },
+        required: ['source_name', 'title'],
+      },
+    },
+  },
+  required: ['blocks'],
+};
+
 function getSupabaseCfg(env: StudioEnv): { url: string; serviceRole: string; anonKey: string } | null {
   const url = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const anonKey = (env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim();
@@ -519,9 +551,11 @@ export function validateBatchArticleContent(item: {
   summary: string;
   blocks: EditorialStudioBatchItem['blocks'];
   targetWordCount: number;
-}): { complete: boolean; wordCount: number; issues: string[] } {
+}): { complete: boolean; meetsTarget: boolean; wordCount: number; issues: string[] } {
   const issues: string[] = [];
   const wordCount = countArabicWords(item.blocks);
+  const target = Math.max(100, Number(item.targetWordCount) || 1000);
+  const meetsTarget = wordCount >= target;
   if (!item.title || item.title.trim().length < 4) {
     issues.push('عنوان المقال مفقود أو قصير جداً.');
   }
@@ -530,11 +564,14 @@ export function validateBatchArticleContent(item: {
   }
   if (wordCount < 60) {
     issues.push(`المادة غير مكتملة (${wordCount} كلمة فقط).`);
-  } else if (wordCount < Math.round(item.targetWordCount * 0.7)) {
-    issues.push(`عدد الكلمات (${wordCount}) أقل من الحد المطلوب (${item.targetWordCount}).`);
+  } else if (!meetsTarget) {
+    issues.push(
+      `المقال ناقص عن الحد الأدنى (${wordCount} من أصل ${target} كلمة) — يمكنك استكماله لاحقاً دون إعادة كتابته.`
+    );
   }
   return {
     complete: Boolean(item.title.trim().length >= 4 && item.blocks.length > 0 && wordCount >= 60),
+    meetsTarget,
     wordCount,
     issues,
   };
@@ -799,92 +836,71 @@ export function evaluatePublishGates(
   };
 }
 
-async function saveBatchItemDraftToSupabase(
-  env: StudioEnv,
+function sanitizeBlocks(rawBlocks: unknown): EditorialStudioBatchItem['blocks'] {
+  if (!Array.isArray(rawBlocks)) return [];
+  return (rawBlocks as Array<Record<string, unknown>>)
+    .map((b) => {
+      const block_type: EditorialStudioBatchItem['blocks'][number]['block_type'] =
+        b?.block_type === 'heading' || b?.block_type === 'quote' || b?.block_type === 'list'
+          ? b.block_type
+          : 'paragraph';
+      return {
+        block_type,
+        title: typeof b?.title === 'string' ? b.title.trim() : undefined,
+        text: typeof b?.text === 'string' ? b.text.trim() : undefined,
+        items: Array.isArray(b?.items) ? b.items.map(String).map((s) => s.trim()).filter(Boolean) : undefined,
+      };
+    })
+    .filter((b) => b.text || b.title || (b.items && b.items.length > 0));
+}
+
+function sanitizeSources(rawSources: unknown): EditorialStudioBatchItem['sources'] {
+  if (!Array.isArray(rawSources)) return [];
+  return (rawSources as Array<Record<string, unknown>>)
+    .map((s) => ({
+      source_name: String(s?.source_name || '').trim(),
+      title: String(s?.title || '').trim(),
+      url:
+        typeof s?.url === 'string' && /^https?:\/\//i.test(s.url.trim())
+          ? s.url.trim()
+          : '',
+    }))
+    .filter((s) => s.title || s.source_name);
+}
+
+function blocksSnippetForContinuation(blocks: EditorialStudioBatchItem['blocks']): string {
+  return blocks
+    .map((b) => {
+      if (b.block_type === 'heading') return `## ${b.title || b.text || ''}`;
+      if (b.block_type === 'quote') return `> ${b.text || ''}`;
+      if (b.block_type === 'list' && b.items?.length) return b.items.map((x) => `- ${x}`).join('\n');
+      return b.text || b.title || '';
+    })
+    .filter(Boolean)
+    .join('\n\n')
+    .slice(-6000);
+}
+
+/**
+ * Independent draft persistence (ZERO writes to Supabase `articles` table).
+ * Marks the item with a local draft identifier so the browser IndexedDB store
+ * persists the full article without ever touching database schema or columns.
+ */
+async function saveBatchItemToIndependentStudioDraft(
+  _env: StudioEnv,
   item: EditorialStudioBatchItem,
-  vaultAuth?: VaultAuthContext
+  _vaultAuth?: VaultAuthContext
 ): Promise<{ ok: boolean; articleId?: string; slug?: string; error?: string }> {
-  const cfg = getSupabaseCfg(env);
-  if (!cfg) {
-    return {
-      ok: false,
-      error: 'Supabase غير متصل في هذه البيئة؛ بقيت المسودة محفوظة داخل سجل الاستوديو فقط.',
-    };
-  }
-  try {
-    const hdrs = dbHeaders(env, vaultAuth);
-    let categoryId: string | null = null;
-    try {
-      const catRes = await fetchWithTimeout(
-        `${cfg.url}/rest/v1/categories?slug=eq.${encodeURIComponent(item.categorySlug)}&select=id&limit=1`,
-        { method: 'GET', headers: hdrs }
-      );
-      const catParsed = await readResponseJsonSafely<Array<{ id?: string }>>(catRes);
-      if (catParsed.ok && Array.isArray(catParsed.data)) {
-        categoryId = catParsed.data[0]?.id ?? null;
-      }
-    } catch {
-      categoryId = null;
-    }
-
-    const slug = item.savedSlug || slugifyArabicTitle(item.title);
-    const payload = {
-      title: item.title,
-      slug,
-      subtitle: item.subtitle || null,
-      excerpt: item.summary.slice(0, 320),
-      kind:
-        item.domain === 'studies'
-          ? 'study'
-          : item.domain === 'investigations'
-          ? 'investigation'
-          : 'article',
-      status: 'draft', // STRICT: ALWAYS draft
-      category_id: categoryId,
-      cover_image_url: item.coverBlueprint?.savedCoverUrl || item.imageUrl || null,
-      reading_time_minutes: Math.max(2, Math.round(item.wordCount / 180)),
-      body_blocks: item.blocks.map((b, i) => ({
-        id: `studio-blk-${i}`,
-        block_order: i,
-        block_type: b.block_type,
-        content: {
-          title: b.title,
-          text: b.text,
-          items: b.items,
-          url: b.url,
-          alt: b.alt,
-          caption: b.caption,
-        },
-      })),
-    };
-
-    const res = await fetchWithTimeout(`${cfg.url}/rest/v1/articles`, {
-      method: 'POST',
-      headers: { ...hdrs, Prefer: 'return=representation' },
-      body: JSON.stringify(payload),
-    });
-    const parsed = await readResponseJsonSafely<Array<{ id?: string; slug?: string }>>(
-      res,
-      'تعذّر حفظ المسودة في قاعدة البيانات.'
-    );
-    if (!parsed.ok) {
-      return { ok: false, error: parsed.error || `تعذّر حفظ المسودة (HTTP ${res.status}).` };
-    }
-    const created = Array.isArray(parsed.data) ? parsed.data[0] : null;
-    return {
-      ok: true,
-      articleId: created?.id,
-      slug: created?.slug || slug,
-    };
-  } catch (err) {
-    const isTimeout = (err as { name?: string })?.name === 'AbortError';
-    return {
-      ok: false,
-      error: isTimeout
-        ? 'انتهت مهلة حفظ المسودة في قاعدة البيانات.'
-        : redactSecretsForLog(err instanceof Error ? err.message : 'تعذّر حفظ المسودة.'),
-    };
-  }
+  const slug = item.savedSlug || slugifyArabicTitle(item.title || item.plannedTopic);
+  const articleId =
+    item.savedArticleId && item.savedArticleId.startsWith('local_draft_')
+      ? item.savedArticleId
+      : `local_draft_${item.id}`;
+  return {
+    ok: true,
+    articleId,
+    slug,
+  };
 }
 
 export async function generateSingleBatchItem(params: {
@@ -893,6 +909,11 @@ export async function generateSingleBatchItem(params: {
   batchId: string;
   itemId: string;
   regenerate?: boolean;
+  expand?: boolean;
+  existingTitle?: string;
+  existingSummary?: string;
+  existingBlocks?: EditorialStudioBatchItem['blocks'];
+  targetWordCount?: number;
   aiRunner?: StudioAiRunner;
   dbSaveFn?: StudioDraftSaver;
 }): Promise<EditorialStudioBatch | null> {
@@ -910,6 +931,12 @@ export async function generateSingleBatchItem(params: {
 
   if (item.status === 'excluded') return batch;
 
+  const effectiveTarget = Math.max(
+    400,
+    Math.min(4000, Math.round(Number(params.targetWordCount || item.targetWordCount || 1000)))
+  );
+  item.targetWordCount = effectiveTarget;
+
   item.status = 'generating';
   item.error = undefined;
   item.updatedAt = new Date().toISOString();
@@ -918,81 +945,136 @@ export async function generateSingleBatchItem(params: {
 
   try {
     const domainMeta = getDomainMeta(item.domain);
+    let title = (params.existingTitle || item.title || item.plannedTopic).trim().slice(0, 180);
+    let subtitle = (item.subtitle || '').trim().slice(0, 260);
+    let summary = (params.existingSummary || item.summary || '').trim().slice(0, 420);
+    let blocks: EditorialStudioBatchItem['blocks'] = [];
+    let sources: EditorialStudioBatchItem['sources'] = Array.isArray(item.sources) ? [...item.sources] : [];
+    let imageKeywords: string[] = [];
 
-    // Stage 6: Generate Article
-    const aiRes = await callStudioAiJsonWithRetry({
-      env: params.env,
-      vaultAuth: params.vaultAuth,
-      systemInstruction:
-        `أنت كاتب ومحرر أول في مجلة المساحة (ALMASAHA). النبرة التحريرية: ${settings.editorialVoice}. ` +
-        `الجمهور المستهدف: ${settings.targetAudience}. أسلوب الكتابة: ${settings.writingStyle}. ` +
-        'قواعد صارمة: لا تكرر قوالب المقدمة والخاتمة. فرّق بين الحقائق والآراء. لا تختلق مراجع أو روابط URL وهمية (اترك url فارغاً "" إن لم تكن متأكداً 100%). ' +
-        'أعد JSON صالحاً فقط بالشكل: ' +
-        '{"title":"...","subtitle":"...","summary":"...","blocks":[{"block_type":"paragraph|heading|quote|list","text":"...","title":"..."}],"sources":[{"source_name":"...","title":"...","url":""}],"imageKeywords":["..."]}',
-      prompt:
-        `اكتب مادة تحريرية عميقة ومختلفة في مجال «${domainMeta.labelAr}».\n` +
-        `الموضوع المقترح: ${item.plannedTopic}\n` +
-        `زاوية المعالجة: ${item.angleNote}\n` +
-        `الحد الأدنى المطلوب للكلمات: ${item.targetWordCount} كلمة على الأقل.\n` +
-        (params.regenerate
-          ? 'أعد كتابتها بعنوان ومدخل تحريري جديدين مختلفين عن الصياغة السابقة.'
-          : ''),
-      jsonSchema: ARTICLE_JSON_SCHEMA,
-      taskMode: 'editor_long',
-      timeoutMs: 75_000,
-      maxRetries: 2,
-      aiRunner: params.aiRunner,
-    });
+    const incomingExistingBlocks = sanitizeBlocks(params.existingBlocks);
+    const hasSeedBlocksForExpand = Boolean(
+      params.expand && (incomingExistingBlocks.length > 0 || (item.blocks && item.blocks.length > 0))
+    );
 
-    if (!aiRes.ok) {
-      throw new Error(aiRes.error);
+    if (hasSeedBlocksForExpand) {
+      // Preserve existing content and ONLY append new depth via continuation
+      blocks = incomingExistingBlocks.length > 0 ? incomingExistingBlocks : [...item.blocks];
+    } else {
+      // Stage 6: Generate initial article
+      const aiRes = await callStudioAiJsonWithRetry({
+        env: params.env,
+        vaultAuth: params.vaultAuth,
+        systemInstruction:
+          `أنت كاتب ومحرر أول في مجلة المساحة (ALMASAHA). النبرة التحريرية: ${settings.editorialVoice}. ` +
+          `الجمهور المستهدف: ${settings.targetAudience}. أسلوب الكتابة: ${settings.writingStyle}. ` +
+          'قواعد صارمة: لا تكرر قوالب المقدمة والخاتمة. فرّق بين الحقائق والآراء. لا تختلق مراجع أو روابط URL وهمية (اترك url فارغاً "" إن لم تكن متأكداً 100%). ' +
+          `اكتب مقالاً غنياً ومعمّقاً لا يقل عن ${effectiveTarget} كلمة فعلياً. ` +
+          'أعد JSON صالحاً فقط بالشكل: ' +
+          '{"title":"...","subtitle":"...","summary":"...","blocks":[{"block_type":"paragraph|heading|quote|list","text":"...","title":"..."}],"sources":[{"source_name":"...","title":"...","url":""}],"imageKeywords":["..."]}',
+        prompt:
+          `اكتب مادة تحريرية عميقة ومختلفة في مجال «${domainMeta.labelAr}».\n` +
+          `الموضوع المقترح: ${item.plannedTopic}\n` +
+          `زاوية المعالجة: ${item.angleNote}\n` +
+          `الحد الأدنى الإلزامي للكلمات: ${effectiveTarget} كلمة على الأقل (وزّع المحتوى على محاور فرعية وفقرات تحليلية ثرية وأمثلة ملموسة).\n` +
+          (params.regenerate
+            ? 'أعد كتابتها بعنوان ومدخل تحريري جديدين مختلفين عن الصياغة السابقة.'
+            : ''),
+        jsonSchema: ARTICLE_JSON_SCHEMA,
+        taskMode: 'editor_long',
+        timeoutMs: 75_000,
+        maxRetries: 2,
+        aiRunner: params.aiRunner,
+      });
+
+      if (!aiRes.ok) {
+        throw new Error(aiRes.error);
+      }
+
+      const parsed = aiRes.data;
+      if (!parsed.title || !Array.isArray(parsed.blocks)) {
+        throw new Error('لم يُرجع النموذج هيكلاً تحريرياً صالحاً (العنوان أو الفقرات مفقودة).');
+      }
+
+      blocks = sanitizeBlocks(parsed.blocks);
+      sources = sanitizeSources(parsed.sources);
+      imageKeywords = Array.isArray(parsed.imageKeywords) ? parsed.imageKeywords.map(String) : [];
+      title = String(parsed.title).trim().slice(0, 180);
+      subtitle = String(parsed.subtitle || '').trim().slice(0, 260);
+      summary = String(parsed.summary || '').trim().slice(0, 420);
     }
 
-    const parsed = aiRes.data;
-    if (!parsed.title || !Array.isArray(parsed.blocks)) {
-      throw new Error('لم يُرجع النموذج هيكلاً تحريرياً صالحاً (العنوان أو الفقرات مفقودة).');
+    // Continuation / Expansion rounds (up to 2) if wordCount < targetWordCount
+    let currentWords = countArabicWords(blocks);
+    let continuationRound = 0;
+    const maxContinuationRounds = 2;
+
+    while (currentWords < effectiveTarget && continuationRound < maxContinuationRounds && blocks.length > 0) {
+      continuationRound += 1;
+      const missingWords = Math.max(200, effectiveTarget - currentWords);
+      const contRes = await callStudioAiJsonWithRetry({
+        env: params.env,
+        vaultAuth: params.vaultAuth,
+        systemInstruction:
+          `أنت كاتب ومحرر أول في مجلة المساحة (ALMASAHA). النبرة التحريرية: ${settings.editorialVoice}. ` +
+          'مهمتك استكمال وتعميق مقال غير مكتمل دون إعادة كتابته من البداية ودون تكرار العنوان أو المقدمة أو الفقرات السابقة. ' +
+          'أضف فقرات ومحاور تحليلية جديدة تُلحق مباشرةً بنهاية النص الموجود. ' +
+          'أعد JSON صالحاً فقط بالشكل: {"blocks":[{"block_type":"heading|paragraph|quote|list","title":"...","text":"..."}],"sources":[{"source_name":"...","title":"...","url":""}]}',
+        prompt:
+          `عنوان المقال الحالي: ${title}\n` +
+          `المجال: ${domainMeta.labelAr}\n` +
+          `عدد الكلمات الحالي: ${currentWords} كلمة.\n` +
+          `الحد الأدنى المطلوب: ${effectiveTarget} كلمة.\n` +
+          `المطلوب إضافته الآن (فقرات جديدة تُلحق بالنص دون إعادة كتابة ما سبق): ما لا يقل عن ${missingWords + 120} كلمة جديدة متماسكة ومعمّقة.\n\n` +
+          `آخر جزء من المقال الحالي للاستكمال السلس:\n${blocksSnippetForContinuation(blocks)}`,
+        jsonSchema: CONTINUATION_JSON_SCHEMA,
+        taskMode: 'editor_long',
+        timeoutMs: 75_000,
+        maxRetries: 1,
+        aiRunner: params.aiRunner,
+      });
+
+      if (!contRes.ok) {
+        batch.logs.unshift({
+          at: new Date().toISOString(),
+          level: 'warn',
+          message: `تعذّر استكمال المقال «${title}» في الجولة ${continuationRound}: ${contRes.error}`,
+        });
+        break;
+      }
+
+      const appendedBlocks = sanitizeBlocks(contRes.data.blocks);
+      if (appendedBlocks.length === 0) break;
+      blocks = [...blocks, ...appendedBlocks];
+
+      const extraSources = sanitizeSources(contRes.data.sources);
+      if (extraSources.length > 0) {
+        const seenTitles = new Set(sources.map((s) => s.title.toLowerCase()));
+        for (const s of extraSources) {
+          if (!seenTitles.has(s.title.toLowerCase())) {
+            sources.push(s);
+            seenTitles.add(s.title.toLowerCase());
+          }
+        }
+      }
+
+      const updatedWords = countArabicWords(blocks);
+      if (updatedWords <= currentWords) break;
+      currentWords = updatedWords;
+
+      batch.logs.unshift({
+        at: new Date().toISOString(),
+        level: 'info',
+        message: `تم استكمال «${title}» (الجولة ${continuationRound}) ليصل إلى ${currentWords} كلمة دون إعادة الكتابة من البداية.`,
+      });
     }
 
-    const blocks: EditorialStudioBatchItem['blocks'] = (
-      parsed.blocks as Array<Record<string, unknown>>
-    )
-      .map((b) => {
-        const block_type: EditorialStudioBatchItem['blocks'][number]['block_type'] =
-          b.block_type === 'heading' || b.block_type === 'quote' || b.block_type === 'list'
-            ? b.block_type
-            : 'paragraph';
-        return {
-          block_type,
-          title: typeof b.title === 'string' ? b.title.trim() : undefined,
-          text: typeof b.text === 'string' ? b.text.trim() : undefined,
-          items: Array.isArray(b.items) ? b.items.map(String) : undefined,
-        };
-      })
-      .filter((b) => b.text || b.title || (b.items && b.items.length > 0));
-
-    const sources = Array.isArray(parsed.sources)
-      ? (parsed.sources as Array<Record<string, unknown>>)
-          .map((s) => ({
-            source_name: String(s.source_name || '').trim(),
-            title: String(s.title || '').trim(),
-            url:
-              typeof s.url === 'string' && /^https?:\/\//i.test(s.url.trim())
-                ? s.url.trim()
-                : '',
-          }))
-          .filter((s) => s.title || s.source_name)
-      : [];
-
-    const title = String(parsed.title).trim().slice(0, 180);
-    const subtitle = String(parsed.subtitle || '').trim().slice(0, 260);
-    const summary = String(parsed.summary || '').trim().slice(0, 420);
-
-    // Stage 7: Validate Article Content (NEVER save incomplete item as a completed draft)
+    // Stage 7: Validate Article Content (strictly checks meetsTarget!)
     const validation = validateBatchArticleContent({
       title,
       summary,
       blocks,
-      targetWordCount: item.targetWordCount,
+      targetWordCount: effectiveTarget,
     });
     if (!validation.complete) {
       throw new Error(`مادة غير مكتملة ولم تُحفظ كمسودة مكتملة: ${validation.issues.join(' ')}`);
@@ -1022,20 +1104,20 @@ export async function generateSingleBatchItem(params: {
     item.wordCount = validation.wordCount;
     item.duplicateCheck = dedup;
     item.qualityCheck = {
-      passed: issues.length === 0,
+      passed: validation.meetsTarget && issues.length === 0,
       issues,
       checkedAt: new Date().toISOString(),
     };
 
     // Automatic global image search (isolated: failure never stops article draft save)
-    if (settings.autoSearchImages && !params.aiRunner) {
+    if (settings.autoSearchImages && !params.aiRunner && !hasSeedBlocksForExpand) {
       item.status = 'searching_media';
       try {
         const mediaRes = await runGlobalImageSearch(
           {
             title,
             content: summary,
-            keywords: Array.isArray(parsed.imageKeywords) ? parsed.imageKeywords.map(String) : [],
+            keywords: imageKeywords,
             contentType:
               item.domain === 'studies'
                 ? 'study'
@@ -1077,17 +1159,19 @@ export async function generateSingleBatchItem(params: {
       };
     }
 
-    // Stage 8: Save as Draft ONLY (never auto-publish in batches)
-    const saver = params.dbSaveFn ?? saveBatchItemDraftToSupabase;
+    // Stage 8: Independent draft save (NEVER posts to Supabase `articles` table)
+    const saver = params.dbSaveFn ?? saveBatchItemToIndependentStudioDraft;
     const saveRes = await saver(params.env, item, params.vaultAuth);
     if (saveRes.ok && saveRes.articleId) {
       item.savedArticleId = saveRes.articleId;
       item.savedSlug = saveRes.slug;
-      item.status = 'saved_to_db';
+      item.status = validation.meetsTarget ? 'saved_to_db' : 'ready_draft';
       batch.logs.unshift({
         at: new Date().toISOString(),
-        level: 'info',
-        message: `تم حفظ مسودة «${item.title}» (${item.wordCount} كلمة).`,
+        level: validation.meetsTarget ? 'info' : 'warn',
+        message: validation.meetsTarget
+          ? `تم حفظ مسودة «${item.title}» (${item.wordCount} كلمة) في نظام المسودات المستقل.`
+          : `حُفظت مسودة ناقصة لـ «${item.title}» (${item.wordCount} من ${effectiveTarget} كلمة) في التخزين المستقل — جاهزة للاستكمال.`,
       });
     } else {
       item.status = 'ready_draft';
@@ -1096,7 +1180,7 @@ export async function generateSingleBatchItem(params: {
         batch.logs.unshift({
           at: new Date().toISOString(),
           level: 'warn',
-          message: `أُنتجت مسودة «${item.title}» داخل الاستوديو لكن تعذّر حفظها بقاعدة البيانات: ${saveRes.error}`,
+          message: `أُنتجت مسودة «${item.title}» وبقيت محفوظة في التخزين المستقل: ${saveRes.error}`,
         });
       }
     }
@@ -1223,7 +1307,7 @@ export async function runBatchProduction(params: {
             : finalBatch.completedCount > 0
             ? 'warning'
             : 'failed',
-        detail: `حُفظت ${finalBatch.savedCount} مسودة في قاعدة البيانات دون نشر تلقائي.`,
+        detail: `حُفظت ${finalBatch.savedCount} مسودة في التخزين المستقل دون تعديل جدول articles أو النشر التلقائي.`,
       });
       nextStages = upsertStage(nextStages, {
         stage: 'return_report',
