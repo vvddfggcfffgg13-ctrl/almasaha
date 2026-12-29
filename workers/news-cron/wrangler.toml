@@ -3,7 +3,7 @@ main = "index.ts"
 compatibility_date = "2026-01-01"
 
 [triggers]
-crons = ["*/12 * * * *"]
+crons = ["*/5 * * * *"]
 
 [vars]
 SITE_URL = "https://almasaha.pages.dev"

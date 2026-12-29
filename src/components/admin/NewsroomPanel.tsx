@@ -624,12 +624,33 @@ export function NewsroomPanel() {
                 <span className="text-rose-600">{overview.stats.errorSources}</span>
               </p>
             </div>
-            <div className="ios-card p-4">
-              <p className="text-[11px] text-ink-muted">الجدولة / القفل</p>
+            <div className="ios-card p-4 space-y-1">
+              <p className="text-[11px] text-ink-muted">الجدولة التلقائية / القفل</p>
               <p className="text-xs font-bold text-ink mt-1">
-                {overview.stats.schedulerRunning ? 'الجدولة مفعّلة' : 'يدوي فقط'} ·{' '}
-                {overview.stats.pipelineLocked ? 'جاري التنفيذ' : 'جاهز'}
+                {overview.stats.schedulerRunning
+                  ? `تلقائي كل ${overview.stats.schedulerIntervalMinutes ?? 5} د`
+                  : 'يدوي فقط'}{' '}
+                · {overview.stats.pipelineLocked ? 'جاري التنفيذ' : 'جاهز'}
               </p>
+              {overview.stats.lastAutoRunAt && (
+                <p className="text-[10px] text-ink-muted">
+                  آخر دورة: {formatIraqDisplay(overview.stats.lastAutoRunAt)}
+                </p>
+              )}
+              {overview.stats.nextScheduledRunAt && overview.stats.schedulerRunning && (
+                <p className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                  التالية: {formatIraqDisplay(overview.stats.nextScheduledRunAt)}
+                </p>
+              )}
+              {(typeof overview.stats.coversPreparedLastRun === 'number' ||
+                (overview.stats.coverErrorsLastRun ?? 0) > 0) && (
+                <p className="text-[10px] text-ink-secondary">
+                  أغلفة آخر دورة: {overview.stats.coversPreparedLastRun ?? 0}
+                  {(overview.stats.coverErrorsLastRun ?? 0) > 0 ? (
+                    <span className="text-rose-600"> · أخطاء غلاف: {overview.stats.coverErrorsLastRun}</span>
+                  ) : null}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1645,7 +1666,7 @@ export function NewsroomPanel() {
 
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               <div>
-                <label className="block text-ink-muted mb-1">الفاصل الزمني (دقيقة)</label>
+                <label className="block text-ink-muted mb-1">الفاصل الزمني (دقيقة — الافتراضي 5)</label>
                 <input
                   type="number"
                   min={5}
@@ -1654,7 +1675,7 @@ export function NewsroomPanel() {
                   onChange={(e) =>
                     setConfig({
                       ...config,
-                      autoPublish: { ...config.autoPublish, intervalMinutes: Number(e.target.value) || 12 },
+                      autoPublish: { ...config.autoPublish, intervalMinutes: Number(e.target.value) || 5 },
                     })
                   }
                   className="w-full h-9 px-3 rounded-lg bg-surface hairline"
@@ -1740,7 +1761,9 @@ export function NewsroomPanel() {
 
             <div className="grid sm:grid-cols-2 gap-2 text-xs">
               <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline cursor-pointer">
-                <span className="font-semibold">تشغيل الجدولة التلقائية بالخادم (Express Scheduler)</span>
+                <span className="font-semibold">
+                  تشغيل الجدولة التلقائية بالخادم كل {config.autoPublish.intervalMinutes || 5} دقائق (Express Scheduler)
+                </span>
                 <input
                   type="checkbox"
                   checked={Boolean(config.autoPublish.serverSchedulerEnabled)}
@@ -1753,7 +1776,7 @@ export function NewsroomPanel() {
                 />
               </label>
               <label className="flex items-center justify-between p-3 rounded-xl bg-surface hairline cursor-pointer">
-                <span className="font-semibold">تفعيل النشر التلقائي (Cloudflare Cron)</span>
+                <span className="font-semibold">تفعيل الجلب والنشر التلقائي الخلفي (Cloudflare Cron · كل 5 دقائق)</span>
                 <input
                   type="checkbox"
                   checked={config.autoPublish.enabled}
@@ -1822,6 +1845,85 @@ export function NewsroomPanel() {
                 })}
               </div>
             </div>
+          </div>
+
+          {/* Run History */}
+          <div className="ios-card overflow-hidden">
+            <div className="px-5 py-3 bg-surface-subtle/60 hairline-b flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-bold text-ink">
+                سجل الدورات التلقائية واليدوية ({overview.runHistory?.length ?? 0})
+              </span>
+              {overview.stats.nextScheduledRunAt && overview.stats.schedulerRunning && (
+                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  الدورة التالية: {formatIraqDisplay(overview.stats.nextScheduledRunAt)}
+                </span>
+              )}
+            </div>
+            {(overview.runHistory?.length ?? 0) === 0 ? (
+              <div className="px-5 py-6 text-center text-xs text-ink-muted">
+                لا توجد دورات مسجّلة بعد. ستظهر هنا تفاصيل كل دورة تلقائية أو يدوية فور تنفيذها.
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)] max-h-96 overflow-y-auto">
+                {(overview.runHistory ?? []).map((run) => {
+                  const triggerLabel =
+                    run.trigger === 'cron'
+                      ? 'تلقائي'
+                      : run.trigger === 'retry_queue'
+                      ? 'إعادة محاولة'
+                      : 'يدوي';
+                  const triggerClass =
+                    run.trigger === 'cron'
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : run.trigger === 'retry_queue'
+                      ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                      : 'bg-accent-soft text-accent';
+                  return (
+                    <div key={run.id} className="px-4 py-3 space-y-1.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${triggerClass}`}>
+                            {triggerLabel}
+                          </span>
+                          <span className="font-semibold text-ink">
+                            {run.skippedLocked ? 'تم تخطي الدورة (قفل نشط)' : run.ok ? 'مكتملة' : 'بأخطاء'}
+                          </span>
+                          <span className="text-ink-muted">· {run.message}</span>
+                        </div>
+                        <span className="text-[10px] text-ink-muted shrink-0">
+                          {formatIraqDisplay(run.at)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-secondary tabular-nums">
+                        <span>مصادر: {run.sourcesChecked}</span>
+                        <span>مكتشف: {run.discovered}</span>
+                        <span>جديد بالانتظار: {run.queuedForAi}</span>
+                        <span>معالج: {run.processed}</span>
+                        <span className="text-sky-600 dark:text-sky-400">أغلفة جاهزة: {run.coversPrepared}</span>
+                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                          منشور: {run.published}
+                        </span>
+                        <span className="text-amber-600 dark:text-amber-400">مراجعة: {run.sentToReview}</span>
+                        {run.duplicates > 0 && <span>مكرر: {run.duplicates}</span>}
+                        {run.coverErrors > 0 && (
+                          <span className="text-rose-600">أخطاء غلاف: {run.coverErrors}</span>
+                        )}
+                        {run.errors > 0 && (
+                          <span className="text-rose-600 font-semibold">أخطاء: {run.errors}</span>
+                        )}
+                      </div>
+                      {run.errorMessages && run.errorMessages.length > 0 && (
+                        <ul className="pt-1 space-y-0.5 text-[11px] text-rose-600 dark:text-rose-400 list-disc pr-4">
+                          {run.errorMessages.slice(0, 4).map((msg, i) => (
+                            <li key={i} className="break-words">{msg}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Operation Logs */}

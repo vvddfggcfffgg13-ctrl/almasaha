@@ -464,6 +464,7 @@ export interface NewsAiPublicSettings {
 
 export interface NewsLastRunMetrics {
   at: string;
+  finishedAt?: string;
   trigger: 'manual' | 'cron' | 'retry_queue';
   sourcesChecked: number;
   discovered: number;
@@ -475,6 +476,8 @@ export interface NewsLastRunMetrics {
   filteredOut: number;
   queuedForAi: number;
   processed: number;
+  coversPrepared?: number;
+  coverErrors?: number;
   published: number;
   sentToReview: number;
   pendingAi: number;
@@ -482,6 +485,54 @@ export interface NewsLastRunMetrics {
   cutoffDisplay: string;
   iraqNowDisplay: string;
   searchFallbackStatus: string;
+  errorMessages?: string[];
+}
+
+export interface NewsRunHistoryEntry {
+  id: string;
+  at: string;
+  finishedAt: string;
+  trigger: 'manual' | 'cron' | 'retry_queue';
+  ok: boolean;
+  skippedLocked?: boolean;
+  sourcesChecked: number;
+  discovered: number;
+  timeAccepted: number;
+  rejectedOld: number;
+  rejectedNoDate: number;
+  rejectedFuture: number;
+  duplicates: number;
+  queuedForAi: number;
+  processed: number;
+  coversPrepared: number;
+  coverErrors: number;
+  published: number;
+  sentToReview: number;
+  pendingAi: number;
+  errors: number;
+  errorMessages: string[];
+  message: string;
+}
+
+export interface NewsCoverMeta {
+  templateId: string;
+  templateName?: string;
+  headline: string;
+  subtitle: string;
+  categoryLabel: string;
+  sourceLabel: string;
+  dateLabel: string;
+  isBreaking: boolean;
+  headlineFont: string;
+  accentColor: string;
+  bgColorStart: string;
+  bgColorEnd: string;
+  textColor: string;
+  overlayOpacity: number;
+  showFrame: boolean;
+  showBrandMark: boolean;
+  isTypographicFallback: boolean;
+  preparedAt: string;
 }
 
 export interface NewsConfig {
@@ -510,7 +561,7 @@ export interface NewsAdditionalSource {
 export interface NewsItemRevision {
   at: string;
   actor: 'system' | 'ai' | 'editor';
-  action: 'ingested' | 'ai_processed' | 'edited' | 'published' | 'unpublished' | 'rejected' | 'archived' | 'cover_updated' | 'source_merged';
+  action: 'ingested' | 'ai_processed' | 'edited' | 'published' | 'unpublished' | 'rejected' | 'archived' | 'cover_updated' | 'cover_prepared' | 'source_merged';
   summary: string;
 }
 
@@ -548,6 +599,11 @@ export interface NewsItem {
   imageLicense?: string | null;
   imageIsIllustrative?: boolean;
   coverUrl?: string | null;
+  coverPrepared?: boolean;
+  coverPreparedAt?: string | null;
+  coverAttempts?: number;
+  coverError?: string | null;
+  coverMeta?: NewsCoverMeta | null;
   isBreaking?: boolean;
   importanceScore?: number;
   status: NewsItemStatus;
@@ -645,6 +701,11 @@ export interface NewsAdminOverview {
     arabCount: number;
     globalCount: number;
     schedulerRunning: boolean;
+    schedulerIntervalMinutes?: number;
+    lastAutoRunAt?: string | null;
+    nextScheduledRunAt?: string | null;
+    coversPreparedLastRun?: number;
+    coverErrorsLastRun?: number;
     pipelineLocked: boolean;
     iraqNowIso: string;
     iraqNowDisplay: string;
@@ -656,6 +717,7 @@ export interface NewsAdminOverview {
   queueItems: NewsItem[];
   logs: NewsLogEntry[];
   errorLogs: NewsLogEntry[];
+  runHistory?: NewsRunHistoryEntry[];
 }
 
 export const NEWS_GEMINI_MODELS = [
@@ -722,9 +784,9 @@ export function createDefaultNewsConfig(): NewsConfig {
       lastItemCount: 0,
     },
     autoPublish: {
-      enabled: false,
-      serverSchedulerEnabled: false,
-      intervalMinutes: 12,
+      enabled: true,
+      serverSchedulerEnabled: true,
+      intervalMinutes: 5,
       maxItemsPerRun: 12,
       dailyPublishCap: 60,
       iraqPriority: true,
@@ -870,12 +932,12 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
       lastItemCount: typeof sp.lastItemCount === 'number' ? sp.lastItemCount : 0,
     },
     autoPublish: {
-      enabled: typeof auto.enabled === 'boolean' ? auto.enabled : false,
-      serverSchedulerEnabled: typeof auto.serverSchedulerEnabled === 'boolean' ? auto.serverSchedulerEnabled : false,
+      enabled: typeof auto.enabled === 'boolean' ? auto.enabled : true,
+      serverSchedulerEnabled: typeof auto.serverSchedulerEnabled === 'boolean' ? auto.serverSchedulerEnabled : true,
       intervalMinutes:
         typeof auto.intervalMinutes === 'number' && auto.intervalMinutes >= 5 && auto.intervalMinutes <= 180
           ? Math.round(auto.intervalMinutes)
-          : 12,
+          : 5,
       maxItemsPerRun:
         typeof auto.maxItemsPerRun === 'number' && auto.maxItemsPerRun >= 1 && auto.maxItemsPerRun <= 50
           ? Math.round(auto.maxItemsPerRun)

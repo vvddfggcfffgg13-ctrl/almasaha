@@ -46,8 +46,10 @@ import {
   type NewsItem,
   type NewsItemRevision,
   type NewsLastRunMetrics,
+  type NewsRunHistoryEntry,
 } from '../../../src/lib/newsTypes.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
+import { prepareNewsItemCover } from './autoCover.ts';
 import {
   NewsGeminiError,
   processNewsItemWithGemini,
@@ -62,6 +64,7 @@ import {
   appendNewsLog,
   getSearchProviderStatus,
   readNewsConfig,
+  readNewsCoverTemplates,
   readNewsQueue,
   readPublishedNewsItems,
   recordNewsKeyOutcome,
@@ -133,6 +136,8 @@ export interface PipelineRunSummary {
   duplicatesSkipped: number;
   queuedForAi: number;
   processed: number;
+  coversPrepared: number;
+  coverErrors: number;
   published: number;
   sentToReview: number;
   pendingAi: number;
@@ -141,6 +146,40 @@ export interface PipelineRunSummary {
   iraqNowDisplay: string;
   searchFallbackStatus: string;
   message: string;
+}
+
+function isItemCompleteForAutoPublish(item: NewsItem): { ok: boolean; reason?: string } {
+  if (!item.title || item.title.trim().length < 8) {
+    return { ok: false, reason: 'عنوان الخبر قصير أو فارغ.' };
+  }
+  if (!item.summary || item.summary.trim().length < 15) {
+    return { ok: false, reason: 'ملخص الخبر ناقص.' };
+  }
+  if (!item.body || item.body.trim().length < 30) {
+    return { ok: false, reason: 'متن الخبر ناقص.' };
+  }
+  if (!item.sourceName || !item.sourceUrl || !/^https?:\/\//i.test(item.sourceUrl)) {
+    return { ok: false, reason: 'بيانات المصدر غير مكتملة.' };
+  }
+  if (!item.publishedAt || Number.isNaN(Date.parse(item.publishedAt))) {
+    return { ok: false, reason: 'تاريخ النشر الأصلي غير صالح.' };
+  }
+  if (!item.coverPrepared) {
+    return { ok: false, reason: 'غلاف الخبر لم يُجهَّز بعد.' };
+  }
+  return { ok: true };
+}
+
+function isDuplicateOfPublished(candidate: NewsItem, publishedItems: NewsItem[]): boolean {
+  const candUrl = normalizeCanonicalUrl(candidate.sourceUrl || '');
+  return publishedItems.some((p) => {
+    if (p.id === candidate.id) return true;
+    if (candUrl && p.sourceUrl && normalizeCanonicalUrl(p.sourceUrl) === candUrl) return true;
+    if (candidate.sourceGuidHash && p.sourceGuidHash === candidate.sourceGuidHash) return true;
+    if (candidate.contentFingerprint && p.contentFingerprint === candidate.contentFingerprint) return true;
+    if (computeArabicSimilarity(p.title, candidate.title) >= 0.78) return true;
+    return false;
+  });
 }
 
 export interface RssFetcherFn {
@@ -224,6 +263,8 @@ export async function runNewsPipeline(opts: {
       duplicatesSkipped: 0,
       queuedForAi: 0,
       processed: 0,
+      coversPrepared: 0,
+      coverErrors: 0,
       published: 0,
       sentToReview: 0,
       pendingAi: 0,
@@ -260,6 +301,8 @@ export async function runNewsPipeline(opts: {
         duplicatesSkipped: 0,
         queuedForAi: 0,
         processed: 0,
+        coversPrepared: 0,
+        coverErrors: 0,
         published: 0,
         sentToReview: 0,
         pendingAi: queue.items.filter((i) => i.status === 'pending_ai').length,
@@ -284,10 +327,16 @@ export async function runNewsPipeline(opts: {
     let duplicatesSkipped = 0;
     let queuedForAi = 0;
     let processed = 0;
+    let coversPrepared = 0;
+    let coverErrors = 0;
     let published = 0;
     let sentToReview = 0;
     let errors = 0;
     let searchFallbackStatus = 'unconfigured';
+    const errorMessages: string[] = [];
+    const pushErr = (msg: string) => {
+      if (errorMessages.length < 6) errorMessages.push(msg.slice(0, 160));
+    };
 
     // Track daily published count for Iraq calendar day
     const todayDateKey = iraqNow.dateKey;
@@ -362,6 +411,7 @@ export async function runNewsPipeline(opts: {
           source.lastError = res.error;
           source.lastAcceptedCount = 0;
           errors += 1;
+          pushErr(`${source.name}: ${res.error || 'تعذّر الاتصال'}`);
           logs = appendNewsLog(logs, {
             level: 'error',
             stage: 'rss',
@@ -637,6 +687,7 @@ export async function runNewsPipeline(opts: {
       } else {
         const budget = Math.max(1, config.autoPublish.maxItemsPerRun || 12);
         const allowedAutoCats = config.autoPublish.allowedAutoPublishCategories;
+        const savedCoverTemplates = await readNewsCoverTemplates(env).catch(() => []);
 
         for (const item of pendingCandidates.slice(0, budget)) {
           try {
@@ -735,44 +786,113 @@ export async function runNewsPipeline(opts: {
               continue;
             }
 
+            // PHASE 2.5: Prepare verified topic image + branded editorial cover BEFORE publishing
+            const coverRes = await prepareNewsItemCover(updated, env, {
+              savedTemplates: savedCoverTemplates,
+              nowIso: new Date().toISOString(),
+            });
+
+            if (!coverRes.ok) {
+              coverErrors += 1;
+              errors += 1;
+              const coverErrMsg = coverRes.error || 'تعذّر تجهيز غلاف الخبر.';
+              pushErr(`غلاف «${updated.title.slice(0, 36)}»: ${coverErrMsg}`);
+              const failedItem: NewsItem = {
+                ...coverRes.item,
+                status: (coverRes.item.coverAttempts ?? 0) >= 6 ? 'review' : 'pending_ai',
+                reviewReason:
+                  (coverRes.item.coverAttempts ?? 0) >= 6
+                    ? `تعذّر تجهيز غلاف الخبر بعد عدة محاولات: ${coverErrMsg}`
+                    : null,
+                lastError: coverErrMsg,
+                nextRetryAt: coverRes.retryable
+                  ? new Date(Date.now() + Math.min(30, Math.pow(2, coverRes.item.coverAttempts ?? 1)) * 60_000).toISOString()
+                  : null,
+                updatedAt: new Date().toISOString(),
+              };
+              queueItems.unshift(failedItem);
+              logs = appendNewsLog(logs, {
+                level: 'error',
+                stage: 'cover',
+                sourceName: updated.sourceName,
+                message: `تعذّر تجهيز غلاف «${updated.title.slice(0, 48)}»: ${coverErrMsg} — لن يُنشر قبل اكتمال التجهيز.`,
+              });
+              continue;
+            }
+
+            const preparedItem: NewsItem = {
+              ...coverRes.item,
+              revisions: appendItemRevision(coverRes.item, {
+                actor: 'system',
+                action: 'cover_prepared',
+                summary: coverRes.isTypographicFallback
+                  ? 'تم تجهيز غلاف تحريري طباعي معتمد وفق قالب المساحة.'
+                  : coverRes.usedSearchFallback
+                  ? 'تم جلب صورة مناسبة من المصادر المفتوحة وتجهيز الغلاف التحريري.'
+                  : 'تم التحقق من صورة المصدر وتجهيز الغلاف التحريري.',
+              }),
+            };
+            coversPrepared += 1;
+            if (coverRes.warning) {
+              logs = appendNewsLog(logs, {
+                level: 'warning',
+                stage: 'cover',
+                sourceName: preparedItem.sourceName,
+                message: `«${preparedItem.title.slice(0, 42)}»: ${coverRes.warning}`,
+              });
+            }
+
             const capReached = publishedTodayCount >= dailyCap;
             const catBlockedAuto =
               Array.isArray(allowedAutoCats) &&
               allowedAutoCats.length > 0 &&
               !allowedAutoCats.includes(draft.category);
 
+            const completeness = isItemCompleteForAutoPublish(preparedItem);
+
             const needsReview =
               postCov.decision === 'review' ||
               draft.requiresReview ||
               !draft.factualCheckOk ||
+              !completeness.ok ||
               (config.autoPublish.requireReviewForSensitive && itemIsSensitive) ||
               !config.autoPublish.autoPublishNormal ||
               capReached ||
               catBlockedAuto;
 
             if (needsReview) {
-              updated.status = 'review';
-              updated.reviewReason =
+              preparedItem.status = 'review';
+              preparedItem.reviewReason =
                 postCov.reason ||
                 draft.reviewReason ||
-                (capReached
+                (!completeness.ok
+                  ? `الخبر غير مكتمل للنشر التلقائي: ${completeness.reason}`
+                  : capReached
                   ? `تم بلوغ الحد اليومي للنشر التلقائي (${dailyCap}). أُرسل الخبر للمراجعة اليدوية.`
                   : catBlockedAuto
                   ? 'هذا القسم مضبوط على المراجعة قبل النشر التلقائي.'
                   : itemIsSensitive
                   ? 'خبر حساس (سياسة/أمن) بانتظار المراجعة البشرية.'
                   : 'بانتظار اعتماد المحرر قبل النشر.');
-              queueItems.unshift(updated);
+              queueItems.unshift(preparedItem);
               sentToReview += 1;
+            } else if (isDuplicateOfPublished(preparedItem, publishedItems)) {
+              duplicatesSkipped += 1;
+              logs = appendNewsLog(logs, {
+                level: 'info',
+                stage: 'dedup',
+                sourceName: preparedItem.sourceName,
+                message: `منع إعادة نشر خبر مكرر قبل النشر النهائي: «${preparedItem.title.slice(0, 50)}»`,
+              });
             } else {
-              updated.status = 'published';
-              updated.reviewReason = null;
-              updated.revisions = appendItemRevision(updated, {
+              preparedItem.status = 'published';
+              preparedItem.reviewReason = null;
+              preparedItem.revisions = appendItemRevision(preparedItem, {
                 actor: 'system',
                 action: 'published',
-                summary: 'نشر تلقائي بعد اجتياز فحوص الجودة والتاريخ والمصدر.',
+                summary: 'نشر تلقائي بعد اكتمال التحرير وتجهيز الغلاف والتحقق من التاريخ والمصدر.',
               });
-              publishedItems.unshift(updated);
+              publishedItems.unshift(preparedItem);
               published += 1;
               publishedTodayCount += 1;
             }
@@ -780,6 +900,7 @@ export async function runNewsPipeline(opts: {
             const httpStatus = err instanceof NewsGeminiError ? err.httpStatus : null;
             const retryable = err instanceof NewsGeminiError ? err.retryable : true;
             const errMsg = err instanceof Error ? err.message : 'فشلت معالجة الخبر عبر Gemini.';
+            pushErr(`Gemini «${item.originalTitle.slice(0, 32)}»: ${errMsg}`);
             item.aiAttempts += 1;
             item.lastHttpStatus = httpStatus;
             item.lastError = errMsg;
@@ -813,7 +934,8 @@ export async function runNewsPipeline(opts: {
     }
 
     const pendingAiTotal = queueItems.filter((i) => i.status === 'pending_ai').length;
-    const summaryMsg = `فحص ${sourcesChecked} مصدر · مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · بلا تاريخ ${rejectedNoDate} · مكرر ${duplicatesSkipped} · عولج بـ Gemini ${processed} · نُشر ${published} · للمراجعة ${sentToReview} · في الانتظار ${pendingAiTotal}${errors > 0 ? ` · أخطاء ${errors}` : ''}.`;
+    const finishedAtIso = new Date().toISOString();
+    const summaryMsg = `فحص ${sourcesChecked} مصدر · مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · بلا تاريخ ${rejectedNoDate} · مكرر ${duplicatesSkipped} · عولج ${processed} · أغلفة مجهّزة ${coversPrepared} · نُشر ${published} · للمراجعة ${sentToReview} · في الانتظار ${pendingAiTotal}${errors > 0 ? ` · أخطاء ${errors}` : ''}.`;
 
     logs = appendNewsLog(logs, {
       level: errors > 0 ? 'warning' : 'info',
@@ -823,6 +945,7 @@ export async function runNewsPipeline(opts: {
 
     const metrics: NewsLastRunMetrics = {
       at: nowIso,
+      finishedAt: finishedAtIso,
       trigger,
       sourcesChecked,
       discovered,
@@ -834,6 +957,8 @@ export async function runNewsPipeline(opts: {
       filteredOut,
       queuedForAi,
       processed,
+      coversPrepared,
+      coverErrors,
       published,
       sentToReview,
       pendingAi: pendingAiTotal,
@@ -841,7 +966,35 @@ export async function runNewsPipeline(opts: {
       cutoffDisplay: cutoffInfo.cutoffDisplay,
       iraqNowDisplay: iraqNow.display,
       searchFallbackStatus,
+      errorMessages,
     };
+
+    const historyEntry: NewsRunHistoryEntry = {
+      id: `nr-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      at: nowIso,
+      finishedAt: finishedAtIso,
+      trigger,
+      ok: true,
+      sourcesChecked,
+      discovered,
+      timeAccepted,
+      rejectedOld,
+      rejectedNoDate,
+      rejectedFuture,
+      duplicates: duplicatesSkipped,
+      queuedForAi,
+      processed,
+      coversPrepared,
+      coverErrors,
+      published,
+      sentToReview,
+      pendingAi: pendingAiTotal,
+      errors,
+      errorMessages,
+      message: summaryMsg,
+    };
+
+    const nextRunHistory = [historyEntry, ...(queue.runHistory ?? [])].slice(0, 40);
 
     config.lastRunAt = nowIso;
     config.lastRunSummary = summaryMsg;
@@ -849,7 +1002,11 @@ export async function runNewsPipeline(opts: {
 
     await writeNewsConfig(env, config, authCtx);
     await writePublishedNewsItems(env, publishedItems, authCtx);
-    await writeNewsQueue(env, { items: queueItems, logs, updatedAt: nowIso }, authCtx);
+    await writeNewsQueue(
+      env,
+      { items: queueItems, logs, runHistory: nextRunHistory, updatedAt: finishedAtIso },
+      authCtx
+    );
 
     return {
       ok: true,
@@ -865,6 +1022,8 @@ export async function runNewsPipeline(opts: {
       duplicatesSkipped,
       queuedForAi,
       processed,
+      coversPrepared,
+      coverErrors,
       published,
       sentToReview,
       pendingAi: pendingAiTotal,

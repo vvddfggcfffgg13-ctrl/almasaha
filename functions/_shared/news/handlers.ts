@@ -16,6 +16,7 @@ import {
   type NewsCategoryId,
   type NewsRssSource,
 } from '../../../src/lib/newsTypes.ts';
+import { buildNewsCoverSvg } from './autoCover.ts';
 import { searchNewsMedia, validateNewsImageUrl } from './mediaSearch.ts';
 import {
   processNewsItemWithGemini,
@@ -58,6 +59,18 @@ function json(data: unknown, status = 200): Response {
       'Cache-Control': 'no-store',
     },
   });
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
 }
 
 function toVaultAuth(session: { userId: string; token: string }): VaultAuthContext {
@@ -182,13 +195,38 @@ export async function handlePublicNewsDetailRequest(
   return json({ ok: true, item, related });
 }
 
+export async function handlePublicNewsCoverSvgRequest(
+  _request: Request,
+  env: NewsRuntimeEnv,
+  slug: string
+): Promise<Response> {
+  const decoded = decodeURIComponent(slug || '').trim().replace(/\.svg$/i, '');
+  if (!decoded) return new Response('Not found', { status: 404 });
+  const items = await readPublishedNewsItems(env);
+  const item = items.find((i) => i.slug === decoded || i.id === decoded);
+  if (!item) return new Response('Not found', { status: 404 });
+  const svg = buildNewsCoverSvg(item);
+  return new Response(svg, {
+    status: 200,
+    headers: {
+      'Content-Type': 'image/svg+xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 /* ============================================================================
  * NEWSROOM ADMIN OVERVIEW & CONFIG (FOUNDER ONLY)
  * ============================================================================ */
 export async function handleNewsAdminOverviewRequest(
   request: Request,
   env: NewsRuntimeEnv,
-  runtimeMeta?: { schedulerRunning?: boolean }
+  runtimeMeta?: {
+    schedulerRunning?: boolean;
+    lastAutoRunAt?: string | null;
+    nextScheduledRunAt?: string | null;
+  }
 ): Promise<Response> {
   const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
@@ -229,7 +267,12 @@ export async function handleNewsAdminOverviewRequest(
       iraqCount: publishedItems.filter((i) => i.region === 'iraq').length,
       arabCount: publishedItems.filter((i) => i.region === 'arab').length,
       globalCount: publishedItems.filter((i) => i.region === 'global').length,
-      schedulerRunning: Boolean(runtimeMeta?.schedulerRunning && config.autoPublish.serverSchedulerEnabled),
+      schedulerRunning: Boolean(runtimeMeta?.schedulerRunning && config.autoPublish.serverSchedulerEnabled && config.engineEnabled),
+      schedulerIntervalMinutes: Math.max(5, Math.min(180, config.autoPublish.intervalMinutes || 5)),
+      lastAutoRunAt: runtimeMeta?.lastAutoRunAt ?? (m?.trigger === 'cron' ? m.at : config.lastRunAt),
+      nextScheduledRunAt: runtimeMeta?.nextScheduledRunAt ?? null,
+      coversPreparedLastRun: m?.coversPrepared ?? 0,
+      coverErrorsLastRun: m?.coverErrors ?? 0,
       pipelineLocked: isNewsPipelineLocked(),
       iraqNowIso: iraqNow.iso,
       iraqNowDisplay: iraqNow.display,
@@ -241,6 +284,7 @@ export async function handleNewsAdminOverviewRequest(
     queueItems: queue.items,
     logs: queue.logs,
     errorLogs: queue.logs.filter((l) => l.level === 'error' || l.level === 'warning'),
+    runHistory: queue.runHistory ?? [],
   };
 
   return json({ ok: true, ...overview });
@@ -513,15 +557,19 @@ export async function handleNewsPipelineCronRequest(
   geminiCaller?: NewsGeminiCaller
 ): Promise<Response> {
   const expectedSecret = (env.NEWS_CRON_SECRET ?? '').trim();
-  const provided =
+  const provided = (
     request.headers.get('x-cron-secret') ||
-    (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+    (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
+  ).trim();
 
-  if (!expectedSecret || provided !== expectedSecret) {
+  if (!expectedSecret || !provided || !constantTimeEquals(provided, expectedSecret)) {
     return json({ ok: false, error: 'Unauthorized cron trigger.' }, 401);
   }
 
   const config = await readNewsConfig(env);
+  if (!config.engineEnabled) {
+    return json({ ok: true, skipped: true, message: 'محرك غرفة الأخبار متوقف حالياً.' });
+  }
   if (!config.autoPublish.enabled) {
     return json({ ok: true, skipped: true, message: 'النشر التلقائي معطّل في الإعدادات.' });
   }
@@ -529,6 +577,7 @@ export async function handleNewsPipelineCronRequest(
   const summary = await runNewsPipeline({
     env,
     trigger: 'cron',
+    mode: 'full',
     geminiCaller,
   });
   return json(summary);

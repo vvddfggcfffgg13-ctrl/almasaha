@@ -42,6 +42,7 @@ import {
   handleNewsPipelineCronRequest,
   handleNewsPipelineRunRequest,
   handleNewsSourceTestRequest,
+  handlePublicNewsCoverSvgRequest,
   handlePublicNewsDetailRequest,
   handlePublicNewsListRequest,
   handleSiteControlRequest,
@@ -587,13 +588,20 @@ async function startServer() {
   });
 
   let newsSchedulerActive = false;
+  let lastNewsAutoRunMs = 0;
+  let lastNewsAutoRunIso: string | null = null;
+  let nextNewsAutoRunIso: string | null = null;
 
   app.get('/api/news/admin/overview', async (req, res) => {
     try {
       const webRes = await handleNewsAdminOverviewRequest(
         toWebRequest(req),
         buildRuntimeEnv(),
-        { schedulerRunning: newsSchedulerActive }
+        {
+          schedulerRunning: newsSchedulerActive,
+          lastAutoRunAt: lastNewsAutoRunIso,
+          nextScheduledRunAt: nextNewsAutoRunIso,
+        }
       );
       await sendWebResponse(res, webRes);
     } catch {
@@ -772,6 +780,20 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر اختبار اتصال Gemini للأخبار.' });
+    }
+  });
+
+  // Public branded typographic cover SVG for social cards & previews (must stay BEFORE /api/news/:slug)
+  app.get('/api/news/:slug/cover.svg', async (req, res) => {
+    try {
+      const webRes = await handlePublicNewsCoverSvgRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.slug
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).send('Cover generation failed');
     }
   });
 
@@ -965,18 +987,42 @@ async function startServer() {
     }
   }
 
-  // Toggleable, lock-guarded Express background Newsroom scheduler
-  let lastAutoRunMs = 0;
+  // Autonomous, lock-guarded Express background Newsroom scheduler (default: every 5 minutes)
   newsSchedulerActive = true;
-  setInterval(async () => {
+  let schedulerBootSynced = false;
+  const runNewsSchedulerTick = async () => {
     try {
       const env = buildRuntimeEnv();
       const cfg = await readNewsConfig(env);
-      if (!cfg.engineEnabled || !cfg.autoPublish.serverSchedulerEnabled) return;
-      const intervalMs = Math.max(5, Math.min(180, cfg.autoPublish.intervalMinutes || 12)) * 60_000;
+      if (!cfg.engineEnabled || !cfg.autoPublish.serverSchedulerEnabled) {
+        nextNewsAutoRunIso = null;
+        return;
+      }
+
+      const intervalMin = Math.max(5, Math.min(180, cfg.autoPublish.intervalMinutes || 5));
+      const intervalMs = intervalMin * 60_000;
       const now = Date.now();
-      if (now - lastAutoRunMs < intervalMs) return;
-      lastAutoRunMs = now;
+
+      if (!schedulerBootSynced) {
+        schedulerBootSynced = true;
+        if (cfg.lastRunAt) {
+          const parsed = Date.parse(cfg.lastRunAt);
+          if (!Number.isNaN(parsed)) {
+            lastNewsAutoRunMs = parsed;
+            lastNewsAutoRunIso = cfg.lastRunAt;
+          }
+        }
+      }
+
+      nextNewsAutoRunIso = new Date((lastNewsAutoRunMs || now) + intervalMs).toISOString();
+      if (lastNewsAutoRunMs > 0 && now - lastNewsAutoRunMs < intervalMs) {
+        return;
+      }
+
+      lastNewsAutoRunMs = now;
+      lastNewsAutoRunIso = new Date(now).toISOString();
+      nextNewsAutoRunIso = new Date(now + intervalMs).toISOString();
+
       await runNewsPipeline({
         env,
         trigger: 'cron',
@@ -986,6 +1032,14 @@ async function startServer() {
     } catch (err) {
       console.error('Newsroom background scheduler tick error:', err);
     }
+  };
+
+  setTimeout(() => {
+    void runNewsSchedulerTick();
+  }, 15_000).unref();
+
+  setInterval(() => {
+    void runNewsSchedulerTick();
   }, 60_000).unref();
 
   // Toggleable, lock-guarded Express background Editorial Production Studio scheduler

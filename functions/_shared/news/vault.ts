@@ -37,6 +37,7 @@ import {
   type NewsConfig,
   type NewsItem,
   type NewsLogEntry,
+  type NewsRunHistoryEntry,
   type NewsSearchProviderConfig,
   type PublicNewsApiKeyEntry,
 } from '../../../src/lib/newsTypes.ts';
@@ -87,11 +88,13 @@ const SUPABASE_TIMEOUT_MS = 10_000;
 const MAX_PUBLISHED_ITEMS = 180;
 const MAX_QUEUE_ITEMS = 240;
 const MAX_LOGS = 160;
+const MAX_RUN_HISTORY = 40;
 const MAX_KEYS = 12;
 
 export interface NewsQueuePayload {
   items: NewsItem[];
   logs: NewsLogEntry[];
+  runHistory?: NewsRunHistoryEntry[];
   updatedAt: string;
 }
 
@@ -536,7 +539,7 @@ export async function writeNewsCoverTemplates(
  * 5. ADMIN-ONLY NEWS QUEUE & LOGS
  * ============================================================================ */
 function emptyQueue(): NewsQueuePayload {
-  return { items: [], logs: [], updatedAt: new Date().toISOString() };
+  return { items: [], logs: [], runHistory: [], updatedAt: new Date().toISOString() };
 }
 
 export async function readNewsQueue(
@@ -552,6 +555,7 @@ export async function readNewsQueue(
         return {
           items: Array.isArray(parsed.items) ? parsed.items : [],
           logs: Array.isArray(parsed.logs) ? parsed.logs : [],
+          runHistory: Array.isArray(parsed.runHistory) ? parsed.runHistory : [],
           updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
         };
       }
@@ -566,6 +570,7 @@ export async function readNewsQueue(
       return {
         items: Array.isArray(q.items) ? q.items : [],
         logs: Array.isArray(q.logs) ? q.logs : [],
+        runHistory: Array.isArray(q.runHistory) ? q.runHistory : [],
         updatedAt: typeof q.updatedAt === 'string' ? q.updatedAt : new Date().toISOString(),
       };
     }
@@ -576,6 +581,7 @@ export async function readNewsQueue(
     ? {
         items: [...memNewsQueue.items],
         logs: [...memNewsQueue.logs],
+        runHistory: [...(memNewsQueue.runHistory ?? [])],
         updatedAt: memNewsQueue.updatedAt,
       }
     : emptyQueue();
@@ -589,6 +595,7 @@ export async function writeNewsQueue(
   const normalized: NewsQueuePayload = {
     items: payload.items.slice(0, MAX_QUEUE_ITEMS),
     logs: payload.logs.slice(0, MAX_LOGS),
+    runHistory: (payload.runHistory ?? []).slice(0, MAX_RUN_HISTORY),
     updatedAt: new Date().toISOString(),
   };
   const kv = getKv(env);

@@ -22,6 +22,7 @@ import {
   type NewsSectionViewId,
 } from '../lib/newsTypes';
 import { applyPageSeo } from '../lib/seo';
+import { NewsEditorialCover } from '../components/news/NewsEditorialCover';
 
 export function NewsPage() {
   const [items, setItems] = useState<NewsItem[]>([]);
@@ -139,8 +140,6 @@ export function NewsPage() {
 
     return buckets.filter((b) => b.items.length > 0);
   }, [orderedUniqueItems, section, searchText, country]);
-
-  const getMediaSrc = (item: NewsItem) => item.coverUrl || item.imageUrl || '';
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-7 animate-soft-enter">
@@ -306,19 +305,16 @@ export function NewsPage() {
               to={`/news/${lead.slug}`}
               className="ios-tap group block ios-card-lg overflow-hidden hover:border-accent/40 transition-colors"
             >
-              <div className={`grid ${getMediaSrc(lead) ? 'lg:grid-cols-12' : ''} items-stretch`}>
-                {getMediaSrc(lead) && (
-                  <div className="lg:col-span-7 bg-surface-subtle overflow-hidden aspect-[16/9] lg:aspect-auto lg:min-h-[340px]">
-                    <img
-                      src={getMediaSrc(lead)}
-                      alt={lead.imageAlt || lead.title}
-                      loading="eager"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
-                    />
-                  </div>
-                )}
-                <div className={`${getMediaSrc(lead) ? 'lg:col-span-5' : ''} p-6 sm:p-8 flex flex-col justify-center space-y-3.5`}>
+              <div className="grid lg:grid-cols-12 items-stretch">
+                <div className="lg:col-span-7 bg-surface-subtle overflow-hidden aspect-[16/9] lg:aspect-auto lg:min-h-[340px]">
+                  <NewsEditorialCover
+                    item={lead}
+                    variant="hero"
+                    priority
+                    className="group-hover:scale-[1.02] transition-transform duration-500"
+                  />
+                </div>
+                <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-center space-y-3.5">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                     {lead.isBreaking && (
                       <span className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold">عاجل</span>
@@ -367,26 +363,20 @@ export function NewsPage() {
           {/* 2. Secondary Horizontal Broadsheet Feature Cards */}
           {secondaryWide.length > 0 && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {secondaryWide.map((item) => {
-                const src = getMediaSrc(item);
-                return (
+              {secondaryWide.map((item) => (
                   <Link
                     key={item.id}
                     to={`/news/${item.slug}`}
                     className="ios-tap group ios-card overflow-hidden grid grid-cols-1 sm:grid-cols-12 hover:border-accent/40 transition-colors"
                   >
-                    {src && (
-                      <div className="sm:col-span-5 aspect-[16/10] sm:aspect-auto bg-surface-subtle overflow-hidden">
-                        <img
-                          src={src}
-                          alt={item.imageAlt || item.title}
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                        />
-                      </div>
-                    )}
-                    <div className={`${src ? 'sm:col-span-7' : 'sm:col-span-12'} p-5 flex flex-col justify-between space-y-2.5`}>
+                    <div className="sm:col-span-5 aspect-[16/10] sm:aspect-auto sm:min-h-[160px] bg-surface-subtle overflow-hidden">
+                      <NewsEditorialCover
+                        item={item}
+                        variant="card"
+                        className="group-hover:scale-[1.03] transition-transform duration-300"
+                      />
+                    </div>
+                    <div className="sm:col-span-7 p-5 flex flex-col justify-between space-y-2.5">
                       <div className="space-y-2">
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
                           {item.isBreaking && (
@@ -409,8 +399,7 @@ export function NewsPage() {
                       </div>
                     </div>
                   </Link>
-                );
-              })}
+              ))}
             </div>
           )}
 
@@ -430,25 +419,19 @@ export function NewsPage() {
                     </button>
                   </div>
                   <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-3 lg:overflow-visible no-scrollbar">
-                    {group.items.slice(0, 6).map((item) => {
-                      const src = getMediaSrc(item);
-                      return (
+                    {group.items.slice(0, 6).map((item) => (
                         <Link
                           key={item.id}
                           to={`/news/${item.slug}`}
                           className="ios-tap group ios-card snap-start shrink-0 w-[80vw] sm:w-[46vw] lg:w-auto overflow-hidden flex flex-col hover:border-accent/40 transition-colors"
                         >
-                          {src && (
-                            <div className="aspect-[16/10] bg-surface-subtle overflow-hidden">
-                              <img
-                                src={src}
-                                alt={item.imageAlt || item.title}
-                                loading="lazy"
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                              />
-                            </div>
-                          )}
+                          <div className="aspect-[16/10] bg-surface-subtle overflow-hidden">
+                            <NewsEditorialCover
+                              item={item}
+                              variant="card"
+                              className="group-hover:scale-[1.03] transition-transform duration-300"
+                            />
+                          </div>
                           <div className="p-4 sm:p-5 flex-1 flex flex-col space-y-2">
                             <p className="text-[11px] text-ink-muted flex flex-wrap items-center gap-1.5">
                               {item.isBreaking && (
@@ -472,33 +455,26 @@ export function NewsPage() {
                             </p>
                           </div>
                         </Link>
-                      );
-                    })}
+                    ))}
                   </div>
                 </section>
               ))}
             </div>
           ) : gridItems.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {gridItems.map((item) => {
-                const src = getMediaSrc(item);
-                return (
+              {gridItems.map((item) => (
                   <Link
                     key={item.id}
                     to={`/news/${item.slug}`}
                     className="ios-tap group ios-card overflow-hidden flex flex-col hover:border-accent/40 transition-colors"
                   >
-                    {src && (
-                      <div className="aspect-[16/10] bg-surface-subtle overflow-hidden">
-                        <img
-                          src={src}
-                          alt={item.imageAlt || item.title}
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                        />
-                      </div>
-                    )}
+                    <div className="aspect-[16/10] bg-surface-subtle overflow-hidden">
+                      <NewsEditorialCover
+                        item={item}
+                        variant="card"
+                        className="group-hover:scale-[1.03] transition-transform duration-300"
+                      />
+                    </div>
                     <div className="p-5 flex-1 flex flex-col space-y-2.5">
                       <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
                         {item.isBreaking && (
@@ -533,8 +509,7 @@ export function NewsPage() {
                       </p>
                     </div>
                   </Link>
-                );
-              })}
+              ))}
             </div>
           ) : null}
         </div>

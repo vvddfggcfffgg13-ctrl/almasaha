@@ -1,6 +1,7 @@
 /**
  * Cloudflare Cron Trigger Worker for ALMASAHA NEWS.
- * Runs every 12 minutes (cron schedule: every 12m in wrangler.toml) and triggers the autonomous Newsroom pipeline.
+ * Runs every 5 minutes (cron schedule: * /5 * * * * in wrangler.toml) and triggers
+ * the autonomous Newsroom pipeline (ingest -> verify -> Gemini -> auto cover -> auto publish).
  *
  * Required secrets in Cloudflare Worker settings:
  *   - SITE_URL: e.g. https://almasaha.pages.dev
@@ -20,6 +21,9 @@ export default {
       return;
     }
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25_000);
+
     ctx.waitUntil(
       fetch(`${baseUrl}/api/news/admin/pipeline/cron`, {
         method: 'POST',
@@ -27,13 +31,17 @@ export default {
           'Content-Type': 'application/json',
           'x-cron-secret': secret,
         },
-        body: JSON.stringify({ trigger: 'cron' }),
+        body: JSON.stringify({ trigger: 'cron', mode: 'full' }),
+        signal: controller.signal,
       })
         .then(async (res) => {
-          console.log('ALMASAHA News Cron status:', res.status, await res.text());
+          console.log('ALMASAHA News Cron status:', res.status, (await res.text()).slice(0, 400));
         })
         .catch((err) => {
           console.error('ALMASAHA News Cron error:', err);
+        })
+        .finally(() => {
+          clearTimeout(timer);
         })
     );
   },

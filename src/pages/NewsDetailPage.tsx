@@ -19,6 +19,7 @@ import {
 } from '../lib/newsTypes';
 import { applyPageSeo } from '../lib/seo';
 import { ShareButtons } from '../components/ui/ShareButtons';
+import { NewsEditorialCover } from '../components/news/NewsEditorialCover';
 
 function isSafeHttpUrl(raw: string): boolean {
   try {
@@ -49,7 +50,7 @@ export function NewsDetailPage() {
           title: `${res.item.title} | أخبار المساحة`,
           description: res.item.summary,
           path: `/news/${res.item.slug}`,
-          image: res.item.coverUrl || res.item.imageUrl || undefined,
+          image: res.item.coverUrl || res.item.imageUrl || `/api/news/${res.item.slug}/cover.svg`,
         });
       })
       .catch((err) => {
@@ -91,7 +92,6 @@ export function NewsDetailPage() {
     );
   }
 
-  const displayMedia = item.coverUrl || item.imageUrl || '';
   const paragraphs = item.body
     .split(/\n{2,}|\r\n\r\n/)
     .map((p) => p.trim())
@@ -163,26 +163,21 @@ export function NewsDetailPage() {
         </div>
       </header>
 
-      {displayMedia && (
-        <figure className="rounded-2xl overflow-hidden bg-surface-subtle hairline">
-          <img
-            src={displayMedia}
-            alt={item.imageAlt || item.title}
-            referrerPolicy="no-referrer"
-            className="w-full aspect-[16/9] object-cover"
-          />
-          {(item.imageSourceName || item.imageLicense || item.imageIsIllustrative) && (
-            <figcaption className="px-4 py-2 text-[11px] text-ink-muted flex flex-wrap items-center justify-between gap-2 bg-surface">
-              <span>
-                {item.imageIsIllustrative ? 'صورة توضيحية' : ''}
-                {item.imageIsIllustrative && item.imageSourceName ? ' · ' : ''}
-                {item.imageSourceName ? `المصدر: ${item.imageSourceName}` : ''}
-              </span>
-              {item.imageLicense && <span>{item.imageLicense}</span>}
-            </figcaption>
-          )}
-        </figure>
-      )}
+      <figure className="rounded-2xl overflow-hidden bg-surface-subtle hairline">
+        <div className="w-full aspect-[16/9]">
+          <NewsEditorialCover item={item} variant="detail" priority />
+        </div>
+        {(item.imageSourceName || item.imageLicense || item.imageIsIllustrative) && (
+          <figcaption className="px-4 py-2 text-[11px] text-ink-muted flex flex-wrap items-center justify-between gap-2 bg-surface">
+            <span>
+              {item.imageIsIllustrative ? 'صورة توضيحية' : ''}
+              {item.imageIsIllustrative && item.imageSourceName ? ' · ' : ''}
+              {item.imageSourceName ? `المصدر: ${item.imageSourceName}` : ''}
+            </span>
+            {item.imageLicense && <span>{item.imageLicense}</span>}
+          </figcaption>
+        )}
+      </figure>
 
       <div className="ios-card-lg p-6 sm:p-9 space-y-5 text-[15px] sm:text-base text-ink leading-[2]">
         {paragraphs.length > 0 ? (
@@ -273,17 +268,10 @@ export function NewsDetailPage() {
                 to={`/news/${r.slug}`}
                 className="ios-tap ios-card overflow-hidden grid grid-cols-12 hover:border-accent/35 transition-colors"
               >
-                {(r.coverUrl || r.imageUrl) && (
-                  <div className="col-span-4 aspect-[16/10] sm:aspect-auto bg-surface-subtle overflow-hidden">
-                    <img
-                      src={r.coverUrl || r.imageUrl || ''}
-                      alt={r.imageAlt || r.title}
-                      className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
-                  </div>
-                )}
-                <div className={`${r.coverUrl || r.imageUrl ? 'col-span-8' : 'col-span-12'} p-4 space-y-1.5`}>
+                <div className="col-span-4 aspect-[16/10] sm:aspect-auto sm:min-h-[84px] bg-surface-subtle overflow-hidden">
+                  <NewsEditorialCover item={r} variant="compact" />
+                </div>
+                <div className="col-span-8 p-4 space-y-1.5">
                   <p className="text-[11px] font-semibold text-accent">
                     {getNewsCategoryLabel(r.category)} · {r.governorateNameAr || r.countryNameAr}
                   </p>
