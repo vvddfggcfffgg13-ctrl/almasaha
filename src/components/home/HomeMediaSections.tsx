@@ -34,6 +34,7 @@ import { EditorialImage } from '../ui/EditorialImage';
 import { AnimatedAudioLogo } from '../audio/AnimatedAudioLogo';
 import { AudioWaveBars } from '../audio/AudioWaveBars';
 import { EditorialSectionHeader } from '../editorial/EditorialCard';
+import { HorizontalEditorialRail } from '../editorial/HorizontalEditorialRail';
 import type { PodcastEpisode, VideoItem } from '../../types/database';
 
 /* ========================= 1. الأغاني والصوتيات ========================= */
@@ -117,7 +118,7 @@ export const HomeAudioWorksSection = memo(function HomeAudioWorksSection({
     }
   };
 
-  const displayList = filtered.filter((w) => w.id !== featuredWork?.id || activeTab !== 'all').slice(0, 6);
+  const displayList = filtered.filter((w) => w.id !== featuredWork?.id || activeTab !== 'all').slice(0, 12);
 
   return (
     <section className="home-section-cv space-y-5" aria-labelledby="home-audio-heading">
@@ -228,8 +229,8 @@ export const HomeAudioWorksSection = memo(function HomeAudioWorksSection({
         </div>
       )}
 
-      {/* Audio Works Cards Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
+      {/* Audio Works Horizontal Swipeable Rail */}
+      <HorizontalEditorialRail ariaLabel="الأغاني والصوتيات">
         {displayList.map((work) => {
           const isCurrent = currentEpisode?.id === work.id;
           const isThisPlaying = isCurrent && isPlaying;
@@ -241,7 +242,7 @@ export const HomeAudioWorksSection = memo(function HomeAudioWorksSection({
           return (
             <article
               key={work.id}
-              className={`ios-card editorial-card-hover h-full overflow-hidden flex flex-col ${
+              className={`ios-card editorial-card-hover snap-start shrink-0 w-[64vw] sm:w-[38vw] md:w-[27%] lg:w-[22.5%] overflow-hidden flex flex-col ${
                 isCurrent ? 'ring-2 ring-accent/45' : ''
               }`}
             >
@@ -325,7 +326,7 @@ export const HomeAudioWorksSection = memo(function HomeAudioWorksSection({
             </article>
           );
         })}
-      </div>
+      </HorizontalEditorialRail>
     </section>
   );
 });
@@ -360,8 +361,8 @@ export const HomePodcastsSection = memo(function HomePodcastsSection({
     mode === 'featured' && featuredEpisode
       ? [featuredEpisode]
       : mode === 'all'
-      ? episodes.slice(0, 9)
-      : episodes.slice(0, 6);
+      ? episodes.slice(0, 12)
+      : episodes.slice(0, 10);
 
   const handlePlay = (ep: PodcastEpisode) => {
     if (!isPodcastPlayableInAudioPlayer(ep)) {
@@ -504,8 +505,8 @@ export const HomePodcastsSection = memo(function HomePodcastsSection({
         </div>
       )}
 
-      {/* Episode Cards Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
+      {/* Episode Cards Horizontal Swipeable Rail */}
+      <HorizontalEditorialRail ariaLabel="حلقات البودكاست">
         {visibleList.map((ep) => {
           const isCurrent = currentEpisode?.id === ep.id;
           const isThisPlaying = isCurrent && isPlaying;
@@ -516,7 +517,7 @@ export const HomePodcastsSection = memo(function HomePodcastsSection({
           return (
             <article
               key={ep.id}
-              className={`ios-card editorial-card-hover h-full overflow-hidden flex flex-col ${
+              className={`ios-card editorial-card-hover snap-start shrink-0 w-[62vw] sm:w-[36vw] md:w-[26%] lg:w-[21.5%] overflow-hidden flex flex-col ${
                 isCurrent ? 'ring-2 ring-accent/45' : ''
               }`}
             >
@@ -598,7 +599,7 @@ export const HomePodcastsSection = memo(function HomePodcastsSection({
             </article>
           );
         })}
-      </div>
+      </HorizontalEditorialRail>
     </section>
   );
 });
@@ -646,7 +647,7 @@ export const HomeVideosSection = memo(function HomeVideosSection({
       ? videos
       : videos.filter((v) => v.category?.slug === activeCat);
 
-  const list = filtered.filter((v) => v.id !== featuredVideo?.id || activeCat !== 'all').slice(0, 6);
+  const list = filtered.filter((v) => v.id !== featuredVideo?.id || activeCat !== 'all').slice(0, 12);
 
   return (
     <section className="home-section-cv space-y-5" aria-labelledby="home-videos-heading">
@@ -756,13 +757,13 @@ export const HomeVideosSection = memo(function HomeVideosSection({
         </Link>
       )}
 
-      {/* Video Cards Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
+      {/* Video Cards Horizontal Swipeable Rail */}
+      <HorizontalEditorialRail ariaLabel="المرئيات">
         {list.map((vid) => (
           <Link
             key={vid.id}
             to={`/video/${vid.slug}`}
-            className="ios-tap editorial-card-hover group ios-card h-full overflow-hidden flex flex-col"
+            className="ios-tap editorial-card-hover group ios-card snap-start shrink-0 w-[72vw] sm:w-[42vw] md:w-[31%] lg:w-[27.5%] overflow-hidden flex flex-col"
           >
             <div className="relative aspect-video bg-surface-subtle overflow-hidden">
               {vid.cover_image_url ? (
@@ -815,23 +816,23 @@ export const HomeVideosSection = memo(function HomeVideosSection({
             </div>
           </Link>
         ))}
-      </div>
+      </HorizontalEditorialRail>
 
-      {/* Real Most Viewed strip (only rendered if real views_count > 0 exists) */}
+      {/* Real Most Viewed strip (horizontal rail, rendered only if views_count > 0 exists) */}
       {mostViewed.length > 0 && activeCat === 'all' && videos.length > 3 && (
-        <div className="pt-2 space-y-3">
+        <div className="pt-1 space-y-3">
           <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
             <Eye className="w-4 h-4 text-accent" />
             <span>الأكثر مشاهدة</span>
           </h3>
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          <HorizontalEditorialRail ariaLabel="الأكثر مشاهدة">
             {mostViewed.map((vid) => (
               <Link
                 key={`mv-${vid.id}`}
                 to={`/video/${vid.slug}`}
-                className="ios-tap ios-card p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 group"
+                className="ios-tap ios-card p-2.5 sm:p-3 snap-start shrink-0 w-[68vw] sm:w-[42vw] md:w-[31%] flex items-center gap-2.5 sm:gap-3 group"
               >
-                <div className="w-14 sm:w-16 aspect-video rounded-lg overflow-hidden bg-surface-subtle shrink-0 relative">
+                <div className="w-16 sm:w-20 aspect-video rounded-lg overflow-hidden bg-surface-subtle shrink-0 relative">
                   {vid.cover_image_url ? (
                     <img
                       src={vid.cover_image_url}
@@ -856,7 +857,7 @@ export const HomeVideosSection = memo(function HomeVideosSection({
                 </div>
               </Link>
             ))}
-          </div>
+          </HorizontalEditorialRail>
         </div>
       )}
     </section>

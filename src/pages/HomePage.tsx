@@ -34,6 +34,7 @@ import {
   EditorialCardCover,
   EditorialSectionHeader,
 } from '../components/editorial/EditorialCard';
+import { HorizontalEditorialRail } from '../components/editorial/HorizontalEditorialRail';
 import { EmptyState } from '../components/ui/EmptyState';
 import { NewsletterForm } from '../components/ui/NewsletterForm';
 import {
@@ -57,10 +58,10 @@ function getEditorialOrder(author: Author): number {
 
 const INITIAL_ARTICLES_FETCH = 24;
 const ARTICLES_PAGE_SIZE = 12;
-const INITIAL_LATEST_VISIBLE = 6;
+const INITIAL_LATEST_VISIBLE = 12;
 const MEDIA_INITIAL_LIMIT = 12;
 
-/** Horizontal swipeable rail for diverse published literary works & poems (not a category repeat). */
+/** Horizontal swipeable rail for diverse published literary works & poems (mobile + desktop). */
 const LiteraryHighlightsRail = memo(function LiteraryHighlightsRail({
   items,
 }: {
@@ -69,7 +70,7 @@ const LiteraryHighlightsRail = memo(function LiteraryHighlightsRail({
   if (items.length === 0) return null;
 
   return (
-    <section className="home-section-cv space-y-5">
+    <section className="home-section-cv space-y-4">
       <EditorialSectionHeader
         kicker="مختارات أدبية"
         title="من الشعر والنصوص المنشورة"
@@ -77,8 +78,8 @@ const LiteraryHighlightsRail = memo(function LiteraryHighlightsRail({
         to="/poetry"
         linkLabel="الديوان"
       />
-      <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-4 lg:overflow-visible no-scrollbar">
-        {items.slice(0, 4).map((art) => {
+      <HorizontalEditorialRail ariaLabel="مختارات من الشعر والنصوص المنشورة">
+        {items.map((art) => {
           const isPoem = art.kind === 'poem';
           const isIraqi = isPoem && isIraqiPopularPoem(art);
           const byline = isPoem
@@ -88,7 +89,7 @@ const LiteraryHighlightsRail = memo(function LiteraryHighlightsRail({
             <Link
               key={art.id}
               to={`/article/${art.slug}`}
-              className="ios-tap editorial-card-hover ios-card group snap-start shrink-0 w-[76vw] sm:w-[46vw] lg:w-auto overflow-hidden flex flex-col"
+              className="ios-tap editorial-card-hover ios-card group snap-start shrink-0 w-[72vw] sm:w-[42vw] md:w-[31%] lg:w-[23.5%] overflow-hidden flex flex-col"
             >
               <div className="overflow-hidden bg-surface-subtle">
                 <EditorialCardCover
@@ -97,7 +98,7 @@ const LiteraryHighlightsRail = memo(function LiteraryHighlightsRail({
                   poemVariant="compact"
                 />
               </div>
-              <div className="p-4 flex-1 flex flex-col gap-1.5">
+              <div className="p-3.5 sm:p-4 flex-1 flex flex-col gap-1.5">
                 <p className="text-[11px] font-semibold text-accent truncate">
                   {isIraqi
                     ? 'شعر شعبي عراقي'
@@ -120,7 +121,7 @@ const LiteraryHighlightsRail = memo(function LiteraryHighlightsRail({
             </Link>
           );
         })}
-      </div>
+      </HorizontalEditorialRail>
     </section>
   );
 });
@@ -307,28 +308,36 @@ export function HomePage() {
     () => articles.find((a) => a.is_featured) ?? articles[0],
     [articles]
   );
-  const featured = useMemo(
-    () => articles.filter((a) => a.is_editors_pick && a.id !== lead?.id).slice(0, 3),
+  const heroCompanions = useMemo(
+    () => articles.filter((a) => a.id !== lead?.id).slice(0, 3),
     [articles, lead?.id]
   );
+  const companionIds = useMemo(
+    () => new Set([lead?.id, ...heroCompanions.map((c) => c.id)].filter(Boolean) as string[]),
+    [lead?.id, heroCompanions]
+  );
+  const featured = useMemo(
+    () => articles.filter((a) => a.is_editors_pick && !companionIds.has(a.id)).slice(0, 8),
+    [articles, companionIds]
+  );
   const featuredIds = useMemo(
-    () => new Set([lead?.id, ...featured.map((f) => f.id)].filter(Boolean) as string[]),
-    [lead?.id, featured]
+    () => new Set([...companionIds, ...featured.map((f) => f.id)]),
+    [companionIds, featured]
   );
   const literaryHighlights = useMemo(
     () =>
       articles
         .filter(
           (a) =>
-            !featuredIds.has(a.id) &&
+            !companionIds.has(a.id) &&
             (a.kind === 'poem' || a.kind === 'dialogue' || a.kind === 'dossier')
         )
-        .slice(0, 4),
-    [articles, featuredIds]
+        .slice(0, 10),
+    [articles, companionIds]
   );
   const allLatest = useMemo(
-    () => articles.filter((a) => a.id !== lead?.id && !featured.some((f) => f.id === a.id)),
-    [articles, lead?.id, featured]
+    () => articles.filter((a) => !featuredIds.has(a.id)),
+    [articles, featuredIds]
   );
   const latest = useMemo(
     () => allLatest.slice(0, visibleLatestCount),
@@ -420,49 +429,60 @@ export function HomePage() {
     // key === 'articles'
     if (!sectionEnabled('articles') || articles.length === 0) return null;
     return (
-      <div key="articles" className="space-y-12 sm:space-y-16">
-        {/* Hero Broadsheet Lead Editorial Card (balanced 16:10 visual + strong Arabic headline) */}
+      <div key="articles" className="space-y-9 sm:space-y-12">
+        {/* Top Feature Cluster: Lead story + stacked compact companion stories in one balanced viewport */}
         {lead && (
-          <section>
-            <Link
-              to={`/article/${lead.slug}`}
-              className="ios-tap group block editorial-lead-card ios-card-lg overflow-hidden hairline"
+          <section aria-label="أبرز المواد">
+            <div
+              className={`grid grid-cols-1 ${
+                heroCompanions.length > 0 ? 'lg:grid-cols-12' : ''
+              } gap-4 sm:gap-5 items-stretch`}
             >
-              <div className="grid lg:grid-cols-12 items-stretch">
-                <div className="lg:col-span-7 bg-surface-subtle overflow-hidden">
+              {/* Dominant Lead Feature */}
+              <Link
+                to={`/article/${lead.slug}`}
+                className={`ios-tap group editorial-lead-card ios-card-lg overflow-hidden hairline flex flex-col ${
+                  heroCompanions.length > 0 ? 'lg:col-span-7' : ''
+                }`}
+              >
+                <div className="relative bg-surface-subtle overflow-hidden">
                   <EditorialCardCover
                     article={lead}
-                    aspectClass="aspect-[16/10] lg:aspect-[16/10]"
+                    aspectClass="aspect-[16/10] sm:aspect-[16/9]"
                     className="h-full transition-transform duration-500 group-hover:scale-[1.02]"
                     poemVariant="card"
                     priority
                   />
                 </div>
-                <div className="lg:col-span-5 p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-5">
-                  <div className="space-y-3.5 sm:space-y-4">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                <div className="p-4 sm:p-6 flex-1 flex flex-col justify-between gap-3">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] sm:text-xs text-ink-muted">
                       <span className="editorial-kicker">
                         {lead.category?.name_ar || 'المقال الافتتاحي'}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{kindLabel(lead.kind)}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">{lead.reading_time_minutes} د قراءة</span>
+                      {lead.kind !== 'poem' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{lead.reading_time_minutes} د قراءة</span>
+                        </>
+                      )}
                     </div>
                     <h2
-                      className={`text-2xl sm:text-3xl lg:text-[2.1rem] font-bold text-ink leading-[1.3] group-hover:text-accent transition-colors line-clamp-3 ${
-                        lead.kind === 'poem' ? 'font-poetry' : ''
+                      className={`text-xl sm:text-2xl lg:text-[1.72rem] font-bold text-ink leading-[1.32] group-hover:text-accent transition-colors line-clamp-2 ${
+                        lead.kind === 'poem' ? 'font-poetry sm:text-3xl' : ''
                       }`}
                     >
                       {lead.title}
                     </h2>
                     {(lead.subtitle || lead.excerpt) && (
-                      <p className="text-sm sm:text-[15px] text-ink-secondary leading-[1.9] line-clamp-3 sm:line-clamp-4">
+                      <p className="text-xs sm:text-sm text-ink-secondary leading-[1.78] line-clamp-2">
                         {lead.subtitle || lead.excerpt}
                       </p>
                     )}
                   </div>
-                  <div className="pt-4 hairline-t text-xs text-ink-muted flex items-center justify-between gap-3">
+                  <div className="pt-3 hairline-t text-xs text-ink-muted flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="font-semibold text-ink truncate">
                         {lead.kind === 'poem'
@@ -478,21 +498,122 @@ export function HomePage() {
                     </span>
                   </div>
                 </div>
-              </div>
-            </Link>
+              </Link>
+
+              {/* Desktop: Compact vertical companion stack beside the Lead (3 stories in 1 viewport) */}
+              {heroCompanions.length > 0 && (
+                <>
+                  <div className="hidden lg:flex lg:col-span-5 flex-col gap-3.5 justify-between">
+                    {heroCompanions.map((art) => {
+                      const isPoem = art.kind === 'poem';
+                      const byline = isPoem
+                        ? resolvePoemPoetName(art) || art.author?.display_name || 'مجلة المساحة'
+                        : art.author?.display_name || 'هيئة التحرير';
+                      return (
+                        <Link
+                          key={art.id}
+                          to={`/article/${art.slug}`}
+                          className="ios-tap editorial-card-hover ios-card group flex-1 overflow-hidden grid grid-cols-12 items-stretch"
+                        >
+                          <div className="col-span-5 bg-surface-subtle overflow-hidden">
+                            <EditorialCardCover
+                              article={art}
+                              aspectClass="aspect-[4/3] h-full"
+                              poemVariant="compact"
+                            />
+                          </div>
+                          <div className="col-span-7 p-3.5 flex flex-col justify-between gap-1.5 min-w-0">
+                            <p className="text-[10.5px] font-semibold text-accent truncate">
+                              {isPoem
+                                ? isIraqiPopularPoem(art)
+                                  ? 'شعر شعبي عراقي'
+                                  : art.poetry_type?.trim() || 'قصيدة'
+                                : art.category?.name_ar || kindLabel(art.kind)}
+                            </p>
+                            <h3
+                              className={`text-[14px] font-bold text-ink leading-[1.42] line-clamp-2 group-hover:text-accent transition-colors ${
+                                isPoem ? 'font-poetry text-[15px]' : ''
+                              }`}
+                            >
+                              {art.title}
+                            </h3>
+                            <p className="text-[10.5px] text-ink-muted flex items-center justify-between gap-2 min-w-0">
+                              <span className="truncate font-medium text-ink-secondary">{byline}</span>
+                              <span className="shrink-0">{formatArabicDate(art.published_at)}</span>
+                            </p>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+
+                  {/* Mobile & Tablet: Horizontal swipeable rail for companion stories */}
+                  <div className="lg:hidden">
+                    <HorizontalEditorialRail ariaLabel="مواد بارزة أخرى" showArrows={false}>
+                      {heroCompanions.map((art) => (
+                        <div key={art.id} className="snap-start shrink-0 w-[72vw] sm:w-[44vw]">
+                          <EditorialCard article={art} aspectClass="aspect-[16/10]" showExcerpt={false} />
+                        </div>
+                      ))}
+                    </HorizontalEditorialRail>
+                  </div>
+                </>
+              )}
+            </div>
           </section>
         )}
 
-        {/* Editors' Picks — Numbered Broadsheet Strip with varied rhythm */}
+        {/* Latest Articles — Horizontal Swipeable Editorial Rail */}
+        {latest.length > 0 && (
+          <section className="space-y-4">
+            <EditorialSectionHeader
+              kicker="الأحدث"
+              title="أحدث المقالات والمواد"
+              subtitle="اسحب أفقياً لتصفّح أحدث المنشورات"
+              to={showButton('search') ? '/search' : undefined}
+              linkLabel={showButton('search') ? 'الأرشيف والبحث' : undefined}
+            />
+            <HorizontalEditorialRail ariaLabel="أحدث المقالات والمواد">
+              {latest.map((art) => (
+                <div
+                  key={art.id}
+                  className="snap-start shrink-0 w-[74vw] sm:w-[43vw] md:w-[31%] lg:w-[27.5%] flex"
+                >
+                  <EditorialCard article={art} aspectClass="aspect-[16/10]" className="w-full" />
+                </div>
+              ))}
+              {canLoadMoreLatest && (
+                <button
+                  type="button"
+                  onClick={handleLoadMoreArticles}
+                  disabled={loadingMore}
+                  className="ios-tap snap-start shrink-0 w-[52vw] sm:w-[32vw] md:w-[22%] lg:w-[19%] ios-card flex flex-col items-center justify-center gap-2.5 p-5 text-center text-ink-secondary hover:text-accent hover:border-accent/40 cursor-pointer disabled:opacity-60"
+                >
+                  {loadingMore ? (
+                    <Loader2 className="w-5 h-5 animate-spin text-accent" />
+                  ) : (
+                    <ArrowLeft className="w-5 h-5 text-accent" />
+                  )}
+                  <span className="text-xs sm:text-sm font-bold text-ink">
+                    {loadingMore ? 'جارٍ التحميل...' : 'عرض المزيد'}
+                  </span>
+                  <span className="text-[11px] text-ink-muted">تحميل دفعة أخرى من المنشورات</span>
+                </button>
+              )}
+            </HorizontalEditorialRail>
+          </section>
+        )}
+
+        {/* Editors' Picks — Horizontal Swipeable Numbered Strip */}
         {featured.length > 0 && (
-          <section className="space-y-6">
+          <section className="space-y-4">
             <EditorialSectionHeader
               kicker="مختارات"
               title="اختيارات هيئة التحرير"
               to={showButton('search') ? '/search' : undefined}
               linkLabel={showButton('search') ? 'عرض الكل' : undefined}
             />
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6">
+            <HorizontalEditorialRail ariaLabel="اختيارات هيئة التحرير">
               {featured.map((art, idx) => {
                 const isPoem = art.kind === 'poem';
                 const byline = isPoem
@@ -502,16 +623,16 @@ export function HomePage() {
                   <Link
                     key={art.id}
                     to={`/article/${art.slug}`}
-                    className="ios-tap editorial-card-hover ios-card group flex flex-col overflow-hidden h-full"
+                    className="ios-tap editorial-card-hover ios-card group snap-start shrink-0 w-[76vw] sm:w-[45vw] md:w-[34%] lg:w-[30.5%] flex flex-col overflow-hidden"
                   >
                     <div className="overflow-hidden bg-surface-subtle">
                       <EditorialCardCover
                         article={art}
-                        aspectClass="aspect-[16/10]"
+                        aspectClass="aspect-[16/9]"
                         poemVariant="compact"
                       />
                     </div>
-                    <div className="p-4 sm:p-5 flex-1 flex flex-col gap-2">
+                    <div className="p-4 flex-1 flex flex-col gap-2">
                       <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
                         <span className="font-semibold text-accent truncate">
                           {isPoem
@@ -521,22 +642,22 @@ export function HomePage() {
                             : art.category?.name_ar || kindLabel(art.kind)}
                         </span>
                         <span className="font-mono text-[11px] text-ink-muted/75 tabular-nums shrink-0">
-                          0{idx + 1}
+                          {String(idx + 1).padStart(2, '0')}
                         </span>
                       </div>
                       <h3
-                        className={`text-base sm:text-[17px] font-bold text-ink leading-[1.48] line-clamp-2 group-hover:text-accent transition-colors ${
+                        className={`text-[15px] sm:text-base font-bold text-ink leading-[1.45] line-clamp-2 group-hover:text-accent transition-colors ${
                           isPoem ? 'font-poetry sm:text-lg' : ''
                         }`}
                       >
                         {art.title}
                       </h3>
                       {art.excerpt && (
-                        <p className="text-xs sm:text-[13px] text-ink-secondary leading-[1.8] line-clamp-2">
+                        <p className="text-xs text-ink-secondary leading-[1.75] line-clamp-2">
                           {art.excerpt}
                         </p>
                       )}
-                      <div className="mt-auto pt-3 hairline-t text-[11px] text-ink-muted flex items-center justify-between gap-2">
+                      <div className="mt-auto pt-2.5 hairline-t text-[11px] text-ink-muted flex items-center justify-between gap-2">
                         <span className="font-medium text-ink-secondary truncate">{byline}</span>
                         <span className="shrink-0">{formatArabicDate(art.published_at)}</span>
                       </div>
@@ -544,57 +665,20 @@ export function HomePage() {
                   </Link>
                 );
               })}
-            </div>
+            </HorizontalEditorialRail>
           </section>
         )}
 
-        {/* Latest Articles — Uniform 16:10 Editorial Grid */}
-        {latest.length > 0 && (
-          <section className="space-y-6">
-            <EditorialSectionHeader
-              kicker="الأحدث"
-              title="أحدث المقالات والمواد"
-              subtitle="مرتبة من الأحدث إلى الأقدم"
-              to={showButton('search') ? '/search' : undefined}
-              linkLabel={showButton('search') ? 'الأرشيف والبحث' : undefined}
-            />
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 lg:gap-6">
-              {latest.map((art) => (
-                <EditorialCard key={art.id} article={art} aspectClass="aspect-[16/10]" />
-              ))}
-            </div>
-            {canLoadMoreLatest && (
-              <div className="pt-3 flex justify-center">
-                <button
-                  type="button"
-                  onClick={handleLoadMoreArticles}
-                  disabled={loadingMore}
-                  className="ios-tap inline-flex items-center gap-2 h-11 px-7 rounded-full bg-surface hairline text-xs sm:text-sm font-semibold text-ink hover:text-accent hover:border-accent/40 disabled:opacity-60 cursor-pointer"
-                >
-                  {loadingMore ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>جاري التحميل...</span>
-                    </>
-                  ) : (
-                    <span>عرض المزيد من المنشورات</span>
-                  )}
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* Diverse published literary & poetry highlights (horizontal swipe on mobile) */}
+        {/* Diverse published literary & poetry highlights (horizontal rail on mobile + desktop) */}
         <LiteraryHighlightsRail items={literaryHighlights} />
       </div>
     );
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-11 space-y-14 sm:space-y-16 animate-soft-enter">
-      {/* Editorial Masthead Header */}
-      <header className="pb-7 editorial-rule-subtle flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-9 sm:space-y-12 animate-soft-enter">
+      {/* Compact Editorial Masthead Header */}
+      <header className="pb-5 editorial-rule-subtle flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-2 max-w-2xl">
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
             <span className="editorial-kicker">
@@ -738,23 +822,23 @@ export function HomePage() {
 
       {/* Categories live in the sidebar drawer so the homepage stays pure editorial curation */}
 
-      {/* Editorial Board */}
+      {/* Editorial Board — Horizontal Swipeable Rail */}
       {sectionEnabled('editorial_board') && board.length > 0 && (
-        <section className="home-section-cv space-y-5">
+        <section className="home-section-cv space-y-4">
           <EditorialSectionHeader
             kicker="التحرير"
             title="هيئة التحرير"
             to={showButton('editorial_board') ? '/editorial-board' : undefined}
             linkLabel={showButton('editorial_board') ? 'عرض الهيئة' : undefined}
           />
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-            {board.slice(0, 6).map((member) => (
+          <HorizontalEditorialRail ariaLabel="هيئة التحرير">
+            {board.slice(0, 10).map((member) => (
               <Link
                 key={member.id}
                 to={`/author/${member.slug}`}
-                className="ios-tap ios-card p-3 sm:p-5 flex items-center gap-2.5 sm:gap-4 group"
+                className="ios-tap ios-card p-3.5 sm:p-4 snap-start shrink-0 w-[68vw] sm:w-[40vw] md:w-[30%] lg:w-[23.5%] flex items-center gap-3 group"
               >
-                <div className="w-10 h-10 sm:w-14 sm:h-14 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-sm sm:text-lg font-bold text-ink shrink-0">
+                <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-sm sm:text-base font-bold text-ink shrink-0">
                   {member.avatar_url ? (
                     <img
                       src={member.avatar_url}
@@ -772,32 +856,32 @@ export function HomePage() {
                   <h3 className="font-semibold text-xs sm:text-sm text-ink group-hover:text-accent truncate">
                     {member.display_name}
                   </h3>
-                  <p className="text-[10px] sm:text-xs text-accent mt-0.5 truncate">{member.title}</p>
+                  <p className="text-[11px] text-accent mt-0.5 truncate">{member.title}</p>
                   {member.bio && (
-                    <p className="hidden sm:block text-xs text-ink-muted line-clamp-1 mt-1">{member.bio}</p>
+                    <p className="hidden sm:block text-[11px] text-ink-muted line-clamp-1 mt-0.5">{member.bio}</p>
                   )}
                 </div>
               </Link>
             ))}
-          </div>
+          </HorizontalEditorialRail>
         </section>
       )}
 
-      {/* Writers */}
+      {/* Writers — Horizontal Swipeable Rail */}
       {sectionEnabled('authors') && authors.length > 0 && (
-        <section className="home-section-cv space-y-5">
+        <section className="home-section-cv space-y-4">
           <EditorialSectionHeader
             kicker="الأقلام"
             title="كتّاب المجلة"
             to={showButton('authors') ? '/authors' : undefined}
             linkLabel={showButton('authors') ? 'جميع الكتّاب' : undefined}
           />
-          <div className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2">
-            {authors.slice(0, 10).map((a) => (
+          <HorizontalEditorialRail ariaLabel="كتّاب المجلة">
+            {authors.slice(0, 14).map((a) => (
               <Link
                 key={a.id}
                 to={`/author/${a.slug}`}
-                className="ios-tap ios-card p-3 sm:p-4 min-w-[180px] sm:min-w-[200px] max-w-[220px] shrink-0 flex items-center gap-2.5 sm:gap-3 group"
+                className="ios-tap ios-card p-3 sm:p-3.5 snap-start shrink-0 w-[58vw] sm:w-[32vw] md:w-[24%] lg:w-[19%] flex items-center gap-2.5 sm:gap-3 group"
               >
                 <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-sm font-bold text-ink shrink-0">
                   {a.avatar_url ? (
@@ -817,11 +901,11 @@ export function HomePage() {
                   <p className="font-semibold text-xs sm:text-sm text-ink truncate group-hover:text-accent">
                     {a.display_name}
                   </p>
-                  <p className="text-[11px] sm:text-xs text-ink-muted truncate">{a.title}</p>
+                  <p className="text-[11px] text-ink-muted truncate">{a.title}</p>
                 </div>
               </Link>
             ))}
-          </div>
+          </HorizontalEditorialRail>
         </section>
       )}
 

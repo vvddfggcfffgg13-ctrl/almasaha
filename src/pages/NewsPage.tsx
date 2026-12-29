@@ -23,6 +23,7 @@ import {
 } from '../lib/newsTypes';
 import { applyPageSeo } from '../lib/seo';
 import { NewsEditorialCover } from '../components/news/NewsEditorialCover';
+import { HorizontalEditorialRail } from '../components/editorial/HorizontalEditorialRail';
 
 export function NewsPage() {
   const [items, setItems] = useState<NewsItem[]>([]);
@@ -95,13 +96,13 @@ export function NewsPage() {
     [orderedUniqueItems]
   );
   const lead = orderedUniqueItems[0] ?? null;
-  const secondaryWide = orderedUniqueItems.slice(1, 3);
-  const gridItems = orderedUniqueItems.slice(3);
+  const topCompanions = orderedUniqueItems.slice(1, 4);
+  const restItems = orderedUniqueItems.slice(4);
 
   const groupedSections = useMemo(() => {
     if (section !== 'all' || searchText.trim() || country !== 'all') return [];
-    const remaining = orderedUniqueItems.slice(3);
-    if (remaining.length < 4) return [];
+    const remaining = orderedUniqueItems.slice(4);
+    if (remaining.length < 2) return [];
 
     const buckets: Array<{ id: NewsSectionViewId; title: string; items: NewsItem[] }> = [
       { id: 'iraq', title: 'أخبار العراق', items: [] },
@@ -141,19 +142,34 @@ export function NewsPage() {
     return buckets.filter((b) => b.items.length > 0);
   }, [orderedUniqueItems, section, searchText, country]);
 
+  const filteredShelves = useMemo(() => {
+    if (groupedSections.length > 0 || restItems.length === 0) return [];
+    const CHUNK = 8;
+    const shelves: Array<{ id: string; title: string; items: NewsItem[] }> = [];
+    for (let i = 0; i < restItems.length; i += CHUNK) {
+      const slice = restItems.slice(i, i + CHUNK);
+      shelves.push({
+        id: `shelf-${i}`,
+        title: i === 0 ? 'أحدث الأخبار في هذا القسم' : 'المزيد من الأخبار',
+        items: slice,
+      });
+    }
+    return shelves;
+  }, [groupedSections.length, restItems]);
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-7 animate-soft-enter">
-      {/* Masthead */}
-      <header className="pb-5 editorial-rule-subtle flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div className="space-y-1.5 max-w-2xl">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-accent">
-            <Newspaper className="w-4 h-4" />
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6 sm:space-y-8 animate-soft-enter">
+      {/* Compact Masthead */}
+      <header className="pb-4 editorial-rule-subtle flex flex-col md:flex-row md:items-end justify-between gap-3">
+        <div className="space-y-1 max-w-2xl">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-accent">
+            <Newspaper className="w-3.5 h-3.5" />
             <span>ALMASAHA NEWS · غرفة أخبار مستقلة</span>
           </div>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-ink">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
             أخبار المساحة
           </h1>
-          <p className="text-sm text-ink-secondary leading-relaxed">
+          <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
             تغطية صحفية محدثة للعراق والعالم العربي والعالم — متاحة مجاناً لجميع الزوار دون تسجيل دخول.
           </p>
         </div>
@@ -298,118 +314,172 @@ export function NewsPage() {
           </p>
         </div>
       ) : (
-        <div className="space-y-8">
-          {/* 1. Wide Landscape Hero Lead Story */}
+        <div className="space-y-8 sm:space-y-10">
+          {/* 1. Balanced Top Stories Cluster: Lead + up to 3 compact companion stories in one viewport */}
           {lead && (
-            <Link
-              to={`/news/${lead.slug}`}
-              className="ios-tap group block ios-card-lg overflow-hidden hover:border-accent/40 transition-colors"
-            >
-              <div className="grid lg:grid-cols-12 items-stretch">
-                <div className="lg:col-span-7 bg-surface-subtle overflow-hidden aspect-[16/9] lg:aspect-auto lg:min-h-[340px]">
-                  <NewsEditorialCover
-                    item={lead}
-                    variant="hero"
-                    priority
-                    className="group-hover:scale-[1.02] transition-transform duration-500"
-                  />
-                </div>
-                <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-center space-y-3.5">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                    {lead.isBreaking && (
-                      <span className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold">عاجل</span>
-                    )}
-                    <span className="font-bold text-accent">
-                      {getNewsCategoryLabel(lead.category)}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Globe className="w-3.5 h-3.5" />
-                      {lead.countryNameAr}
-                    </span>
-                    {lead.governorateNameAr && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-1 text-ink-secondary">
-                          <MapPin className="w-3.5 h-3.5" />
-                          {lead.governorateNameAr}
+            <section aria-label="أبرز الأخبار">
+              <div
+                className={`grid grid-cols-1 ${
+                  topCompanions.length > 0 ? 'lg:grid-cols-12' : ''
+                } gap-4 sm:gap-5 items-stretch`}
+              >
+                <Link
+                  to={`/news/${lead.slug}`}
+                  className={`ios-tap group ios-card-lg overflow-hidden hover:border-accent/40 transition-colors flex flex-col ${
+                    topCompanions.length > 0 ? 'lg:col-span-7' : ''
+                  }`}
+                >
+                  <div className="bg-surface-subtle overflow-hidden aspect-[16/10] sm:aspect-[16/9]">
+                    <NewsEditorialCover
+                      item={lead}
+                      variant="hero"
+                      priority
+                      className="group-hover:scale-[1.02] transition-transform duration-500"
+                    />
+                  </div>
+                  <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-2.5">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] sm:text-xs text-ink-muted">
+                        {lead.isBreaking && (
+                          <span className="font-bold text-rose-600 dark:text-rose-400">عاجل ·</span>
+                        )}
+                        <span className="font-bold text-accent">
+                          {getNewsCategoryLabel(lead.category)}
                         </span>
-                      </>
-                    )}
-                  </div>
-                  <h2 className="text-2xl sm:text-3xl font-bold text-ink leading-[1.35] group-hover:text-accent transition-colors">
-                    {lead.title}
-                  </h2>
-                  <p className="text-sm text-ink-secondary leading-[1.85] line-clamp-3">
-                    {lead.summary}
-                  </p>
-                  <div className="pt-3 hairline-t flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                    <span className="inline-flex items-center gap-1.5">
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>
-                        {lead.sourceName}
-                        {lead.additionalSources && lead.additionalSources.length > 0
-                          ? ` (+${lead.additionalSources.length} مصادر)`
-                          : ''}
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Globe className="w-3.5 h-3.5" />
+                          {lead.countryNameAr}
+                        </span>
+                        {lead.governorateNameAr && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1 text-ink-secondary">
+                              <MapPin className="w-3.5 h-3.5" />
+                              {lead.governorateNameAr}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <h2 className="text-xl sm:text-2xl font-bold text-ink leading-[1.32] group-hover:text-accent transition-colors line-clamp-2">
+                        {lead.title}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-ink-secondary leading-[1.75] line-clamp-2">
+                        {lead.summary}
+                      </p>
+                    </div>
+                    <div className="pt-2.5 hairline-t flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                        <span className="truncate">
+                          {lead.sourceName}
+                          {lead.additionalSources && lead.additionalSources.length > 0
+                            ? ` (+${lead.additionalSources.length} مصادر)`
+                            : ''}
+                        </span>
                       </span>
-                    </span>
-                    <span>{formatIraqDisplay(lead.publishedAtIraq || lead.publishedAt)}</span>
+                      <span className="shrink-0">{formatIraqDisplay(lead.publishedAtIraq || lead.publishedAt)}</span>
+                    </div>
                   </div>
-                </div>
+                </Link>
+
+                {/* Desktop companion stack beside the lead */}
+                {topCompanions.length > 0 && (
+                  <>
+                    <div className="hidden lg:flex lg:col-span-5 flex-col gap-3.5 justify-between">
+                      {topCompanions.map((item) => (
+                        <Link
+                          key={item.id}
+                          to={`/news/${item.slug}`}
+                          className="ios-tap group ios-card flex-1 overflow-hidden grid grid-cols-12 items-stretch hover:border-accent/40 transition-colors"
+                        >
+                          <div className="col-span-5 bg-surface-subtle overflow-hidden">
+                            <NewsEditorialCover
+                              item={item}
+                              variant="card"
+                              className="group-hover:scale-[1.03] transition-transform duration-300"
+                            />
+                          </div>
+                          <div className="col-span-7 p-3.5 flex flex-col justify-between gap-1.5 min-w-0">
+                            <p className="text-[10.5px] text-ink-muted flex items-center gap-1.5 truncate">
+                              {item.isBreaking && (
+                                <span className="font-bold text-rose-600 dark:text-rose-400">عاجل ·</span>
+                              )}
+                              <span className="font-bold text-accent truncate">
+                                {getNewsCategoryLabel(item.category)}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate">{item.governorateNameAr || item.countryNameAr}</span>
+                            </p>
+                            <h3 className="text-[14px] font-bold text-ink leading-[1.4] line-clamp-2 group-hover:text-accent transition-colors">
+                              {item.title}
+                            </h3>
+                            <p className="text-[10.5px] text-ink-muted flex items-center justify-between gap-2 min-w-0">
+                              <span className="truncate">{item.sourceName}</span>
+                              <span className="shrink-0">{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
+                            </p>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+
+                    {/* Mobile & Tablet: Horizontal swipeable rail for top companions */}
+                    <div className="lg:hidden">
+                      <HorizontalEditorialRail ariaLabel="أخبار بارزة أخرى" showArrows={false}>
+                        {topCompanions.map((item) => (
+                          <Link
+                            key={item.id}
+                            to={`/news/${item.slug}`}
+                            className="ios-tap group ios-card snap-start shrink-0 w-[74vw] sm:w-[44vw] overflow-hidden flex flex-col hover:border-accent/40 transition-colors"
+                          >
+                            <div className="aspect-[16/10] bg-surface-subtle overflow-hidden">
+                              <NewsEditorialCover
+                                item={item}
+                                variant="card"
+                                className="group-hover:scale-[1.03] transition-transform duration-300"
+                              />
+                            </div>
+                            <div className="p-3.5 flex-1 flex flex-col gap-1.5">
+                              <p className="text-[10.5px] text-ink-muted flex items-center gap-1.5 truncate">
+                                {item.isBreaking && (
+                                  <span className="font-bold text-rose-600 dark:text-rose-400">عاجل ·</span>
+                                )}
+                                <span className="font-bold text-accent truncate">
+                                  {getNewsCategoryLabel(item.category)}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate">{item.governorateNameAr || item.countryNameAr}</span>
+                              </p>
+                              <h3 className="text-[14px] font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
+                                {item.title}
+                              </h3>
+                              <p className="mt-auto pt-2 hairline-t flex items-center justify-between gap-2 text-[10.5px] text-ink-muted">
+                                <span className="truncate">{item.sourceName}</span>
+                                <span className="shrink-0">{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
+                              </p>
+                            </div>
+                          </Link>
+                        ))}
+                      </HorizontalEditorialRail>
+                    </div>
+                  </>
+                )}
               </div>
-            </Link>
+            </section>
           )}
 
-          {/* 2. Secondary Horizontal Broadsheet Feature Cards */}
-          {secondaryWide.length > 0 && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {secondaryWide.map((item) => (
-                  <Link
-                    key={item.id}
-                    to={`/news/${item.slug}`}
-                    className="ios-tap group ios-card overflow-hidden grid grid-cols-1 sm:grid-cols-12 hover:border-accent/40 transition-colors"
-                  >
-                    <div className="sm:col-span-5 aspect-[16/10] sm:aspect-auto sm:min-h-[160px] bg-surface-subtle overflow-hidden">
-                      <NewsEditorialCover
-                        item={item}
-                        variant="card"
-                        className="group-hover:scale-[1.03] transition-transform duration-300"
-                      />
-                    </div>
-                    <div className="sm:col-span-7 p-5 flex flex-col justify-between space-y-2.5">
-                      <div className="space-y-2">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
-                          {item.isBreaking && (
-                            <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold">عاجل</span>
-                          )}
-                          <span className="font-bold text-accent">{getNewsCategoryLabel(item.category)}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{item.governorateNameAr || item.countryNameAr}</span>
-                        </div>
-                        <h3 className="text-lg font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
-                          {item.title}
-                        </h3>
-                        <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2">
-                          {item.summary}
-                        </p>
-                      </div>
-                      <div className="pt-2.5 hairline-t flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-                        <span className="truncate">{item.sourceName}</span>
-                        <span className="shrink-0">{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
-                      </div>
-                    </div>
-                  </Link>
-              ))}
-            </div>
-          )}
-
-          {/* 3. Independent Category-Grouped News Lists (when viewing 'all') OR Filtered Flat Grid */}
+          {/* 2. Independent Horizontal Swipeable Rails by Category / Region (mobile + desktop) */}
           {groupedSections.length > 0 ? (
-            <div className="space-y-10">
+            <div className="space-y-8 sm:space-y-10">
               {groupedSections.map((group) => (
-                <section key={group.id} className="space-y-4 pt-6 hairline-t">
+                <section key={group.id} className="space-y-3 pt-5 hairline-t">
                   <div className="flex items-end justify-between gap-3">
-                    <h2 className="text-xl sm:text-2xl font-bold text-ink">{group.title}</h2>
+                    <div className="space-y-0.5">
+                      <h2 className="text-lg sm:text-xl font-bold text-ink">{group.title}</h2>
+                      <p className="text-[11px] text-ink-muted">
+                        {group.items.length} {group.items.length === 1 ? 'خبر' : 'أخبار'} · اسحب أفقياً للتصفّح
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setSection(group.id)}
@@ -418,97 +488,107 @@ export function NewsPage() {
                       عرض القسم ←
                     </button>
                   </div>
-                  <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-3 lg:overflow-visible no-scrollbar">
-                    {group.items.slice(0, 6).map((item) => (
-                        <Link
-                          key={item.id}
-                          to={`/news/${item.slug}`}
-                          className="ios-tap group ios-card snap-start shrink-0 w-[80vw] sm:w-[46vw] lg:w-auto overflow-hidden flex flex-col hover:border-accent/40 transition-colors"
-                        >
-                          <div className="aspect-[16/10] bg-surface-subtle overflow-hidden">
-                            <NewsEditorialCover
-                              item={item}
-                              variant="card"
-                              className="group-hover:scale-[1.03] transition-transform duration-300"
-                            />
-                          </div>
-                          <div className="p-4 sm:p-5 flex-1 flex flex-col space-y-2">
-                            <p className="text-[11px] text-ink-muted flex flex-wrap items-center gap-1.5">
-                              {item.isBreaking && (
-                                <span className="font-bold text-rose-600 dark:text-rose-400">عاجل ·</span>
-                              )}
-                              <span className="font-bold text-accent">
-                                {getNewsCategoryLabel(item.category)}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span>{item.governorateNameAr || item.countryNameAr}</span>
-                            </p>
-                            <h3 className="text-[15px] font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
-                              {item.title}
-                            </h3>
-                            <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2 flex-1">
-                              {item.summary}
-                            </p>
-                            <p className="pt-2.5 hairline-t flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-                              <span className="truncate">{item.sourceName}</span>
-                              <span className="shrink-0">{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
-                            </p>
-                          </div>
-                        </Link>
+                  <HorizontalEditorialRail ariaLabel={group.title}>
+                    {group.items.slice(0, 12).map((item) => (
+                      <Link
+                        key={item.id}
+                        to={`/news/${item.slug}`}
+                        className="ios-tap group ios-card snap-start shrink-0 w-[74vw] sm:w-[43vw] md:w-[31%] lg:w-[27.5%] overflow-hidden flex flex-col hover:border-accent/40 transition-colors"
+                      >
+                        <div className="aspect-[16/10] bg-surface-subtle overflow-hidden">
+                          <NewsEditorialCover
+                            item={item}
+                            variant="card"
+                            className="group-hover:scale-[1.03] transition-transform duration-300"
+                          />
+                        </div>
+                        <div className="p-3.5 sm:p-4 flex-1 flex flex-col space-y-1.5">
+                          <p className="text-[11px] text-ink-muted flex items-center gap-1.5 truncate">
+                            {item.isBreaking && (
+                              <span className="font-bold text-rose-600 dark:text-rose-400">عاجل ·</span>
+                            )}
+                            <span className="font-bold text-accent truncate">
+                              {getNewsCategoryLabel(item.category)}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">{item.governorateNameAr || item.countryNameAr}</span>
+                          </p>
+                          <h3 className="text-[14px] sm:text-[15px] font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
+                            {item.title}
+                          </h3>
+                          <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2 flex-1">
+                            {item.summary}
+                          </p>
+                          <p className="pt-2 hairline-t flex items-center justify-between gap-2 text-[10.5px] sm:text-[11px] text-ink-muted">
+                            <span className="truncate">{item.sourceName}</span>
+                            <span className="shrink-0">{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
+                          </p>
+                        </div>
+                      </Link>
                     ))}
-                  </div>
+                  </HorizontalEditorialRail>
                 </section>
               ))}
             </div>
-          ) : gridItems.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {gridItems.map((item) => (
-                  <Link
-                    key={item.id}
-                    to={`/news/${item.slug}`}
-                    className="ios-tap group ios-card overflow-hidden flex flex-col hover:border-accent/40 transition-colors"
-                  >
-                    <div className="aspect-[16/10] bg-surface-subtle overflow-hidden">
-                      <NewsEditorialCover
-                        item={item}
-                        variant="card"
-                        className="group-hover:scale-[1.03] transition-transform duration-300"
-                      />
-                    </div>
-                    <div className="p-5 flex-1 flex flex-col space-y-2.5">
-                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
-                        {item.isBreaking && (
-                          <span className="font-bold text-rose-600 dark:text-rose-400">عاجل ·</span>
-                        )}
-                        <span className="font-bold text-accent">
-                          {getNewsCategoryLabel(item.category)}
-                        </span>
-                        {item.subcategory && (
-                          <>
-                            <span aria-hidden="true">/</span>
-                            <span>{getNewsSubcategoryLabel(item.category, item.subcategory)}</span>
-                          </>
-                        )}
-                        <span aria-hidden="true">·</span>
-                        <span>{item.governorateNameAr || item.countryNameAr}</span>
-                      </p>
-                      <h3 className="text-base font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
-                        {item.title}
-                      </h3>
-                      <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2 flex-1">
-                        {item.summary}
-                      </p>
-                      <p className="pt-2.5 hairline-t flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-                        <span className="truncate">
-                          {item.sourceName}
-                          {item.additionalSources && item.additionalSources.length > 0
-                            ? ` (+${item.additionalSources.length})`
-                            : ''}
-                        </span>
-                        <span className="shrink-0">{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
-                      </p>
-                    </div>
-                  </Link>
+          ) : filteredShelves.length > 0 ? (
+            <div className="space-y-8">
+              {filteredShelves.map((shelf) => (
+                <section key={shelf.id} className="space-y-3 pt-5 hairline-t">
+                  <div className="flex items-end justify-between gap-3">
+                    <h2 className="text-lg sm:text-xl font-bold text-ink">{shelf.title}</h2>
+                    <span className="text-[11px] text-ink-muted">اسحب أفقياً للتصفّح</span>
+                  </div>
+                  <HorizontalEditorialRail ariaLabel={shelf.title}>
+                    {shelf.items.map((item) => (
+                      <Link
+                        key={item.id}
+                        to={`/news/${item.slug}`}
+                        className="ios-tap group ios-card snap-start shrink-0 w-[74vw] sm:w-[43vw] md:w-[31%] lg:w-[27.5%] overflow-hidden flex flex-col hover:border-accent/40 transition-colors"
+                      >
+                        <div className="aspect-[16/10] bg-surface-subtle overflow-hidden">
+                          <NewsEditorialCover
+                            item={item}
+                            variant="card"
+                            className="group-hover:scale-[1.03] transition-transform duration-300"
+                          />
+                        </div>
+                        <div className="p-3.5 sm:p-4 flex-1 flex flex-col space-y-1.5">
+                          <p className="flex items-center gap-1.5 text-[11px] text-ink-muted truncate">
+                            {item.isBreaking && (
+                              <span className="font-bold text-rose-600 dark:text-rose-400">عاجل ·</span>
+                            )}
+                            <span className="font-bold text-accent truncate">
+                              {getNewsCategoryLabel(item.category)}
+                            </span>
+                            {item.subcategory && (
+                              <>
+                                <span aria-hidden="true">/</span>
+                                <span className="truncate">{getNewsSubcategoryLabel(item.category, item.subcategory)}</span>
+                              </>
+                            )}
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">{item.governorateNameAr || item.countryNameAr}</span>
+                          </p>
+                          <h3 className="text-[14px] sm:text-[15px] font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
+                            {item.title}
+                          </h3>
+                          <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2 flex-1">
+                            {item.summary}
+                          </p>
+                          <p className="pt-2 hairline-t flex items-center justify-between gap-2 text-[10.5px] sm:text-[11px] text-ink-muted">
+                            <span className="truncate">
+                              {item.sourceName}
+                              {item.additionalSources && item.additionalSources.length > 0
+                                ? ` (+${item.additionalSources.length})`
+                                : ''}
+                            </span>
+                            <span className="shrink-0">{formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}</span>
+                          </p>
+                        </div>
+                      </Link>
+                    ))}
+                  </HorizontalEditorialRail>
+                </section>
               ))}
             </div>
           ) : null}
