@@ -1,6 +1,4 @@
 import {
-  buildFounderPersonLd,
-  buildOrganizationLd,
   DEFAULT_DESCRIPTION,
   escapeHtml,
   FOUNDER_ATTRIBUTION,
@@ -29,8 +27,6 @@ export async function onRequestGet(context: {
     jsonLd: {
       '@context': 'https://schema.org',
       '@graph': [
-        buildOrganizationLd(origin),
-        buildFounderPersonLd(origin),
         {
           '@type': 'AboutPage',
           '@id': `${canonicalUrl}#aboutpage`,

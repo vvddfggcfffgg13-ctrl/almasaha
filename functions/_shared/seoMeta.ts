@@ -43,6 +43,7 @@ export const SITE_NAME_FULL = 'مجلة المساحة | ALMASAHA';
 export const DEFAULT_DESCRIPTION =
   'مجلة ثقافية أدبية عراقية إلكترونية تُعنى بالأدب والشعر والثقافة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.';
 export const SITE_ALTERNATE_NAMES = [
+  SITE_NAME_FULL,
   'مجلة المساحة الثقافية',
   'مجلة المساحة الثقافية العراقية',
   'Al-Masaha Magazine',
@@ -148,7 +149,7 @@ export function buildOrganizationLd(origin: string): Record<string, unknown> {
     url: `${origin}/`,
     email: OFFICIAL_EMAIL,
     description: DEFAULT_DESCRIPTION,
-    inLanguage: 'ar',
+    knowsLanguage: 'ar',
     logo: {
       '@type': 'ImageObject',
       '@id': `${origin}/#logo`,

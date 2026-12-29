@@ -19,6 +19,7 @@ export const FOUNDER_KNOWS_ABOUT = [
   'اللغة العربية',
 ];
 export const SITE_ALTERNATE_NAMES = [
+  SITE_NAME_FULL,
   'مجلة المساحة الثقافية',
   'مجلة المساحة الثقافية العراقية',
   'Al-Masaha Magazine',
@@ -290,7 +291,7 @@ const PUBLISHER_ORG: Record<string, unknown> = {
   url: `${SITE_ORIGIN}/`,
   email: OFFICIAL_EMAIL,
   description: DEFAULT_ORG_DESCRIPTION,
-  inLanguage: 'ar',
+  knowsLanguage: 'ar',
   logo: {
     '@type': 'ImageObject',
     '@id': `${SITE_ORIGIN}/#logo`,
@@ -310,11 +311,6 @@ export function buildAboutSchema(description?: string): Record<string, unknown> 
   return {
     '@context': 'https://schema.org',
     '@graph': [
-      {
-        ...PUBLISHER_ORG,
-        description: desc,
-      },
-      { ...FOUNDER_PERSON_ENTITY },
       {
         '@type': 'AboutPage',
         '@id': `${SITE_ORIGIN}/about#aboutpage`,
@@ -343,8 +339,6 @@ export function buildFounderSchema(): Record<string, unknown> {
   return {
     '@context': 'https://schema.org',
     '@graph': [
-      { ...PUBLISHER_ORG },
-      { ...FOUNDER_PERSON_ENTITY },
       {
         '@type': 'ProfilePage',
         '@id': `${FOUNDER_PROFILE_URL}#profilepage`,
@@ -469,7 +463,7 @@ export function buildArticleSchema(article: Article): Array<Record<string, unkno
     description: desc || DEFAULT_META_DESCRIPTION,
     inLanguage: 'ar',
     url,
-    publisher: PUBLISHER_ORG,
+    publisher: PUBLISHER_REF,
     isPartOf: {
       '@id': `${SITE_ORIGIN}/#website`,
     },
@@ -570,7 +564,7 @@ export function buildVideoSchema(video: VideoItem): Array<Record<string, unknown
     description: cleanMetaText(video.description, 200) || video.title,
     inLanguage: 'ar',
     url,
-    publisher: PUBLISHER_ORG,
+    publisher: PUBLISHER_REF,
     isPartOf: {
       '@id': `${SITE_ORIGIN}/#website`,
     },
@@ -614,7 +608,7 @@ export function buildPodcastEpisodeSchema(episode: {
     inLanguage: 'ar',
     url,
     image: imgUrl || DEFAULT_OG_IMAGE,
-    publisher: PUBLISHER_ORG,
+    publisher: PUBLISHER_REF,
     isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
   };
   if (episode.published_at) schema.datePublished = episode.published_at;
@@ -662,7 +656,7 @@ export function buildAudioWorkSchema(work: {
     inLanguage: 'ar',
     url,
     thumbnailUrl: imgUrl || DEFAULT_OG_IMAGE,
-    publisher: PUBLISHER_ORG,
+    publisher: PUBLISHER_REF,
     isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
   };
   if (work.published_at) schema.uploadDate = work.published_at;
