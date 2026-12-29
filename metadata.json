@@ -2,5 +2,7 @@
   "name": "المساحة | ALMASAHA",
   "description": "مجلة ثقافية وفكرية وأدبية رقمية مستقلة — عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

@@ -123,6 +123,13 @@ import { VideosManager } from '../components/admin/VideosManager';
 import { HomepageMediaSettingsPanel } from '../components/admin/HomepageMediaSettingsPanel';
 import { DEFAULT_HOMEPAGE_MEDIA_SETTINGS } from '../lib/homepageMediaSettings';
 import { EmptyState } from '../components/ui/EmptyState';
+
+const SmartEditorPanel = React.lazy(() =>
+  import('../components/admin/SmartEditorPanel').then((m) => ({ default: m.SmartEditorPanel }))
+);
+const AiSettingsPanel = React.lazy(() =>
+  import('../components/admin/AiSettingsPanel').then((m) => ({ default: m.AiSettingsPanel }))
+);
 import type { AudioWork } from '../lib/audioWorksConfig';
 import type {
   AppRole,
@@ -172,7 +179,9 @@ type AdminTab =
   | 'comments'
   | 'media'
   | 'audit-logs'
-  | 'settings';
+  | 'settings'
+  | 'smart-editor'
+  | 'ai-settings';
 
 const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'overview',
@@ -203,6 +212,8 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'media',
   'audit-logs',
   'settings',
+  'smart-editor',
+  'ai-settings',
 ];
 
 interface ConfirmState {
@@ -1134,7 +1145,7 @@ export function AdminDashboard() {
   const draftAudioWorksCount = audioWorks.filter((w) => !w.is_published).length;
   const draftVideosCount = adminVideos.filter((v) => !v.is_published).length;
 
-  type NavGroupId = 'editorial' | 'audio-works' | 'media-studio' | 'structure' | 'members' | 'system';
+  type NavGroupId = 'editorial' | 'ai' | 'audio-works' | 'media-studio' | 'structure' | 'members' | 'system';
 
   const tabs: Array<{
     id: AdminTab;
@@ -1143,6 +1154,7 @@ export function AdminDashboard() {
     group: NavGroupId;
     adminOnly?: boolean;
     staffOnly?: boolean;
+    founderOnly?: boolean;
     badge?: number;
   }> = [
     { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard, group: 'editorial' },
@@ -1252,10 +1264,13 @@ export function AdminDashboard() {
     { id: 'media', label: 'الوسائط', icon: Upload, group: 'system', adminOnly: true },
     { id: 'audit-logs', label: 'سجل التدقيق', icon: History, group: 'system', adminOnly: true },
     { id: 'settings', label: 'الإعدادات', icon: Settings, group: 'system', adminOnly: true },
+    { id: 'smart-editor', label: 'المحرر الذكي', icon: Sparkles, group: 'ai', founderOnly: true },
+    { id: 'ai-settings', label: 'إعدادات الذكاء الاصطناعي', icon: ShieldCheck, group: 'ai', founderOnly: true },
   ];
 
   const navGroups: Array<{ id: NavGroupId; label: string }> = [
     { id: 'editorial', label: 'التحرير والمحتوى' },
+    { id: 'ai', label: 'الذكاء الاصطناعي' },
     { id: 'audio-works', label: 'الأغاني والشعر الصوتي' },
     { id: 'media-studio', label: 'البودكاست والمرئيات' },
     { id: 'structure', label: 'البنية والكتّاب' },
@@ -1265,6 +1280,7 @@ export function AdminDashboard() {
 
   const visibleTabs = tabs.filter(
     (t) =>
+      (!t.founderOnly || role === 'founder') &&
       (!t.adminOnly || isAdminOrFounder(role)) &&
       (!t.staffOnly || isEditorOrHigher(role))
   );
@@ -3520,6 +3536,32 @@ export function AdminDashboard() {
             ) : (
               <AuditLogsTab logs={logs} users={users} />
             )
+          ) : effectiveTab === 'smart-editor' && role === 'founder' ? (
+            <React.Suspense
+              fallback={<AdminListSkeleton rows={4} />}
+            >
+              <SmartEditorPanel
+                categories={categories}
+                authors={authors}
+                onOpenAiSettings={() => setTab('ai-settings')}
+                onDraftSaved={(saved, openInEditor) => {
+                  void loadData(true);
+                  if (openInEditor) {
+                    if (saved.kind === 'poem') {
+                      setEditingPoem(saved);
+                    } else {
+                      setEditingArticle(saved);
+                    }
+                  }
+                }}
+              />
+            </React.Suspense>
+          ) : effectiveTab === 'ai-settings' && role === 'founder' ? (
+            <React.Suspense
+              fallback={<AdminListSkeleton rows={4} />}
+            >
+              <AiSettingsPanel />
+            </React.Suspense>
           ) : (
             /* 11. إعدادات المجلة والتواصل والصفحات الرسمية + النشرة البريدية */
             <div className="space-y-5">

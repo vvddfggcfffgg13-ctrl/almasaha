@@ -15,6 +15,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  MessageSquare,
   Music,
   PenLine,
   Scale,
@@ -22,6 +23,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Sparkles,
   User,
   UserRound,
   Users,
@@ -31,7 +33,8 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useSiteSettings } from '../../contexts/SiteSettingsContext';
 import { useToast } from '../../contexts/ToastContext';
-import { canAccessAdmin, roleLabel } from '../../lib/utils';
+import { useAiStatus } from '../../contexts/AiStatusContext';
+import { roleLabel } from '../../lib/utils';
 import { FOUNDER_PROFILE_PATH } from '../../lib/seo';
 import { ThemeSelector } from '../ui/ThemeSelector';
 import { AppearancePanel } from '../ui/AppearancePanel';
@@ -65,6 +68,7 @@ function BrandSymbol({ sizeClass = 'w-7 h-7' }: { sizeClass?: string }) {
 export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProps) {
   const { user, profile, role, unreadNotifications, signOut } = useAuth();
   const { settings, contactEmail } = useSiteSettings();
+  const { askAlmasahaEnabled, showAiBadge, loaded } = useAiStatus();
   const { toast } = useToast();
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -111,8 +115,10 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
     navigate('/');
   };
 
+  const isFounder = Boolean(user && role === 'founder');
+
   const linkClass = ({ isActive }: { isActive: boolean }) =>
-    `ios-tap flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+    `ios-tap flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium transition-colors ${
       isActive
         ? 'bg-accent text-white shadow-sm'
         : 'text-ink-secondary hover:bg-surface-subtle hover:text-ink'
@@ -167,32 +173,32 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
         {/* Independently scrollable content */}
         <nav
           aria-label="روابط وأقسام الموقع"
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-6 pb-safe"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3.5 space-y-4 pb-safe"
         >
           {/* 1. الرئيسية */}
-          <section className="space-y-2">
-            <p className="px-2 text-[11px] font-semibold text-ink-muted">الرئيسية</p>
+          <section className="space-y-1.5">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted">الرئيسية</p>
             <Link
               to="/"
               onClick={onClose}
-              className={`ios-tap block p-3.5 rounded-2xl hairline transition-colors ${
+              className={`ios-tap block p-3 rounded-2xl hairline transition-colors ${
                 pathname === '/'
                   ? 'bg-accent-soft border-accent/25'
                   : 'bg-surface/75 hover:bg-surface'
               }`}
             >
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <span className="inline-flex items-center gap-2.5 min-w-0">
-                  <BrandSymbol sizeClass="w-8 h-8" />
-                  <span className="text-xl font-bold tracking-tight text-ink truncate">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <BrandSymbol sizeClass="w-7 h-7" />
+                  <span className="text-lg font-bold tracking-tight text-ink truncate">
                     {siteName}
                   </span>
                 </span>
-                <span className="text-[11px] font-semibold text-ink-muted shrink-0">
+                <span className="text-[10px] font-semibold text-ink-muted shrink-0">
                   {settings.general.site_name_en || 'ALMASAHA'}
                 </span>
               </div>
-              <p className="text-xs text-ink-secondary leading-relaxed">
+              <p className="text-[11px] text-ink-secondary leading-relaxed">
                 {siteTagline}
               </p>
             </Link>
@@ -202,9 +208,11 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
             </NavLink>
           </section>
 
-          {/* 2. استكشف */}
-          <section className="space-y-1">
-            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">استكشف</p>
+          {/* 2. استكشف واقرأ */}
+          <section className="space-y-0.5 pt-3 hairline-t">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">
+              استكشف واقرأ
+            </p>
             <NavLink to="/categories" onClick={onClose} className={linkClass}>
               <LayoutGrid className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
               <span>الأقسام</span>
@@ -216,6 +224,14 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
             <NavLink to="/iraqi-poetry" onClick={onClose} className={linkClass}>
               <ScrollText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
               <span>الشعر الشعبي العراقي</span>
+            </NavLink>
+            <NavLink to="/authors" onClick={onClose} className={linkClass}>
+              <Users className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>الكتّاب والشعراء</span>
+            </NavLink>
+            <NavLink to="/search" onClick={onClose} className={linkClass}>
+              <Search className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+              <span>البحث في الأرشيف</span>
             </NavLink>
             <NavLink to="/audio" onClick={onClose} className={linkClass}>
               <Music className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
@@ -232,8 +248,8 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
           </section>
 
           {/* 3. شارك معنا */}
-          <section className="space-y-1">
-            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">شارك معنا</p>
+          <section className="space-y-0.5 pt-3 hairline-t">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">شارك معنا</p>
             <NavLink to="/submit-poem" onClick={onClose} className={linkClass}>
               <Send className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
               <span>قدّم قصيدتك</span>
@@ -245,8 +261,8 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
           </section>
 
           {/* 4. المجلة والتواصل */}
-          <section className="space-y-1">
-            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">
+          <section className="space-y-0.5 pt-3 hairline-t">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">
               المجلة والتواصل
             </p>
             <NavLink to="/about" onClick={onClose} className={linkClass}>
@@ -261,19 +277,27 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
               <BookOpen className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
               <span>هيئة التحرير</span>
             </NavLink>
-            <NavLink to="/authors" onClick={onClose} className={linkClass}>
-              <Users className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-              <span>الكتّاب</span>
-            </NavLink>
             <NavLink to="/contact" onClick={onClose} className={linkClass}>
               <Mail className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
               <span>اتصل بنا</span>
             </NavLink>
+            <a
+              href={`mailto:${contactEmail}`}
+              className="ios-tap mt-1.5 flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-surface/75 hover:bg-surface hairline text-xs font-semibold text-accent transition-colors"
+            >
+              <span className="inline-flex items-center gap-2 text-ink-secondary shrink-0">
+                <Mail className="w-3.5 h-3.5 text-accent shrink-0" />
+                <span>البريد</span>
+              </span>
+              <span dir="ltr" className="truncate text-accent">
+                {contactEmail}
+              </span>
+            </a>
           </section>
 
           {/* 5. السياسات */}
-          <section className="space-y-1">
-            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">السياسات</p>
+          <section className="space-y-0.5 pt-3 hairline-t">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">السياسات</p>
             <NavLink to="/editorial-policy" onClick={onClose} className={linkClass}>
               <FileText className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
               <span>سياسة النشر</span>
@@ -288,32 +312,32 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
             </NavLink>
           </section>
 
-          {/* 6. المظهر */}
-          <section className="space-y-2 pt-4 hairline-t">
-            <p className="px-2 text-[11px] font-semibold text-ink-muted">المظهر</p>
+          {/* 6. اسأل المساحة (يظهر فقط عند تفعيله من المؤسس الأعلى) */}
+          {loaded && askAlmasahaEnabled && (
+            <section className="space-y-0.5 pt-3 hairline-t">
+              <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">
+                اسأل المساحة
+              </p>
+              <NavLink to="/ask" onClick={onClose} className={linkClass}>
+                {showAiBadge ? (
+                  <Sparkles className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                ) : (
+                  <MessageSquare className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                )}
+                <span>اسأل المساحة</span>
+              </NavLink>
+            </section>
+          )}
+
+          {/* المظهر */}
+          <section className="space-y-2 pt-3 hairline-t">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted">المظهر</p>
             <ThemeSelector variant="grid" />
           </section>
 
-          {/* 7. التواصل */}
-          <section className="space-y-2 pt-4 hairline-t">
-            <p className="px-2 text-[11px] font-semibold text-ink-muted">التواصل</p>
-            <a
-              href={`mailto:${contactEmail}`}
-              className="ios-tap flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-surface/75 hover:bg-surface hairline text-xs font-semibold text-accent transition-colors"
-            >
-              <span className="inline-flex items-center gap-2 text-ink-secondary">
-                <Mail className="w-4 h-4 text-accent shrink-0" />
-                <span>البريد الإلكتروني</span>
-              </span>
-              <span dir="ltr" className="truncate text-accent">
-                {contactEmail}
-              </span>
-            </a>
-          </section>
-
           {/* حسابي (حسب حالة المستخدم) */}
-          <section className="space-y-1 pt-4 hairline-t">
-            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">حسابي</p>
+          <section className="space-y-0.5 pt-3 hairline-t">
+            <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">حسابي</p>
             {user ? (
               <>
                 <div className="px-3.5 py-2 mb-1 rounded-xl bg-surface-subtle/70 flex items-center gap-2.5">
@@ -356,7 +380,7 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="ios-tap w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                  className="ios-tap w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                 >
                   <LogOut className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
                   <span>تسجيل الخروج</span>
@@ -370,21 +394,15 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
             )}
           </section>
 
-          {/* رابط الإدارة (يظهر للمستخدمين المخوّلين فقط) */}
-          {user && canAccessAdmin(role) && (
-            <section className="pt-4 hairline-t space-y-1">
-              <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1.5">
-                إدارة التحرير
+          {/* لوحة الإدارة (تظهر للمؤسس الأعلى فقط) */}
+          {isFounder && (
+            <section className="pt-3 hairline-t space-y-0.5">
+              <p className="px-3.5 text-[11px] font-semibold text-ink-muted mb-1">
+                الإدارة
               </p>
               <NavLink to="/admin" onClick={onClose} className={linkClass}>
                 <LayoutDashboard className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
-                <span>
-                  {role === 'editor'
-                    ? 'لوحة المحرر'
-                    : role === 'contributor'
-                    ? 'لوحة الكاتب'
-                    : 'لوحة الإدارة'}
-                </span>
+                <span>لوحة الإدارة</span>
               </NavLink>
             </section>
           )}
@@ -593,7 +611,7 @@ export function MobileTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
 
 export function MobileBottomNav() {
   const { user, role } = useAuth();
-  const isAdmin = canAccessAdmin(role);
+  const isAdmin = Boolean(user && role === 'founder');
 
   const items = [
     { to: '/', label: 'الرئيسية', icon: Home, end: true },

@@ -192,6 +192,12 @@ async function main() {
 `;
 
   const target = path.resolve(process.cwd(), 'public/rss.xml');
+  if (topItems.length === 0 && fs.existsSync(target)) {
+    console.log(
+      '[rss] Preserved existing public/rss.xml because live Supabase data was unavailable.'
+    );
+    return;
+  }
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, xml, 'utf8');
   console.log(`[rss] Generated public/rss.xml with ${topItems.length} published item(s).`);

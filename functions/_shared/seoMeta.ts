@@ -358,9 +358,25 @@ export function injectSeoMeta(html: string, meta: PageMetaPayload): string {
     out = out.replace('</head>', `    ${scriptTag}\n  </head>`);
   }
 
+  // Sync the single pre-hydration semantic <h1> inside #root (replaced on React mount)
+  const noscriptH1Match = meta.noscriptHtml?.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const safePreRenderHeading = noscriptH1Match
+    ? noscriptH1Match[1].replace(/<[^>]*>/g, '').trim()
+    : escapeHtml(meta.title);
+  if (/<h1\s+id=["']almasaha-prerender-h1["'][^>]*>[\s\S]*?<\/h1>/i.test(out)) {
+    out = out.replace(
+      /<h1\s+id=["']almasaha-prerender-h1["'][^>]*>[\s\S]*?<\/h1>/i,
+      `<h1 id="almasaha-prerender-h1" class="sr-only" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">${safePreRenderHeading}</h1>`
+    );
+  }
+
   // Inject page-specific semantic <noscript> content for non-JS search/AI crawlers
+  // Convert any inner <h1> to <h2> to guarantee a single <h1> in the entire HTML document
   if (meta.noscriptHtml) {
-    const block = `<noscript id="almasaha-noscript">\n${meta.noscriptHtml}\n    </noscript>`;
+    const normalizedNoscript = meta.noscriptHtml
+      .replace(/<h1(\s[^>]*)?>/gi, '<h2$1>')
+      .replace(/<\/h1>/gi, '</h2>');
+    const block = `<noscript id="almasaha-noscript">\n${normalizedNoscript}\n    </noscript>`;
     if (/<noscript\s+id=["']almasaha-noscript["']>[\s\S]*?<\/noscript>/i.test(out)) {
       out = out.replace(/<noscript\s+id=["']almasaha-noscript["']>[\s\S]*?<\/noscript>/i, block);
     } else {

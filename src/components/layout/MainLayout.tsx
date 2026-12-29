@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { MessageSquare, Sparkles } from 'lucide-react';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
+import { useAiStatus } from '../../contexts/AiStatusContext';
 import {
   DesktopTopBar,
   MobileBottomNav,
@@ -11,11 +13,26 @@ import {
 import { SiteFooter } from './SiteFooter';
 import { classifyAudioUrl } from '../../lib/mediaMeta';
 
+const AskAlmasahaDrawer = React.lazy(() =>
+  import('../ai/AskAlmasahaDrawer').then((m) => ({ default: m.AskAlmasahaDrawer }))
+);
+
 export function MainLayout({ children }: { children: React.ReactNode }) {
   const { currentEpisode, isExternalOnly } = useAudioPlayer();
+  const { askAlmasahaEnabled, showAiBadge, loaded } = useAiStatus();
   const { pathname } = useLocation();
   const isAdminRoute = pathname.startsWith('/admin');
+  const isAskPage = pathname === '/ask';
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
+
+  const canShowVisitorAssistant = loaded && askAlmasahaEnabled && !isAskPage;
+
+  useEffect(() => {
+    if (!askAlmasahaEnabled && askOpen) {
+      setAskOpen(false);
+    }
+  }, [askAlmasahaEnabled, askOpen]);
 
   const hasOfficialEmbedDock =
     Boolean(currentEpisode) && isExternalOnly && currentEpisode?.allow_official_embed !== false;
@@ -27,6 +44,14 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
     : currentEpisode
     ? 'pb-36 lg:pb-24'
     : 'pb-20 lg:pb-0';
+
+  const askButtonBottomClass = hasOfficialEmbedDock
+    ? activeKind === 'youtube'
+      ? 'bottom-[245px] lg:bottom-[195px]'
+      : 'bottom-[205px] lg:bottom-[170px]'
+    : currentEpisode
+    ? 'bottom-36 lg:bottom-24'
+    : 'bottom-20 lg:bottom-6';
 
   if (isAdminRoute) {
     return (
@@ -71,6 +96,31 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
       </div>
 
       <MobileBottomNav />
+
+      {canShowVisitorAssistant && (
+        <>
+          <button
+            type="button"
+            onClick={() => setAskOpen(true)}
+            aria-label="افتح اسأل المساحة"
+            title="اسأل المساحة"
+            className={`ios-tap fixed left-4 lg:left-6 ${askButtonBottomClass} z-30 h-11 px-4 rounded-full glass-strong hairline shadow-lg inline-flex items-center gap-2 text-xs font-bold text-ink hover:text-accent hover:border-accent/40 transition-all cursor-pointer`}
+          >
+            {showAiBadge ? (
+              <Sparkles className="w-4 h-4 text-accent shrink-0" />
+            ) : (
+              <MessageSquare className="w-4 h-4 text-accent shrink-0" />
+            )}
+            <span className="hidden sm:inline">اسأل المساحة</span>
+          </button>
+
+          {askOpen && (
+            <React.Suspense fallback={null}>
+              <AskAlmasahaDrawer open={askOpen} onClose={() => setAskOpen(false)} />
+            </React.Suspense>
+          )}
+        </>
+      )}
     </div>
   );
 }

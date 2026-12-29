@@ -37,6 +37,7 @@ Disallow: /notifications
 Disallow: /notifications/
 Disallow: /auth
 Disallow: /auth/
+Disallow: /api/
 
 # --- 2) AI Search, Citation & Retrieval Bots ---
 User-agent: OAI-SearchBot
@@ -63,6 +64,7 @@ Disallow: /notifications
 Disallow: /notifications/
 Disallow: /auth
 Disallow: /auth/
+Disallow: /api/
 
 # --- 3) AI Training & Data Collection Bots (Allowed on Public Pages) ---
 User-agent: GPTBot
@@ -99,6 +101,7 @@ Disallow: /notifications
 Disallow: /notifications/
 Disallow: /auth
 Disallow: /auth/
+Disallow: /api/
 
 # --- 4) Default Rule for All Other Crawlers ---
 User-agent: *
@@ -118,5 +121,6 @@ Disallow: /notifications
 Disallow: /notifications/
 Disallow: /auth
 Disallow: /auth/
+Disallow: /api/
 
 Sitemap: https://almasaha.pages.dev/sitemap.xml

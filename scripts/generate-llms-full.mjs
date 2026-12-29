@@ -374,6 +374,18 @@ async function main() {
   );
 
   const target = path.resolve(process.cwd(), 'public/llms-full.txt');
+  const hasLiveContent =
+    categories.length > 0 ||
+    articles.length > 0 ||
+    authors.length > 0 ||
+    videos.length > 0 ||
+    episodes.length > 0;
+  if (!hasLiveContent && fs.existsSync(target)) {
+    console.log(
+      '[llms-full] Preserved existing public/llms-full.txt because live Supabase data was unavailable.'
+    );
+    return;
+  }
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, lines.join('\n'), 'utf8');
   console.log(

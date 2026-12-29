@@ -1,9 +1,11 @@
+import React from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { SiteSettingsProvider } from './contexts/SiteSettingsContext';
 import { AudioPlayerProvider } from './contexts/AudioPlayerContext';
 import { ToastProvider } from './contexts/ToastContext';
+import { AiStatusProvider } from './contexts/AiStatusContext';
 import { MainLayout } from './components/layout/MainLayout';
 import { GlobalAudioDock } from './components/layout/GlobalAudioDock';
 import { HomePage } from './pages/HomePage';
@@ -32,6 +34,8 @@ import { AdminDashboard } from './pages/AdminDashboard';
 import { FounderPage } from './pages/FounderPage';
 import { NotFoundPage, StaticPage } from './pages/StaticPages';
 
+const AskAlmasahaPage = React.lazy(() => import('./pages/AskAlmasahaPage'));
+
 export default function App() {
   return (
     <ThemeProvider>
@@ -39,7 +43,8 @@ export default function App() {
         <AuthProvider>
           <SiteSettingsProvider>
             <AudioPlayerProvider>
-              <BrowserRouter>
+              <AiStatusProvider>
+                <BrowserRouter>
                 <MainLayout>
                   <Routes>
                     <Route path="/" element={<HomePage />} />
@@ -58,6 +63,20 @@ export default function App() {
                     <Route path="/videos" element={<VideosPage />} />
                     <Route path="/video/:slug" element={<VideoDetailPage />} />
                     <Route path="/search" element={<SearchPage />} />
+                    <Route
+                      path="/ask"
+                      element={
+                        <React.Suspense
+                          fallback={
+                            <div className="max-w-4xl mx-auto px-4 py-12 text-center text-sm text-ink-muted">
+                              جارٍ تحميل اسأل المساحة...
+                            </div>
+                          }
+                        >
+                          <AskAlmasahaPage />
+                        </React.Suspense>
+                      }
+                    />
                     <Route path="/auth" element={<AuthPage />} />
                     <Route path="/profile" element={<ProfilePage />} />
                     <Route path="/library" element={<LibraryPage />} />
@@ -75,7 +94,8 @@ export default function App() {
                   </Routes>
                 </MainLayout>
                 <GlobalAudioDock />
-              </BrowserRouter>
+                </BrowserRouter>
+              </AiStatusProvider>
             </AudioPlayerProvider>
           </SiteSettingsProvider>
         </AuthProvider>

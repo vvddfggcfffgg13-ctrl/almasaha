@@ -264,6 +264,16 @@ async function main() {
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>\n`;
   const target = path.resolve(process.cwd(), 'public/sitemap.xml');
+  if (!loadedLiveCategories && fs.existsSync(target)) {
+    const existing = fs.readFileSync(target, 'utf8');
+    const existingCount = (existing.match(/<loc>/g) || []).length;
+    if (existingCount > entries.length) {
+      console.log(
+        `[sitemap] Preserved existing public/sitemap.xml (${existingCount} URLs) because live Supabase data was unavailable.`
+      );
+      return;
+    }
+  }
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, xml, 'utf8');
   console.log(`[sitemap] Generated public/sitemap.xml with ${entries.length} public URL(s).`);

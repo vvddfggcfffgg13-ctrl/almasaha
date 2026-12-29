@@ -1,0 +1,992 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Pencil,
+  Plus,
+  Power,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Wifi,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import { useAiStatus } from '../../contexts/AiStatusContext';
+import { useToast } from '../../contexts/ToastContext';
+import {
+  addAiKey,
+  deleteAiKey,
+  fetchAiConfig,
+  setActiveAiKey,
+  testAiKeyConnection,
+  updateAiFlags,
+  updateAiKey,
+} from '../../services/aiService';
+import {
+  DEFAULT_AI_PROVIDER_CATALOG,
+  type AiConfigResponse,
+  type AiProviderId,
+  type PublicAiKeyMetadata,
+} from '../../lib/aiTypes';
+
+function statusMeta(status: PublicAiKeyMetadata['lastStatus']) {
+  switch (status) {
+    case 'ok':
+      return {
+        label: 'متصل بنجاح',
+        cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+      };
+    case 'quota_exceeded':
+      return {
+        label: 'تجاوز الحصة / حد الاستخدام',
+        cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+      };
+    case 'error':
+      return {
+        label: 'خطأ في الاتصال',
+        cls: 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
+      };
+    default:
+      return {
+        label: 'لم يُختبر بعد',
+        cls: 'bg-surface-subtle text-ink-muted',
+      };
+  }
+}
+
+export function AiSettingsPanel() {
+  const { role } = useAuth();
+  const { applyLocalStatus } = useAiStatus();
+  const { toast } = useToast();
+
+  const [config, setConfig] = useState<AiConfigResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [savingFlags, setSavingFlags] = useState<'ask' | 'badge' | null>(null);
+  const [savingNew, setSavingNew] = useState(false);
+  const savingNewRef = useRef(false);
+  const [saveFeedback, setSaveFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Add new key form
+  const [newLabel, setNewLabel] = useState('');
+  const [newProvider, setNewProvider] = useState<AiProviderId>('gemini');
+  const [newModel, setNewModel] = useState('gemini-helium');
+  const [customModel, setCustomModel] = useState('');
+  const [newApiKey, setNewApiKey] = useState('');
+  const [newSetActive, setNewSetActive] = useState(true);
+
+  // Edit/replace existing key modal state
+  const [editingKey, setEditingKey] = useState<PublicAiKeyMetadata | null>(null);
+  const [editLabel, setEditLabel] = useState('');
+  const [editProvider, setEditProvider] = useState<AiProviderId>('gemini');
+  const [editModel, setEditModel] = useState('');
+  const [editApiKey, setEditApiKey] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const loadConfig = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchAiConfig();
+      setConfig(data);
+      applyLocalStatus({
+        askAlmasahaEnabled: data.askAlmasahaEnabled,
+        showAiBadge: data.showAiBadge,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذّر تحميل إعدادات الذكاء الاصطناعي.');
+    } finally {
+      setLoading(false);
+    }
+  }, [applyLocalStatus]);
+
+  useEffect(() => {
+    if (role === 'founder') {
+      void loadConfig();
+    }
+  }, [role, loadConfig]);
+
+  // Double guard on client side (primary enforcement is strictly server-side)
+  if (role !== 'founder') {
+    return (
+      <div className="admin-glass-panel p-6 text-center space-y-2">
+        <ShieldCheck className="w-7 h-7 mx-auto text-rose-600" />
+        <h2 className="text-base font-bold text-ink">صلاحية مقصورة على المؤسس الأعلى فقط</h2>
+        <p className="text-xs text-ink-muted">
+          لا تتوفر إدارة مزودي الذكاء الاصطناعي ومفاتيح API لغير حساب المؤسس الأعلى.
+        </p>
+      </div>
+    );
+  }
+
+  // Always keep Gemini & OpenRouter catalog populated even if server fetch fails
+  const providers =
+    config?.providers && config.providers.length > 0
+      ? config.providers
+      : DEFAULT_AI_PROVIDER_CATALOG;
+  const selectedProviderMeta = providers.find((p) => p.id === newProvider) ?? providers[0];
+  const editProviderMeta = providers.find((p) => p.id === editProvider) ?? providers[0];
+
+  const handleProviderChange = (nextProvider: AiProviderId) => {
+    setNewProvider(nextProvider);
+    setCustomModel('');
+    setSaveFeedback(null);
+    const meta = providers.find((p) => p.id === nextProvider);
+    const recommended = meta?.models.find((m) => m.recommended)?.id ?? meta?.models[0]?.id ?? '';
+    setNewModel(recommended);
+  };
+
+  const handleAddKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingNewRef.current || savingNew) return;
+    setSaveFeedback(null);
+
+    const trimmedKey = newApiKey.trim();
+    if (!trimmedKey) {
+      const msg = 'يرجى إدخال مفتاح API أولاً.';
+      setSaveFeedback({ type: 'error', text: msg });
+      toast(msg, 'error');
+      return;
+    }
+    if (trimmedKey.length < 10 || trimmedKey.length > 512) {
+      const msg = 'طول مفتاح API غير صالح. تأكد من نسخ المفتاح كاملاً دون مسافات إضافية.';
+      setSaveFeedback({ type: 'error', text: msg });
+      toast(msg, 'error');
+      return;
+    }
+
+    const chosenModel = customModel.trim() || newModel;
+    if (!chosenModel) {
+      const msg = 'يرجى اختيار نموذج مدعوم للمزود المحدد.';
+      setSaveFeedback({ type: 'error', text: msg });
+      toast(msg, 'error');
+      return;
+    }
+
+    const resolvedLabel =
+      newLabel.trim() || `مفتاح ${selectedProviderMeta?.shortLabel ?? newProvider}`;
+
+    savingNewRef.current = true;
+    setSavingNew(true);
+    try {
+      const updated = await addAiKey({
+        label: resolvedLabel,
+        provider: newProvider,
+        model: chosenModel,
+        apiKey: trimmedKey,
+        setActive: newSetActive,
+      });
+      setConfig(updated);
+      setError(null);
+      setNewLabel('');
+      setNewApiKey('');
+      setCustomModel('');
+      const okMsg = `تم حفظ المفتاح «${resolvedLabel}» مشفّراً على الخادم بنجاح (إجمالي المفاتيح المحفوظة: ${updated.keys.length}).`;
+      setSaveFeedback({ type: 'success', text: okMsg });
+      toast('تم حفظ المفتاح مشفّراً على الخادم بنجاح.', 'success');
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'تعذّر حفظ المفتاح على الخادم.';
+      setSaveFeedback({ type: 'error', text: errMsg });
+      toast(errMsg, 'error');
+    } finally {
+      savingNewRef.current = false;
+      setSavingNew(false);
+    }
+  };
+
+  const handleActivate = async (keyId: string | null) => {
+    setBusyId(keyId ?? 'env');
+    try {
+      const updated = await setActiveAiKey(keyId);
+      setConfig(updated);
+      toast(
+        keyId ? 'تم تفعيل المفتاح بنجاح.' : 'تم التحويل إلى مفتاح الخادم الافتراضي.',
+        'success'
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تغيير المفتاح النشط.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleTest = async (keyId?: string) => {
+    setBusyId(keyId ?? 'test-active');
+    try {
+      const res = await testAiKeyConnection(keyId);
+      if (res.config) setConfig(res.config);
+      if (res.ok) {
+        toast(`الاتصال ناجح (${res.latencyMs ?? 0} مللي ثانية).`, 'success');
+      } else {
+        toast(res.error || 'فشل اختبار الاتصال.', 'error');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر اختبار الاتصال.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setBusyId(id);
+    try {
+      const updated = await deleteAiKey(id);
+      setConfig(updated);
+      setConfirmDeleteId(null);
+      toast('تم حذف المفتاح من الخادم.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر حذف المفتاح.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openEditModal = (record: PublicAiKeyMetadata) => {
+    setEditingKey(record);
+    setEditLabel(record.label);
+    setEditProvider(record.provider);
+    setEditModel(record.model);
+    setEditApiKey('');
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingKey) return;
+    setSavingEdit(true);
+    try {
+      const updated = await updateAiKey({
+        id: editingKey.id,
+        label: editLabel.trim(),
+        provider: editProvider,
+        model: editModel.trim(),
+        apiKey: editApiKey.trim() || undefined,
+      });
+      setConfig(updated);
+      setEditingKey(null);
+      setEditApiKey('');
+      toast('تم تحديث إعدادات المفتاح بنجاح.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث المفتاح.', 'error');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleToggleAskAlmasaha = async (nextEnabled: boolean) => {
+    if (!config || config.askAlmasahaEnabled === nextEnabled || savingFlags) return;
+    setSavingFlags('ask');
+    try {
+      const updated = await updateAiFlags({ askAlmasahaEnabled: nextEnabled });
+      setConfig(updated);
+      applyLocalStatus({ askAlmasahaEnabled: updated.askAlmasahaEnabled });
+      toast(
+        nextEnabled
+          ? 'تم تشغيل مساعد «اسأل المساحة» للزوار.'
+          : 'تم إيقاف مساعد «اسأل المساحة» للزوار مع بقاء «المحرر الذكي» فعالاً.',
+        'success'
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة مساعد الزوار.', 'error');
+    } finally {
+      setSavingFlags(null);
+    }
+  };
+
+  const handleToggleAiBadge = async (nextShow: boolean) => {
+    if (!config || config.showAiBadge === nextShow || savingFlags) return;
+    setSavingFlags('badge');
+    try {
+      const updated = await updateAiFlags({ showAiBadge: nextShow });
+      setConfig(updated);
+      applyLocalStatus({ showAiBadge: updated.showAiBadge });
+      toast(
+        nextShow
+          ? 'تم إظهار علامة الذكاء الاصطناعي في واجهة الموقع.'
+          : 'تم إخفاء علامة الذكاء الاصطناعي دون تعطيل أي مساعد.',
+        'success'
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث خيار عرض العلامة.', 'error');
+    } finally {
+      setSavingFlags(null);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Independent Visitor Assistant & Badge Controls */}
+      {config && (
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="admin-glass-panel p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-ink flex items-center gap-2">
+                  <Power className="w-4 h-4 text-accent shrink-0" />
+                  <span>حالة مساعد اسأل المساحة</span>
+                </h2>
+                <p className="text-xs text-ink-secondary leading-relaxed">
+                  يتحكم هذا الخيار في مساعد الزوار «اسأل المساحة» فقط في جميع الصفحات ونسخة PWA
+                  ويحجب طلباته من الخادم أيضاً عند الإيقاف. لا يؤثر إطلاقاً على «المحرر الذكي».
+                </p>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold shrink-0 ${
+                  config.askAlmasahaEnabled
+                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {config.askAlmasahaEnabled ? 'يعمل' : 'متوقف'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={savingFlags !== null}
+                aria-pressed={config.askAlmasahaEnabled}
+                onClick={() => void handleToggleAskAlmasaha(true)}
+                className={`ios-tap min-h-[42px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                  config.askAlmasahaEnabled
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'bg-surface hairline text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {savingFlags === 'ask' && !config.askAlmasahaEnabled ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Power className="w-3.5 h-3.5" />
+                )}
+                <span>تشغيل المساعد</span>
+              </button>
+              <button
+                type="button"
+                disabled={savingFlags !== null}
+                aria-pressed={!config.askAlmasahaEnabled}
+                onClick={() => void handleToggleAskAlmasaha(false)}
+                className={`ios-tap min-h-[42px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                  !config.askAlmasahaEnabled
+                    ? 'bg-rose-600 text-white shadow-sm'
+                    : 'bg-surface hairline text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {savingFlags === 'ask' && config.askAlmasahaEnabled ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Power className="w-3.5 h-3.5" />
+                )}
+                <span>إيقاف المساعد</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="admin-glass-panel p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-ink flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-accent shrink-0" />
+                  <span>إظهار علامة الذكاء الاصطناعي</span>
+                </h2>
+                <p className="text-xs text-ink-secondary leading-relaxed">
+                  خيار بصري مستقل لإظهار أو إخفاء أيقونة/نجمة الذكاء الاصطناعي وشعارته في الواجهة.
+                  لا يوقف «اسأل المساحة» ولا «المحرر الذكي».
+                </p>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold shrink-0 ${
+                  config.showAiBadge
+                    ? 'bg-accent-soft text-accent'
+                    : 'bg-surface-subtle text-ink-muted'
+                }`}
+              >
+                {config.showAiBadge ? 'ظاهرة' : 'مخفية'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={savingFlags !== null}
+                aria-pressed={config.showAiBadge}
+                onClick={() => void handleToggleAiBadge(true)}
+                className={`ios-tap min-h-[42px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                  config.showAiBadge
+                    ? 'bg-accent text-white shadow-sm'
+                    : 'bg-surface hairline text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {savingFlags === 'badge' && !config.showAiBadge ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Eye className="w-3.5 h-3.5" />
+                )}
+                <span>إظهار العلامة</span>
+              </button>
+              <button
+                type="button"
+                disabled={savingFlags !== null}
+                aria-pressed={!config.showAiBadge}
+                onClick={() => void handleToggleAiBadge(false)}
+                className={`ios-tap min-h-[42px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                  !config.showAiBadge
+                    ? 'bg-ink text-canvas shadow-sm'
+                    : 'bg-surface hairline text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {savingFlags === 'badge' && config.showAiBadge ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5" />
+                )}
+                <span>إخفاء العلامة</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Header summary */}
+      <section className="admin-glass-panel p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-bold text-ink flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-accent" />
+                <span>إعدادات الذكاء الاصطناعي ومفاتيح API</span>
+              </h2>
+              {loading && !config ? (
+                <span className="px-2 py-0.5 rounded-md bg-surface-subtle text-ink-muted text-[11px] font-medium inline-flex items-center gap-1">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  جارٍ فحص الاتصال
+                </span>
+              ) : error ? (
+                <span className="px-2 py-0.5 rounded-md bg-rose-500/12 text-rose-700 dark:text-rose-300 text-[11px] font-semibold">
+                  تعذّر الاتصال
+                </span>
+              ) : config ? (
+                <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
+                  متصل بالخادم
+                </span>
+              ) : null}
+            </div>
+            <p className="text-xs text-ink-secondary leading-relaxed max-w-2xl">
+              إدارة موحدة ومشفّرة على الخادم للمحرر الذكي ومساعد «اسأل المساحة». لا تُحفظ المفاتيح في
+              المتصفح ولا في Local Storage ولا تُكشف للقراء أو لبقية المستخدمين مطلقاً.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadConfig()}
+            disabled={loading}
+            className="ios-tap min-h-[38px] px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>تحديث الحالة</span>
+          </button>
+        </div>
+
+        {config && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-3.5 rounded-xl bg-surface/65 hairline space-y-1">
+              <p className="text-[11px] text-ink-muted">آلية التخزين الآمن</p>
+              <p className="text-xs font-bold text-ink flex items-center gap-1.5">
+                <Server className="w-3.5 h-3.5 text-accent" />
+                {config.storageBackend === 'cloudflare_kv'
+                  ? 'Cloudflare KV (مشفّر AES-256)'
+                  : 'ذاكرة الخادم المشفّرة (محلياً)'}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-surface/65 hairline space-y-1">
+              <p className="text-[11px] text-ink-muted">المزود النشط حالياً</p>
+              <p className="text-xs font-bold text-ink">
+                {config.activeProvider
+                  ? `${config.providers.find((p) => p.id === config.activeProvider)?.shortLabel ?? config.activeProvider} — ${config.activeModel}`
+                  : 'غير مفعّل'}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-surface/65 hairline space-y-1">
+              <p className="text-[11px] text-ink-muted">مصدر المفتاح النشط</p>
+              <p className="text-xs font-bold text-ink">
+                {config.activeSource === 'vault'
+                  ? 'مفتاح محفوظ في الخزنة المشفّرة'
+                  : config.activeSource === 'env'
+                  ? 'مفتاح بيئة الخادم الافتراضي'
+                  : 'لا يوجد مفتاح مفعّل'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {config?.warnings.map((w, idx) => (
+          <div
+            key={idx}
+            className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2 leading-relaxed"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{w}</span>
+          </div>
+        ))}
+      </section>
+
+      {error && (
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <button type="button" onClick={loadConfig} className="underline font-semibold cursor-pointer">
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
+
+      {/* Add new API key */}
+      <form onSubmit={handleAddKey} className="admin-glass-panel p-5 sm:p-6 space-y-4">
+        <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+          <Plus className="w-4 h-4 text-accent" />
+          <span>إضافة مفتاح API جديد</span>
+        </h3>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <label className="space-y-1.5 block">
+            <span className="text-xs font-medium text-ink-secondary">اسم المفتاح</span>
+            <input
+              type="text"
+              value={newLabel}
+              onChange={(e) => setNewLabel(e.target.value)}
+              placeholder="مثال: Gemini الرئيسي"
+              className="w-full min-h-[42px] px-3.5 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+            />
+          </label>
+
+          <label className="space-y-1.5 block">
+            <span className="text-xs font-medium text-ink-secondary">المزود</span>
+            <select
+              value={newProvider}
+              onChange={(e) => handleProviderChange(e.target.value as AiProviderId)}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+            >
+              {providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-1.5 block">
+            <span className="text-xs font-medium text-ink-secondary">النموذج</span>
+            <select
+              value={newModel}
+              onChange={(e) => setNewModel(e.target.value)}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+            >
+              {(selectedProviderMeta?.models ?? []).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-1.5 block">
+            <span className="text-xs font-medium text-ink-secondary">مفتاح API (يُشفّر فوراً)</span>
+            <input
+              type="password"
+              autoComplete="off"
+              dir="ltr"
+              value={newApiKey}
+              onChange={(e) => setNewApiKey(e.target.value)}
+              placeholder="AIza... أو sk-or-..."
+              className="w-full min-h-[42px] px-3.5 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent font-mono"
+            />
+          </label>
+        </div>
+
+        {selectedProviderMeta && (
+          <div className="space-y-2">
+            <p className="text-[11px] text-ink-muted leading-relaxed">
+              {selectedProviderMeta.description}{' '}
+              {!customModel.trim() && selectedProviderMeta.models.find((m) => m.id === newModel)?.freeTierNote}
+            </p>
+            {newProvider === 'openrouter' && (
+              <label className="space-y-1 block max-w-md">
+                <span className="text-[11px] font-medium text-ink-muted">
+                  نموذج OpenRouter مخصص (اختياري — النماذج غير المنتهية بـ :free قد تكون مدفوعة)
+                </span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={customModel}
+                  onChange={(e) => setCustomModel(e.target.value)}
+                  placeholder="اتركه فارغاً لاستخدام النموذج المجاني المختار أعلاه"
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-surface hairline text-xs font-mono text-ink outline-none focus:border-accent"
+                />
+              </label>
+            )}
+          </div>
+        )}
+
+        {saveFeedback && (
+          <div
+            role="status"
+            className={`p-3 rounded-xl text-xs leading-relaxed flex items-start gap-2 ${
+              saveFeedback.type === 'success'
+                ? 'bg-emerald-500/12 border border-emerald-500/25 text-emerald-800 dark:text-emerald-200'
+                : 'bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-300'
+            }`}
+          >
+            {saveFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            )}
+            <span>{saveFeedback.text}</span>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newSetActive}
+              onChange={(e) => setNewSetActive(e.target.checked)}
+              className="rounded accent-[var(--brand-accent)]"
+            />
+            <span>تفعيل هذا المفتاح مباشرة بعد الحفظ</span>
+          </label>
+
+          <button
+            type="submit"
+            disabled={savingNew}
+            className="ios-tap min-h-[42px] px-5 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+          >
+            {savingNew ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+            <span>{savingNew ? 'جارٍ التشفير والحفظ...' : 'حفظ المفتاح على الخادم'}</span>
+          </button>
+        </div>
+      </form>
+
+      {/* Vault keys list */}
+      <section className="admin-glass-panel p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-ink">
+            المفاتيح المحفوظة ({config?.keys.length ?? 0})
+          </h3>
+          {config && config.activeSource !== 'none' && (
+            <button
+              type="button"
+              disabled={busyId === 'test-active'}
+              onClick={() => handleTest()}
+              className="ios-tap min-h-[34px] px-3 rounded-lg admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {busyId === 'test-active' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Wifi className="w-3.5 h-3.5" />
+              )}
+              <span>اختبار المفتاح النشط</span>
+            </button>
+          )}
+        </div>
+
+        {loading && !config ? (
+          <div className="py-6 text-center text-xs text-ink-muted flex items-center justify-center gap-2">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>جارٍ تحميل الحالة...</span>
+          </div>
+        ) : (config?.keys.length ?? 0) === 0 ? (
+          <p className="text-xs text-ink-muted py-4 text-center">
+            لا توجد مفاتيح مضافة يدوياً بعد. أضف مفتاحاً أعلاه أو اعتمد على متغيرات بيئة الخادم الموضحة أدناه.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {config?.keys.map((k) => {
+              const st = statusMeta(k.lastStatus);
+              const provLabel = config.providers.find((p) => p.id === k.provider)?.shortLabel ?? k.provider;
+              const isBusy = busyId === k.id;
+              return (
+                <div
+                  key={k.id}
+                  className={`p-4 rounded-2xl hairline space-y-3 transition-colors ${
+                    k.isActive ? 'bg-accent-soft border-accent/35' : 'bg-surface/65'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-ink">{k.label}</span>
+                        {k.isActive && (
+                          <span className="px-2 py-0.5 rounded-md bg-accent text-white text-[11px] font-semibold inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" />
+                            نشط
+                          </span>
+                        )}
+                        <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${st.cls}`}>
+                          {st.label}
+                        </span>
+                      </div>
+                      <p className="text-xs text-ink-secondary font-mono" dir="ltr">
+                        {provLabel} · {k.model} · {k.maskedKey}
+                      </p>
+                      {k.lastTestedAt && (
+                        <p className="text-[11px] text-ink-muted">
+                          آخر اختبار: {new Date(k.lastTestedAt).toLocaleString('ar-IQ')}
+                        </p>
+                      )}
+                      {k.lastError && (
+                        <p className="text-xs text-rose-700 dark:text-rose-300 leading-relaxed pt-0.5">
+                          {k.lastError}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {!k.isActive && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleActivate(k.id)}
+                          className="ios-tap min-h-[34px] px-3 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          تفعيل
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleTest(k.id)}
+                        className="ios-tap min-h-[34px] px-3 rounded-lg admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wifi className="w-3.5 h-3.5" />}
+                        <span>اختبار</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => openEditModal(k)}
+                        aria-label="تعديل أو استبدال المفتاح"
+                        className="ios-tap min-h-[34px] px-2.5 rounded-lg admin-glass-subtle-btn text-xs cursor-pointer disabled:opacity-50"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      {confirmDeleteId === k.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDelete(k.id)}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            تأكيد الحذف
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="min-h-[34px] px-2 rounded-lg admin-glass-subtle-btn text-xs cursor-pointer"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeleteId(k.id)}
+                          aria-label="حذف المفتاح"
+                          className="ios-tap min-h-[34px] px-2.5 rounded-lg text-rose-600 hover:bg-rose-500/10 text-xs cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Server Environment Fallbacks */}
+      {config && (
+        <section className="admin-glass-panel p-5 sm:p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-ink">أسرار بيئة الخادم (Cloudflare Secrets / .env)</h3>
+            {config.activeKeyId && config.envFallbacks.some((f) => f.configured) && (
+              <button
+                type="button"
+                disabled={busyId === 'env'}
+                onClick={() => handleActivate(null)}
+                className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+              >
+                استخدام مفتاح الخادم الافتراضي
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {config.envFallbacks.map((f) => (
+              <div
+                key={f.envVar}
+                className="p-3.5 rounded-xl bg-surface/65 hairline flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-ink font-mono" dir="ltr">
+                    {f.envVar}
+                  </p>
+                  <p className="text-[11px] text-ink-muted truncate">{f.model}</p>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${
+                    f.configured
+                      ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-surface-subtle text-ink-muted'
+                  }`}
+                >
+                  {f.configured ? 'متوفر' : 'غير مضبوط'}
+                </span>
+              </div>
+            ))}
+            <div className="p-3.5 rounded-xl bg-surface/65 hairline flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-ink font-mono" dir="ltr">
+                  AI_KEY_ENCRYPTION_SECRET
+                </p>
+                <p className="text-[11px] text-ink-muted truncate">تشفير خزنة المفاتيح الدائمة</p>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${
+                  config.encryptionSecretConfigured
+                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                }`}
+              >
+                {config.encryptionSecretConfigured ? 'متوفر' : 'غير مضبوط'}
+              </span>
+            </div>
+          </div>
+          <p className="text-[11px] text-ink-muted leading-relaxed">
+            ملاحظة Cloudflare Pages: المتغيرات المضافة محلياً أو في بيئة المعاينة لا تنتقل تلقائياً
+            إلى الموقع المنشور. عند النشر على Cloudflare Pages، أضف{' '}
+            <code className="font-mono">GEMINI_API_KEY</code> و
+            <code className="font-mono">OPENROUTER_API_KEY</code> (اختياري) و
+            <code className="font-mono">AI_KEY_ENCRYPTION_SECRET</code> يدوياً في{' '}
+            <strong>Settings → Environment variables</strong> مع ربط KV باسم{' '}
+            <code className="font-mono">AI_CONFIG_KV</code> لحفظ المفاتيح بشكل دائم.
+          </p>
+        </section>
+      )}
+
+      {/* Edit / Replace Key Modal */}
+      {editingKey && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleSaveEdit}
+            className="ios-card-lg max-w-md w-full p-6 space-y-4 animate-soft-enter"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-ink">تعديل أو استبدال المفتاح</h3>
+              <button
+                type="button"
+                onClick={() => setEditingKey(null)}
+                className="p-1.5 rounded-full bg-surface-subtle text-ink-muted hover:text-ink cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <label className="space-y-1 block">
+              <span className="text-xs font-medium text-ink-secondary">الاسم</span>
+              <input
+                type="text"
+                value={editLabel}
+                onChange={(e) => setEditLabel(e.target.value)}
+                className="w-full min-h-[40px] px-3 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+              />
+            </label>
+
+            <label className="space-y-1 block">
+              <span className="text-xs font-medium text-ink-secondary">المزود</span>
+              <select
+                value={editProvider}
+                onChange={(e) => {
+                  const np = e.target.value as AiProviderId;
+                  setEditProvider(np);
+                  const meta = providers.find((p) => p.id === np);
+                  setEditModel(meta?.models.find((m) => m.recommended)?.id ?? meta?.models[0]?.id ?? '');
+                }}
+                className="w-full min-h-[40px] px-3 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+              >
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1 block">
+              <span className="text-xs font-medium text-ink-secondary">النموذج</span>
+              <select
+                value={editModel}
+                onChange={(e) => setEditModel(e.target.value)}
+                className="w-full min-h-[40px] px-3 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+              >
+                {(editProviderMeta?.models ?? []).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1 block">
+              <span className="text-xs font-medium text-ink-secondary">
+                مفتاح بديل (اتركه فارغاً للإبقاء على المفتاح الحالي)
+              </span>
+              <input
+                type="password"
+                autoComplete="off"
+                dir="ltr"
+                value={editApiKey}
+                onChange={(e) => setEditApiKey(e.target.value)}
+                placeholder={editingKey.maskedKey}
+                className="w-full min-h-[40px] px-3 rounded-xl bg-surface hairline text-sm text-ink font-mono outline-none focus:border-accent"
+              />
+            </label>
+
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="flex-1 min-h-[42px] rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {savingEdit ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingKey(null)}
+                className="flex-1 min-h-[42px] rounded-xl admin-glass-subtle-btn text-xs font-medium cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
