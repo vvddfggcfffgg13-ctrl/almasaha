@@ -105,7 +105,7 @@ interface PoemEditorProps {
   categories: Category[];
   authors: Author[];
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (saved: Article) => void;
 }
 
 /**
@@ -165,6 +165,8 @@ export function PoemEditor({
 
   const [preview, setPreview] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingAction, setSavingAction] = useState<ArticleStatus | null>(null);
+  const savingRef = useRef(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [coverPreviewMode, setCoverPreviewMode] = useState<'hero' | 'card'>('hero');
@@ -202,6 +204,7 @@ export function PoemEditor({
   const [isFeatured, setIsFeatured] = useState(initial?.is_featured ?? false);
   const [isEditorsPick, setIsEditorsPick] = useState(initial?.is_editors_pick ?? false);
   const [isVisible, setIsVisible] = useState(initial?.is_visible ?? true);
+  const [isVisibleTouched, setIsVisibleTouched] = useState(false);
   const [allowComments, setAllowComments] = useState(initial?.allow_comments ?? true);
   const [seoDescription, setSeoDescription] = useState(initial?.seo_description ?? '');
 
@@ -732,7 +735,11 @@ export function PoemEditor({
   );
 
   const handleSave = async (targetStatus: ArticleStatus) => {
-    if (!user || saving) return;
+    if (savingRef.current) return;
+    if (!user) {
+      toast('انتهت جلسة تسجيل الدخول. يرجى تسجيل الدخول مجدداً.', 'error');
+      return;
+    }
     if (uploadingCover) {
       toast('انتظر حتى يكتمل رفع الصورة أولاً.', 'info');
       return;
@@ -766,20 +773,27 @@ export function PoemEditor({
         .join(' / ')
         .slice(0, 180);
 
+    const resolvedIsVisible = !canPublish
+      ? false
+      : effectiveStatus === 'published' && initial?.status !== 'published' && !isVisibleTouched
+      ? true
+      : isVisible;
+
+    savingRef.current = true;
     setSaving(true);
+    setSavingAction(effectiveStatus);
     try {
       let resolvedCoverUrl = coverUrl.trim() || null;
       // If a cropped cover image is still saved locally (e.g., previous offline/failed upload), upload it first
       if (pendingCoverBlob?.blob) {
         const uploadedUrl = await uploadProcessedCover(pendingCoverBlob);
         if (!uploadedUrl) {
-          setSaving(false);
           return;
         }
         resolvedCoverUrl = uploadedUrl;
       }
 
-      await saveArticle({
+      const saved = await saveArticle({
         id: initial?.id,
         slug: initial?.slug,
         existingPublishedAt: initial?.published_at,
@@ -796,7 +810,7 @@ export function PoemEditor({
         status: effectiveStatus,
         is_featured: canPublish ? isFeatured : false,
         is_editors_pick: canPublish ? isEditorsPick : false,
-        is_visible: canPublish ? isVisible : false,
+        is_visible: resolvedIsVisible,
         allow_comments: allowComments,
         scheduled_at: canPublish ? scheduledAt || null : null,
         seo_title: title.trim() || undefined,
@@ -805,15 +819,22 @@ export function PoemEditor({
         actorId: user.id,
       });
 
-      // Delete local draft ONLY after successful publishing (never on draft save or failure)
+      if (!saved?.id || saved.status !== effectiveStatus) {
+        throw new Error('لم يؤكّد الخادم حفظ القصيدة بالحالة المطلوبة.');
+      }
+
+      // Delete local draft ONLY after successful publishing (non-blocking on IndexedDB)
       if (effectiveStatus === 'published') {
         draftDeletedRef.current = true;
-        await deleteDraft(draftKey);
         setHasLocalDraft(false);
         setDraftRestoredAt(null);
+        void deleteDraft(draftKey);
       } else {
-        await persistDraftNow(true);
+        void persistDraftNow(true);
       }
+
+      setStatus(saved.status);
+      setIsVisible(saved.is_visible);
 
       toast(
         effectiveStatus === 'published'
@@ -823,13 +844,15 @@ export function PoemEditor({
           : 'تم حفظ مسودة القصيدة بنجاح.',
         'success'
       );
-      onSaved();
+      onSaved(saved);
     } catch (err) {
       // Keep local draft intact on any failure
-      await persistDraftNow(true);
+      void persistDraftNow(true);
       toast(formatSupabaseError(err, 'تعذّر حفظ القصيدة — تم الاحتفاظ بمسودتك المحلية بأمان.'), 'error');
     } finally {
+      savingRef.current = false;
       setSaving(false);
+      setSavingAction(null);
     }
   };
 
@@ -888,16 +911,20 @@ export function PoemEditor({
           </button>
           <button
             type="button"
-            onClick={() => handleSave('draft')}
+            onClick={() => void handleSave('draft')}
             disabled={saving || uploadingCover}
             className="ios-tap min-h-[40px] px-4 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
           >
-            {initial?.status === 'published' ? 'إرجاع لمسودة' : 'حفظ مسودة'}
+            {savingAction === 'draft'
+              ? 'جارٍ حفظ المسودة...'
+              : initial?.status === 'published'
+              ? 'إرجاع لمسودة'
+              : 'حفظ مسودة'}
           </button>
           {!canPublish ? (
             <button
               type="button"
-              onClick={() => handleSave('in_review')}
+              onClick={() => void handleSave('in_review')}
               disabled={saving || uploadingCover}
               className="ios-tap min-h-[40px] px-5 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
@@ -907,12 +934,14 @@ export function PoemEditor({
           ) : (
             <button
               type="button"
-              onClick={() => handleSave('published')}
+              onClick={() => void handleSave('published')}
               disabled={saving || uploadingCover}
               className="ios-tap min-h-[40px] px-5 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
               {saving
-                ? 'جارٍ الحفظ...'
+                ? savingAction === 'published'
+                  ? 'جارٍ النشر...'
+                  : 'جارٍ الحفظ...'
                 : initial?.status === 'published'
                 ? 'حفظ التعديلات'
                 : 'موافقة ونشر'}
@@ -1338,7 +1367,10 @@ export function PoemEditor({
                           <input
                             type="checkbox"
                             checked={isVisible}
-                            onChange={(e) => setIsVisible(e.target.checked)}
+                            onChange={(e) => {
+                              setIsVisibleTouched(true);
+                              setIsVisible(e.target.checked);
+                            }}
                             className="accent-[var(--brand-accent)]"
                           />
                           <span>مرئية للقرّاء</span>

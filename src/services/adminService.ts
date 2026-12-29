@@ -237,7 +237,7 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
   const safeBaseSlug = slugify(input.title).replace(/[^\x00-\x7F]/g, '').replace(/-+/g, '-').replace(/^-|-$/g, '');
   const slug =
     input.slug?.trim() ||
-    `${safeBaseSlug || 'article'}-${Date.now().toString(36).slice(-5)}`;
+    `${safeBaseSlug || 'article'}-${Date.now().toString(36).slice(-5)}-${Math.random().toString(36).slice(2, 5)}`;
 
   // Preserve original publish date on edits; clear only when unpublished to draft
   const published_at =
@@ -270,12 +270,13 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
     seo_description: input.seo_description?.trim() || null,
   };
 
+  const isUpdate = Boolean(input.id);
   let saved: Article;
-  if (input.id) {
+  if (isUpdate) {
     const { data, error } = await client
       .from('articles')
       .update(payload)
-      .eq('id', input.id)
+      .eq('id', input.id as string)
       .select('*')
       .single();
     if (error) throw error;
@@ -290,16 +291,27 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
     saved = data as Article;
   }
 
-  // Safely replace article_blocks with rollback backup on error
-  if (input.kind !== 'poem') {
-    const { data: oldBlocks } = await client
-      .from('article_blocks')
-      .select('block_order, block_type, content')
-      .eq('article_id', saved.id);
+  if (!saved?.id) {
+    throw new Error('لم يُرجع الخادم تأكيداً صالحاً لحفظ المادة.');
+  }
+  if (saved.status !== input.status) {
+    throw new Error(`لم يتم تحديث حالة المادة كما هو متوقع (الحالة الحالية: ${saved.status}).`);
+  }
 
-    const { error: delErr } = await client.from('article_blocks').delete().eq('article_id', saved.id);
-    if (delErr) {
-      throw new Error(`حُفظت بيانات المقال لكن تعذّر تحديث الكتل النصية: ${delErr.message}`);
+  // Safely replace article_blocks (skip redundant SELECT/DELETE on brand-new inserts)
+  if (input.kind !== 'poem') {
+    let oldBlocks: Array<{ block_order: number; block_type: string; content: unknown }> | null = null;
+    if (isUpdate) {
+      const { data: fetchedOld } = await client
+        .from('article_blocks')
+        .select('block_order, block_type, content')
+        .eq('article_id', saved.id);
+      oldBlocks = fetchedOld ?? null;
+
+      const { error: delErr } = await client.from('article_blocks').delete().eq('article_id', saved.id);
+      if (delErr) {
+        throw new Error(`حُفظت بيانات المقال لكن تعذّر تحديث الكتل النصية: ${delErr.message}`);
+      }
     }
 
     if (normalizedBlocks.length > 0) {
@@ -311,8 +323,8 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
       }));
       const { error: blockError } = await client.from('article_blocks').insert(blockRows);
       if (blockError) {
-        // Restore previous blocks to avoid data loss
-        if (oldBlocks && oldBlocks.length > 0) {
+        // Restore previous blocks to avoid data loss on updates
+        if (isUpdate && oldBlocks && oldBlocks.length > 0) {
           await client.from('article_blocks').insert(
             oldBlocks.map((ob) => ({
               article_id: saved.id,
@@ -322,14 +334,22 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
             }))
           );
         }
-        throw new Error(`تعذّر حفظ محتوى المقال، وتمت استعادة النسخة السابقة: ${blockError.message}`);
+        throw new Error(
+          isUpdate
+            ? `تعذّر حفظ محتوى المقال، وتمت استعادة النسخة السابقة: ${blockError.message}`
+            : `حُفظت بيانات المسودة الأساسية لكن تعذّر حفظ الكتل النصية: ${blockError.message}`
+        );
       }
     }
   }
 
-  await logAuditAction(
+  invalidatePublicContentCache();
+  invalidateAdminCache();
+
+  // Fire-and-forget audit log so a slow/stalled audit write never hangs save or publish
+  void logAuditAction(
     input.actorId,
-    input.id ? 'update_article' : 'create_article',
+    isUpdate ? 'update_article' : 'create_article',
     'articles',
     saved.id,
     {
@@ -339,8 +359,6 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
     }
   );
 
-  invalidatePublicContentCache();
-  invalidateAdminCache();
   return saved;
 }
 
@@ -348,17 +366,35 @@ export async function updateArticleStatus(
   article: Article,
   status: ArticleStatus,
   actorId: string
-): Promise<void> {
+): Promise<Article> {
   const client = requireSupabase();
   const patch: Record<string, unknown> = { status };
-  if (status === 'published' && !article.published_at) {
-    patch.published_at = new Date().toISOString();
+  if (status === 'published') {
+    patch.is_visible = true;
+    if (!article.published_at) {
+      patch.published_at = new Date().toISOString();
+    }
+  } else if (status === 'draft') {
+    patch.published_at = null;
   }
-  const { error } = await client.from('articles').update(patch).eq('id', article.id);
+
+  const { data, error } = await client
+    .from('articles')
+    .update(patch)
+    .eq('id', article.id)
+    .select('*')
+    .single();
   if (error) throw error;
+
+  const updated = data as Article;
+  if (!updated?.id || updated.status !== status) {
+    throw new Error('لم يؤكّد الخادم تغيير حالة المادة.');
+  }
+
   invalidatePublicContentCache();
   invalidateAdminCache();
-  await logAuditAction(actorId, 'change_article_status', 'articles', article.id, { status });
+  void logAuditAction(actorId, 'change_article_status', 'articles', article.id, { status });
+  return updated;
 }
 
 export async function deleteArticle(articleId: string, actorId: string): Promise<void> {

@@ -33,6 +33,8 @@ const STORE_NAME = 'drafts';
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
+const IDB_OP_TIMEOUT_MS = 2000;
+
 function openDraftDb(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || !('indexedDB' in window) || !window.indexedDB) {
     return Promise.resolve(null);
@@ -40,6 +42,16 @@ function openDraftDb(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null, resetCache = false) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (resetCache) dbPromise = null;
+      resolve(db);
+    };
+    const timer = window.setTimeout(() => finish(null, true), IDB_OP_TIMEOUT_MS);
+
     try {
       const req = window.indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
@@ -54,18 +66,16 @@ function openDraftDb(): Promise<IDBDatabase | null> {
           db.close();
           dbPromise = null;
         };
-        resolve(db);
+        if (settled) {
+          db.close();
+          return;
+        }
+        finish(db);
       };
-      req.onerror = () => {
-        dbPromise = null;
-        resolve(null);
-      };
-      req.onblocked = () => {
-        resolve(null);
-      };
+      req.onerror = () => finish(null, true);
+      req.onblocked = () => finish(null, true);
     } catch {
-      dbPromise = null;
-      resolve(null);
+      finish(null, true);
     }
   });
 
@@ -87,15 +97,24 @@ export async function saveDraft<T>(draft: StoredDraft<T>): Promise<boolean> {
   if (!db) return false;
 
   return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => finish(false), IDB_OP_TIMEOUT_MS);
+
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       store.put(draft);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
-      tx.onabort = () => resolve(false);
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
     } catch {
-      resolve(false);
+      finish(false);
     }
   });
 }
@@ -105,16 +124,26 @@ export async function loadDraft<T>(key: string): Promise<StoredDraft<T> | null> 
   if (!db) return null;
 
   return new Promise<StoredDraft<T> | null>((resolve) => {
+    let settled = false;
+    const finish = (value: StoredDraft<T> | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => finish(null), IDB_OP_TIMEOUT_MS);
+
     try {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(key);
       req.onsuccess = () => {
-        resolve((req.result as StoredDraft<T> | undefined) ?? null);
+        finish((req.result as StoredDraft<T> | undefined) ?? null);
       };
-      req.onerror = () => resolve(null);
+      req.onerror = () => finish(null);
+      tx.onabort = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -124,15 +153,24 @@ export async function deleteDraft(key: string): Promise<boolean> {
   if (!db) return false;
 
   return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => finish(false), IDB_OP_TIMEOUT_MS);
+
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       store.delete(key);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
-      tx.onabort = () => resolve(false);
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
     } catch {
-      resolve(false);
+      finish(false);
     }
   });
 }

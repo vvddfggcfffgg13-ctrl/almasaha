@@ -495,6 +495,14 @@ export function AdminDashboard() {
 
   const [uploadBucket, setUploadBucket] = useState<string>(STORAGE_BUCKETS.articleImages);
   const [busy, setBusy] = useState(false);
+  const [busyArticleId, setBusyArticleId] = useState<string | null>(null);
+  const busyArticleRef = useRef<Set<string>>(new Set());
+  const loadSeqRef = useRef(0);
+  const articlesRefreshSeqRef = useRef(0);
+  const articlesRef = useRef<Article[]>(articles);
+  useEffect(() => {
+    articlesRef.current = articles;
+  }, [articles]);
 
   useEffect(() => {
     applyPageSeo({
@@ -543,6 +551,7 @@ export function AdminDashboard() {
    */
   const loadData = async (forceRefresh = false) => {
     if (!isSupabaseConfigured || !user || !canAccessAdmin(role)) return;
+    const seq = ++loadSeqRef.current;
     const shouldForce = forceRefresh === true;
     const cacheKey = adminSnapshotKey(user.id, role);
     const cached = peekCached<AdminDashboardSnapshot>(cacheKey);
@@ -593,10 +602,12 @@ export function AdminDashboard() {
     ) =>
       promise
         .then((value) => {
+          if (seq !== loadSeqRef.current) return;
           onSuccess(value);
           markLoaded(sectionKey);
         })
         .catch((err) => {
+          if (seq !== loadSeqRef.current) return;
           errors[errorKey] = extractMsg(err, errorFallback);
           markLoaded(sectionKey);
         });
@@ -788,11 +799,121 @@ export function AdminDashboard() {
     }
 
     await Promise.allSettled(tasks);
+    if (seq !== loadSeqRef.current) return;
 
     setCached(cacheKey, nextSnapshot, { maxAgeMs: ADMIN_CACHE_TTL_MS });
     setSectionErrors(errors);
     setHasLoaded(true);
     setLoading(false);
+  };
+
+  const hydrateArticleLocally = (raw: Article): Article => ({
+    ...raw,
+    author:
+      raw.author ?? (raw.author_id ? authors.find((a) => a.id === raw.author_id) ?? null : null),
+    category:
+      raw.category ??
+      (raw.category_id ? categories.find((c) => c.id === raw.category_id) ?? null : null),
+  });
+
+  const syncArticlesSnapshot = (nextArticles: Article[], nextStats?: DashboardStats | null) => {
+    if (!user?.id || !canAccessAdmin(role)) return;
+    const cacheKey = adminSnapshotKey(user.id, role);
+    const prevCached = peekCached<AdminDashboardSnapshot>(cacheKey);
+    if (!prevCached) return;
+    setCached(
+      cacheKey,
+      {
+        ...prevCached,
+        articles: nextArticles,
+        ...(nextStats !== undefined ? { stats: nextStats } : {}),
+      },
+      { maxAgeMs: ADMIN_CACHE_TTL_MS }
+    );
+  };
+
+  const upsertArticleInState = (rawSaved: Article) => {
+    const saved = hydrateArticleLocally(rawSaved);
+    const prev = articlesRef.current;
+    const exists = prev.some((a) => a.id === saved.id);
+    const merged = exists
+      ? prev.map((a) => (a.id === saved.id ? saved : a))
+      : [saved, ...prev];
+    const sorted = [...merged].sort((a, b) => {
+      const am = new Date(a.updated_at || a.created_at).getTime() || 0;
+      const bm = new Date(b.updated_at || b.created_at).getTime() || 0;
+      return bm - am;
+    });
+    articlesRef.current = sorted;
+    setArticles(sorted);
+
+    const publishedCount = sorted.filter((a) => a.status === 'published').length;
+    const draftCount = sorted.filter((a) => a.status === 'draft').length;
+    const inReviewCount = sorted.filter((a) => a.status === 'in_review').length;
+    const updatedStats = stats
+      ? {
+          ...stats,
+          articlesCount: sorted.length,
+          publishedCount,
+          draftCount,
+          inReviewCount,
+        }
+      : null;
+    if (updatedStats) setStats(updatedStats);
+    syncArticlesSnapshot(sorted, updatedStats ?? undefined);
+    setLoadedSections((prevLoaded) => (prevLoaded.articles ? prevLoaded : { ...prevLoaded, articles: true }));
+  };
+
+  const refreshArticlesAndStats = async () => {
+    if (!isSupabaseConfigured || !user || !canAccessAdmin(role)) return;
+    const reqSeq = ++articlesRefreshSeqRef.current;
+    try {
+      const [freshArticles, freshStats] = await Promise.allSettled([
+        fetchAdminArticles(),
+        isAdminOrFounder(role) ? fetchDashboardStats() : Promise.resolve(null),
+      ]);
+      if (reqSeq !== articlesRefreshSeqRef.current) return;
+      if (freshArticles.status === 'fulfilled') {
+        const list = freshArticles.value;
+        setArticles(list);
+        setLoadedSections((prev) => (prev.articles ? prev : { ...prev, articles: true }));
+        setSectionErrors((prev) => {
+          if (!prev.articles) return prev;
+          const next = { ...prev };
+          delete next.articles;
+          return next;
+        });
+        const nextStats =
+          freshStats.status === 'fulfilled' && freshStats.value ? freshStats.value : undefined;
+        if (nextStats) setStats(nextStats);
+        syncArticlesSnapshot(list, nextStats);
+      }
+    } catch {
+      // Keep the already-confirmed optimistic DB row in state
+    }
+  };
+
+  const handleQuickStatusChange = async (
+    art: Article,
+    nextStatus: ArticleStatus,
+    successMsg: string,
+    errorFallback: string,
+    toastType: 'success' | 'info' = 'success'
+  ) => {
+    if (!user?.id || busyArticleRef.current.has(art.id)) return;
+    busyArticleRef.current.add(art.id);
+    setBusyArticleId(art.id);
+    try {
+      const updated = await updateArticleStatus(art, nextStatus, user.id);
+      upsertArticleInState(updated);
+      toast(successMsg, toastType);
+      void refreshArticlesAndStats();
+    } catch (err) {
+      toast(formatSupabaseError(err, errorFallback), 'error');
+    } finally {
+      busyArticleRef.current.delete(art.id);
+      setBusyArticleId((prev) => (prev === art.id ? null : prev));
+    }
   };
 
   useEffect(() => {
@@ -1574,26 +1695,22 @@ export function AdminDashboard() {
             <>
               <button
                 type="button"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await updateArticleStatus(art, 'published', user.id);
-                    toast(isPoemItem ? 'تم اعتماد القصيدة ونشرها.' : 'تم اعتماد المقال ونشره.', 'success');
-                    await loadData();
-                  } catch (err) {
-                    toast(formatSupabaseError(err, 'تعذّر اعتماد المادة.'), 'error');
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
+                disabled={busy || busyArticleId === art.id}
+                onClick={() =>
+                  void handleQuickStatusChange(
+                    art,
+                    'published',
+                    isPoemItem ? 'تم اعتماد القصيدة ونشرها.' : 'تم اعتماد المقال ونشره.',
+                    'تعذّر اعتماد المادة.'
+                  )
+                }
                 className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                اعتماد ونشر
+                {busyArticleId === art.id ? 'جارٍ النشر...' : 'اعتماد ونشر'}
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || busyArticleId === art.id}
                 onClick={() => openEditorFor(art)}
                 className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
               >
@@ -1608,37 +1725,31 @@ export function AdminDashboard() {
               art.status !== 'archived') && (
             <button
               type="button"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  const nextStatus: ArticleStatus =
-                    art.status === 'published'
-                      ? 'draft'
-                      : art.status === 'archived'
-                      ? 'draft'
-                      : 'published';
-                  await updateArticleStatus(art, nextStatus, user.id);
-                  toast(
-                    nextStatus === 'published'
-                      ? isPoemItem
-                        ? 'تم نشر القصيدة.'
-                        : 'تم نشر المقال.'
-                      : art.status === 'archived'
-                      ? 'تمت استعادة المادة إلى المسودات.'
-                      : 'تم إرجاع المادة إلى المسودات.',
-                    'success'
-                  );
-                  await loadData();
-                } catch (err) {
-                  toast(formatSupabaseError(err, 'تعذّر تحديث الحالة.'), 'error');
-                } finally {
-                  setBusy(false);
-                }
+              disabled={busy || busyArticleId === art.id}
+              onClick={() => {
+                const nextStatus: ArticleStatus =
+                  art.status === 'published'
+                    ? 'draft'
+                    : art.status === 'archived'
+                    ? 'draft'
+                    : 'published';
+                const msg =
+                  nextStatus === 'published'
+                    ? isPoemItem
+                      ? 'تم نشر القصيدة.'
+                      : 'تم نشر المقال.'
+                    : art.status === 'archived'
+                    ? 'تمت استعادة المادة إلى المسودات.'
+                    : 'تم إرجاع المادة إلى المسودات.';
+                void handleQuickStatusChange(art, nextStatus, msg, 'تعذّر تحديث الحالة.');
               }}
               className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
             >
-              {art.status === 'published'
+              {busyArticleId === art.id
+                ? art.status === 'published' || art.status === 'archived'
+                  ? 'جارٍ التحديث...'
+                  : 'جارٍ النشر...'
+                : art.status === 'published'
                 ? 'إلغاء النشر'
                 : art.status === 'archived'
                 ? 'استعادة لمسودة'
@@ -1648,46 +1759,36 @@ export function AdminDashboard() {
           {!isEditorOrHigher(role) && art.status === 'draft' && (
             <button
               type="button"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await updateArticleStatus(art, 'in_review', user.id);
-                  toast(
-                    isPoemItem ? 'أُرسلت القصيدة إلى مراجعة الشعر.' : 'أُرسل المقال للمراجعة.',
-                    'success'
-                  );
-                  await loadData();
-                } catch (err) {
-                  toast(formatSupabaseError(err, 'تعذّر إرسال المادة.'), 'error');
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              disabled={busy || busyArticleId === art.id}
+              onClick={() =>
+                void handleQuickStatusChange(
+                  art,
+                  'in_review',
+                  isPoemItem ? 'أُرسلت القصيدة إلى مراجعة الشعر.' : 'أُرسل المقال للمراجعة.',
+                  'تعذّر إرسال المادة.'
+                )
+              }
               className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-accent text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
-              إرسال للمراجعة
+              {busyArticleId === art.id ? 'جارٍ الإرسال...' : 'إرسال للمراجعة'}
             </button>
           )}
           {isAdminOrFounder(role) && art.status !== 'archived' && (
             <button
               type="button"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await updateArticleStatus(art, 'archived', user.id);
-                  toast('تمت أرشفة المادة.', 'info');
-                  await loadData();
-                } catch (err) {
-                  toast(formatSupabaseError(err, 'تعذّر أرشفة المادة.'), 'error');
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              disabled={busy || busyArticleId === art.id}
+              onClick={() =>
+                void handleQuickStatusChange(
+                  art,
+                  'archived',
+                  'تمت أرشفة المادة.',
+                  'تعذّر أرشفة المادة.',
+                  'info'
+                )
+              }
               className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
             >
-              أرشفة
+              {busyArticleId === art.id ? 'جارٍ الأرشفة...' : 'أرشفة'}
             </button>
           )}
           <button
@@ -1942,25 +2043,29 @@ export function AdminDashboard() {
           {/* محرر القصائد المستقل */}
           {editingPoem ? (
             <PoemEditor
+              key={editingPoem === 'new' ? 'poem-new' : editingPoem.id}
               initial={editingPoem === 'new' ? null : editingPoem}
               categories={categories}
               authors={authors}
               onClose={() => setEditingPoem(null)}
-              onSaved={() => {
+              onSaved={(saved) => {
+                upsertArticleInState(saved);
                 setEditingPoem(null);
-                loadData();
+                void refreshArticlesAndStats();
               }}
             />
           ) : editingArticle ? (
             /* محرر المقالات المستقل */
             <ArticleEditor
+              key={editingArticle === 'new' ? 'article-new' : editingArticle.id}
               initial={editingArticle === 'new' ? null : editingArticle}
               categories={categories}
               authors={authors}
               onClose={() => setEditingArticle(null)}
-              onSaved={() => {
+              onSaved={(saved) => {
+                upsertArticleInState(saved);
                 setEditingArticle(null);
-                loadData();
+                void refreshArticlesAndStats();
               }}
             />
           ) : editingAuthor?.id ? (
@@ -3951,14 +4056,21 @@ export function AdminDashboard() {
                     next.add(saved.id);
                     return next;
                   });
-                  void loadData(true);
+                  upsertArticleInState(saved);
                   if (openInEditor) {
-                    if (saved.kind === 'poem') {
-                      setEditingPoem(saved);
-                    } else {
-                      setEditingArticle(saved);
-                    }
+                    openEditorFor(saved);
                   }
+                  void refreshArticlesAndStats();
+                }}
+                onOpenDraftInEditor={(saved) => {
+                  openEditorFor(saved);
+                }}
+                onViewInDrafts={(saved) => {
+                  setEditingArticle(null);
+                  setEditingPoem(null);
+                  setDraftKindTab(saved.kind === 'poem' ? 'poems' : 'articles');
+                  setDraftSourceTab('all');
+                  setTab('drafts');
                 }}
               />
             </React.Suspense>

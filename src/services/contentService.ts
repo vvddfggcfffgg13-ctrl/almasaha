@@ -427,7 +427,7 @@ export async function hydrateArticles(rawRows: Article[]): Promise<Article[]> {
   );
 
   if (missingAuthorIds.length > 0 || missingCategoryIds.length > 0) {
-    const [authRes, catRes] = await Promise.all([
+    const [authRes, catRes] = await Promise.allSettled([
       missingAuthorIds.length > 0
         ? supabase.from('authors').select('*').in('id', missingAuthorIds)
         : Promise.resolve({ data: [] as Author[] }),
@@ -436,8 +436,12 @@ export async function hydrateArticles(rawRows: Article[]): Promise<Article[]> {
         : Promise.resolve({ data: [] as Category[] }),
     ]);
 
-    for (const a of (authRes.data ?? []) as Author[]) authMap.set(a.id, a);
-    for (const c of (catRes.data ?? []) as Category[]) catMap.set(c.id, c);
+    if (authRes.status === 'fulfilled') {
+      for (const a of (authRes.value.data ?? []) as Author[]) authMap.set(a.id, a);
+    }
+    if (catRes.status === 'fulfilled') {
+      for (const c of (catRes.value.data ?? []) as Category[]) catMap.set(c.id, c);
+    }
   }
 
   return rawRows.map((row) => ({

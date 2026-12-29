@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -46,6 +46,8 @@ interface SmartEditorPanelProps {
   categories: Category[];
   authors: Author[];
   onDraftSaved: (saved: Article, openInEditor?: boolean) => void;
+  onOpenDraftInEditor?: (saved: Article) => void;
+  onViewInDrafts?: (saved: Article) => void;
   onOpenAiSettings: () => void;
 }
 
@@ -126,6 +128,8 @@ export function SmartEditorPanel({
   categories,
   authors,
   onDraftSaved,
+  onOpenDraftInEditor,
+  onViewInDrafts,
   onOpenAiSettings,
 }: SmartEditorPanelProps) {
   const { user, role } = useAuth();
@@ -140,6 +144,7 @@ export function SmartEditorPanel({
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [lastFailedMode, setLastFailedMode] = useState<'new' | 'regenerate' | 'revision' | null>(null);
   const [draft, setDraft] = useState<SmartEditorGeneratedDraft | null>(null);
   const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
@@ -149,6 +154,7 @@ export function SmartEditorPanel({
   const [revisionPrompt, setRevisionPrompt] = useState('');
   const [includeArchive, setIncludeArchive] = useState(true);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     if (!generating) {
@@ -183,6 +189,7 @@ export function SmartEditorPanel({
     setRevisionPrompt('');
     setSavedDraftArticle(null);
     setError(null);
+    setSaveError(null);
     setLastFailedMode(null);
     toast('تم بدء جلسة تحرير جديدة.', 'success');
   };
@@ -202,6 +209,7 @@ export function SmartEditorPanel({
 
     setGenerating(true);
     setError(null);
+    setSaveError(null);
     setLastFailedMode(null);
     setSavedDraftArticle(null);
     try {
@@ -235,8 +243,8 @@ export function SmartEditorPanel({
       if (mode === 'revision') setRevisionPrompt('');
       toast(
         mode === 'revision'
-          ? 'تم تطبيق التعديل التحريري مع الحفاظ على سياق المسودة.'
-          : 'تم تجهيز المسودة بنجاح — يمكنك المراجعة والمعاينة ثم الحفظ كمسودة.',
+          ? 'تم تطبيق التعديل (غير محفوظ في قاعدة البيانات بعد) — اضغط «حفظ كمسودة» عند الانتهاء.'
+          : 'تم إعداد المحتوى مبدئياً (لم يُحفظ في المسودات بعد) — راجعه ثم اضغط «حفظ كمسودة».',
         'success'
       );
     } catch (err) {
@@ -250,12 +258,23 @@ export function SmartEditorPanel({
   };
 
   const handleSaveAsDraft = async (openInEditor = false) => {
-    if (!draft || !user?.id) return;
-    if (!draft.title.trim()) {
-      toast('يرجى إدخال عنوان للمادة قبل الحفظ.', 'error');
+    if (savingRef.current || !draft) return;
+    if (!user?.id) {
+      const msg = 'تعذّر تحديد حساب المستخدم الحالي. يرجى تسجيل الدخول مجدداً ثم إعادة المحاولة.';
+      setSaveError(msg);
+      toast(msg, 'error');
       return;
     }
+    if (!draft.title.trim()) {
+      const msg = 'يرجى إدخال عنوان للمادة قبل الحفظ.';
+      setSaveError(msg);
+      toast(msg, 'error');
+      return;
+    }
+
+    savingRef.current = true;
     setSaving(true);
+    setSaveError(null);
     try {
       const matchedCat = categoryBySlug.get(draft.suggestedCategorySlug) ?? null;
       const isPoem = draft.targetKind === 'poem';
@@ -288,13 +307,29 @@ export function SmartEditorPanel({
         creationSource: 'smart_editor',
       });
 
+      if (!saved?.id || saved.status !== 'draft') {
+        throw new Error('لم يؤكّد الخادم حفظ المادة بحالة مسودة.');
+      }
+
       rememberSmartEditorArticleId(saved.id);
       setSavedDraftArticle(saved);
-      toast('تم حفظ المادة في قسم «المسودات» بنجاح ولن تُنشر تلقائياً.', 'success');
+      setSaveError(null);
+      toast(
+        isPoem
+          ? 'تم حفظ القصيدة فعلياً في «المسودات ← القصائد» ولن تُنشر تلقائياً.'
+          : 'تم حفظ المقال فعلياً في «المسودات ← المقالات» ولن يُنشر تلقائياً.',
+        'success'
+      );
       onDraftSaved(saved, openInEditor);
     } catch (err) {
-      toast(formatSupabaseError(err, 'تعذّر حفظ المسودة في النظام الحالي.'), 'error');
+      const msg = formatSupabaseError(
+        err,
+        'تعذّر حفظ المسودة في قاعدة البيانات — تم الاحتفاظ بالمحتوى على الشاشة.'
+      );
+      setSaveError(msg);
+      toast(msg, 'error');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -522,19 +557,57 @@ export function SmartEditorPanel({
         </div>
       )}
 
+      {saveError && (
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300 font-medium">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold">فشل حفظ المسودة في قاعدة البيانات (المحتوى محفوظ على الشاشة)</p>
+              <p>{saveError}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSaveAsDraft(false)}
+            className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            إعادة الحفظ
+          </button>
+        </div>
+      )}
+
       {savedDraftArticle && (
         <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-200 font-medium">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>تم حفظ «{savedDraftArticle.title}» كمسودة مخفية عن القرّاء في النظام الحالي.</span>
+            <span>
+              تم تأكيد حفظ «{savedDraftArticle.title}» في{' '}
+              {savedDraftArticle.kind === 'poem' ? 'المسودات ← القصائد' : 'المسودات ← المقالات'} كمسودة مخفية عن القرّاء.
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={() => onDraftSaved(savedDraftArticle, true)}
-            className="text-xs font-bold text-emerald-800 dark:text-emerald-200 underline cursor-pointer"
-          >
-            فتح في المحرر الكامل
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            {onViewInDrafts && (
+              <button
+                type="button"
+                onClick={() => onViewInDrafts(savedDraftArticle)}
+                className="text-xs font-bold text-emerald-800 dark:text-emerald-200 underline cursor-pointer"
+              >
+                عرض في المسودات
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                onOpenDraftInEditor
+                  ? onOpenDraftInEditor(savedDraftArticle)
+                  : onDraftSaved(savedDraftArticle, true)
+              }
+              className="text-xs font-bold text-emerald-800 dark:text-emerald-200 underline cursor-pointer"
+            >
+              فتح في المحرر الكامل
+            </button>
+          </div>
         </div>
       )}
 
@@ -545,8 +618,14 @@ export function SmartEditorPanel({
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b admin-glass-divider">
             <div className="space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-md bg-accent-soft text-accent text-[11px] font-bold">
-                  مسودة قيد الإعداد
+                <span
+                  className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold ${
+                    savedDraftArticle
+                      ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                  }`}
+                >
+                  {savedDraftArticle ? 'محفوظة في المسودات' : 'غير محفوظة في المسودات بعد'}
                 </span>
                 <span className="text-[11px] text-ink-muted font-mono" dir="ltr">
                   {draft.providerLabel} · {draft.modelUsed}
@@ -591,21 +670,21 @@ export function SmartEditorPanel({
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => handleSaveAsDraft(false)}
+                onClick={() => void handleSaveAsDraft(false)}
                 className="ios-tap min-h-[38px] px-4 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                <span>حفظ كمسودة</span>
+                <span>{saving ? 'جارٍ الحفظ...' : 'حفظ كمسودة'}</span>
               </button>
 
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => handleSaveAsDraft(true)}
+                onClick={() => void handleSaveAsDraft(true)}
                 className="ios-tap min-h-[38px] px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-semibold text-accent inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>حفظ وفتح في المحرر</span>
+                <span>{saving ? 'جارٍ الحفظ...' : 'حفظ وفتح في المحرر'}</span>
               </button>
             </div>
           </div>

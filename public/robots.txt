@@ -22,6 +22,8 @@ User-agent: Applebot
 User-agent: Qwantify
 User-agent: Yandex
 Allow: /
+Allow: /authors
+Allow: /authors/
 Allow: /sitemap.xml
 Allow: /rss.xml
 Allow: /llms.txt
@@ -50,6 +52,8 @@ User-agent: Claude-User
 User-agent: MistralAI-User
 User-agent: DuckAssistBot
 Allow: /
+Allow: /authors
+Allow: /authors/
 Allow: /sitemap.xml
 Allow: /rss.xml
 Allow: /llms.txt
@@ -88,6 +92,8 @@ User-agent: omgilibot
 User-agent: ImagesiftBot
 User-agent: YouBot
 Allow: /
+Allow: /authors
+Allow: /authors/
 Allow: /sitemap.xml
 Allow: /rss.xml
 Allow: /llms.txt
@@ -109,6 +115,8 @@ Disallow: /api/
 # --- 4) Default Rule for All Other Crawlers ---
 User-agent: *
 Allow: /
+Allow: /authors
+Allow: /authors/
 Allow: /sitemap.xml
 Allow: /rss.xml
 Allow: /llms.txt
