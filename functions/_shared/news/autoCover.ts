@@ -245,19 +245,7 @@ export async function prepareNewsItemCover(
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'خطأ غير متوقع أثناء البحث عن وسائط مطابقة.';
-      return {
-        ok: false,
-        item: {
-          ...item,
-          coverPrepared: false,
-          coverAttempts: (item.coverAttempts ?? 0) + 1,
-          coverError: msg,
-        },
-        usedSearchFallback: true,
-        isTypographicFallback: false,
-        error: msg,
-        retryable: true,
-      };
+      warning = `تعذّر البحث عن صورة إضافية (${msg}) — استُخدم القالب التحريري الموحّد لهوية المساحة.`;
     }
   }
 

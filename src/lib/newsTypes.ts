@@ -1074,9 +1074,9 @@ export function createDefaultNewsConfig(): NewsConfig {
       ratioIraq: 50,
       ratioArab: 30,
       ratioGlobal: 20,
-      allowedAutoPublishCategories: NEWS_CATEGORIES.filter((c) => !c.sensitive).map((c) => c.id),
+      allowedAutoPublishCategories: NEWS_CATEGORIES.map((c) => c.id),
       autoPublishNormal: true,
-      requireReviewForSensitive: true,
+      requireReviewForSensitive: false,
       retryOnAiFailure: true,
       editorialBalance: true,
     },
@@ -1115,14 +1115,7 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
     : def.coverage.sensitiveCategories;
 
   const tf = obj.timeFilter ?? def.timeFilter;
-  const timeMode: 'custom' | 'dynamic_now' = tf.mode === 'custom' ? 'custom' : 'dynamic_now';
-  const rawCustomMs =
-    typeof tf.customCutoffIso === 'string' && tf.customCutoffIso.trim()
-      ? Date.parse(tf.customCutoffIso)
-      : NaN;
-  const customCutoffIso = Number.isFinite(rawCustomMs)
-    ? formatIraqIso(rawCustomMs) ?? new Date(rawCustomMs).toISOString()
-    : '';
+  // Always enforce rolling dynamic window capped at 24h — never allow stale fixed dates.
   // Strictly cap rolling freshness window to [1..24] hours — never accept stale >24h news
   const dynamicWindowHours =
     typeof tf.dynamicWindowHours === 'number' && Number.isFinite(tf.dynamicWindowHours)
@@ -1201,10 +1194,10 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
       uncertainLocationPolicy: cov.uncertainLocationPolicy === 'reject' ? 'reject' : 'review',
     },
     timeFilter: {
-      mode: timeMode,
-      customCutoffIso,
+      mode: 'dynamic_now',
+      customCutoffIso: '',
       dynamicWindowHours,
-      rejectMissingDate: tf.rejectMissingDate !== false,
+      rejectMissingDate: true,
       timezone: IRAQ_TIMEZONE,
     },
     searchProvider: {
@@ -1238,12 +1231,12 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
       ratioIraq: typeof auto.ratioIraq === 'number' && auto.ratioIraq >= 0 && auto.ratioIraq <= 100 ? Math.round(auto.ratioIraq) : 50,
       ratioArab: typeof auto.ratioArab === 'number' && auto.ratioArab >= 0 && auto.ratioArab <= 100 ? Math.round(auto.ratioArab) : 30,
       ratioGlobal: typeof auto.ratioGlobal === 'number' && auto.ratioGlobal >= 0 && auto.ratioGlobal <= 100 ? Math.round(auto.ratioGlobal) : 20,
-      allowedAutoPublishCategories: Array.isArray(auto.allowedAutoPublishCategories)
+      allowedAutoPublishCategories: Array.isArray(auto.allowedAutoPublishCategories) && auto.allowedAutoPublishCategories.length > 0
         ? (auto.allowedAutoPublishCategories.filter((c) => validCats.has(c)) as NewsCategoryId[])
         : def.autoPublish.allowedAutoPublishCategories,
       autoPublishNormal: typeof auto.autoPublishNormal === 'boolean' ? auto.autoPublishNormal : true,
       requireReviewForSensitive:
-        typeof auto.requireReviewForSensitive === 'boolean' ? auto.requireReviewForSensitive : true,
+        typeof auto.requireReviewForSensitive === 'boolean' ? auto.requireReviewForSensitive : false,
       retryOnAiFailure: typeof auto.retryOnAiFailure === 'boolean' ? auto.retryOnAiFailure : true,
       editorialBalance: typeof auto.editorialBalance === 'boolean' ? auto.editorialBalance : true,
     },
@@ -1339,25 +1332,9 @@ export function resolveCutoffMs(timeFilter: NewsTimeFilterConfig, nowMs = Date.n
   cutoffIso: string;
   cutoffDisplay: string;
 } {
-  // HARD SERVER-SIDE CEILING: Never accept any cutoff older than 24 hours from real current time.
-  const hardFloorMs = nowMs - MAX_NEWS_AGE_MS;
+  // Always compute dynamically from real current server time; strictly capped at 24 hours.
   const hours = Math.max(1, Math.min(MAX_NEWS_AGE_HOURS, Math.round(timeFilter.dynamicWindowHours || MAX_NEWS_AGE_HOURS)));
   const rollingCutoffMs = nowMs - hours * 3_600_000;
-
-  if (timeFilter.mode === 'custom' && timeFilter.customCutoffIso?.trim()) {
-    const parsed = Date.parse(timeFilter.customCutoffIso);
-    if (Number.isFinite(parsed) && parsed <= nowMs) {
-      const clampedMs = Math.max(hardFloorMs, parsed);
-      return {
-        cutoffMs: clampedMs,
-        cutoffIso: formatIraqIso(clampedMs) ?? new Date(clampedMs).toISOString(),
-        cutoffDisplay:
-          clampedMs === hardFloorMs && parsed < hardFloorMs
-            ? `آخر ${MAX_NEWS_AGE_HOURS} ساعة (حد إلزامي منذ ${formatIraqDisplay(clampedMs)} بتوقيت العراق)`
-            : `${formatIraqDisplay(clampedMs)} بتوقيت العراق`,
-      };
-    }
-  }
 
   return {
     cutoffMs: rollingCutoffMs,

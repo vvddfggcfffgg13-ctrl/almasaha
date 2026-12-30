@@ -89,11 +89,7 @@ export default {
     const minute = now.getUTCMinutes();
     const hour = now.getUTCHours();
 
-    const modes: CronMode[] = ['full', 'retry_queue', 'publish_ready'];
-
-    if (minute < 15 || (minute >= 30 && minute < 45)) {
-      modes.push('archive_restore');
-    }
+    const modes: CronMode[] = ['full'];
 
     if (hour % 6 === 0 && minute < 15) {
       modes.push('image_health');

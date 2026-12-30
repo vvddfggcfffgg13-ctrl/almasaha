@@ -57,7 +57,6 @@ import { prepareNewsItemCover } from './autoCover.ts';
 import {
   applyFoundMediaToItem,
   findMissingMediaForNewsItem,
-  itemNeedsMediaSearch,
   runBatchedMediaBackfill,
   selectItemsForMediaBackfill,
 } from './missingMediaFinder.ts';
@@ -373,7 +372,7 @@ export async function runNewsPipeline(opts: {
     bypassLockForTest = false,
     enricherFn = enrichNewsItemFromSource,
     mediaFinderFn = findMissingMediaForNewsItem,
-    backfillLimit = 5,
+    backfillLimit = 2,
   } = opts;
 
   const iraqNow = getIraqNowInfo(nowMs);
@@ -804,14 +803,19 @@ export async function runNewsPipeline(opts: {
 
         const combinedText = `${rawItem.title} ${rawItem.description} ${rawItem.content}`;
         const detectedGov = detectIraqGovernorateFromText(combinedText);
-        const detectedCountry = detectCountryFromText(combinedText, cand.sourceCountryCode);
+        const detectedCountry =
+          detectCountryFromText(combinedText, cand.sourceCountryCode) ?? {
+            code: cand.sourceCountryCode || 'GLOBAL',
+            nameAr: getCountryNameAr(cand.sourceCountryCode || 'GLOBAL'),
+            region: cand.sourceRegion || 'global',
+          };
         const detectedCategory = detectCategoryFromText(combinedText, cand.sourceCategories);
         const detectedSubcategory = detectSubcategoryFromText(detectedCategory, combinedText);
         const isBreaking = detectBreakingNews(rawItem.title, rawItem.description);
 
         const preCov = evaluateNewsCoverage(config, {
-          countryCode: detectedCountry?.code ?? null,
-          region: detectedCountry?.region ?? 'unknown',
+          countryCode: detectedCountry.code,
+          region: detectedCountry.region,
           governorateId: detectedGov?.id ?? null,
           category: detectedCategory,
         });
@@ -823,7 +827,7 @@ export async function runNewsPipeline(opts: {
 
         cand.onAccepted?.();
 
-        const region = detectedCountry?.region ?? 'unknown';
+        const region = detectedCountry.region;
         const importanceScore = computeNewsImportanceScore(
           {
             region,
@@ -989,37 +993,8 @@ export async function runNewsPipeline(opts: {
                 });
               }
 
-              // If image OR video is still missing, trigger strict event-matching media search automatically
-              const need = itemNeedsMediaSearch(item);
-              if (need.needsImage || need.needsVideo) {
-                const found = await mediaFinderFn(item, env);
-                const applied = applyFoundMediaToItem(item, found, nowMs);
-                Object.assign(item, applied.item);
-                if (applied.imageAdded || applied.videoAdded) {
-                  if (applied.videoAdded) {
-                    videosFound += applied.item.videos?.length ?? 1;
-                    videosEmbeddable += (applied.item.videos ?? []).filter((v) => v.embeddable).length;
-                    if (item.imageUrl) imagesAndVideos += 1;
-                  }
-                  item.revisions = appendItemRevision(item, {
-                    actor: 'system',
-                    action: 'media_backfilled',
-                    summary: `إرفاق وسائط مطابقة للحدث تلقائياً: ${[
-                      applied.imageAdded ? 'صورة' : '',
-                      applied.videoAdded ? 'فيديو' : '',
-                      applied.galleryAddedCount > 0 ? `${applied.galleryAddedCount} صور إضافية` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' + ')}.`,
-                  });
-                  logs = appendNewsLog(logs, {
-                    level: 'info',
-                    stage: 'media_search',
-                    sourceName: item.sourceName,
-                    message: `عُثر تلقائياً على وسائط مطابقة لخبر «${item.title.slice(0, 42)}» (${applied.imageAdded ? 'صورة ' : ''}${applied.videoAdded ? 'فيديو' : ''}).`,
-                  });
-                }
-              }
+              // Remote media fallback is executed once in Phase 2.5 (prepareNewsItemCover)
+              // to avoid duplicate slow external requests and Cloudflare timeouts.
             } catch (err) {
               mediaFailed += 1;
               fullTextFailed += 1;
@@ -1103,7 +1078,9 @@ export async function runNewsPipeline(opts: {
       } else if (!hasAnyAiProvider && pendingCandidates.some((c) => !c.aiProcessed)) {
         const msg =
           'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو OpenRouter أو Cloudflare Workers AI). بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار.';
-        logs = appendNewsLog(logs, { level: 'warning', stage: 'ai', message: msg });
+        errors += 1;
+        pushErr(msg);
+        logs = appendNewsLog(logs, { level: 'error', stage: 'ai', message: msg });
         for (const item of pendingCandidates) {
           if (!item.lastError && !item.aiProcessed) {
             item.lastError = msg;
@@ -1705,12 +1682,20 @@ export async function runNewsPipeline(opts: {
       errorMessages,
     };
 
+    const allSourcesFailed =
+      (mode === 'full' || mode === 'ingest_only') &&
+      sourcesChecked > 0 &&
+      sourcesSucceeded === 0 &&
+      queuedForAi === 0 &&
+      processed === 0 &&
+      published === 0;
+
     const historyEntry: NewsRunHistoryEntry = {
       id: `nr-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       at: nowIso,
       finishedAt: finishedAtIso,
       trigger,
-      ok: true,
+      ok: !allSourcesFailed,
       sourcesChecked,
       discovered,
       timeAccepted,
@@ -1753,14 +1738,6 @@ export async function runNewsPipeline(opts: {
       { items: queueItems, logs, runHistory: nextRunHistory, updatedAt: finishedAtIso },
       authCtx
     );
-
-    const allSourcesFailed =
-      (mode === 'full' || mode === 'ingest_only') &&
-      sourcesChecked > 0 &&
-      sourcesSucceeded === 0 &&
-      queuedForAi === 0 &&
-      processed === 0 &&
-      published === 0;
 
     return {
       ok: !allSourcesFailed,

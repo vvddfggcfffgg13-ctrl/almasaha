@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { resolveCoverFontFamily } from '../../lib/newsCoverConfig';
-import { sanitizeNewsImageUrl } from '../../lib/newsMediaSanitizer';
+import { resolveCanonicalNewsCover } from '../../lib/newsMediaSanitizer';
 import {
   formatIraqDisplay,
   getNewsCategoryLabel,
@@ -15,11 +15,10 @@ interface NewsEditorialCoverProps {
 }
 
 /**
- * Renders the approved ALMASAHA NEWS editorial photograph or fallback typographic cover:
- *   1. If an editor manually saved a custom PNG cover (`item.coverUrl`), renders it cleanly.
- *   2. Otherwise sanitizes `item.imageUrl` (extracting clean http(s) URLs from raw HTML/JSON/Markdown
- *      if present) and renders an unobstructed broadsheet photograph.
- *   3. Only when no valid photograph exists or loading fails, renders the branded typographic cover.
+ * Renders the approved ALMASAHA NEWS editorial photograph or unified fallback cover:
+ *   1. Custom non-SVG cover (`item.coverUrl`), if valid and reachable.
+ *   2. Sanitized source photograph (`item.imageUrl`), if valid and reachable.
+ *   3. Unified ALMASAHA branded broadsheet plate (never blank or broken).
  */
 export function NewsEditorialCover({
   item,
@@ -35,12 +34,17 @@ export function NewsEditorialCover({
     setImgFailed(false);
   }, [item.id, item.coverUrl, item.imageUrl]);
 
-  const manualCover = !manualCoverFailed ? sanitizeNewsImageUrl(item.coverUrl) || '' : '';
-  if (manualCover && !/^\/api\/news\/[^/]+\/cover\.svg$/i.test(manualCover)) {
+  const canonical = resolveCanonicalNewsCover({
+    slug: item.slug,
+    coverUrl: manualCoverFailed ? null : item.coverUrl,
+    imageUrl: imgFailed ? null : item.imageUrl,
+  });
+
+  if (canonical.source === 'custom' && canonical.url) {
     return (
       <div className={`relative w-full h-full overflow-hidden bg-surface-subtle ${className}`}>
         <img
-          src={manualCover}
+          src={canonical.url}
           alt={item.imageAlt || item.title}
           loading={priority ? 'eager' : 'lazy'}
           decoding="async"
@@ -68,7 +72,7 @@ export function NewsEditorialCover({
         : ''
     }`;
   const dateLabel = meta?.dateLabel || formatIraqDisplay(item.publishedAtIraq || item.publishedAt);
-  const photoUrl = !imgFailed ? sanitizeNewsImageUrl(item.imageUrl) || '' : '';
+  const photoUrl = canonical.source === 'photo' ? canonical.url || '' : '';
 
   const isCompact = variant === 'compact';
   const isDetail = variant === 'detail';

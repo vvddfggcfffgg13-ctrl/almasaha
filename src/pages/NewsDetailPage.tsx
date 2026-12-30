@@ -9,6 +9,7 @@ import {
 import { fetchPublicNewsDetail } from '../services/newsService';
 import {
   isValidHttpImageUrl,
+  resolveCanonicalNewsCover,
   sanitizeNewsImageUrl,
   sanitizeNewsPlainText,
 } from '../lib/newsMediaSanitizer';
@@ -67,10 +68,8 @@ export function NewsDetailPage() {
         setRelated(res.related ?? []);
         const cleanTitle = sanitizeNewsPlainText(res.item.title);
         const cleanSummary = sanitizeNewsPlainText(res.item.summary, 300);
-        const ogImage =
-          sanitizeNewsImageUrl(res.item.coverUrl) ||
-          sanitizeNewsImageUrl(res.item.imageUrl) ||
-          `/api/news/${res.item.slug}/cover.svg`;
+        const canonicalCover = resolveCanonicalNewsCover(res.item);
+        const ogImage = canonicalCover.url || canonicalCover.fallbackSvgUrl;
         applyPageSeo({
           title: `${cleanTitle} | أخبار المساحة`,
           description: cleanSummary,

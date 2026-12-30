@@ -136,6 +136,37 @@ export function sanitizeNewsImageUrl(raw: string | null | undefined): string | n
   return extractImageFromRawString(raw)?.url ?? null;
 }
 
+export interface CanonicalNewsCover {
+  url: string | null;
+  fallbackSvgUrl: string;
+  source: 'custom' | 'photo' | 'fallback';
+}
+
+/**
+ * Single source of truth for news covers across Admin, Public cards, detail views, and OG tags.
+ * Order: custom non-SVG coverUrl -> sanitized source imageUrl -> unified ALMASAHA branded SVG plate.
+ */
+export function resolveCanonicalNewsCover(item: {
+  slug?: string | null;
+  coverUrl?: string | null;
+  imageUrl?: string | null;
+}): CanonicalNewsCover {
+  const safeSlug = encodeURIComponent((item.slug || 'news').trim() || 'news');
+  const fallbackSvgUrl = `/api/news/${safeSlug}/cover.svg`;
+
+  const customCover = sanitizeNewsImageUrl(item.coverUrl);
+  if (customCover && !/^\/api\/news\/[^/]+\/cover\.svg$/i.test(customCover)) {
+    return { url: customCover, fallbackSvgUrl, source: 'custom' };
+  }
+
+  const photoUrl = sanitizeNewsImageUrl(item.imageUrl);
+  if (photoUrl) {
+    return { url: photoUrl, fallbackSvgUrl, source: 'photo' };
+  }
+
+  return { url: null, fallbackSvgUrl, source: 'fallback' };
+}
+
 function decodeBasicHtmlEntities(s: string): string {
   return s
     .replace(/&amp;/g, '&')

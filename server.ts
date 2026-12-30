@@ -1188,19 +1188,18 @@ async function startServer() {
     }
   }
 
-  // Autonomous, lock-guarded Express background Newsroom scheduler (default: every 15 minutes)
-  // Drives independent persisted tasks so fetch, AI processing, retries, publishing,
-  // archive image restoration, and image health checks never block one another.
+  // Autonomous, lock-guarded Express background Newsroom scheduler.
+  // Runs ONE clean `full` cycle periodically (no colliding sub-tasks, no browser needed),
+  // retries after 3 minutes on transient failure, and only advances lastNewsAutoRunMs
+  // when a cycle actually executed (never when skipped due to an active lock).
   newsSchedulerActive = true;
   let schedulerBootSynced = false;
   let schedulerTickRunning = false;
+  let lastTransientRetryMs = 0;
 
-  const isTaskDue = (lastRunIso: string | null, intervalMin: number, nowMs: number): boolean => {
-    if (!lastRunIso) return true;
-    const parsed = Date.parse(lastRunIso);
-    if (Number.isNaN(parsed)) return true;
-    return nowMs - parsed >= Math.max(5, intervalMin) * 60_000;
-  };
+  const RETRY_AFTER_FAILURE_MS = 3 * 60_000;
+  const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60_000;
+  let lastImageHealthMs = 0;
 
   const runNewsSchedulerTick = async () => {
     if (schedulerTickRunning) return;
@@ -1220,7 +1219,6 @@ async function startServer() {
       const intervalMs = intervalMin * 60_000;
       const now = Date.now();
       const nowIso = new Date(now).toISOString();
-      let schedulerDirty = false;
 
       if (!schedulerBootSynced) {
         schedulerBootSynced = true;
@@ -1231,45 +1229,22 @@ async function startServer() {
             lastNewsAutoRunIso = cfg.lastRunAt;
           }
         }
-      }
-
-      // Sync fetch task interval with global newsroom config
-      const fetchTask = schedulers.tasks.fetch;
-      if (fetchTask.intervalMinutes !== intervalMin) {
-        fetchTask.intervalMinutes = intervalMin;
-        schedulerDirty = true;
-      }
-
-      const markTaskOutcome = (
-        taskId: keyof typeof schedulers.tasks,
-        ok: boolean,
-        errorMsg: string | null,
-        autoAction: string | null
-      ) => {
-        const task = schedulers.tasks[taskId];
-        if (!task) return;
-        const doneAt = Date.now();
-        task.lastRunAt = new Date(doneAt).toISOString();
-        task.nextDueAt = new Date(doneAt + Math.max(5, task.intervalMinutes) * 60_000).toISOString();
-        if (ok) {
-          task.lastSuccessAt = task.lastRunAt;
-          task.lastError = null;
-          task.consecutiveFailures = 0;
-        } else {
-          task.lastError = errorMsg;
-          task.consecutiveFailures = (task.consecutiveFailures || 0) + 1;
+        const healthLast = schedulers.tasks.image_health?.lastRunAt;
+        if (healthLast && !Number.isNaN(Date.parse(healthLast))) {
+          lastImageHealthMs = Date.parse(healthLast);
         }
-        task.lastAutoAction = autoAction;
-        schedulerDirty = true;
-      };
+      }
 
-      // 1) Primary autonomous fetch + full pipeline
-      nextNewsAutoRunIso = new Date((lastNewsAutoRunMs || now) + intervalMs).toISOString();
-      const fetchDue = fetchTask.enabled && (lastNewsAutoRunMs === 0 || now - lastNewsAutoRunMs >= intervalMs);
-      if (fetchDue) {
-        lastNewsAutoRunMs = now;
-        lastNewsAutoRunIso = nowIso;
-        nextNewsAutoRunIso = new Date(now + intervalMs).toISOString();
+      const dueByInterval = lastNewsAutoRunMs === 0 || now - lastNewsAutoRunMs >= intervalMs;
+      const dueByRetry =
+        lastTransientRetryMs > 0 && now >= lastTransientRetryMs;
+      nextNewsAutoRunIso = new Date(
+        lastTransientRetryMs > now
+          ? lastTransientRetryMs
+          : (lastNewsAutoRunMs || now) + intervalMs
+      ).toISOString();
+
+      if (dueByInterval || dueByRetry) {
         try {
           const summary = await runNewsPipeline({
             env,
@@ -1277,174 +1252,95 @@ async function startServer() {
             mode: 'full',
             geminiCaller: newsGeminiNodeCaller,
           });
-          if (!summary.skippedLocked) {
-            const allFailed = summary.sourcesChecked > 0 && summary.errors >= summary.sourcesChecked;
-            if (!summary.ok || allFailed) {
-              consecutiveNewsFailures += 1;
-              newsSchedulerAlert =
-                consecutiveNewsFailures >= 2
-                  ? `تنبيه: تكرر تعثّر دورة الأخبار التلقائية (${consecutiveNewsFailures} مرات متتالية). راجع سجل الأخطاء وحالة المصادر.`
-                  : summary.message;
-              markTaskOutcome('fetch', false, summary.message, 'ستتم إعادة المحاولة تلقائياً في الدورة القادمة');
-            } else {
-              consecutiveNewsFailures = 0;
-              newsSchedulerAlert = null;
-              markTaskOutcome('fetch', true, null, null);
+          if (summary.skippedLocked) {
+            return;
+          }
+          const doneMs = Date.now();
+          const doneIso = new Date(doneMs).toISOString();
+          lastNewsAutoRunMs = doneMs;
+          lastNewsAutoRunIso = doneIso;
+
+          const allSourcesFailed =
+            summary.sourcesChecked > 0 &&
+            (summary.sourcesSucceeded ?? summary.sourcesChecked - summary.errors) <= 0 &&
+            summary.processed === 0 &&
+            summary.published === 0;
+
+          const fetchTask = schedulers.tasks.fetch;
+          if (!summary.ok || allSourcesFailed) {
+            consecutiveNewsFailures += 1;
+            lastTransientRetryMs = doneMs + RETRY_AFTER_FAILURE_MS;
+            nextNewsAutoRunIso = new Date(lastTransientRetryMs).toISOString();
+            newsSchedulerAlert =
+              consecutiveNewsFailures >= 2
+                ? `تعذّر جلب الأخبار في ${consecutiveNewsFailures} محاولات متتالية. ستُعاد المحاولة تلقائياً.`
+                : summary.errorMessages?.[0] || summary.message;
+            if (fetchTask) {
+              fetchTask.lastRunAt = doneIso;
+              fetchTask.nextDueAt = nextNewsAutoRunIso;
+              fetchTask.lastError = newsSchedulerAlert;
+              fetchTask.consecutiveFailures = consecutiveNewsFailures;
+              fetchTask.lastAutoAction = 'إعادة محاولة تلقائية بعد 3 دقائق';
+            }
+          } else {
+            consecutiveNewsFailures = 0;
+            lastTransientRetryMs = 0;
+            nextNewsAutoRunIso = new Date(doneMs + intervalMs).toISOString();
+            newsSchedulerAlert = null;
+            if (fetchTask) {
+              fetchTask.intervalMinutes = intervalMin;
+              fetchTask.lastRunAt = doneIso;
+              fetchTask.lastSuccessAt = doneIso;
+              fetchTask.nextDueAt = nextNewsAutoRunIso;
+              fetchTask.lastError = null;
+              fetchTask.consecutiveFailures = 0;
+              fetchTask.lastAutoAction = null;
             }
           }
+          await writeNewsSchedulerState(env, schedulers);
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'خطأ غير متوقع';
+          const failMs = Date.now();
           consecutiveNewsFailures += 1;
-          newsSchedulerAlert = `تعثرت دورة الجدولة التلقائية (${consecutiveNewsFailures} مرات): ${msg}`;
-          markTaskOutcome('fetch', false, msg, 'إعادة المحاولة التلقائية مجدولة');
-        }
-      }
-
-      // 2) Independent Gemini processing queue task
-      const processAiTask = schedulers.tasks.process_ai;
-      if (processAiTask.enabled && isTaskDue(processAiTask.lastRunAt, processAiTask.intervalMinutes, Date.now())) {
-        try {
-          const res = await runNewsPipeline({
-            env,
-            trigger: 'process_ai',
-            mode: 'process_ai',
-            geminiCaller: newsGeminiNodeCaller,
-          });
-          if (!res.skippedLocked) {
-            markTaskOutcome('process_ai', res.ok, res.ok ? null : res.message, res.ok ? null : 'بقيت الأخبار في قائمة الانتظار دون فقدان');
-          }
-        } catch (err) {
-          markTaskOutcome('process_ai', false, err instanceof Error ? err.message : 'خطأ في معالجة Gemini', 'تم عزل الخطأ وحفظ الطابور');
-        }
-      }
-
-      // 3) Independent retry failed queue task
-      const retryTask = schedulers.tasks.retry_failed;
-      if (retryTask.enabled && isTaskDue(retryTask.lastRunAt, retryTask.intervalMinutes, Date.now())) {
-        try {
-          const res = await runNewsPipeline({
-            env,
-            trigger: 'retry_queue',
-            mode: 'retry_queue',
-            geminiCaller: newsGeminiNodeCaller,
-          });
-          if (!res.skippedLocked) {
-            markTaskOutcome('retry_failed', res.ok, res.ok ? null : res.message, null);
-          }
-        } catch (err) {
-          markTaskOutcome('retry_failed', false, err instanceof Error ? err.message : 'خطأ في إعادة المحاولة', 'سيُعاد الفحص لاحقاً');
-        }
-      }
-
-      // 4) Independent publish ready task
-      const publishTask = schedulers.tasks.publish_ready;
-      if (publishTask.enabled && isTaskDue(publishTask.lastRunAt, publishTask.intervalMinutes, Date.now())) {
-        try {
-          const res = await runNewsPipeline({
-            env,
-            trigger: 'publish_ready',
-            mode: 'publish_ready',
-            geminiCaller: newsGeminiNodeCaller,
-          });
-          if (!res.skippedLocked) {
-            markTaskOutcome('publish_ready', res.ok, res.ok ? null : res.message, null);
-          }
-        } catch (err) {
-          markTaskOutcome('publish_ready', false, err instanceof Error ? err.message : 'خطأ في نشر الجاهز', null);
-        }
-      }
-
-      // 5) Independent resumable archive image restoration task
-      const restoreTask = schedulers.tasks.archive_restore;
-      if (restoreTask.enabled && isTaskDue(restoreTask.lastRunAt, restoreTask.intervalMinutes, Date.now())) {
-        const archiveState = await readArchiveRestoreState(env);
-        if (archiveState.autoEnabled && archiveState.status !== 'paused') {
-          try {
-            const res = await runArchiveMediaRestoreBatch({ env, batchSize: archiveState.batchSize });
-            markTaskOutcome(
-              'archive_restore',
-              res.ok,
-              res.ok ? null : res.message || 'تعذرت دفعة الاستعادة',
-              res.state.remainingCount === 0 ? 'اكتمل المسح الحالي للأرشيف' : null
-            );
-          } catch (err) {
-            markTaskOutcome('archive_restore', false, err instanceof Error ? err.message : 'خطأ في استعادة صور الأرشيف', 'تم حفظ المؤشر للاستئناف');
+          lastTransientRetryMs = failMs + RETRY_AFTER_FAILURE_MS;
+          nextNewsAutoRunIso = new Date(lastTransientRetryMs).toISOString();
+          newsSchedulerAlert = `تعثّرت دورة الأخبار التلقائية: ${msg}`;
+          const fetchTask = schedulers.tasks.fetch;
+          if (fetchTask) {
+            fetchTask.lastRunAt = new Date(failMs).toISOString();
+            fetchTask.nextDueAt = nextNewsAutoRunIso;
+            fetchTask.lastError = msg;
+            fetchTask.consecutiveFailures = consecutiveNewsFailures;
+            fetchTask.lastAutoAction = 'إعادة محاولة تلقائية بعد 3 دقائق';
+            await writeNewsSchedulerState(env, schedulers).catch(() => undefined);
           }
         }
+        return;
       }
 
-      // 6) Independent published image health check task
-      const healthTask = schedulers.tasks.image_health;
-      if (healthTask.enabled && isTaskDue(healthTask.lastRunAt, healthTask.intervalMinutes, Date.now())) {
+      // Lightweight periodic image health check (every 6 hours, only when idle)
+      if (!isNewsPipelineLocked() && now - lastImageHealthMs >= MAINTENANCE_INTERVAL_MS) {
+        lastImageHealthMs = now;
         try {
           const res = await runPublishedImageHealthCheck({ env, limit: 12 });
-          markTaskOutcome(
-            'image_health',
-            res.ok,
-            null,
-            res.broken > 0 ? `تم تحويل ${res.broken} صور تالفة إلى طابور الاستعادة` : null
-          );
-        } catch (err) {
-          markTaskOutcome('image_health', false, err instanceof Error ? err.message : 'تعذّر فحص سلامة الصور', null);
-        }
-      }
-
-      // 7) Independent source refresh & expired cooldown recovery task
-      const sourceRefreshTask = schedulers.tasks.source_refresh;
-      if (sourceRefreshTask && sourceRefreshTask.enabled && isTaskDue(sourceRefreshTask.lastRunAt, sourceRefreshTask.intervalMinutes, Date.now())) {
-        try {
-          const freshCfg = await readNewsConfig(env);
-          const nowCheck = Date.now();
-          let recovered = 0;
-          const nextSources = (freshCfg.sources || []).map((src) => {
-            if (src.cooldownUntil && Date.parse(src.cooldownUntil) <= nowCheck) {
-              recovered += 1;
-              return { ...src, cooldownUntil: null, consecutiveFailures: 0 };
-            }
-            return src;
-          });
-          if (recovered > 0) {
-            await writeNewsConfig(env, { ...freshCfg, sources: nextSources });
+          const healthTask = schedulers.tasks.image_health;
+          if (healthTask) {
+            healthTask.lastRunAt = new Date().toISOString();
+            healthTask.lastSuccessAt = healthTask.lastRunAt;
+            healthTask.nextDueAt = new Date(Date.now() + MAINTENANCE_INTERVAL_MS).toISOString();
+            healthTask.lastError = null;
+            healthTask.consecutiveFailures = 0;
+            healthTask.lastAutoAction =
+              res.broken > 0 ? `تم رصد ${res.broken} صور بحاجة لاستبدال` : null;
+            await writeNewsSchedulerState(env, schedulers).catch(() => undefined);
           }
-          markTaskOutcome(
-            'source_refresh',
-            true,
-            null,
-            recovered > 0 ? `أُعيد تفعيل ${recovered} مصادر بعد انتهاء فترة التهدئة` : 'جميع المصادر ضمن حالة طبيعية'
-          );
-        } catch (err) {
-          markTaskOutcome('source_refresh', false, err instanceof Error ? err.message : 'تعذّر تحديث حالة المصادر', null);
+        } catch {
+          // Non-critical background maintenance; ignore silently until next 6h window
         }
-      }
-
-      // 8) Independent service & Gemini key pool monitor task (zero raw key exposure)
-      const monitorTask = schedulers.tasks.service_monitor;
-      if (monitorTask && monitorTask.enabled && isTaskDue(monitorTask.lastRunAt, monitorTask.intervalMinutes, Date.now())) {
-        try {
-          const aiInfo = await getPublicNewsAiConfig(env);
-          const activeKeys = (aiInfo.keys || []).filter((k) => k.enabled && k.status === 'active').length;
-          const envFallbackReady = aiInfo.keySource === 'env_news' || aiInfo.keySource === 'env_gemini';
-          const locked = isNewsPipelineLocked();
-          const ok = Boolean(aiInfo.hasKey);
-          markTaskOutcome(
-            'service_monitor',
-            ok,
-            ok ? null : 'لا يوجد مفتاح Gemini نشط حالياً في الخادم.',
-            locked
-              ? 'مسار الأخبار يعمل حالياً بقفل منع التداخل'
-              : `مفاتيح نشطة: ${activeKeys}${envFallbackReady ? ' + مفتاح البيئة' : ''}`
-          );
-        } catch (err) {
-          markTaskOutcome('service_monitor', false, err instanceof Error ? err.message : 'تعذّر فحص حالة الخدمات', null);
-        }
-      }
-
-      if (schedulerDirty) {
-        await writeNewsSchedulerState(env, schedulers);
       }
     } catch (err) {
       consecutiveNewsFailures += 1;
-      newsSchedulerAlert = `تعثرت دورة الجدولة التلقائية (${consecutiveNewsFailures} مرات): ${err instanceof Error ? err.message : 'خطأ غير متوقع'}`;
+      newsSchedulerAlert = `تعثّرت دورة الجدولة التلقائية: ${err instanceof Error ? err.message : 'خطأ غير متوقع'}`;
       console.error('Newsroom background scheduler tick error:', err);
     } finally {
       schedulerTickRunning = false;
