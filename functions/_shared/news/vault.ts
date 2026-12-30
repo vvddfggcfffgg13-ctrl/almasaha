@@ -59,6 +59,14 @@ export interface NewsRuntimeEnv extends AiRuntimeEnv {
     put: (key: string, value: string, options?: { expirationTtl?: number }) => Promise<void>;
     delete?: (key: string) => Promise<void>;
   };
+  NEWS_LOCK?: {
+    idFromName: (name: string) => unknown;
+    get: (id: unknown) => { fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
+  };
+  NEWS_LOCK_SERVICE?: {
+    fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  };
+  NEWS_LOCK_WORKER_URL?: string;
   NEWS_CRON_SECRET?: string;
   NEWS_GEMINI_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
@@ -86,7 +94,6 @@ const KV_NEWS_ITEMS_KEY = 'almasaha:news_items:v1';
 const KV_NEWS_QUEUE_KEY = 'almasaha:news_queue:v1';
 const KV_NEWS_AI_VAULT_KEY = 'almasaha:news_ai_vault:v1';
 const KV_NEWS_COVER_TEMPLATES_KEY = 'almasaha:news_cover_templates:v1';
-const KV_NEWS_LOCK_KEY = 'almasaha:news_lock:v1';
 const KV_NEWS_ARCHIVE_RESTORE_KEY = 'almasaha:news_archive_restore:v1';
 const KV_NEWS_SCHEDULERS_KEY = 'almasaha:news_schedulers:v1';
 const KV_NEWS_OPENROUTER_VAULT_KEY = 'almasaha:news_openrouter_vault:v1';
@@ -102,10 +109,6 @@ const AUDIT_NEWS_OPENROUTER_ACTION = 'news_openrouter_vault_sync';
 const AUDIT_NEWS_QUEUE_ENTITY = 'news_draft_queue';
 const AUDIT_NEWS_QUEUE_ID = 'news_queue_v1';
 const AUDIT_NEWS_QUEUE_ACTION = 'news_queue_sync';
-
-const AUDIT_NEWS_LOCK_ENTITY = 'news_pipeline_lock';
-const AUDIT_NEWS_LOCK_ID = 'news_lock_v1';
-const AUDIT_NEWS_LOCK_ACTION = 'news_lock_sync';
 
 const AUDIT_NEWS_ARCHIVE_RESTORE_ENTITY = 'news_archive_restore_state';
 const AUDIT_NEWS_ARCHIVE_RESTORE_ID = 'news_archive_restore_v1';
@@ -191,11 +194,14 @@ let memNewsQueue: NewsQueuePayload | null = null;
 let memNewsAiVault: NewsAiVaultPayload | null = null;
 let memNewsOpenRouterVault: NewsOpenRouterVaultPayload | null = null;
 let memCoverTemplates: SavedCoverTemplate[] | null = null;
-let memPipelineLock: PersistentNewsLock | null = null;
 let memArchiveRestoreState: NewsArchiveRestoreState | null = null;
 let memSchedulerState: NewsSchedulerState | null = null;
 
-export type NewsLockBackend = 'kv' | 'supabase' | 'memory';
+export const NEWS_LOCK_OBJECT_NAME = 'global-newsroom-lock';
+const NEWS_LOCK_TIMEOUT_MS = 6_000;
+
+export type NewsLockBackend = 'durable_object';
+export type NewsLockTransport = 'do_binding' | 'service_binding' | 'worker_http' | 'unconfigured';
 export type NewsLockScope = 'ingest' | 'ai' | 'publish' | 'full';
 
 export interface PersistentNewsLock {
@@ -206,12 +212,54 @@ export interface PersistentNewsLock {
   startedAt: string;
   heartbeatAt: string;
   expiresAt: string;
+  leaseVersion?: number;
+}
+
+export interface PersistentLockAcquireResult {
+  acquired: boolean;
+  unavailable: boolean;
+  lock: PersistentNewsLock | null;
+  token: string | null;
+  recoveredStale: boolean;
+  expiredOwner: string | null;
+  expiredAt: string | null;
+  backend: NewsLockBackend;
+  transport: NewsLockTransport;
+  reason: 'acquired' | 'conflict' | 'unavailable';
+  error: string | null;
+}
+
+export interface PersistentLockHeartbeatResult {
+  renewed: boolean;
+  unavailable: boolean;
+  expired: boolean;
+  backend: NewsLockBackend;
+  reason: 'renewed' | 'missing' | 'expired' | 'token_mismatch' | 'unavailable';
+  error: string | null;
 }
 
 export interface PersistentLockReleaseResult {
   released: boolean;
-  reason: 'released' | 'already_absent' | 'owner_mismatch' | 'backend_error';
+  unavailable: boolean;
+  reason:
+    | 'released'
+    | 'already_absent'
+    | 'expired_and_cleared'
+    | 'owner_mismatch_expired_cleared'
+    | 'token_mismatch'
+    | 'unavailable';
   backend: NewsLockBackend;
+  error: string | null;
+}
+
+export interface PersistentLockStatusResult {
+  ok: boolean;
+  backend: NewsLockBackend;
+  transport: NewsLockTransport;
+  locked: boolean;
+  expired: boolean;
+  unavailable: boolean;
+  lock: PersistentNewsLock | null;
   error: string | null;
 }
 
@@ -225,14 +273,22 @@ function getKv(env: NewsRuntimeEnv): LockKvBinding | null {
   return (env.NEWS_CONFIG_KV || env.AI_CONFIG_KV || null) as LockKvBinding | null;
 }
 
-export function resolveLockBackend(
-  env: NewsRuntimeEnv,
-  authCtx?: VaultAuthContext
-): NewsLockBackend {
-  if (getKv(env)) return 'kv';
-  const sb = getSupabaseConfig(env);
-  if (sb && (sb.serviceRoleKey || authCtx?.accessToken)) return 'supabase';
-  return 'memory';
+export function resolveLockTransport(env: NewsRuntimeEnv): NewsLockTransport {
+  if (env.NEWS_LOCK && typeof env.NEWS_LOCK.idFromName === 'function' && typeof env.NEWS_LOCK.get === 'function') {
+    return 'do_binding';
+  }
+  if (env.NEWS_LOCK_SERVICE && typeof env.NEWS_LOCK_SERVICE.fetch === 'function') {
+    return 'service_binding';
+  }
+  if (typeof env.NEWS_LOCK_WORKER_URL === 'string' && env.NEWS_LOCK_WORKER_URL.trim().startsWith('http')) {
+    return 'worker_http';
+  }
+  return 'unconfigured';
+}
+
+export function resolveLockBackend(env: NewsRuntimeEnv): NewsLockBackend {
+  void env;
+  return 'durable_object';
 }
 
 function getEncryptionSecret(env: NewsRuntimeEnv): string | null {
@@ -732,59 +788,199 @@ export function appendNewsLog(
 }
 
 /* ============================================================================
- * 5.5 PERSISTENT DISTRIBUTED LOCK, ARCHIVE RESTORE & SCHEDULER STATE
+ * 5.5 CLOUDFLARE DURABLE OBJECT LOCK (NEWS_LOCK) — SINGLE AUTHORITATIVE SOURCE
+ * No Supabase audit_logs lock, no KV lock, no local JS memory lock fallback.
+ * If NEWS_LOCK is missing or unreachable, all lock mutations FAIL CLOSED.
  * ============================================================================ */
-async function readLockFromAuthoritativeBackend(
+async function callNewsLockDO(
   env: NewsRuntimeEnv,
-  authCtx?: VaultAuthContext
-): Promise<{ lock: PersistentNewsLock | null; backend: NewsLockBackend; error: string | null }> {
-  const backend = resolveLockBackend(env, authCtx);
-  if (backend === 'kv') {
-    const kv = getKv(env)!;
-    try {
-      const raw = await kv.get(KV_NEWS_LOCK_KEY);
-      if (!raw) return { lock: null, backend, error: null };
-      const parsed = JSON.parse(raw) as PersistentNewsLock | null;
-      if (parsed && parsed.owner && parsed.expiresAt) {
-        return { lock: parsed, backend, error: null };
-      }
-      return { lock: null, backend, error: null };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[news-lock] KV read failed:', msg);
-      return { lock: null, backend, error: msg };
-    }
+  action: 'acquire' | 'heartbeat' | 'release' | 'status',
+  opts?: { method?: 'GET' | 'POST'; body?: Record<string, unknown>; query?: string; timeoutMs?: number }
+): Promise<{
+  ok: boolean;
+  status: number;
+  data: Record<string, unknown> | null;
+  transport: NewsLockTransport;
+  unavailable: boolean;
+  error: string | null;
+}> {
+  const transport = resolveLockTransport(env);
+  if (transport === 'unconfigured') {
+    return {
+      ok: false,
+      status: 503,
+      data: null,
+      transport,
+      unavailable: true,
+      error: 'لم يتم ربط Durable Object المركزي (NEWS_LOCK) بهذه البيئة.',
+    };
   }
-  if (backend === 'supabase') {
+
+  const method = opts?.method ?? (action === 'status' ? 'GET' : 'POST');
+  const query = opts?.query ?? '';
+  const timeoutMs = Math.max(1_000, Math.min(15_000, opts?.timeoutMs ?? NEWS_LOCK_TIMEOUT_MS));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    let res: Response;
+    if (transport === 'do_binding') {
+      const id = env.NEWS_LOCK!.idFromName(NEWS_LOCK_OBJECT_NAME);
+      const stub = env.NEWS_LOCK!.get(id);
+      const req = new Request(`https://news-lock.internal/${action}${query}`, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: method === 'GET' ? undefined : JSON.stringify(opts?.body ?? {}),
+        signal: controller.signal,
+      });
+      res = await stub.fetch(req);
+    } else {
+      const secret = (env.NEWS_CRON_SECRET ?? '').trim();
+      if (!secret) {
+        return {
+          ok: false,
+          status: 503,
+          data: null,
+          transport,
+          unavailable: true,
+          error: 'المفتاح السري NEWS_CRON_SECRET غير مضبوط للاتصال بقفل Durable Object.',
+        };
+      }
+      const base =
+        transport === 'service_binding'
+          ? 'https://almasaha.internal'
+          : env.NEWS_LOCK_WORKER_URL!.trim().replace(/\/+$/, '');
+      const url = `${base}/internal/news-lock/${action}${query}`;
+      const req = new Request(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cron-secret': secret,
+        },
+        body: method === 'GET' ? undefined : JSON.stringify(opts?.body ?? {}),
+        signal: controller.signal,
+      });
+      res =
+        transport === 'service_binding'
+          ? await env.NEWS_LOCK_SERVICE!.fetch(req)
+          : await fetch(req);
+    }
+
+    let parsed: Record<string, unknown> | null = null;
     try {
-      const snap = await readAuditSnapshot(env, AUDIT_NEWS_LOCK_ENTITY, AUDIT_NEWS_LOCK_ID, authCtx);
-      if (snap.found && snap.details?.lock) {
-        const lock = snap.details.lock as PersistentNewsLock | null;
-        if (lock && lock.owner && lock.expiresAt) {
-          return { lock, backend, error: null };
+      const raw = await res.text();
+      if (raw) {
+        const jsonVal = JSON.parse(raw);
+        if (jsonVal && typeof jsonVal === 'object' && !Array.isArray(jsonVal)) {
+          parsed = jsonVal as Record<string, unknown>;
         }
       }
-      return { lock: null, backend, error: null };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[news-lock] Supabase read failed:', msg);
-      return { lock: null, backend, error: msg };
+    } catch {
+      parsed = null;
     }
+
+    if (res.status >= 500 || res.status === 401) {
+      const errMsg =
+        (parsed && typeof parsed.error === 'string' && parsed.error) ||
+        `HTTP ${res.status} from NEWS_LOCK (${transport})`;
+      return {
+        ok: false,
+        status: res.status,
+        data: parsed,
+        transport,
+        unavailable: true,
+        error: errMsg,
+      };
+    }
+
+    return {
+      ok: res.ok,
+      status: res.status,
+      data: parsed,
+      transport,
+      unavailable: false,
+      error: parsed && typeof parsed.error === 'string' ? parsed.error : null,
+    };
+  } catch (err) {
+    const isAbort =
+      (err instanceof Error && err.name === 'AbortError') ||
+      (typeof err === 'object' && err !== null && (err as { name?: string }).name === 'AbortError');
+    const msg = isAbort
+      ? `انتهت مهلة الاتصال بـ Durable Object (NEWS_LOCK) بعد ${timeoutMs}ms`
+      : err instanceof Error
+      ? err.message
+      : String(err);
+    console.error(`[news-lock] DO call failed action=${action} transport=${transport}: ${msg}`);
+    return {
+      ok: false,
+      status: 503,
+      data: null,
+      transport,
+      unavailable: true,
+      error: msg,
+    };
+  } finally {
+    clearTimeout(timer);
   }
-  return { lock: memPipelineLock, backend, error: null };
 }
 
-function kvTtlSeconds(ttlMs: number): number {
-  // Cloudflare KV enforces a minimum expirationTtl of 60 seconds
-  return Math.max(60, Math.ceil(ttlMs / 1000));
+function parsePublicLock(raw: unknown): PersistentNewsLock | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.owner !== 'string' || typeof obj.expiresAt !== 'string') return null;
+  // Never expose any token field even if accidentally present
+  return {
+    owner: obj.owner,
+    trigger: typeof obj.trigger === 'string' ? obj.trigger : 'unknown',
+    scope:
+      obj.scope === 'ingest' || obj.scope === 'ai' || obj.scope === 'publish' || obj.scope === 'full'
+        ? obj.scope
+        : 'full',
+    backend: 'durable_object',
+    startedAt: typeof obj.startedAt === 'string' ? obj.startedAt : new Date(0).toISOString(),
+    heartbeatAt: typeof obj.heartbeatAt === 'string' ? obj.heartbeatAt : new Date(0).toISOString(),
+    expiresAt: obj.expiresAt,
+    leaseVersion: typeof obj.leaseVersion === 'number' ? obj.leaseVersion : undefined,
+  };
+}
+
+export async function readPersistentNewsLockStatus(
+  env: NewsRuntimeEnv,
+  opts?: { nowMs?: number }
+): Promise<PersistentLockStatusResult> {
+  const query = typeof opts?.nowMs === 'number' ? `?nowMs=${Math.floor(opts.nowMs)}` : '';
+  const res = await callNewsLockDO(env, 'status', { method: 'GET', query });
+  if (res.unavailable || !res.data) {
+    return {
+      ok: false,
+      backend: 'durable_object',
+      transport: res.transport,
+      locked: false,
+      expired: false,
+      unavailable: true,
+      lock: null,
+      error: res.error || 'NEWS_LOCK status unavailable',
+    };
+  }
+  return {
+    ok: true,
+    backend: 'durable_object',
+    transport: res.transport,
+    locked: Boolean(res.data.locked),
+    expired: Boolean(res.data.expired),
+    unavailable: false,
+    lock: parsePublicLock(res.data.lock),
+    error: null,
+  };
 }
 
 export async function readPersistentNewsLock(
   env: NewsRuntimeEnv,
-  authCtx?: VaultAuthContext
+  _authCtx?: VaultAuthContext
 ): Promise<PersistentNewsLock | null> {
-  const res = await readLockFromAuthoritativeBackend(env, authCtx);
-  return res.lock;
+  const status = await readPersistentNewsLockStatus(env);
+  if (status.unavailable || !status.ok) return null;
+  return status.lock;
 }
 
 export async function acquirePersistentNewsLock(
@@ -795,235 +991,236 @@ export async function acquirePersistentNewsLock(
     scope?: NewsLockScope;
     ttlMs?: number;
     nowMs?: number;
+    token?: string;
     authCtx?: VaultAuthContext;
   }
-): Promise<{
-  acquired: boolean;
-  lock: PersistentNewsLock | null;
-  recoveredStale: boolean;
-  backend: NewsLockBackend;
-  error?: string | null;
-}> {
-  const nowMs = opts.nowMs ?? Date.now();
-  const ttlMs = Math.max(60_000, Math.min(15 * 60_000, opts.ttlMs ?? 2 * 60_000));
-  const { lock: current, backend, error: readError } = await readLockFromAuthoritativeBackend(
-    env,
-    opts.authCtx
-  );
+): Promise<PersistentLockAcquireResult> {
+  const res = await callNewsLockDO(env, 'acquire', {
+    method: 'POST',
+    body: {
+      owner: opts.owner,
+      trigger: opts.trigger,
+      scope: opts.scope ?? 'full',
+      ttlMs: opts.ttlMs ?? 2 * 60_000,
+      nowMs: opts.nowMs ?? Date.now(),
+      token: opts.token,
+    },
+  });
 
-  if (readError && backend !== 'memory') {
-    console.error(`[news-lock] acquire aborted due to ${backend} read error:`, readError);
-    return { acquired: false, lock: null, recoveredStale: false, backend, error: readError };
+  if (res.unavailable || !res.data) {
+    console.error(
+      `[news-lock] acquire unavailable backend=durable_object transport=${res.transport} owner=${opts.owner} scope=${opts.scope ?? 'full'} error=${res.error ?? 'unknown'}`
+    );
+    return {
+      acquired: false,
+      unavailable: true,
+      lock: null,
+      token: null,
+      recoveredStale: false,
+      expiredOwner: null,
+      expiredAt: null,
+      backend: 'durable_object',
+      transport: res.transport,
+      reason: 'unavailable',
+      error: res.error || 'NEWS_LOCK unavailable',
+    };
   }
 
-  let recoveredStale = false;
-  if (current) {
-    const expMs = Date.parse(current.expiresAt);
-    if (Number.isFinite(expMs) && expMs > nowMs && current.owner !== opts.owner) {
-      return { acquired: false, lock: current, recoveredStale: false, backend, error: null };
-    }
-    if (Number.isFinite(expMs) && expMs <= nowMs) {
-      recoveredStale = true;
-    }
+  const publicLock = parsePublicLock(res.data.lock);
+  if (res.status === 409 || res.data.acquired === false) {
+    return {
+      acquired: false,
+      unavailable: false,
+      lock: publicLock,
+      token: null,
+      recoveredStale: false,
+      expiredOwner: null,
+      expiredAt: null,
+      backend: 'durable_object',
+      transport: res.transport,
+      reason: 'conflict',
+      error: null,
+    };
   }
 
-  const next: PersistentNewsLock = {
-    owner: opts.owner,
-    trigger: opts.trigger,
-    scope: opts.scope ?? 'full',
-    backend,
-    startedAt: new Date(nowMs).toISOString(),
-    heartbeatAt: new Date(nowMs).toISOString(),
-    expiresAt: new Date(nowMs + ttlMs).toISOString(),
-  };
-
-  if (backend === 'kv') {
-    const kv = getKv(env)!;
-    try {
-      await kv.put(KV_NEWS_LOCK_KEY, JSON.stringify(next), { expirationTtl: kvTtlSeconds(ttlMs) });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[news-lock] KV acquire write failed:', msg);
-      return { acquired: false, lock: null, recoveredStale: false, backend, error: msg };
-    }
-  } else if (backend === 'supabase') {
-    try {
-      const ok = await writeAuditSnapshot(
-        env,
-        AUDIT_NEWS_LOCK_ENTITY,
-        AUDIT_NEWS_LOCK_ID,
-        AUDIT_NEWS_LOCK_ACTION,
-        { schema: 1, lock: next },
-        opts.authCtx
-      );
-      if (!ok) {
-        console.error('[news-lock] Supabase acquire write returned false');
-        return { acquired: false, lock: null, recoveredStale: false, backend, error: 'supabase_write_failed' };
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[news-lock] Supabase acquire write failed:', msg);
-      return { acquired: false, lock: null, recoveredStale: false, backend, error: msg };
-    }
-  } else {
-    memPipelineLock = next;
+  const token = typeof res.data.token === 'string' && res.data.token ? res.data.token : null;
+  if (!res.ok || !token) {
+    return {
+      acquired: false,
+      unavailable: true,
+      lock: publicLock,
+      token: null,
+      recoveredStale: false,
+      expiredOwner: null,
+      expiredAt: null,
+      backend: 'durable_object',
+      transport: res.transport,
+      reason: 'unavailable',
+      error: res.error || 'NEWS_LOCK returned incomplete acquire response',
+    };
   }
 
-  // Best-effort post-write read-back fencing (NOT atomic CAS, reduces simultaneous race window)
-  if (backend === 'kv' || backend === 'supabase') {
-    const verify = await readLockFromAuthoritativeBackend(env, opts.authCtx);
-    if (verify.lock && verify.lock.owner !== opts.owner) {
-      console.warn(
-        `[news-lock] post-write fence lost (${backend}) expected=${opts.owner} actual=${verify.lock.owner}`
-      );
-      return {
-        acquired: false,
-        lock: verify.lock,
-        recoveredStale: false,
-        backend,
-        error: 'lock_race_lost',
-      };
-    }
-  }
+  const recoveredStale = Boolean(res.data.recoveredExpired);
+  const expiredOwner = typeof res.data.expiredOwner === 'string' ? res.data.expiredOwner : null;
+  const expiredAt = typeof res.data.expiredAt === 'string' ? res.data.expiredAt : null;
 
   if (recoveredStale) {
     console.warn(
-      `[news-lock] recovered stale lock (${backend}) prevOwner=${current?.owner ?? 'unknown'} prevExpiresAt=${current?.expiresAt ?? 'unknown'} newOwner=${opts.owner}`
+      `[news-lock] lock_recovery backend=durable_object prevOwner=${expiredOwner ?? 'unknown'} prevExpiresAt=${expiredAt ?? 'unknown'} newOwner=${opts.owner} scope=${opts.scope ?? 'full'}`
     );
   }
 
-  return { acquired: true, lock: next, recoveredStale, backend, error: null };
+  return {
+    acquired: true,
+    unavailable: false,
+    lock: publicLock,
+    token,
+    recoveredStale,
+    expiredOwner,
+    expiredAt,
+    backend: 'durable_object',
+    transport: res.transport,
+    reason: 'acquired',
+    error: null,
+  };
 }
 
 export async function heartbeatPersistentNewsLock(
   env: NewsRuntimeEnv,
   owner: string,
+  token: string,
   opts?: { ttlMs?: number; nowMs?: number; authCtx?: VaultAuthContext }
-): Promise<boolean> {
-  const nowMs = opts?.nowMs ?? Date.now();
-  const ttlMs = Math.max(60_000, Math.min(15 * 60_000, opts?.ttlMs ?? 2 * 60_000));
-  const { lock: current, backend, error: readError } = await readLockFromAuthoritativeBackend(
-    env,
-    opts?.authCtx
-  );
-  if (readError) {
-    console.error(`[news-lock] heartbeat read failed (${backend}) owner=${owner}:`, readError);
-    return false;
+): Promise<PersistentLockHeartbeatResult> {
+  if (!owner || !token) {
+    return {
+      renewed: false,
+      unavailable: false,
+      expired: false,
+      backend: 'durable_object',
+      reason: 'token_mismatch',
+      error: 'Missing owner or token for lock heartbeat',
+    };
   }
-  if (!current || current.owner !== owner) {
-    console.warn(
-      `[news-lock] heartbeat rejected (${backend}) owner=${owner} currentOwner=${current?.owner ?? 'none'}`
+
+  const res = await callNewsLockDO(env, 'heartbeat', {
+    method: 'POST',
+    body: {
+      owner,
+      token,
+      ttlMs: opts?.ttlMs ?? 2 * 60_000,
+      nowMs: opts?.nowMs ?? Date.now(),
+    },
+  });
+
+  if (res.unavailable || !res.data) {
+    console.error(
+      `[news-lock] heartbeat unavailable backend=durable_object owner=${owner} error=${res.error ?? 'unknown'}`
     );
-    return false;
+    return {
+      renewed: false,
+      unavailable: true,
+      expired: false,
+      backend: 'durable_object',
+      reason: 'unavailable',
+      error: res.error || 'NEWS_LOCK heartbeat unavailable',
+    };
   }
 
-  const updated: PersistentNewsLock = {
-    ...current,
-    backend,
-    heartbeatAt: new Date(nowMs).toISOString(),
-    expiresAt: new Date(nowMs + ttlMs).toISOString(),
+  if (res.ok && res.data.renewed === true) {
+    return {
+      renewed: true,
+      unavailable: false,
+      expired: false,
+      backend: 'durable_object',
+      reason: 'renewed',
+      error: null,
+    };
+  }
+
+  const reasonRaw = typeof res.data.reason === 'string' ? res.data.reason : '';
+  const reason: PersistentLockHeartbeatResult['reason'] =
+    reasonRaw === 'expired'
+      ? 'expired'
+      : reasonRaw === 'missing'
+      ? 'missing'
+      : 'token_mismatch';
+
+  console.warn(`[news-lock] heartbeat rejected backend=durable_object owner=${owner} reason=${reason}`);
+  return {
+    renewed: false,
+    unavailable: false,
+    expired: reason === 'expired',
+    backend: 'durable_object',
+    reason,
+    error: res.error,
   };
-
-  if (backend === 'kv') {
-    const kv = getKv(env)!;
-    try {
-      await kv.put(KV_NEWS_LOCK_KEY, JSON.stringify(updated), { expirationTtl: kvTtlSeconds(ttlMs) });
-      return true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[news-lock] KV heartbeat write failed owner=${owner}:`, msg);
-      return false;
-    }
-  }
-  if (backend === 'supabase') {
-    try {
-      const ok = await writeAuditSnapshot(
-        env,
-        AUDIT_NEWS_LOCK_ENTITY,
-        AUDIT_NEWS_LOCK_ID,
-        AUDIT_NEWS_LOCK_ACTION,
-        { schema: 1, lock: updated },
-        opts?.authCtx
-      );
-      if (!ok) {
-        console.error(`[news-lock] Supabase heartbeat write returned false owner=${owner}`);
-      }
-      return ok;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[news-lock] Supabase heartbeat write failed owner=${owner}:`, msg);
-      return false;
-    }
-  }
-  memPipelineLock = updated;
-  return true;
 }
 
 export async function releasePersistentNewsLock(
   env: NewsRuntimeEnv,
   owner: string,
-  authCtx?: VaultAuthContext
+  token: string,
+  opts?: { nowMs?: number; authCtx?: VaultAuthContext }
 ): Promise<PersistentLockReleaseResult> {
-  const { lock: current, backend, error: readError } = await readLockFromAuthoritativeBackend(
-    env,
-    authCtx
-  );
-  if (readError) {
-    console.error(`[news-lock] release read failed (${backend}) owner=${owner}:`, readError);
-    return { released: false, reason: 'backend_error', backend, error: readError };
+  if (!owner || !token) {
+    return {
+      released: false,
+      unavailable: false,
+      reason: 'token_mismatch',
+      backend: 'durable_object',
+      error: 'Missing owner or token for lock release',
+    };
   }
-  if (current && current.owner !== owner) {
-    console.warn(
-      `[news-lock] release blocked due to owner mismatch (${backend}) requestedBy=${owner} heldBy=${current.owner}`
+
+  const res = await callNewsLockDO(env, 'release', {
+    method: 'POST',
+    body: {
+      owner,
+      token,
+      nowMs: opts?.nowMs ?? Date.now(),
+    },
+  });
+
+  if (res.unavailable || !res.data) {
+    console.error(
+      `[news-lock] release unavailable backend=durable_object owner=${owner} error=${res.error ?? 'unknown'}`
     );
-    return { released: false, reason: 'owner_mismatch', backend, error: null };
-  }
-  if (!current) {
-    if (memPipelineLock && memPipelineLock.owner === owner) {
-      memPipelineLock = null;
-    }
-    return { released: true, reason: 'already_absent', backend, error: null };
-  }
-
-  if (backend === 'kv') {
-    const kv = getKv(env)!;
-    try {
-      if (typeof kv.delete === 'function') {
-        await kv.delete(KV_NEWS_LOCK_KEY);
-      } else {
-        await kv.put(KV_NEWS_LOCK_KEY, 'null', { expirationTtl: 60 });
-      }
-      return { released: true, reason: 'released', backend, error: null };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[news-lock] KV release failed owner=${owner}:`, msg);
-      return { released: false, reason: 'backend_error', backend, error: msg };
-    }
-  }
-  if (backend === 'supabase') {
-    try {
-      const ok = await writeAuditSnapshot(
-        env,
-        AUDIT_NEWS_LOCK_ENTITY,
-        AUDIT_NEWS_LOCK_ID,
-        AUDIT_NEWS_LOCK_ACTION,
-        { schema: 1, lock: null },
-        authCtx
-      );
-      if (!ok) {
-        console.error(`[news-lock] Supabase release write returned false owner=${owner}`);
-        return { released: false, reason: 'backend_error', backend, error: 'supabase_release_failed' };
-      }
-      return { released: true, reason: 'released', backend, error: null };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[news-lock] Supabase release failed owner=${owner}:`, msg);
-      return { released: false, reason: 'backend_error', backend, error: msg };
-    }
+    return {
+      released: false,
+      unavailable: true,
+      reason: 'unavailable',
+      backend: 'durable_object',
+      error: res.error || 'NEWS_LOCK release unavailable',
+    };
   }
 
-  memPipelineLock = null;
-  return { released: true, reason: 'released', backend, error: null };
+  const reasonRaw = typeof res.data.reason === 'string' ? res.data.reason : '';
+  if (res.data.released === true) {
+    const reason: PersistentLockReleaseResult['reason'] =
+      reasonRaw === 'already_absent'
+        ? 'already_absent'
+        : reasonRaw === 'expired_and_cleared'
+        ? 'expired_and_cleared'
+        : 'released';
+    return {
+      released: true,
+      unavailable: false,
+      reason,
+      backend: 'durable_object',
+      error: null,
+    };
+  }
+
+  const reason: PersistentLockReleaseResult['reason'] =
+    reasonRaw === 'owner_mismatch_expired_cleared' ? 'owner_mismatch_expired_cleared' : 'token_mismatch';
+  console.warn(`[news-lock] release blocked backend=durable_object owner=${owner} reason=${reason}`);
+  return {
+    released: false,
+    unavailable: false,
+    reason,
+    backend: 'durable_object',
+    error: res.error,
+  };
 }
 
 export function createDefaultArchiveRestoreState(): NewsArchiveRestoreState {

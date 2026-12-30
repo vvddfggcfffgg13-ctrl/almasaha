@@ -947,7 +947,11 @@ export interface NewsAdminOverview {
     lastFetchAt?: string | null;
     lastPublishAt?: string | null;
     pipelineLocked: boolean;
+    lockBackend?: 'durable_object';
+    lockTransport?: 'do_binding' | 'service_binding' | 'worker_http' | 'unconfigured';
+    lockUnavailable?: boolean;
     lockOwner?: string | null;
+    lockScope?: 'ingest' | 'ai' | 'publish' | 'full' | null;
     lockExpiresAt?: string | null;
     geminiHealthy?: boolean;
     geminiActiveKeys?: number;

@@ -71,7 +71,7 @@ import {
   readNewsCoverTemplates,
   readNewsQueue,
   readNewsSchedulerState,
-  readPersistentNewsLock,
+  readPersistentNewsLockStatus,
   readPublishedNewsItems,
   readSiteControl,
   recordNewsKeyOutcome,
@@ -388,7 +388,7 @@ export async function handleNewsAdminOverviewRequest(
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = toVaultAuth(auth.session);
 
-  const [config, publishedItems, queue, archiveRestore, schedulers, aiCfg, orCfg, persistLock] = await Promise.all([
+  const [config, publishedItems, queue, archiveRestore, schedulers, aiCfg, orCfg, persistLockStatus] = await Promise.all([
     readNewsConfig(env),
     readPublishedNewsItems(env),
     readNewsQueue(env, vaultAuth),
@@ -396,8 +396,9 @@ export async function handleNewsAdminOverviewRequest(
     readNewsSchedulerState(env, vaultAuth),
     getPublicNewsAiConfig(env, vaultAuth).catch(() => null),
     getPublicNewsOpenRouterConfig(env, vaultAuth).catch(() => null),
-    readPersistentNewsLock(env, vaultAuth).catch(() => null),
+    readPersistentNewsLockStatus(env).catch(() => null),
   ]);
+  const persistLock = persistLockStatus?.lock ?? null;
   const queues = classifyNewsQueues(queue.items);
   const nowMs = Date.now();
   const cooldownSources = config.sources.filter(
@@ -408,8 +409,8 @@ export async function handleNewsAdminOverviewRequest(
     (k) => k.cooldownUntil && Date.parse(k.cooldownUntil) > nowMs
   ).length;
   const lockMeta = getActivePipelineLockMeta() ?? (
-    persistLock && Date.parse(persistLock.expiresAt) > nowMs
-      ? { owner: persistLock.owner, expiresAt: persistLock.expiresAt }
+    persistLockStatus?.locked && persistLock
+      ? { owner: persistLock.owner, scope: persistLock.scope ?? 'full', expiresAt: persistLock.expiresAt, backend: 'durable_object' as const }
       : null
   );
 
@@ -563,7 +564,11 @@ export async function handleNewsAdminOverviewRequest(
       lastFetchAt: config.lastRunAt ?? m?.at ?? null,
       lastPublishAt,
       pipelineLocked: Boolean(isNewsPipelineLocked() || lockMeta),
+      lockBackend: 'durable_object',
+      lockTransport: persistLockStatus?.transport ?? 'unconfigured',
+      lockUnavailable: Boolean(persistLockStatus?.unavailable),
       lockOwner: lockMeta?.owner ?? null,
+      lockScope: lockMeta?.scope ?? null,
       lockExpiresAt: lockMeta?.expiresAt ?? null,
       geminiHealthy: Boolean(aiCfg?.hasKey && aiCfg.enabled && (aiCfg.lastTestStatus === 'ok' || geminiActiveKeys > 0)),
       geminiActiveKeys,
@@ -887,7 +892,7 @@ export async function handleNewsPipelineRunRequest(
     }
   }
 
-  return json(summary);
+  return json(summary, summary.lockUnavailable ? 503 : 200);
 }
 
 export async function handleNewsPipelineCronRequest(
@@ -981,7 +986,7 @@ export async function handleNewsPipelineCronRequest(
     }
   }
 
-  return json(summary);
+  return json(summary, summary.lockUnavailable ? 503 : 200);
 }
 
 /* ============================================================================
@@ -1923,15 +1928,16 @@ export async function handleNewsHealthRequest(
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = toVaultAuth(auth.session);
 
-  const [config, publishedItems, queue, archiveRestore, schedulers, aiCfg, lock] = await Promise.all([
+  const [config, publishedItems, queue, archiveRestore, schedulers, aiCfg, lockStatus] = await Promise.all([
     readNewsConfig(env),
     readPublishedNewsItems(env),
     readNewsQueue(env, vaultAuth),
     readArchiveRestoreState(env, vaultAuth),
     readNewsSchedulerState(env, vaultAuth),
     getPublicNewsAiConfig(env, vaultAuth).catch(() => null),
-    readPersistentNewsLock(env, vaultAuth).catch(() => null),
+    readPersistentNewsLockStatus(env).catch(() => null),
   ]);
+  const lock = lockStatus?.lock ?? null;
   const queues = classifyNewsQueues(queue.items);
   const nowMs = Date.now();
   const activeSources = config.sources.filter((s) => s.enabled && !s.excluded);
@@ -1950,7 +1956,11 @@ export async function handleNewsHealthRequest(
       autoPublishEnabled: config.autoPublish.enabled,
       serverSchedulerEnabled: Boolean(config.autoPublish.serverSchedulerEnabled),
       intervalMinutes: config.autoPublish.intervalMinutes,
-      locked: Boolean(isNewsPipelineLocked() || (lock && Date.parse(lock.expiresAt) > nowMs)),
+      locked: Boolean(isNewsPipelineLocked() || lockStatus?.locked),
+      lockBackend: 'durable_object',
+      lockTransport: lockStatus?.transport ?? 'unconfigured',
+      lockUnavailable: Boolean(lockStatus?.unavailable),
+      lockError: lockStatus?.error ?? null,
       lock,
       lastRunAt: config.lastRunAt,
     },

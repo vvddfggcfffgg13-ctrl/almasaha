@@ -15,9 +15,25 @@
  *   - SITE_URL: e.g. https://almasaha.pages.dev
  *   - NEWS_CRON_SECRET: matching the secret in Cloudflare Pages / server environment
  */
+import { NewsLock, constantTimeEqual } from './newsLockDO.ts';
+
+export { NewsLock };
+
+export const NEWS_LOCK_OBJECT_NAME = 'global-newsroom-lock';
+
+export interface DurableObjectStubLike {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
+export interface DurableObjectNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: unknown): DurableObjectStubLike;
+}
+
 export interface Env {
   SITE_URL: string;
   NEWS_CRON_SECRET: string;
+  NEWS_LOCK: DurableObjectNamespaceLike;
 }
 
 type CronMode =
@@ -107,7 +123,88 @@ export async function dispatchMode(
   return false;
 }
 
+const ALLOWED_LOCK_PATHS = new Set([
+  '/internal/news-lock/acquire',
+  '/internal/news-lock/heartbeat',
+  '/internal/news-lock/release',
+  '/internal/news-lock/status',
+]);
+
+function workerJson(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function extractWorkerSecret(request: Request): string {
+  return (
+    request.headers.get('x-cron-secret') ||
+    (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
+  ).trim();
+}
+
 export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '');
+
+    if (!ALLOWED_LOCK_PATHS.has(path)) {
+      return workerJson({ ok: false, error: 'Not Found' }, 404);
+    }
+
+    const expectedSecret = (env.NEWS_CRON_SECRET || '').trim();
+    const providedSecret = extractWorkerSecret(request);
+    if (!expectedSecret || !providedSecret || !constantTimeEqual(providedSecret, expectedSecret)) {
+      return workerJson({ ok: false, error: 'Unauthorized lock request' }, 401);
+    }
+
+    if (!env.NEWS_LOCK || typeof env.NEWS_LOCK.idFromName !== 'function' || typeof env.NEWS_LOCK.get !== 'function') {
+      console.error('ALMASAHA NewsLock: missing NEWS_LOCK Durable Object binding');
+      return workerJson(
+        {
+          ok: false,
+          backend: 'durable_object',
+          unavailable: true,
+          error: 'NEWS_LOCK Durable Object binding is not configured on Worker almasaha.',
+        },
+        503
+      );
+    }
+
+    const action = path.slice('/internal/news-lock'.length);
+    const id = env.NEWS_LOCK.idFromName(NEWS_LOCK_OBJECT_NAME);
+    const stub = env.NEWS_LOCK.get(id);
+    const forwardedUrl = `https://news-lock.internal${action}${url.search}`;
+    const bodyText =
+      request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.text();
+
+    try {
+      return await stub.fetch(
+        new Request(forwardedUrl, {
+          method: request.method,
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyText,
+        })
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Durable Object fetch failed';
+      console.error(`ALMASAHA NewsLock forward error action=${action}:`, msg);
+      return workerJson(
+        {
+          ok: false,
+          backend: 'durable_object',
+          unavailable: true,
+          error: msg,
+        },
+        503
+      );
+    }
+  },
+
   async scheduled(
     event: { scheduledTime?: number; cron?: string } | undefined,
     env: Env,
@@ -137,13 +234,18 @@ export default {
     ctx.waitUntil(
       (async () => {
         const tickStart = Date.now();
-        console.log(`ALMASAHA News Cron tick start=${new Date(tickStart).toISOString()} modes=${modes.join(',')}`);
+        console.log(
+          `ALMASAHA News Cron tick start=${new Date(tickStart).toISOString()} lockBackend=durable_object modes=${modes.join(',')}`
+        );
         const results: Record<string, boolean> = {};
+        const durationsMs: Record<string, number> = {};
         for (const mode of modes) {
+          const phaseStart = Date.now();
           results[mode] = await dispatchMode(baseUrl, secret, mode);
+          durationsMs[mode] = Date.now() - phaseStart;
         }
         console.log(
-          `ALMASAHA News Cron tick done elapsed=${Date.now() - tickStart}ms results=${JSON.stringify(results)}`
+          `ALMASAHA News Cron tick done elapsed=${Date.now() - tickStart}ms results=${JSON.stringify(results)} durationsMs=${JSON.stringify(durationsMs)}`
         );
       })()
     );

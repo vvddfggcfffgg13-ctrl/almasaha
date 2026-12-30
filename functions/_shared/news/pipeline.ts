@@ -103,27 +103,28 @@ async function sha256Hex(text: string, len = 16): Promise<string> {
     .slice(0, len);
 }
 
-// Server-side concurrent-run mutex paired with single authoritative KV/Supabase/memory lock
+// Read-only in-isolate telemetry mirror of an active Durable Object lock (NEVER used to acquire/skip runs)
 export const MAX_AI_ATTEMPTS = 8;
 export const STALE_LOCK_MS = 2 * 60_000;
-let activePipelineLock: { startedAt: number; trigger: string; scope: string; owner: string; expiresAt: number } | null = null;
+let activePipelineLock: { startedAt: number; trigger: string; scope: 'ingest' | 'ai' | 'publish' | 'full'; owner: string; expiresAt: number } | null = null;
 
 export function isNewsPipelineLocked(nowMs = Date.now()): boolean {
   if (!activePipelineLock) return false;
-  if (nowMs >= activePipelineLock.expiresAt || nowMs - activePipelineLock.startedAt > STALE_LOCK_MS) {
+  if (nowMs >= activePipelineLock.expiresAt) {
     activePipelineLock = null;
     return false;
   }
   return true;
 }
 
-export function getActivePipelineLockMeta(): { owner: string; scope: string; expiresAt: string } | null {
+export function getActivePipelineLockMeta(): { owner: string; scope: 'ingest' | 'ai' | 'publish' | 'full'; expiresAt: string; backend: 'durable_object' } | null {
   if (!isNewsPipelineLocked()) return null;
   return activePipelineLock
     ? {
         owner: activePipelineLock.owner,
         scope: activePipelineLock.scope,
         expiresAt: new Date(activePipelineLock.expiresAt).toISOString(),
+        backend: 'durable_object',
       }
     : null;
 }
@@ -175,10 +176,15 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
   return { pendingFresh, retryQueue, failedJobs, publicationReady, reviewOnly };
 }
 
-function tryAcquireLocalLock(trigger: string, scope: string, owner: string, nowMs = Date.now()): boolean {
-  if (isNewsPipelineLocked(nowMs)) return false;
-  activePipelineLock = { startedAt: nowMs, trigger, scope, owner, expiresAt: nowMs + STALE_LOCK_MS };
-  return true;
+function setLocalLockMirror(trigger: string, scope: 'ingest' | 'ai' | 'publish' | 'full', owner: string, expiresAtIso: string, nowMs = Date.now()): void {
+  const expMs = Date.parse(expiresAtIso);
+  activePipelineLock = {
+    startedAt: nowMs,
+    trigger,
+    scope,
+    owner,
+    expiresAt: Number.isFinite(expMs) ? expMs : nowMs + STALE_LOCK_MS,
+  };
 }
 
 function releaseLocalLock(owner: string): void {
@@ -203,7 +209,15 @@ export function appendItemRevision(
 export interface PipelineRunSummary {
   ok: boolean;
   skippedLocked?: boolean;
+  lockUnavailable?: boolean;
+  lockBackend?: 'durable_object';
+  lockOwner?: string;
+  lockScope?: 'ingest' | 'ai' | 'publish' | 'full';
+  lockConflictReason?: string | null;
+  lockReleased?: boolean;
+  lockHeartbeatCount?: number;
   recoveredStaleLock?: boolean;
+  durationMs?: number;
   trigger: 'manual' | 'cron' | 'retry_queue' | 'process_ai' | 'ingest_only' | 'publish_ready';
   sourcesChecked: number;
   sourcesSucceeded?: number;
@@ -402,52 +416,20 @@ export async function runNewsPipeline(opts: {
       ? 'ai'
       : 'full';
 
-  // Guard against overlapping concurrent executions (local + single authoritative KV/Supabase/memory lock with owner fencing)
-  const lockOwner = `run-${lockScope}-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  // Sole authoritative distributed lock: Cloudflare Durable Object NEWS_LOCK.
+  // No Supabase audit_logs lock, no KV lock, no local JS memory fallback.
+  // Fails closed if NEWS_LOCK is missing or unreachable.
+  const lockOwner = `run-${lockScope}-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+  let lockToken: string | null = null;
+  let lockAcquired = false;
+  let lockRecovered = false;
+  let lockExpired = false;
+  let lockHeartbeatCount = 0;
+  let lockReleased = false;
   let recoveredStaleLock = false;
+  let phaseDurationMs = 0;
+
   if (!bypassLockForTest) {
-    if (!tryAcquireLocalLock(trigger, lockScope, lockOwner, nowMs)) {
-      const holder = getActivePipelineLockMeta();
-      console.warn(
-        `[news-pipeline] skippedLocked (local) mode=${mode} holder=${holder?.owner ?? 'unknown'} scope=${holder?.scope ?? 'unknown'} expiresAt=${holder?.expiresAt ?? 'unknown'}`
-      );
-      return {
-        ok: true,
-        skippedLocked: true,
-        trigger,
-        sourcesChecked: 0,
-        discovered: 0,
-        timeAccepted: 0,
-        rejectedOld: 0,
-        rejectedNoDate: 0,
-        rejectedFuture: 0,
-        itemsFetched: 0,
-        filteredOut: 0,
-        duplicatesSkipped: 0,
-        queuedForAi: 0,
-        processed: 0,
-        coversPrepared: 0,
-        coverErrors: 0,
-        published: 0,
-        sentToReview: 0,
-        pendingAi: 0,
-        errors: 0,
-        fullTextFetched: 0,
-        fullTextFailed: 0,
-        videosFound: 0,
-        videosEmbeddable: 0,
-        imagesAndVideos: 0,
-        mediaFailed: 0,
-        backfillChecked: 0,
-        backfilledImages: 0,
-        backfilledVideos: 0,
-        backfillNoMatch: 0,
-        cutoffDisplay: cutoffInfo.cutoffDisplay,
-        iraqNowDisplay: iraqNow.display,
-        searchFallbackStatus: 'locked',
-        message: 'تم تخطي التشغيل لأن دورة جلب أخرى قيد التنفيذ حالياً.',
-      };
-    }
     const persistLock = await acquirePersistentNewsLock(env, {
       owner: lockOwner,
       trigger,
@@ -456,14 +438,96 @@ export async function runNewsPipeline(opts: {
       nowMs,
       authCtx,
     });
-    if (!persistLock.acquired) {
-      releaseLocalLock(lockOwner);
+
+    if (persistLock.unavailable) {
+      const elapsed = Date.now() - runStartedWallMs;
+      console.error(
+        JSON.stringify({
+          event: 'news_pipeline_lock_unavailable',
+          lockBackend: 'durable_object',
+          transport: persistLock.transport,
+          lockOwner,
+          lockScope,
+          lockAcquired: false,
+          lockConflict: false,
+          durationMs: elapsed,
+          error: persistLock.error ?? 'NEWS_LOCK unreachable',
+        })
+      );
+      return {
+        ok: false,
+        lockUnavailable: true,
+        lockBackend: 'durable_object',
+        lockOwner,
+        lockScope,
+        lockConflictReason: 'lock_unavailable',
+        durationMs: elapsed,
+        trigger,
+        sourcesChecked: 0,
+        discovered: 0,
+        timeAccepted: 0,
+        rejectedOld: 0,
+        rejectedNoDate: 0,
+        rejectedFuture: 0,
+        itemsFetched: 0,
+        filteredOut: 0,
+        duplicatesSkipped: 0,
+        queuedForAi: 0,
+        processed: 0,
+        coversPrepared: 0,
+        coverErrors: 0,
+        published: 0,
+        sentToReview: 0,
+        pendingAi: 0,
+        errors: 1,
+        errorMessages: [persistLock.error || 'تعذّر الاتصال بقفل Durable Object المركزي (NEWS_LOCK).'],
+        fullTextFetched: 0,
+        fullTextFailed: 0,
+        videosFound: 0,
+        videosEmbeddable: 0,
+        imagesAndVideos: 0,
+        mediaFailed: 0,
+        backfillChecked: 0,
+        backfilledImages: 0,
+        backfilledVideos: 0,
+        backfillNoMatch: 0,
+        cutoffDisplay: cutoffInfo.cutoffDisplay,
+        iraqNowDisplay: iraqNow.display,
+        searchFallbackStatus: 'lock_unavailable',
+        message: `تم إيقاف التشغيل بأمان لتعذّر الوصول إلى القفل المركزي (Cloudflare Durable Object: NEWS_LOCK). ${persistLock.error || ''}`.trim(),
+      };
+    }
+
+    if (!persistLock.acquired || !persistLock.token) {
+      const elapsed = Date.now() - runStartedWallMs;
+      const holderOwner = persistLock.lock?.owner ?? 'unknown';
+      const holderScope = persistLock.lock?.scope ?? 'unknown';
+      const holderExp = persistLock.lock?.expiresAt ?? 'unknown';
+      const reason = `active_lock_held_by_${holderScope}_${holderOwner}`;
       console.warn(
-        `[news-pipeline] skippedLocked (${persistLock.backend}) mode=${mode} holder=${persistLock.lock?.owner ?? 'none'} scope=${persistLock.lock?.scope ?? 'unknown'} expiresAt=${persistLock.lock?.expiresAt ?? 'unknown'} error=${persistLock.error ?? 'none'}`
+        JSON.stringify({
+          event: 'news_pipeline_skipped_locked',
+          lockBackend: 'durable_object',
+          transport: persistLock.transport,
+          lockOwner,
+          lockScope,
+          lockAcquired: false,
+          lockConflict: true,
+          skippedLockedReason: reason,
+          holderOwner,
+          holderScope,
+          holderExpiresAt: holderExp,
+          durationMs: elapsed,
+        })
       );
       return {
         ok: true,
         skippedLocked: true,
+        lockBackend: 'durable_object',
+        lockOwner,
+        lockScope,
+        lockConflictReason: reason,
+        durationMs: elapsed,
         trigger,
         sourcesChecked: 0,
         discovered: 0,
@@ -495,14 +559,24 @@ export async function runNewsPipeline(opts: {
         cutoffDisplay: cutoffInfo.cutoffDisplay,
         iraqNowDisplay: iraqNow.display,
         searchFallbackStatus: 'locked',
-        message: persistLock.error
-          ? `تم تخطي التشغيل مؤقتاً بسبب تعذّر التحقق من القفل (${persistLock.backend}).`
-          : 'تم تخطي التشغيل لأن قفلاً موزعاً نشطاً يمنع التداخل بين الدورات.',
+        message: `تم تخطي التشغيل لأن القفل المركزي (NEWS_LOCK) مملوك حالياً للمرحلة (${holderScope}) حتى ${holderExp}.`,
       };
     }
+
+    lockToken = persistLock.token;
+    lockAcquired = true;
+    lockRecovered = persistLock.recoveredStale;
     recoveredStaleLock = persistLock.recoveredStale;
+    setLocalLockMirror(
+      trigger,
+      lockScope,
+      lockOwner,
+      persistLock.lock?.expiresAt ?? new Date(nowMs + STALE_LOCK_MS).toISOString(),
+      nowMs
+    );
   }
 
+  let cycleStats: Record<string, number> | null = null;
   try {
     const queue = await readNewsQueue(env, authCtx);
     let logs = queue.logs;
@@ -1099,13 +1173,19 @@ export async function runNewsPipeline(opts: {
       });
     }
 
-    // Refresh lock heartbeat before Phase 2/2.8; stop further mutations if lease was lost to another owner
+    // Refresh lock heartbeat before Phase 2/2.8; stop further mutations if lease expired or was lost
     let leaseLost = false;
-    if (!bypassLockForTest && mode !== 'ingest_only') {
-      const renewed = await heartbeatPersistentNewsLock(env, lockOwner, { ttlMs: STALE_LOCK_MS, authCtx });
-      if (!renewed) {
+    if (!bypassLockForTest && lockToken && mode !== 'ingest_only') {
+      const hb = await heartbeatPersistentNewsLock(env, lockOwner, lockToken, { ttlMs: STALE_LOCK_MS, authCtx });
+      if (hb.renewed) {
+        lockHeartbeatCount += 1;
+        setLocalLockMirror(trigger, lockScope, lockOwner, new Date(Date.now() + STALE_LOCK_MS).toISOString());
+      } else {
         leaseLost = true;
-        console.warn(`[news-pipeline] heartbeat failed before Phase 2 owner=${lockOwner} mode=${mode}`);
+        if (hb.expired) lockExpired = true;
+        console.warn(
+          `[news-pipeline] lock_heartbeat_failed backend=durable_object owner=${lockOwner} scope=${lockScope} reason=${hb.reason}`
+        );
       }
     }
 
@@ -1189,14 +1269,18 @@ export async function runNewsPipeline(opts: {
             });
             break;
           }
-          if (!bypassLockForTest && aiLoopIdx > 0 && aiLoopIdx % 2 === 0) {
-            const renewed = await heartbeatPersistentNewsLock(env, lockOwner, { ttlMs: STALE_LOCK_MS, authCtx });
-            if (!renewed) {
+          if (!bypassLockForTest && lockToken && aiLoopIdx > 0 && aiLoopIdx % 2 === 0) {
+            const hb = await heartbeatPersistentNewsLock(env, lockOwner, lockToken, { ttlMs: STALE_LOCK_MS, authCtx });
+            if (hb.renewed) {
+              lockHeartbeatCount += 1;
+              setLocalLockMirror(trigger, lockScope, lockOwner, new Date(Date.now() + STALE_LOCK_MS).toISOString());
+            } else {
               leaseLost = true;
+              if (hb.expired) lockExpired = true;
               logs = appendNewsLog(logs, {
                 level: 'warning',
                 stage: 'health',
-                message: 'توقفت معالجة الدفعة مؤقتاً بسبب تعذّر تجديد القفل — ستستكمل الدورة القادمة ما تبقى في pending_ai.',
+                message: `توقفت معالجة الدفعة مؤقتاً بسبب تعذّر تجديد قفل Durable Object (${hb.reason}) — ستستكمل الدورة القادمة ما تبقى في pending_ai.`,
               });
               break;
             }
@@ -1911,8 +1995,26 @@ export async function runNewsPipeline(opts: {
       });
     }
 
+    phaseDurationMs = Date.now() - runStartedWallMs;
+    cycleStats = {
+      discovered,
+      timeAccepted,
+      rejectedOld,
+      rejectedNoDate,
+      rejectedFuture,
+      processed,
+      published,
+      sentToReview,
+      pendingAi: pendingAiTotal,
+      errors,
+    };
     return {
       ok: !allSourcesFailed,
+      lockBackend: 'durable_object',
+      lockOwner,
+      lockScope,
+      lockHeartbeatCount,
+      durationMs: phaseDurationMs,
       trigger,
       sourcesChecked,
       sourcesSucceeded,
@@ -1951,17 +2053,51 @@ export async function runNewsPipeline(opts: {
       message: summaryMsg,
     };
   } finally {
-    if (!bypassLockForTest) {
+    if (!bypassLockForTest && lockToken) {
       releaseLocalLock(lockOwner);
-      const releaseRes = await releasePersistentNewsLock(env, lockOwner, authCtx).catch((err) => ({
+      const releaseRes = await releasePersistentNewsLock(env, lockOwner, lockToken, { authCtx }).catch((err) => ({
         released: false,
-        reason: 'backend_error' as const,
-        backend: 'memory' as const,
+        unavailable: true,
+        reason: 'unavailable' as const,
+        backend: 'durable_object' as const,
         error: err instanceof Error ? err.message : String(err),
       }));
-      if (!releaseRes.released && releaseRes.reason !== 'owner_mismatch') {
+      lockReleased = releaseRes.released;
+      if (releaseRes.reason === 'expired_and_cleared' || releaseRes.reason === 'owner_mismatch_expired_cleared') {
+        lockExpired = true;
+      }
+      if (!releaseRes.released) {
         console.error(
-          `[news-pipeline] lock release failed (${releaseRes.backend}) owner=${lockOwner} reason=${releaseRes.reason} error=${releaseRes.error ?? 'unknown'}`
+          JSON.stringify({
+            event: 'news_pipeline_lock_release_failed',
+            lockBackend: 'durable_object',
+            lockOwner,
+            lockScope,
+            lockAcquired,
+            lockHeartbeatCount,
+            lockReleased: false,
+            lockExpired,
+            lockRecovered,
+            reason: releaseRes.reason,
+            error: releaseRes.error ?? 'unknown',
+            durationMs: Date.now() - runStartedWallMs,
+          })
+        );
+      } else {
+        console.log(
+          JSON.stringify({
+            event: 'news_pipeline_lock_cycle_complete',
+            lockBackend: 'durable_object',
+            lockOwner,
+            lockScope,
+            lockAcquired,
+            lockHeartbeatCount,
+            lockReleased,
+            lockExpired,
+            lockRecovered,
+            durationMs: Date.now() - runStartedWallMs,
+            ...(cycleStats ?? {}),
+          })
         );
       }
     }
