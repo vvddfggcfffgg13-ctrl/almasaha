@@ -89,20 +89,13 @@ export default {
     const minute = now.getUTCMinutes();
     const hour = now.getUTCHours();
 
-    const modes: CronMode[] = [];
-    if (minute % 12 < 6) {
-      modes.push('full');
-    } else {
-      modes.push('retry_queue', 'publish_ready');
-    }
+    const modes: CronMode[] = ['full', 'retry_queue', 'publish_ready'];
 
-    if (minute >= 24 && minute < 30) {
-      modes.push('archive_restore');
-    } else if (minute >= 54 && minute < 60) {
+    if (minute < 15 || (minute >= 30 && minute < 45)) {
       modes.push('archive_restore');
     }
 
-    if (hour % 6 === 0 && minute < 6) {
+    if (hour % 6 === 0 && minute < 15) {
       modes.push('image_health');
     }
 

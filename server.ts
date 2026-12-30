@@ -37,6 +37,9 @@ import {
   handleNewsAiKeyReorderRequest,
   handleNewsAiKeysRequest,
   handleNewsAiTestRequest,
+  handleNewsOpenRouterConfigRequest,
+  handleNewsOpenRouterModelsRequest,
+  handleNewsOpenRouterTestRequest,
   handleNewsArchiveOldRequest,
   handleNewsArchiveRestoreRequest,
   handleNewsCoverTemplatesRequest,
@@ -909,6 +912,33 @@ async function startServer() {
     }
   });
 
+  app.all('/api/news/ai/openrouter/config', async (req, res) => {
+    try {
+      const webRes = await handleNewsOpenRouterConfigRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر حفظ أو قراءة إعدادات OpenRouter.' });
+    }
+  });
+
+  app.post('/api/news/ai/openrouter/test', async (req, res) => {
+    try {
+      const webRes = await handleNewsOpenRouterTestRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر اختبار اتصال OpenRouter.' });
+    }
+  });
+
+  app.get('/api/news/ai/openrouter/models', async (req, res) => {
+    try {
+      const webRes = await handleNewsOpenRouterModelsRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر جلب قائمة نماذج OpenRouter.' });
+    }
+  });
+
   // Public branded typographic cover SVG for social cards & previews (must stay BEFORE /api/news/:slug)
   app.get('/api/news/:slug/cover.svg', async (req, res) => {
     try {
@@ -1158,8 +1188,8 @@ async function startServer() {
     }
   }
 
-  // Autonomous, lock-guarded Express background Newsroom scheduler (default: every 12 minutes)
-  // Drives independent persisted tasks so fetch, Gemini processing, retries, publishing,
+  // Autonomous, lock-guarded Express background Newsroom scheduler (default: every 15 minutes)
+  // Drives independent persisted tasks so fetch, AI processing, retries, publishing,
   // archive image restoration, and image health checks never block one another.
   newsSchedulerActive = true;
   let schedulerBootSynced = false;
@@ -1186,7 +1216,7 @@ async function startServer() {
         return;
       }
 
-      const intervalMin = Math.max(5, Math.min(180, cfg.autoPublish.intervalMinutes || 12));
+      const intervalMin = Math.max(5, Math.min(180, cfg.autoPublish.intervalMinutes || 15));
       const intervalMs = intervalMin * 60_000;
       const now = Date.now();
       const nowIso = new Date(now).toISOString();

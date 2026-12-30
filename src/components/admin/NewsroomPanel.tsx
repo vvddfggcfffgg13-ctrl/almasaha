@@ -56,7 +56,6 @@ import {
 } from '../../services/newsService';
 import {
   CATALOG_SUMMARY_STATS,
-  DEFAULT_TEST_CUTOFF_IRAQ_ISO,
   formatIraqDisplay,
   getCountryNameAr,
   getNewsCategoryLabel,
@@ -76,7 +75,9 @@ import {
   type NewsSchedulerTaskId,
 } from '../../lib/newsTypes';
 import { formatArabicDate } from '../../lib/utils';
+import { NewsEditorialCover } from '../news/NewsEditorialCover';
 import { NewsCoverStudio } from './NewsCoverStudio';
+import { NewsOpenRouterSettingsCard } from './NewsOpenRouterSettingsCard';
 
 type NewsroomTab =
   | 'overview'
@@ -816,11 +817,11 @@ export function NewsroomPanel() {
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
               <div className="p-3 rounded-xl bg-surface-subtle hairline">
-                <p className="text-[11px] text-ink-muted">بانتظار Gemini</p>
-                <p className="text-base font-bold text-ink tabular-nums">{overview.stats.pendingAi}</p>
+                <p className="text-[11px] text-ink-muted">جديدة بانتظار المعالجة</p>
+                <p className="text-base font-bold text-ink tabular-nums">{overview.stats.freshPendingCount ?? overview.stats.pendingAi}</p>
               </div>
               <div className="p-3 rounded-xl bg-surface-subtle hairline">
-                <p className="text-[11px] text-ink-muted">طابور إعادة المحاولة</p>
+                <p className="text-[11px] text-ink-muted">إعادة محاولة</p>
                 <p className="text-base font-bold text-amber-600 tabular-nums">{overview.stats.retryQueueCount ?? 0}</p>
               </div>
               <div className="p-3 rounded-xl bg-surface-subtle hairline">
@@ -832,8 +833,8 @@ export function NewsroomPanel() {
                 <p className="text-base font-bold text-emerald-600 tabular-nums">{overview.stats.publicationReadyCount ?? 0}</p>
               </div>
               <div className="p-3 rounded-xl bg-surface-subtle hairline">
-                <p className="text-[11px] text-ink-muted">مراجعة تحريرية</p>
-                <p className="text-base font-bold text-accent tabular-nums">{overview.stats.review}</p>
+                <p className="text-[11px] text-ink-muted">مراجعة تحريرية فقط</p>
+                <p className="text-base font-bold text-accent tabular-nums">{overview.stats.reviewOnlyCount ?? overview.stats.review}</p>
               </div>
             </div>
           </div>
@@ -1170,7 +1171,7 @@ export function NewsroomPanel() {
                       timeFilter: { ...config.timeFilter, customCutoffIso: e.target.value },
                     })
                   }
-                  placeholder={DEFAULT_TEST_CUTOFF_IRAQ_ISO}
+                  placeholder={new Date(Date.now() - 24 * 3_600_000).toISOString()}
                   className="h-9 px-3 rounded-lg bg-surface hairline text-ink sm:col-span-2"
                 />
               ) : (
@@ -1179,20 +1180,20 @@ export function NewsroomPanel() {
                   <input
                     type="number"
                     min={1}
-                    max={168}
-                    value={config.timeFilter.dynamicWindowHours}
+                    max={24}
+                    value={Math.min(24, Math.max(1, config.timeFilter.dynamicWindowHours || 24))}
                     onChange={(e) =>
                       setConfig({
                         ...config,
                         timeFilter: {
                           ...config.timeFilter,
-                          dynamicWindowHours: Math.max(1, Number(e.target.value) || 24),
+                          dynamicWindowHours: Math.min(24, Math.max(1, Number(e.target.value) || 24)),
                         },
                       })
                     }
                     className="w-20 h-9 px-2 rounded-lg bg-surface hairline text-center text-ink"
                   />
-                  <span className="text-ink-muted">ساعة بتوقيت العراق</span>
+                  <span className="text-ink-muted">ساعة بتوقيت العراق (الحد الأقصى 24 ساعة)</span>
                 </div>
               )}
             </div>
@@ -1997,6 +1998,8 @@ export function NewsroomPanel() {
               <span>حفظ السياسة</span>
             </button>
           </div>
+
+          <NewsOpenRouterSettingsCard onToast={toast} onUpdated={() => void loadAll()} />
         </div>
       )}
 
@@ -2035,13 +2038,9 @@ export function NewsroomPanel() {
               {allItemsByFilter.map((item) => (
                 <div key={item.id} className="ios-card p-4 space-y-3">
                   <div className="flex flex-col sm:flex-row gap-3">
-                    {(item.coverUrl || item.imageUrl) && (
-                      <img
-                        src={item.coverUrl || item.imageUrl || ''}
-                        alt={item.imageAlt || item.title}
-                        className="w-full sm:w-40 aspect-[16/10] object-cover rounded-lg shrink-0 bg-surface-subtle"
-                      />
-                    )}
+                    <div className="w-full sm:w-44 aspect-[16/9] rounded-lg overflow-hidden shrink-0 bg-surface-subtle hairline">
+                      <NewsEditorialCover item={item} variant="card" />
+                    </div>
                     <div className="space-y-1.5 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                         {item.isBreaking && (

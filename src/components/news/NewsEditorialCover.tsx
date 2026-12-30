@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { resolveCoverFontFamily } from '../../lib/newsCoverConfig';
 import { sanitizeNewsImageUrl } from '../../lib/newsMediaSanitizer';
 import {
@@ -27,9 +27,15 @@ export function NewsEditorialCover({
   priority = false,
   className = '',
 }: NewsEditorialCoverProps) {
+  const [manualCoverFailed, setManualCoverFailed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
 
-  const manualCover = sanitizeNewsImageUrl(item.coverUrl) || '';
+  useEffect(() => {
+    setManualCoverFailed(false);
+    setImgFailed(false);
+  }, [item.id, item.coverUrl, item.imageUrl]);
+
+  const manualCover = !manualCoverFailed ? sanitizeNewsImageUrl(item.coverUrl) || '' : '';
   if (manualCover && !/^\/api\/news\/[^/]+\/cover\.svg$/i.test(manualCover)) {
     return (
       <div className={`relative w-full h-full overflow-hidden bg-surface-subtle ${className}`}>
@@ -37,7 +43,9 @@ export function NewsEditorialCover({
           src={manualCover}
           alt={item.imageAlt || item.title}
           loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
           referrerPolicy="no-referrer"
+          onError={() => setManualCoverFailed(true)}
           className="w-full h-full object-cover"
         />
       </div>

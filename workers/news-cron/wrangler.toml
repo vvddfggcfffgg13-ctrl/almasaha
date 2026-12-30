@@ -3,12 +3,11 @@ main = "index.ts"
 compatibility_date = "2026-01-01"
 
 [triggers]
-# Fires every 6 minutes:
-#   - Every 12 minutes runs full pipeline (ingest -> AI -> media -> publish)
-#   - Alternate ticks retry failed/pending queues & publish ready items
-#   - Every 30 minutes runs a resumable archive image restoration batch
-#   - Every 6 hours runs a published image health check
-crons = ["*/6 * * * *"]
+# Fires every 15 minutes (matching default Newsroom interval):
+#   - Every 15 minutes runs full pipeline (ingest -> AI -> covers -> publish)
+#   - Every 30 minutes (minute 0 or 30) runs archive_restore batch
+#   - Every 6 hours runs published image health check
+crons = ["*/15 * * * *"]
 
 [vars]
 SITE_URL = "https://almasaha.pages.dev"

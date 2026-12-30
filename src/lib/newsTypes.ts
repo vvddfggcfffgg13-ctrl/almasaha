@@ -75,7 +75,11 @@ export interface NewsCategoryDefinition {
 
 export const IRAQ_TIMEZONE = 'Asia/Baghdad';
 export const IRAQ_UTC_OFFSET = '+03:00';
-export const DEFAULT_TEST_CUTOFF_IRAQ_ISO = '2026-12-29T19:00:00+03:00';
+/** Hard server-side maximum age allowed for any newly ingested or auto-published news item. */
+export const MAX_NEWS_AGE_HOURS = 24;
+export const MAX_NEWS_AGE_MS = MAX_NEWS_AGE_HOURS * 3_600_000;
+/** Reject items whose publishedAt is unreasonably far in the future relative to current clock. */
+export const MAX_FUTURE_SKEW_MS = 20 * 60_000;
 
 export const NEWS_CATEGORIES: readonly NewsCategoryDefinition[] = [
   {
@@ -417,13 +421,13 @@ export interface NewsCoverageConfig {
 }
 
 export interface NewsTimeFilterConfig {
-  /** 'custom' enforces exact Iraq datetime cutoff; 'dynamic_now' accepts last N hours from now. */
+  /** 'dynamic_now' (recommended & default) accepts only the last N hours (max 24h); 'custom' is still capped to 24h max from now. */
   mode: 'custom' | 'dynamic_now';
-  /** ISO string with +03:00 offset, e.g. '2026-12-29T19:00:00+03:00' */
+  /** Optional ISO cutoff with +03:00 offset — never older than 24 hours from current server time. */
   customCutoffIso: string;
-  /** Used when mode === 'dynamic_now' (e.g. 6, 12, 24 hours). */
+  /** Rolling window in hours (strictly capped to 1..24 hours). */
   dynamicWindowHours: number;
-  /** Always reject items with missing/unparseable pubDate or from previous days. */
+  /** Always reject items with missing/unparseable pubDate or older than 24h. */
   rejectMissingDate: boolean;
   /** Timezone identifier (always Asia/Baghdad for Iraq). */
   timezone: string;
@@ -767,9 +771,71 @@ export interface NewsLogEntry {
   autoAction?: string;
 }
 
-export type NewsAiKeySource = 'vault' | 'env_news' | 'env_gemini' | 'none';
+export type NewsAiKeySource = 'vault' | 'env_news' | 'env_gemini' | 'openrouter_vault' | 'env_openrouter' | 'none';
 
 export type NewsApiKeyStatus = 'untested' | 'active' | 'invalid' | 'quota_exceeded' | 'cooldown' | 'error';
+
+export type NewsOpenRouterPriority = 'gemini_only' | 'gemini_first' | 'openrouter_first';
+
+export type NewsOpenRouterTaskId =
+  | 'editing'
+  | 'summarizing'
+  | 'rewriting'
+  | 'proofreading'
+  | 'dedup_similarity'
+  | 'quality_check';
+
+export const NEWS_OPENROUTER_TASKS: ReadonlyArray<{
+  id: NewsOpenRouterTaskId;
+  labelAr: string;
+  requiresJson: boolean;
+}> = [
+  { id: 'editing', labelAr: 'تحرير الأخبار', requiresJson: true },
+  { id: 'summarizing', labelAr: 'تلخيص الأخبار', requiresJson: true },
+  { id: 'rewriting', labelAr: 'إعادة الصياغة الصحفية', requiresJson: true },
+  { id: 'proofreading', labelAr: 'التدقيق اللغوي', requiresJson: false },
+  { id: 'dedup_similarity', labelAr: 'تحليل التشابه والتكرار', requiresJson: true },
+  { id: 'quality_check', labelAr: 'فحص جودة المحتوى', requiresJson: true },
+];
+
+export interface NewsOpenRouterModelInfo {
+  id: string;
+  name: string;
+  isFree: boolean;
+  contextLength: number | null;
+  supportsJsonMode: boolean;
+  promptPricePerMillion: number | null;
+  completionPricePerMillion: number | null;
+}
+
+export interface NewsOpenRouterConfigResponse {
+  enabled: boolean;
+  hasKey: boolean;
+  keySource: 'vault' | 'env' | 'none';
+  maskedKey: string | null;
+  envConfigured: boolean;
+  priority: NewsOpenRouterPriority;
+  primaryModel: string;
+  fallbackModel: string;
+  allowPaidModels: boolean;
+  dailyTokenLimit: number;
+  taskModels: Partial<Record<NewsOpenRouterTaskId, string>>;
+  lastStatus: 'untested' | 'ok' | 'error';
+  lastError: string | null;
+  lastTestedAt: string | null;
+  lastUsedAt: string | null;
+  lastUsedModel: string | null;
+  totalCalls: number;
+  totalFailures: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalTokens: number;
+  totalCostUsd: number;
+  storageBackend: 'cloudflare_kv' | 'supabase_vault' | 'server_memory';
+  encryptionReady: boolean;
+  encryptionSecretConfigured: boolean;
+  warnings: string[];
+}
 
 export interface PublicNewsApiKeyEntry {
   id: string;
@@ -818,9 +884,12 @@ export interface NewsAdminOverview {
     todayPublished: number;
     review: number;
     pendingAi: number;
+    freshPendingCount?: number;
     retryQueueCount?: number;
     failedJobsCount?: number;
     publicationReadyCount?: number;
+    reviewOnlyCount?: number;
+    mutuallyExclusiveQueueTotal?: number;
     rejected: number;
     archived: number;
     totalSources: number;
@@ -866,6 +935,10 @@ export interface NewsAdminOverview {
     geminiHealthy?: boolean;
     geminiActiveKeys?: number;
     geminiCooldownKeys?: number;
+    openrouterEnabled?: boolean;
+    openrouterHealthy?: boolean;
+    openrouterPriority?: NewsOpenRouterPriority;
+    openrouterModel?: string | null;
     iraqNowIso: string;
     iraqNowDisplay: string;
     cutoffDisplay: string;
@@ -977,8 +1050,8 @@ export function createDefaultNewsConfig(): NewsConfig {
     },
     timeFilter: {
       mode: 'dynamic_now',
-      customCutoffIso: DEFAULT_TEST_CUTOFF_IRAQ_ISO,
-      dynamicWindowHours: 48,
+      customCutoffIso: '',
+      dynamicWindowHours: MAX_NEWS_AGE_HOURS,
       rejectMissingDate: true,
       timezone: IRAQ_TIMEZONE,
     },
@@ -994,7 +1067,7 @@ export function createDefaultNewsConfig(): NewsConfig {
     autoPublish: {
       enabled: true,
       serverSchedulerEnabled: true,
-      intervalMinutes: 12,
+      intervalMinutes: 15,
       maxItemsPerRun: 12,
       dailyPublishCap: 0,
       iraqPriority: true,
@@ -1042,15 +1115,19 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
     : def.coverage.sensitiveCategories;
 
   const tf = obj.timeFilter ?? def.timeFilter;
-  const timeMode: 'custom' | 'dynamic_now' = tf.mode === 'dynamic_now' ? 'dynamic_now' : 'custom';
-  const customCutoffIso =
-    typeof tf.customCutoffIso === 'string' && !Number.isNaN(Date.parse(tf.customCutoffIso))
-      ? tf.customCutoffIso
-      : DEFAULT_TEST_CUTOFF_IRAQ_ISO;
+  const timeMode: 'custom' | 'dynamic_now' = tf.mode === 'custom' ? 'custom' : 'dynamic_now';
+  const rawCustomMs =
+    typeof tf.customCutoffIso === 'string' && tf.customCutoffIso.trim()
+      ? Date.parse(tf.customCutoffIso)
+      : NaN;
+  const customCutoffIso = Number.isFinite(rawCustomMs)
+    ? formatIraqIso(rawCustomMs) ?? new Date(rawCustomMs).toISOString()
+    : '';
+  // Strictly cap rolling freshness window to [1..24] hours — never accept stale >24h news
   const dynamicWindowHours =
-    typeof tf.dynamicWindowHours === 'number' && tf.dynamicWindowHours >= 1 && tf.dynamicWindowHours <= 168
-      ? Math.round(tf.dynamicWindowHours)
-      : 24;
+    typeof tf.dynamicWindowHours === 'number' && Number.isFinite(tf.dynamicWindowHours)
+      ? Math.max(1, Math.min(MAX_NEWS_AGE_HOURS, Math.round(tf.dynamicWindowHours)))
+      : MAX_NEWS_AGE_HOURS;
 
   const sp = obj.searchProvider ?? def.searchProvider;
   const auto = obj.autoPublish ?? def.autoPublish;
@@ -1148,7 +1225,7 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
       intervalMinutes:
         typeof auto.intervalMinutes === 'number' && auto.intervalMinutes >= 5 && auto.intervalMinutes <= 180
           ? Math.round(auto.intervalMinutes)
-          : 12,
+          : 15,
       maxItemsPerRun:
         typeof auto.maxItemsPerRun === 'number' && auto.maxItemsPerRun >= 1 && auto.maxItemsPerRun <= 50
           ? Math.round(auto.maxItemsPerRun)
@@ -1262,40 +1339,48 @@ export function resolveCutoffMs(timeFilter: NewsTimeFilterConfig, nowMs = Date.n
   cutoffIso: string;
   cutoffDisplay: string;
 } {
-  if (timeFilter.mode === 'dynamic_now') {
-    const hours = Math.max(1, Math.min(168, timeFilter.dynamicWindowHours || 24));
-    const cutoffMs = nowMs - hours * 3_600_000;
-    return {
-      cutoffMs,
-      cutoffIso: formatIraqIso(cutoffMs) ?? new Date(cutoffMs).toISOString(),
-      cutoffDisplay: `آخر ${hours} ساعة (منذ ${formatIraqDisplay(cutoffMs)} بتوقيت العراق)`,
-    };
+  // HARD SERVER-SIDE CEILING: Never accept any cutoff older than 24 hours from real current time.
+  const hardFloorMs = nowMs - MAX_NEWS_AGE_MS;
+  const hours = Math.max(1, Math.min(MAX_NEWS_AGE_HOURS, Math.round(timeFilter.dynamicWindowHours || MAX_NEWS_AGE_HOURS)));
+  const rollingCutoffMs = nowMs - hours * 3_600_000;
+
+  if (timeFilter.mode === 'custom' && timeFilter.customCutoffIso?.trim()) {
+    const parsed = Date.parse(timeFilter.customCutoffIso);
+    if (Number.isFinite(parsed) && parsed <= nowMs) {
+      const clampedMs = Math.max(hardFloorMs, parsed);
+      return {
+        cutoffMs: clampedMs,
+        cutoffIso: formatIraqIso(clampedMs) ?? new Date(clampedMs).toISOString(),
+        cutoffDisplay:
+          clampedMs === hardFloorMs && parsed < hardFloorMs
+            ? `آخر ${MAX_NEWS_AGE_HOURS} ساعة (حد إلزامي منذ ${formatIraqDisplay(clampedMs)} بتوقيت العراق)`
+            : `${formatIraqDisplay(clampedMs)} بتوقيت العراق`,
+      };
+    }
   }
-  const parsed = Date.parse(timeFilter.customCutoffIso);
-  const cutoffMs = Number.isFinite(parsed) ? parsed : Date.parse(DEFAULT_TEST_CUTOFF_IRAQ_ISO);
+
   return {
-    cutoffMs,
-    cutoffIso: formatIraqIso(cutoffMs) ?? DEFAULT_TEST_CUTOFF_IRAQ_ISO,
-    cutoffDisplay: `${formatIraqDisplay(cutoffMs)} بتوقيت العراق`,
+    cutoffMs: rollingCutoffMs,
+    cutoffIso: formatIraqIso(rollingCutoffMs) ?? new Date(rollingCutoffMs).toISOString(),
+    cutoffDisplay: `آخر ${hours} ساعة (منذ ${formatIraqDisplay(rollingCutoffMs)} بتوقيت العراق)`,
   };
 }
 
 export interface PublishTimeDecision {
   accepted: boolean;
-  reasonCode: 'ok' | 'missing_date' | 'invalid_date' | 'previous_day' | 'before_cutoff' | 'future_date';
+  reasonCode: 'ok' | 'missing_date' | 'invalid_date' | 'previous_day' | 'before_cutoff' | 'future_date' | 'exceeds_24h';
   reason: string | null;
   publishedAtIso: string | null;
   publishedAtIraq: string | null;
 }
 
 /**
- * STRICT original publish date/time verifier against Iraq time (Asia/Baghdad).
+ * STRICT original publish date/time verifier against Iraq time (Asia/Baghdad, UTC+3).
  * - NEVER uses fetchedAt or updatedAt as publishedAt.
  * - Rejects missing or unparseable pubDate.
- * - Rejects any item published in a previous Iraq calendar day before cutoff.
- * - Rejects any item published strictly before cutoff (e.g. 18:59 when cutoff is 19:00).
- * - Accepts exact cutoff minute (e.g. 19:00:00+03:00 >= 19:00:00+03:00).
- * - Rejects implausible far-future dates (> now + 20 minutes).
+ * - Rejects implausible future dates (> now + 20 minutes).
+ * - ALWAYS rejects any item older than 24 hours from real current server time.
+ * - Rejects any item published strictly before the resolved cutoff.
  */
 export function evaluateIraqPublishTime(
   rawPublishedAt: string | null | undefined,
@@ -1325,10 +1410,9 @@ export function evaluateIraqPublishTime(
 
   const publishedAtIso = new Date(pubMs).toISOString();
   const publishedAtIraq = formatIraqIso(pubMs);
-  const pubDateKey = publishedAtIraq ? publishedAtIraq.slice(0, 10) : null;
 
   // Reject impossible future timestamps (> 20 min ahead of current clock)
-  if (pubMs > nowMs + 20 * 60_000) {
+  if (pubMs > nowMs + MAX_FUTURE_SKEW_MS) {
     return {
       accepted: false,
       reasonCode: 'future_date',
@@ -1338,18 +1422,19 @@ export function evaluateIraqPublishTime(
     };
   }
 
-  const { cutoffMs, cutoffIso } = resolveCutoffMs(timeFilter, nowMs);
-  const cutoffDateKey = cutoffIso.slice(0, 10);
-
-  if (pubDateKey && pubDateKey < cutoffDateKey) {
+  // HARD 24-HOUR ENFORCEMENT (cannot be bypassed by any custom cutoff or stale config)
+  if (nowMs - pubMs > MAX_NEWS_AGE_MS) {
+    const ageHours = Math.round(((nowMs - pubMs) / 3_600_000) * 10) / 10;
     return {
       accepted: false,
-      reasonCode: 'previous_day',
-      reason: `رُفض الخبر لأنه منشور في يوم سابق (${pubDateKey}) قبل يوم البداية (${cutoffDateKey}).`,
+      reasonCode: 'exceeds_24h',
+      reason: `رُفض الخبر لأن عمره (${ageHours} ساعة) يتجاوز الحد الأقصى المسموح به (${MAX_NEWS_AGE_HOURS} ساعة من النشر الأصلي).`,
       publishedAtIso,
       publishedAtIraq,
     };
   }
+
+  const { cutoffMs } = resolveCutoffMs(timeFilter, nowMs);
 
   if (pubMs < cutoffMs) {
     return {

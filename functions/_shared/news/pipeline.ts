@@ -66,6 +66,7 @@ import {
   processNewsItemWithGemini,
   type NewsGeminiCaller,
 } from './newsAIService.ts';
+import type { NewsOpenRouterCaller } from './openrouterService.ts';
 import {
   computeBackoffWithJitterMs,
   fetchRssSource,
@@ -83,8 +84,10 @@ import {
   readNewsQueue,
   readPublishedNewsItems,
   recordNewsKeyOutcome,
+  recordNewsOpenRouterUsage,
   releasePersistentNewsLock,
   resolveNewsGeminiCredentialChain,
+  resolveNewsOpenRouterCredential,
   writeNewsConfig,
   writeNewsQueue,
   writePublishedNewsItems,
@@ -130,31 +133,45 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
   retryQueue: NewsItem[];
   failedJobs: NewsItem[];
   publicationReady: NewsItem[];
+  reviewOnly: NewsItem[];
 } {
   const pendingFresh: NewsItem[] = [];
   const retryQueue: NewsItem[] = [];
   const failedJobs: NewsItem[] = [];
   const publicationReady: NewsItem[] = [];
+  const reviewOnly: NewsItem[] = [];
 
   for (const item of queueItems) {
     if (item.status === 'pending_ai') {
-      if (item.aiAttempts >= MAX_AI_ATTEMPTS || (item.lastError && !item.nextRetryAt && item.aiAttempts > 0)) {
+      const coverFailedHard = item.aiProcessed && !item.coverPrepared && (item.coverAttempts ?? 0) >= 6;
+      const aiFailedHard =
+        item.aiAttempts >= MAX_AI_ATTEMPTS ||
+        Boolean(item.lastError && !item.nextRetryAt && item.aiAttempts > 0 && !item.aiProcessed);
+      if (aiFailedHard || coverFailedHard) {
         failedJobs.push(item);
-      } else if (item.nextRetryAt || item.aiAttempts > 0) {
+      } else if (item.nextRetryAt || item.aiAttempts > 0 || (item.aiProcessed && !item.coverPrepared)) {
         retryQueue.push(item);
       } else {
         pendingFresh.push(item);
       }
-    } else if (item.status === 'review' && item.aiProcessed && item.coverPrepared && !item.isSensitive) {
+    } else if (item.status === 'review') {
       const check = isItemCompleteForAutoPublish(item);
-      if (check.ok && (!item.reviewReason || /حد اليومي/.test(item.reviewReason))) {
+      const isReady =
+        item.aiProcessed &&
+        item.coverPrepared &&
+        !item.isSensitive &&
+        check.ok &&
+        (!item.reviewReason || /حد اليومي/.test(item.reviewReason));
+      if (isReady) {
         publicationReady.push(item);
+      } else {
+        reviewOnly.push(item);
       }
     }
     void nowMs;
   }
 
-  return { pendingFresh, retryQueue, failedJobs, publicationReady };
+  return { pendingFresh, retryQueue, failedJobs, publicationReady, reviewOnly };
 }
 
 function tryAcquireLocalLock(trigger: string, owner: string, nowMs = Date.now()): boolean {
@@ -329,6 +346,7 @@ export async function runNewsPipeline(opts: {
   trigger: 'manual' | 'cron' | 'retry_queue' | 'process_ai' | 'ingest_only' | 'publish_ready';
   mode?: 'full' | 'ingest_only' | 'process_ai' | 'retry_queue' | 'publish_ready';
   geminiCaller?: NewsGeminiCaller;
+  openrouterCaller?: NewsOpenRouterCaller;
   rssFetcher?: RssFetcherFn;
   authCtx?: VaultAuthContext;
   nowMs?: number;
@@ -345,6 +363,7 @@ export async function runNewsPipeline(opts: {
     trigger,
     mode = trigger === 'retry_queue' ? 'retry_queue' : 'full',
     geminiCaller,
+    openrouterCaller,
     rssFetcher = fetchRssSource,
     authCtx,
     nowMs = Date.now(),
@@ -544,10 +563,10 @@ export async function runNewsPipeline(opts: {
       if (errorMessages.length < 6) errorMessages.push(msg.slice(0, 160));
     };
 
-    // Track daily published count for Iraq calendar day
+    // Track daily published count using original publishedAt ONLY (never fetchedAt)
     const todayDateKey = iraqNow.dateKey;
     let publishedTodayCount = publishedItems.filter(
-      (i) => getIraqDateKey(i.publishedAt || i.fetchedAt) === todayDateKey
+      (i) => i.publishedAt && getIraqDateKey(i.publishedAt) === todayDateKey
     ).length;
     const dailyCap =
       typeof config.autoPublish.dailyPublishCap === 'number' && config.autoPublish.dailyPublishCap > 0
@@ -1037,6 +1056,9 @@ export async function runNewsPipeline(opts: {
       const chain = config.ai.enabled
         ? await resolveNewsGeminiCredentialChain(env, authCtx, { nowMs }).catch(() => null)
         : null;
+      const orCred = config.ai.enabled
+        ? await resolveNewsOpenRouterCredential(env, authCtx).catch(() => null)
+        : null;
       const cfCfg = getCloudflareAiConfig(env);
       const routing = await readAiRoutingPrefs(env).catch(() => null);
       const newsRouteProvider = routing?.taskRoutes?.news?.provider;
@@ -1049,13 +1071,20 @@ export async function runNewsPipeline(opts: {
             (routing?.textProvider === 'auto' && routing?.defaultProvider === 'cloudflare');
       const allowCrossFallback = routing?.autoFallback !== false;
       const hasAnyGeminiKey = Boolean(chain && chain.enabled && chain.keys.length > 0);
-      const hasAnyAiProvider = hasAnyGeminiKey || cfCfg.configured;
+      const orTokenLimitReached = Boolean(
+        orCred && orCred.dailyTokenLimit > 0 && orCred.totalTokens >= orCred.dailyTokenLimit
+      );
+      const hasAnyOpenRouter = Boolean(
+        orCred && orCred.enabled && orCred.priority !== 'gemini_only' && !orTokenLimitReached
+      );
+      const hasAnyAiProvider = hasAnyGeminiKey || hasAnyOpenRouter || cfCfg.configured;
 
       const pendingCandidatesRaw = queueItems.filter((i) => {
         if (i.status !== 'pending_ai') return false;
         if (forceRetryAll) return true;
-        if (mode === 'retry_queue' && i.aiAttempts === 0 && !i.nextRetryAt) return false;
+        if (mode === 'retry_queue' && i.aiAttempts === 0 && !i.nextRetryAt && !i.aiProcessed) return false;
         if (i.nextRetryAt && Date.parse(i.nextRetryAt) > nowMs) return false;
+        if (i.aiProcessed && !i.coverPrepared) return (i.coverAttempts ?? 0) < 6;
         return i.aiAttempts < MAX_AI_ATTEMPTS;
       });
 
@@ -1071,12 +1100,12 @@ export async function runNewsPipeline(opts: {
           stage: 'ai',
           message: 'محرك الذكاء الاصطناعي متوقف من الإعدادات. بقيت الأخبار المؤهلة محفوظة بأمان داخل قائمة الانتظار.',
         });
-      } else if (!hasAnyAiProvider) {
+      } else if (!hasAnyAiProvider && pendingCandidates.some((c) => !c.aiProcessed)) {
         const msg =
-          'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو Cloudflare Workers AI). بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار.';
+          'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو OpenRouter أو Cloudflare Workers AI). بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار.';
         logs = appendNewsLog(logs, { level: 'warning', stage: 'ai', message: msg });
         for (const item of pendingCandidates) {
-          if (!item.lastError) {
+          if (!item.lastError && !item.aiProcessed) {
             item.lastError = msg;
             item.updatedAt = nowIso;
           }
@@ -1088,146 +1117,224 @@ export async function runNewsPipeline(opts: {
 
         for (const item of pendingCandidates.slice(0, budget)) {
           try {
-            const draft = await processNewsItemWithGemini(
-              {
-                keys: chain?.keys ?? [],
-                autoFailover: chain?.autoFailoverEnabled ?? true,
-                model: chain?.model || 'gemini-helium',
-                fallbackModels: chain?.fallbackModels,
-                cloudflareEnv: {
-                  CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID,
-                  CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_API_TOKEN,
-                },
-                cloudflareTextModel: routing?.cloudflareTextModel,
-                preferCloudflare,
-                autoFallbackProvider: allowCrossFallback,
-                sourceName: item.sourceName,
-                sourceUrl: item.sourceUrl,
-                originalTitle: item.originalTitle,
-                originalText: item.body || item.summary || item.originalTitle,
-                sourceCountryCode: item.countryCode || 'GLOBAL',
-                sourceRegion: item.region === 'unknown' ? 'global' : item.region,
-                additionalSources: item.additionalSources,
-                maxRetriesPerModel,
-                baseBackoffMs,
-                onKeyOutcome: async (keyId, outcome) => {
-                  await recordNewsKeyOutcome(env, keyId, outcome, authCtx).catch(() => undefined);
-                },
-              },
-              geminiCaller
-            );
+            // Hard server-side 24h freshness check before spending AI tokens or publishing
+            const itemTimeCheck = evaluateIraqPublishTime(item.publishedAt, config.timeFilter, nowMs);
+            if (!itemTimeCheck.accepted) {
+              queueItems = queueItems.filter((q) => q.id !== item.id);
+              queueItems.unshift({
+                ...item,
+                status: 'archived',
+                reviewReason: `رُفض تلقائياً قبل المعالجة/النشر: ${itemTimeCheck.reason}`,
+                nextRetryAt: null,
+                updatedAt: new Date().toISOString(),
+                revisions: appendItemRevision(item, {
+                  actor: 'system',
+                  action: 'archived',
+                  summary: `أرشفة تلقائية لعدم استيفاء شرط الـ24 ساعة: ${itemTimeCheck.reason}`,
+                }),
+              });
+              rejectedOld += 1;
+              continue;
+            }
 
-            const newsAiProvider = draft.usedKeyId === 'env_cloudflare' ? 'cloudflare' : 'gemini';
-            await recordAiOperation(
-              env,
-              {
-                provider: newsAiProvider,
-                model: draft.usedModel,
-                taskType: 'news',
-                surface: 'newsroom',
-                ok: true,
-                fallbackUsed: draft.fallbackUsed,
-              },
-              authCtx
-            ).catch(() => undefined);
-            await recordProviderOutcome(
-              env,
-              'text',
-              {
-                ok: true,
-                at: new Date().toISOString(),
-                provider: newsAiProvider,
-                model: draft.usedModel,
-                fallbackUsed: draft.fallbackUsed,
-              },
-              authCtx
-            ).catch(() => undefined);
-
-            processed += 1;
-
-            const postCov = evaluateNewsCoverage(config, {
-              countryCode: draft.countryCode,
-              region: draft.region,
-              governorateId: draft.governorateId,
-              category: draft.category,
+            let updated: NewsItem;
+            let draftRequiresReview = false;
+            let draftFactualOk = true;
+            let draftReviewReason: string | null = null;
+            let draftCategory = item.category;
+            let postCov = evaluateNewsCoverage(config, {
+              countryCode: item.countryCode,
+              region: item.region,
+              governorateId: item.governorateId,
+              category: item.category,
             });
-
-            const itemIsSensitive =
-              draft.isSensitive || config.coverage.sensitiveCategories.includes(draft.category);
-            const isBreaking = Boolean(item.isBreaking || draft.isBreaking);
-            const importanceScore = computeNewsImportanceScore(
-              {
-                region: draft.region,
-                isBreaking,
-                publishedAt: item.publishedAt,
-                additionalSourcesCount: item.additionalSources?.length ?? 0,
-                category: draft.category,
-              },
-              nowMs
+            let itemIsSensitive = Boolean(
+              item.isSensitive || config.coverage.sensitiveCategories.includes(item.category)
             );
 
-            // Protect long full-text articles against accidental AI shortening/condensing
-            const sourceBodyTrimmed = (item.body || '').trim();
-            const draftBodyTrimmed = (draft.body || '').trim();
-            const aiShortenedLongArticle =
-              sourceBodyTrimmed.length >= 600 &&
-              draftBodyTrimmed.length < Math.floor(sourceBodyTrimmed.length * 0.65);
-            const finalBody = aiShortenedLongArticle ? sourceBodyTrimmed : draftBodyTrimmed;
+            // Skip redundant AI call when an item already succeeded AI processing and only needs cover retry
+            if (item.aiProcessed && !item.coverPrepared) {
+              updated = { ...item, updatedAt: new Date().toISOString() };
+            } else {
+              if (!hasAnyAiProvider) continue;
+              const draft = await processNewsItemWithGemini(
+                {
+                  keys: chain?.keys ?? [],
+                  autoFailover: chain?.autoFailoverEnabled ?? true,
+                  model: chain?.model || 'gemini-helium',
+                  fallbackModels: chain?.fallbackModels,
+                  cloudflareEnv: {
+                    CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID,
+                    CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_API_TOKEN,
+                  },
+                  cloudflareTextModel: routing?.cloudflareTextModel,
+                  preferCloudflare,
+                  autoFallbackProvider: allowCrossFallback,
+                  openrouterConfig: orCred
+                    ? {
+                        enabled: orCred.enabled,
+                        apiKey: orCred.apiKey,
+                        maskedKey: orCred.maskedKey,
+                        keySource: orCred.keySource,
+                        priority: orCred.priority,
+                        primaryModel: orCred.primaryModel,
+                        fallbackModel: orCred.fallbackModel,
+                        allowPaidModels: orCred.allowPaidModels,
+                        dailyTokenLimit: orCred.dailyTokenLimit,
+                        totalTokens: orCred.totalTokens,
+                        taskModels: orCred.taskModels,
+                        caller: openrouterCaller,
+                        onUsage: async (outcome) => {
+                          await recordNewsOpenRouterUsage(env, outcome, authCtx).catch(() => undefined);
+                        },
+                      }
+                    : undefined,
+                  sourceName: item.sourceName,
+                  sourceUrl: item.sourceUrl,
+                  originalTitle: item.originalTitle,
+                  originalText: item.body || item.summary || item.originalTitle,
+                  sourceCountryCode: item.countryCode || 'GLOBAL',
+                  sourceRegion: item.region === 'unknown' ? 'global' : item.region,
+                  additionalSources: item.additionalSources,
+                  maxRetriesPerModel,
+                  baseBackoffMs,
+                  onKeyOutcome: async (keyId, outcome) => {
+                    await recordNewsKeyOutcome(env, keyId, outcome, authCtx).catch(() => undefined);
+                  },
+                },
+                geminiCaller
+              );
 
-            const aiRevNote = aiShortenedLongArticle
-              ? `معالجة Gemini عبر ${draft.usedModel} (تم الاحتفاظ بالنص الكامل الأصلي لمنع الاختصار).`
-              : draft.keyFailoverUsed
-              ? `معالجة Gemini عبر ${draft.usedModel} (تبديل تلقائي إلى ${draft.usedKeyLabel}).`
-              : `معالجة Gemini عبر ${draft.usedModel}.`;
+              const newsAiProvider =
+                draft.usedProvider === 'openrouter'
+                  ? 'openrouter'
+                  : draft.usedProvider === 'cloudflare' || draft.usedKeyId === 'env_cloudflare'
+                  ? 'cloudflare'
+                  : 'gemini';
+              await recordAiOperation(
+                env,
+                {
+                  provider: newsAiProvider,
+                  model: draft.usedModel,
+                  taskType: 'news',
+                  surface: 'newsroom',
+                  ok: true,
+                  fallbackUsed: draft.fallbackUsed,
+                },
+                authCtx
+              ).catch(() => undefined);
+              await recordProviderOutcome(
+                env,
+                'text',
+                {
+                  ok: true,
+                  at: new Date().toISOString(),
+                  provider: newsAiProvider,
+                  model: draft.usedModel,
+                  fallbackUsed: draft.fallbackUsed,
+                },
+                authCtx
+              ).catch(() => undefined);
 
-            // CRITICAL: Always preserve ORIGINAL publishedAt, publishedAtIraq, fullText*, video & galleryImages!
-            const updated: NewsItem = {
-              ...item,
-              title: draft.title,
-              summary: draft.summary,
-              body: finalBody,
-              fullTextLength: finalBody.length,
-              slug: slugifyNewsTitle(draft.title, item.sourceGuidHash.slice(0, 6)),
-              category: draft.category,
-              subcategory: draft.subcategory,
-              countryCode: draft.countryCode,
-              countryNameAr: getCountryNameAr(draft.countryCode),
-              region: draft.region,
-              governorateId: draft.governorateId,
-              governorateNameAr: getGovernorateNameAr(draft.governorateId),
-              keywords: draft.keywords,
-              factAttributions: draft.factAttributions.length > 0 ? draft.factAttributions : item.factAttributions,
-              imageAlt: draft.title,
-              imageUrl: item.imageUrl,
-              video: item.video,
-              galleryImages: item.galleryImages,
-              fullTextStatus: item.fullTextStatus,
-              fullTextSource: item.fullTextSource,
-              fullTextNote: item.fullTextNote,
-              sourceUpdatedAt: item.sourceUpdatedAt,
-              mediaExtractionError: item.mediaExtractionError,
-              isBreaking,
-              importanceScore,
-              isSensitive: itemIsSensitive,
-              aiProcessed: true,
-              aiModel: draft.usedModel,
-              aiAttempts: item.aiAttempts + 1,
-              lastError: null,
-              lastHttpStatus: 200,
-              nextRetryAt: null,
-              publishedAt: item.publishedAt,
-              publishedAtIraq: item.publishedAtIraq,
-              updatedAt: new Date().toISOString(),
-              revisions: appendItemRevision(item, {
-                actor: 'ai',
-                action: 'ai_processed',
-                summary: aiRevNote,
-              }),
-            };
+              processed += 1;
+
+              postCov = evaluateNewsCoverage(config, {
+                countryCode: draft.countryCode,
+                region: draft.region,
+                governorateId: draft.governorateId,
+                category: draft.category,
+              });
+
+              itemIsSensitive =
+                draft.isSensitive || config.coverage.sensitiveCategories.includes(draft.category);
+              draftRequiresReview = draft.requiresReview;
+              draftFactualOk = draft.factualCheckOk;
+              draftReviewReason = draft.reviewReason;
+              draftCategory = draft.category;
+              const isBreaking = Boolean(item.isBreaking || draft.isBreaking);
+              const importanceScore = computeNewsImportanceScore(
+                {
+                  region: draft.region,
+                  isBreaking,
+                  publishedAt: item.publishedAt,
+                  additionalSourcesCount: item.additionalSources?.length ?? 0,
+                  category: draft.category,
+                },
+                nowMs
+              );
+
+              // Protect long full-text articles against accidental AI shortening/condensing
+              const sourceBodyTrimmed = (item.body || '').trim();
+              const draftBodyTrimmed = (draft.body || '').trim();
+              const aiShortenedLongArticle =
+                sourceBodyTrimmed.length >= 600 &&
+                draftBodyTrimmed.length < Math.floor(sourceBodyTrimmed.length * 0.65);
+              const finalBody = aiShortenedLongArticle ? sourceBodyTrimmed : draftBodyTrimmed;
+
+              const providerLabel =
+                newsAiProvider === 'openrouter'
+                  ? 'OpenRouter'
+                  : newsAiProvider === 'cloudflare'
+                  ? 'Cloudflare Workers AI'
+                  : 'Gemini';
+              const aiRevNote = aiShortenedLongArticle
+                ? `معالجة ${providerLabel} عبر ${draft.usedModel} (تم الاحتفاظ بالنص الكامل الأصلي لمنع الاختصار).`
+                : draft.keyFailoverUsed
+                ? `معالجة ${providerLabel} عبر ${draft.usedModel} (تبديل تلقائي إلى ${draft.usedKeyLabel}).`
+                : `معالجة ${providerLabel} عبر ${draft.usedModel}.`;
+
+              // CRITICAL: Always preserve ORIGINAL publishedAt, publishedAtIraq, fullText*, video & galleryImages!
+              updated = {
+                ...item,
+                title: draft.title,
+                summary: draft.summary,
+                body: finalBody,
+                fullTextLength: finalBody.length,
+                slug: slugifyNewsTitle(draft.title, item.sourceGuidHash.slice(0, 6)),
+                category: draft.category,
+                subcategory: draft.subcategory,
+                countryCode: draft.countryCode,
+                countryNameAr: getCountryNameAr(draft.countryCode),
+                region: draft.region,
+                governorateId: draft.governorateId,
+                governorateNameAr: getGovernorateNameAr(draft.governorateId),
+                keywords: draft.keywords,
+                factAttributions: draft.factAttributions.length > 0 ? draft.factAttributions : item.factAttributions,
+                imageAlt: draft.title,
+                imageUrl: item.imageUrl,
+                video: item.video,
+                galleryImages: item.galleryImages,
+                fullTextStatus: item.fullTextStatus,
+                fullTextSource: item.fullTextSource,
+                fullTextNote: item.fullTextNote,
+                sourceUpdatedAt: item.sourceUpdatedAt,
+                mediaExtractionError: item.mediaExtractionError,
+                isBreaking,
+                importanceScore,
+                isSensitive: itemIsSensitive,
+                aiProcessed: true,
+                aiModel: draft.usedModel,
+                aiAttempts: item.aiAttempts + 1,
+                lastError: null,
+                lastHttpStatus: 200,
+                nextRetryAt: null,
+                publishedAt: item.publishedAt,
+                publishedAtIraq: item.publishedAtIraq,
+                updatedAt: new Date().toISOString(),
+                revisions: appendItemRevision(item, {
+                  actor: 'ai',
+                  action: 'ai_processed',
+                  summary: aiRevNote,
+                }),
+              };
+            }
+
+            // Use existing draft flags when AI was skipped for cover retry
+            const needsPostCovReject = postCov.decision === 'reject';
 
             queueItems = queueItems.filter((q) => q.id !== item.id);
 
-            if (postCov.decision === 'reject') {
+            if (needsPostCovReject) {
               updated.status = 'rejected';
               updated.reviewReason = postCov.reason;
               queueItems.unshift(updated);
@@ -1295,14 +1402,32 @@ export async function runNewsPipeline(opts: {
             const catBlockedAuto =
               Array.isArray(allowedAutoCats) &&
               allowedAutoCats.length > 0 &&
-              !allowedAutoCats.includes(draft.category);
+              !allowedAutoCats.includes(draftCategory);
 
             const completeness = isItemCompleteForAutoPublish(preparedItem);
+            const prePublishTimeCheck = evaluateIraqPublishTime(
+              preparedItem.publishedAt,
+              config.timeFilter,
+              nowMs
+            );
+
+            if (!prePublishTimeCheck.accepted) {
+              preparedItem.status = 'archived';
+              preparedItem.reviewReason = `مُنع النشر التلقائي: ${prePublishTimeCheck.reason}`;
+              preparedItem.revisions = appendItemRevision(preparedItem, {
+                actor: 'system',
+                action: 'archived',
+                summary: `أرشفة تلقائية قبل النشر لعدم استيفاء شرط الـ24 ساعة: ${prePublishTimeCheck.reason}`,
+              });
+              queueItems.unshift(preparedItem);
+              rejectedOld += 1;
+              continue;
+            }
 
             const needsReview =
               postCov.decision === 'review' ||
-              draft.requiresReview ||
-              !draft.factualCheckOk ||
+              draftRequiresReview ||
+              !draftFactualOk ||
               !completeness.ok ||
               (config.autoPublish.requireReviewForSensitive && itemIsSensitive) ||
               !config.autoPublish.autoPublishNormal ||
@@ -1313,7 +1438,7 @@ export async function runNewsPipeline(opts: {
               preparedItem.status = 'review';
               preparedItem.reviewReason =
                 postCov.reason ||
-                draft.reviewReason ||
+                draftReviewReason ||
                 (!completeness.ok
                   ? `الخبر غير مكتمل للنشر التلقائي: ${completeness.reason}`
                   : capReached
@@ -1339,7 +1464,7 @@ export async function runNewsPipeline(opts: {
               preparedItem.revisions = appendItemRevision(preparedItem, {
                 actor: 'system',
                 action: 'published',
-                summary: 'نشر تلقائي بعد اكتمال التحرير وتجهيز الغلاف والتحقق من التاريخ والمصدر.',
+                summary: 'نشر تلقائي بعد اكتمال التحرير وتجهيز الغلاف والتحقق من التاريخ والمصدر (ضمن 24 ساعة).',
               });
               publishedItems.unshift(preparedItem);
               published += 1;
@@ -1395,7 +1520,7 @@ export async function runNewsPipeline(opts: {
                 level: 'warning',
                 stage: 'ai',
                 httpStatus,
-                message: `توقفت معالجة بقية القائمة مؤقتاً بعد استنفاد جميع مفاتيح Gemini المتاحة (HTTP ${httpStatus}).`,
+                message: `توقفت معالجة بقية القائمة مؤقتاً بعد استنفاد جميع مزوّدي الذكاء الاصطناعي المتاحين (HTTP ${httpStatus}).`,
                 autoAction: 'حُفظت بقية الأخبار دون حذف وستُستأنف فور عودة الخدمة',
               });
               break;
@@ -1421,6 +1546,23 @@ export async function runNewsPipeline(opts: {
       );
       for (const rItem of readyItems) {
         if (dailyCap > 0 && publishedTodayCount >= dailyCap) break;
+        const freshCheck = evaluateIraqPublishTime(rItem.publishedAt, config.timeFilter, nowMs);
+        if (!freshCheck.accepted) {
+          queueItems = queueItems.filter((q) => q.id !== rItem.id);
+          queueItems.unshift({
+            ...rItem,
+            status: 'archived',
+            reviewReason: `مُنع النشر التلقائي (تجاوز 24 ساعة): ${freshCheck.reason}`,
+            updatedAt: new Date().toISOString(),
+            revisions: appendItemRevision(rItem, {
+              actor: 'system',
+              action: 'archived',
+              summary: `أرشفة تلقائية من قائمة الجاهز للنشر: ${freshCheck.reason}`,
+            }),
+          });
+          rejectedOld += 1;
+          continue;
+        }
         if (isDuplicateOfPublished(rItem, publishedItems)) continue;
         queueItems = queueItems.filter((q) => q.id !== rItem.id);
         const pub: NewsItem = {
@@ -1431,7 +1573,7 @@ export async function runNewsPipeline(opts: {
           revisions: appendItemRevision(rItem, {
             actor: 'system',
             action: 'published',
-            summary: 'نشر تلقائي من قائمة الجاهز للنشر.',
+            summary: 'نشر تلقائي من قائمة الجاهز للنشر بعد التحقق من شرط الـ24 ساعة.',
           }),
         };
         publishedItems.unshift(pub);
