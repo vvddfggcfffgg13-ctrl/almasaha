@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "include": ["/*"],
+  "exclude": [
+    "/assets/*",
+    "/editorial-covers/*",
+    "/almasaha-symbol-black.svg",
+    "/almasaha-symbol-ivory.svg",
+    "/almasaha-symbol-white.svg",
+    "/apple-touch-icon.png",
+    "/favicon-16x16.png",
+    "/favicon-32x32.png",
+    "/favicon-48x48.png",
+    "/favicon.ico",
+    "/favicon.svg",
+    "/icon-192.png",
+    "/icon-512.png",
+    "/og-image.png",
+    "/twitter-card.png",
+    "/robots.txt",
+    "/site.webmanifest",
+    "/googlebd860bd2dacb232e.html",
+    "/ac792f5ddcd13d4eecf577e4974dffb9.txt"
+  ]
+}

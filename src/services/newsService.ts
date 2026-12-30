@@ -141,8 +141,33 @@ export async function fetchPublicNews(filters?: {
   }
   if (filters?.q?.trim()) params.set('q', filters.q.trim());
   const qs = params.toString();
-  const res = await fetch(`/api/news${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
-  return parseJson<PublicNewsListResponse>(res, 'تعذّر تحميل أخبار المساحة حالياً.');
+  const targetUrl = `/api/news${qs ? `?${qs}` : ''}`;
+  let lastRes: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetchWithTimeout(
+        targetUrl,
+        { cache: 'no-store' },
+        15_000,
+        'انتهت مهلة تحميل أخبار المساحة. يرجى إعادة المحاولة.'
+      );
+      lastRes = res;
+      if (res.ok || (res.status !== 502 && res.status !== 503 && res.status !== 504)) {
+        return parseJson<PublicNewsListResponse>(res, 'تعذّر تحميل أخبار المساحة حالياً.');
+      }
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 700));
+        continue;
+      }
+    } catch (err) {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 700));
+        continue;
+      }
+      throw err;
+    }
+  }
+  return parseJson<PublicNewsListResponse>(lastRes!, 'تعذّر تحميل أخبار المساحة حالياً.');
 }
 
 export async function fetchPublicNewsDetail(slug: string): Promise<{

@@ -56,6 +56,7 @@ import {
   handleNewsQueuesRequest,
   handleNewsSchedulersRequest,
   handleNewsSourceTestRequest,
+  handlePublicNewsCoverImageRequest,
   handlePublicNewsCoverSvgRequest,
   handlePublicNewsDetailRequest,
   handlePublicNewsListRequest,
@@ -347,6 +348,25 @@ async function sendWebResponse(res: express.Response, webRes: Response): Promise
   webRes.headers.forEach((value, key) => {
     res.setHeader(key, value);
   });
+  if (
+    webRes.status === 204 ||
+    webRes.status === 304 ||
+    (webRes.status >= 300 && webRes.status < 400)
+  ) {
+    res.end();
+    return;
+  }
+  const contentType = (webRes.headers.get('content-type') || '').toLowerCase();
+  const isBinary =
+    (contentType.startsWith('image/') && !contentType.includes('svg')) ||
+    contentType.startsWith('application/octet-stream') ||
+    contentType.startsWith('audio/') ||
+    contentType.startsWith('video/');
+  if (isBinary) {
+    const buf = Buffer.from(await webRes.arrayBuffer());
+    res.send(buf);
+    return;
+  }
   const text = await webRes.text();
   res.send(text);
 }
@@ -936,6 +956,20 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر جلب قائمة نماذج OpenRouter.' });
+    }
+  });
+
+  // Public binary raster cover endpoint (must stay BEFORE /api/news/:slug)
+  app.get('/api/news/:slug/cover', async (req, res) => {
+    try {
+      const webRes = await handlePublicNewsCoverImageRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.slug
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(503).type('text/plain; charset=utf-8').send('Cover temporarily unavailable');
     }
   });
 

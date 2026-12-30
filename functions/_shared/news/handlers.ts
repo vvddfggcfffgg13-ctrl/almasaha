@@ -19,6 +19,7 @@ import {
   resolveCutoffMs,
   type NewsAdminOverview,
   type NewsCategoryId,
+  type NewsItem,
   type NewsRssSource,
 } from '../../../src/lib/newsTypes.ts';
 import { buildNewsCoverSvg } from './autoCover.ts';
@@ -91,14 +92,61 @@ import {
   type NewsRuntimeEnv,
 } from './vault.ts';
 
-function json(data: unknown, status = 200): Response {
+function json(
+  data: unknown,
+  status = 200,
+  cacheControl = 'no-store'
+): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
+      'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
     },
   });
+}
+
+const DATA_IMAGE_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i;
+
+/**
+ * Projects a published news item for lightweight public list responses.
+ * Offloads inline base64 `coverUrl` images to `/api/news/<slug>/cover` and omits
+ * heavy detail-only fields (`body`, `revisions`, `previousCoverUrl`, `factAttributions`)
+ * so `/api/news` stays fast and well below Cloudflare Pages memory/size limits.
+ */
+function projectPublicNewsListItem(item: NewsItem): Omit<NewsItem, 'body' | 'revisions' | 'previousCoverUrl' | 'factAttributions'> & { body: string } {
+  const {
+    body: _body,
+    revisions: _revisions,
+    previousCoverUrl: _previousCoverUrl,
+    factAttributions: _factAttributions,
+    coverUrl,
+    ...rest
+  } = item;
+
+  const trimmedCover = typeof coverUrl === 'string' ? coverUrl.trim() : '';
+  const projectedCoverUrl = trimmedCover
+    ? DATA_IMAGE_RE.test(trimmedCover)
+      ? `/api/news/${encodeURIComponent(item.slug || item.id)}/cover`
+      : trimmedCover
+    : coverUrl ?? null;
+
+  return {
+    ...rest,
+    coverUrl: projectedCoverUrl,
+    body: '',
+  };
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
 }
 
 function constantTimeEquals(a: string, b: string): boolean {
@@ -204,19 +252,37 @@ export async function handlePublicNewsListRequest(
     (!section || section === 'all') && (!category || category === 'all') && config.autoPublish.editorialBalance
   );
 
+  const total = items.length;
+  const rawLimit = Number(url.searchParams.get('limit') || '');
+  const rawOffset = Number(url.searchParams.get('offset') || '');
+  const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(200, Math.floor(rawLimit))
+      : 150;
+  const pagedItems = items.slice(offset, offset + limit);
+  const compactItems = pagedItems.map(projectPublicNewsListItem);
+
   const iraqNow = getIraqNowInfo();
   const cutoffInfo = resolveCutoffMs(config.timeFilter);
 
-  return json({
-    ok: true,
-    items,
-    total: items.length,
-    enabledCategories: config.coverage.enabledCategories,
-    scopes: config.coverage.scopes,
-    lastRunAt: config.lastRunAt,
-    iraqNowDisplay: iraqNow.display,
-    cutoffDisplay: cutoffInfo.cutoffDisplay,
-  });
+  return json(
+    {
+      ok: true,
+      items: compactItems,
+      total,
+      returned: compactItems.length,
+      offset,
+      hasMore: offset + compactItems.length < total,
+      enabledCategories: config.coverage.enabledCategories,
+      scopes: config.coverage.scopes,
+      lastRunAt: config.lastRunAt,
+      iraqNowDisplay: iraqNow.display,
+      cutoffDisplay: cutoffInfo.cutoffDisplay,
+    },
+    200,
+    'public, max-age=30, stale-while-revalidate=60'
+  );
 }
 
 export async function handlePublicNewsDetailRequest(
@@ -231,8 +297,55 @@ export async function handlePublicNewsDetailRequest(
   if (!item) return json({ ok: false, error: 'الخبر غير موجود أو تم أرشفته.' }, 404);
   const related = items
     .filter((i) => i.id !== item.id && (i.category === item.category || i.countryCode === item.countryCode))
-    .slice(0, 4);
-  return json({ ok: true, item, related });
+    .slice(0, 4)
+    .map(projectPublicNewsListItem);
+  return json(
+    { ok: true, item, related },
+    200,
+    'public, max-age=30, stale-while-revalidate=60'
+  );
+}
+
+export async function handlePublicNewsCoverImageRequest(
+  _request: Request,
+  env: NewsRuntimeEnv,
+  slug: string
+): Promise<Response> {
+  const decoded = decodeURIComponent(slug || '').trim();
+  if (!decoded) return new Response('Not found', { status: 404 });
+  const items = await readPublishedNewsItems(env);
+  const item = items.find((i) => i.slug === decoded || i.id === decoded);
+  if (!item) return new Response('Not found', { status: 404 });
+
+  const rawCover = (item.coverUrl || '').trim();
+  const dataMatch = DATA_IMAGE_RE.exec(rawCover);
+  if (dataMatch) {
+    const rawMime = dataMatch[1].toLowerCase();
+    const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+    const bytes = decodeBase64ToBytes(dataMatch[2]);
+    return new Response(bytes as unknown as BodyInit, {
+      status: 200,
+      headers: {
+        'Content-Type': mime,
+        'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+
+  if (/^https?:\/\//i.test(rawCover)) {
+    return Response.redirect(rawCover, 302);
+  }
+
+  const svg = buildNewsCoverSvg(item);
+  return new Response(svg, {
+    status: 200,
+    headers: {
+      'Content-Type': 'image/svg+xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
 }
 
 export async function handlePublicNewsCoverSvgRequest(
@@ -723,9 +836,6 @@ export async function handleNewsPipelineCronRequest(
   if (!config.engineEnabled) {
     return json({ ok: true, skipped: true, message: 'محرك غرفة الأخبار متوقف حالياً.' });
   }
-  if (!config.autoPublish.enabled) {
-    return json({ ok: true, skipped: true, message: 'النشر التلقائي معطّل في الإعدادات.' });
-  }
 
   let body: { mode?: string } = {};
   try {
@@ -751,10 +861,23 @@ export async function handleNewsPipelineCronRequest(
       ? body.mode
       : 'full';
 
+  // In manual mode (autoPublish.enabled = false or autoPublishNormal = false),
+  // fetching and AI processing MUST continue 24/7 so completed items land in Ready to Publish.
+  if (mode === 'publish_ready' && (!config.autoPublish.enabled || !config.autoPublish.autoPublishNormal)) {
+    return json({
+      ok: true,
+      skipped: true,
+      mode,
+      message: 'وضع النشر اليدوي مفعّل — بقيت الأخبار الجاهزة في تبويب «الجاهزة للنشر» بانتظار اعتمادك.',
+    });
+  }
+
   const summary = await runNewsPipeline({
     env,
     trigger: 'cron',
     mode,
+    timeBudgetMs: 32_000,
+    backfillLimit: mode === 'ingest_only' || mode === 'publish_ready' ? 0 : 2,
     geminiCaller,
   });
   return json(summary);

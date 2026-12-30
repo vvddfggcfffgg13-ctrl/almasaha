@@ -160,7 +160,8 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
         item.coverPrepared &&
         !item.isSensitive &&
         check.ok &&
-        (!item.reviewReason || /حد اليومي/.test(item.reviewReason));
+        (!item.reviewReason ||
+          /حد اليومي|بانتظار اعتماد المحرر|مسودة محفوظة/.test(item.reviewReason));
       if (isReady) {
         publicationReady.push(item);
       } else {
@@ -356,6 +357,7 @@ export async function runNewsPipeline(opts: {
   enricherFn?: typeof enrichNewsItemFromSource;
   mediaFinderFn?: typeof findMissingMediaForNewsItem;
   backfillLimit?: number;
+  timeBudgetMs?: number;
 }): Promise<PipelineRunSummary> {
   const {
     env,
@@ -373,7 +375,14 @@ export async function runNewsPipeline(opts: {
     enricherFn = enrichNewsItemFromSource,
     mediaFinderFn = findMissingMediaForNewsItem,
     backfillLimit = 2,
+    timeBudgetMs = 0,
   } = opts;
+
+  const runStartedWallMs = Date.now();
+  const hasTimeLeft = (reserveMs: number): boolean => {
+    if (!timeBudgetMs || timeBudgetMs <= 0) return true;
+    return Date.now() - runStartedWallMs < timeBudgetMs - reserveMs;
+  };
 
   const iraqNow = getIraqNowInfo(nowMs);
   const config = await readNewsConfig(env);
@@ -914,6 +923,14 @@ export async function runNewsPipeline(opts: {
       // Batched with small concurrency; video failures NEVER block text/image publishing.
       const ENRICH_BATCH_SIZE = 4;
       for (let i = 0; i < newlyQueuedItems.length; i += ENRICH_BATCH_SIZE) {
+        if (!hasTimeLeft(6_000)) {
+          logs = appendNewsLog(logs, {
+            level: 'warning',
+            stage: 'full_text',
+            message: `توقف إثراء النصوص الكاملة مؤقتاً لحماية المهلة الزمنية (${newlyQueuedItems.length - i} خبر ستُعالج بمقتطف RSS وتُستكمل لاحقاً).`,
+          });
+          break;
+        }
         const batch = newlyQueuedItems.slice(i, i + ENRICH_BATCH_SIZE);
         await Promise.allSettled(
           batch.map(async (item) => {
@@ -1016,6 +1033,20 @@ export async function runNewsPipeline(opts: {
         stage: 'time',
         message: `المرحلة 1 (الجلب والتحقق): مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · مرفوض بلا تاريخ ${rejectedNoDate} · مكرر مدموج ${duplicatesSkipped} · أضيف لقائمة Gemini ${queuedForAi} · نصوص كاملة ${fullTextFetched} · فيديوهات ${videosFound}.`,
       });
+
+      // Incremental checkpoint: persist newly discovered/accepted items BEFORE slow Phase 2 AI
+      // so a Worker/Pages timeout in Phase 2 can never wipe out Phase 1 progress.
+      config.lastRunAt = nowIso;
+      await writeNewsConfig(env, config, authCtx).catch((e) => {
+        console.error('[news-pipeline] Phase 1 config checkpoint failed:', e);
+      });
+      await writeNewsQueue(
+        env,
+        { items: queueItems, logs, runHistory: queue.runHistory ?? [], updatedAt: new Date().toISOString() },
+        authCtx
+      ).catch((e) => {
+        console.error('[news-pipeline] Phase 1 queue checkpoint failed:', e);
+      });
     }
 
     // Refresh lock heartbeat before Phase 2
@@ -1093,6 +1124,14 @@ export async function runNewsPipeline(opts: {
         const savedCoverTemplates = await readNewsCoverTemplates(env).catch(() => []);
 
         for (const item of pendingCandidates.slice(0, budget)) {
+          if (!hasTimeLeft(8_000)) {
+            logs = appendNewsLog(logs, {
+              level: 'info',
+              stage: 'ai',
+              message: `توقفت معالجة الذكاء الاصطناعي مؤقتاً ضمن المهلة الزمنية بعد معالجة ${processed} خبر، وحُفظت بقية العناصر بأمان للدورة القادمة.`,
+            });
+            break;
+          }
           try {
             // Hard server-side 24h freshness check before spending AI tokens or publishing
             const itemTimeCheck = evaluateIraqPublishTime(item.publishedAt, config.timeFilter, nowMs);
@@ -1215,13 +1254,23 @@ export async function runNewsPipeline(opts: {
 
               processed += 1;
 
+              const resolvedRegion =
+                draft.region !== 'unknown'
+                  ? draft.region
+                  : item.region && item.region !== 'unknown'
+                  ? item.region
+                  : 'unknown';
               const resolvedCountryCode =
-                draft.countryCode || (draft.region === 'global' ? 'GLOBAL' : null);
+                draft.countryCode ||
+                (resolvedRegion === item.region && item.countryCode ? item.countryCode : null) ||
+                (resolvedRegion === 'global' ? 'GLOBAL' : null);
+              const resolvedGovId =
+                draft.governorateId || (resolvedRegion === 'iraq' ? item.governorateId : null);
 
               postCov = evaluateNewsCoverage(config, {
                 countryCode: resolvedCountryCode,
-                region: draft.region,
-                governorateId: draft.governorateId,
+                region: resolvedRegion,
+                governorateId: resolvedGovId,
                 category: draft.category,
               });
 
@@ -1234,7 +1283,7 @@ export async function runNewsPipeline(opts: {
               const isBreaking = Boolean(item.isBreaking || draft.isBreaking);
               const importanceScore = computeNewsImportanceScore(
                 {
-                  region: draft.region,
+                  region: resolvedRegion,
                   isBreaking,
                   publishedAt: item.publishedAt,
                   additionalSourcesCount: item.additionalSources?.length ?? 0,
@@ -1273,11 +1322,11 @@ export async function runNewsPipeline(opts: {
                 slug: slugifyNewsTitle(draft.title, item.sourceGuidHash.slice(0, 6)),
                 category: draft.category,
                 subcategory: draft.subcategory,
-                countryCode: draft.countryCode,
-                countryNameAr: getCountryNameAr(draft.countryCode),
-                region: draft.region,
-                governorateId: draft.governorateId,
-                governorateNameAr: getGovernorateNameAr(draft.governorateId),
+                countryCode: resolvedCountryCode,
+                countryNameAr: getCountryNameAr(resolvedCountryCode),
+                region: resolvedRegion,
+                governorateId: resolvedGovId,
+                governorateNameAr: getGovernorateNameAr(resolvedGovId),
                 keywords: draft.keywords,
                 factAttributions: draft.factAttributions.length > 0 ? draft.factAttributions : item.factAttributions,
                 imageAlt: draft.title,
@@ -1316,9 +1365,20 @@ export async function runNewsPipeline(opts: {
 
             if (needsPostCovReject) {
               updated.status = 'rejected';
-              updated.reviewReason = postCov.reason;
+              updated.reviewReason = postCov.reason || 'مستبعد وفق قواعد التغطية بعد التحليل.';
+              updated.revisions = appendItemRevision(updated, {
+                actor: 'system',
+                action: 'rejected',
+                summary: `استبعاد تلقائي بعد التصنيف: ${updated.reviewReason}`,
+              });
               queueItems.unshift(updated);
               filteredOut += 1;
+              logs = appendNewsLog(logs, {
+                level: 'warning',
+                stage: 'config',
+                sourceName: updated.sourceName,
+                message: `استُبعد الخبر «${updated.title.slice(0, 48)}» بعد التحليل: ${updated.reviewReason}`,
+              });
               continue;
             }
 
@@ -1574,7 +1634,7 @@ export async function runNewsPipeline(opts: {
      * PHASE 3: PERIODIC IN-PLACE MEDIA BACKFILL FOR PUBLISHED ITEMS
      * NEVER re-publishes, NEVER duplicates, NEVER edits text, slug, or original date!
      * ========================================================================== */
-    if (backfillLimit > 0 && publishedItems.length > 0) {
+    if (backfillLimit > 0 && publishedItems.length > 0 && hasTimeLeft(6_000)) {
       const candidatesForBackfill = selectItemsForMediaBackfill(publishedItems, {
         limit: backfillLimit,
         nowMs,
@@ -1742,13 +1802,19 @@ export async function runNewsPipeline(opts: {
     config.lastRunSummary = summaryMsg;
     config.lastRunMetrics = metrics;
 
-    await writeNewsConfig(env, config, authCtx);
-    await writePublishedNewsItems(env, publishedItems, authCtx);
+    await writeNewsConfig(env, config, authCtx).catch((e) => {
+      console.error('[news-pipeline] final config save failed:', e);
+    });
+    await writePublishedNewsItems(env, publishedItems, authCtx).catch((e) => {
+      console.error('[news-pipeline] final published save failed:', e);
+    });
     await writeNewsQueue(
       env,
       { items: queueItems, logs, runHistory: nextRunHistory, updatedAt: finishedAtIso },
       authCtx
-    );
+    ).catch((e) => {
+      console.error('[news-pipeline] final queue save failed:', e);
+    });
 
     return {
       ok: !allSourcesFailed,

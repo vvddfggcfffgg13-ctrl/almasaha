@@ -938,12 +938,15 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
     typeof parsed.summary === 'string' && parsed.summary.trim() ? parsed.summary.trim().slice(0, 500) : '';
   const body = typeof parsed.body === 'string' && parsed.body.trim() ? parsed.body.trim().slice(0, 40_000) : '';
 
-  if (!title || !summary || !body) {
-    throw new NewsGeminiError('نتيجة Google Gemini غير مكتملة (ينقصها العنوان أو الملخص أو المحتوى).', {
-      httpStatus: 502,
-      retryable: true,
-      model: result.usedModel,
-    });
+  if (title.length < 5 || summary.length < 10 || body.length < 25) {
+    throw new NewsGeminiError(
+      'نتيجة الذكاء الاصطناعي غير مكتملة أو مقطوعة (العنوان أو الملخص أو المحتوى قصير جداً أو فارغ).',
+      {
+        httpStatus: 502,
+        retryable: true,
+        model: result.usedModel,
+      }
+    );
   }
 
   const category: NewsCategoryId = VALID_CATEGORY_IDS.includes(parsed.category as NewsCategoryId)
@@ -1015,7 +1018,7 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
     factAttributions,
     imageSearchQuery,
     isSensitive: Boolean(parsed.isSensitive || category === 'security'),
-    requiresReview: Boolean(parsed.requiresReview || !parsed.factualCheckOk || region === 'unknown'),
+    requiresReview: Boolean(parsed.requiresReview || !parsed.factualCheckOk),
     reviewReason:
       typeof parsed.reviewReason === 'string' && parsed.reviewReason.trim()
         ? parsed.reviewReason.trim().slice(0, 260)

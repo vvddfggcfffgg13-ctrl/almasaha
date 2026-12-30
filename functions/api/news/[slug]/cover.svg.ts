@@ -6,9 +6,17 @@ export const onRequestGet = async (context: {
   env: NewsRuntimeEnv;
   params: { slug?: string };
 }) => {
-  return handlePublicNewsCoverSvgRequest(
-    context.request,
-    context.env,
-    String(context.params?.slug || '')
-  );
+  try {
+    return await handlePublicNewsCoverSvgRequest(
+      context.request,
+      context.env,
+      String(context.params?.slug || '')
+    );
+  } catch (err) {
+    console.error('[api/news/[slug]/cover.svg] unhandled error:', err);
+    return new Response('Cover temporarily unavailable', {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
 };

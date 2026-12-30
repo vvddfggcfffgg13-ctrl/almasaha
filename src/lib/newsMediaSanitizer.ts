@@ -143,10 +143,14 @@ export interface CanonicalNewsCover {
 }
 
 const SAFE_RASTER_DATA_URL_RE = /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_INTERNAL_COVER_ROUTE_RE = /^\/api\/news\/[^/?#]+\/cover(?:\?[^#\s]*)?$/i;
 
 export function isValidCanonicalCoverUrl(raw: string | null | undefined): string | null {
   const s = (raw || '').trim();
   if (!s) return null;
+  if (SAFE_INTERNAL_COVER_ROUTE_RE.test(s)) {
+    return s;
+  }
   if (SAFE_RASTER_DATA_URL_RE.test(s) && s.length <= 3_500_000) {
     return s;
   }
@@ -155,7 +159,7 @@ export function isValidCanonicalCoverUrl(raw: string | null | undefined): string
 
 /**
  * Single source of truth for news covers across Admin, Public cards, detail views, and OG tags.
- * Order: custom non-SVG coverUrl (incl. saved raster data:image from Cover Studio)
+ * Order: custom non-SVG coverUrl (incl. saved raster data:image or /api/news/<slug>/cover)
  *        -> sanitized source imageUrl -> unified ALMASAHA branded SVG plate.
  */
 export function resolveCanonicalNewsCover(item: {

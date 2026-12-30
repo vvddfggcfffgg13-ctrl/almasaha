@@ -2,11 +2,14 @@
  * Cloudflare Cron Trigger Worker for ALMASAHA NEWS.
  * Autonomous 24/7 dispatcher that runs independently of any browser or admin panel.
  *
- * Schedule in wrangler.toml: every 6 minutes (`* /6 * * * *`).
- *   - Every 12 minutes (minute % 12 < 6): runs `full` (ingest + process_ai + media + publish).
- *   - Alternate ticks: runs `retry_queue` + `publish_ready` so delayed items never stall.
- *   - Every ~30 minutes: triggers `archive_restore` batch for missing old/archive images.
- *   - Every ~6 hours (hour % 6 === 0 && minute < 6): triggers `image_health` check.
+ * Schedule in wrangler.toml: every 15 minutes (`* /15 * * * *`).
+ * Each tick dispatches decoupled phases sequentially so every Pages Function call
+ * stays safely within Cloudflare execution limits and checkpoints its own progress:
+ *   1. `ingest_only`   -> Fetches active RSS feeds, enforces strict 24h Baghdad freshness, saves queue.
+ *   2. `process_ai`    -> Processes pending/retry queue items with AI + prepares editorial covers.
+ *   3. `publish_ready` -> Publishes eligible items in Auto mode (keeps them in Ready in Manual mode).
+ *   4. Every 30 min    -> `archive_restore` batch for missing archive images.
+ *   5. Every 6 hours   -> `image_health` check on published items.
  *
  * Required secrets in Cloudflare Worker settings:
  *   - SITE_URL: e.g. https://almasaha.pages.dev
@@ -36,7 +39,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function dispatchMode(baseUrl: string, secret: string, mode: CronMode): Promise<void> {
+async function dispatchMode(baseUrl: string, secret: string, mode: CronMode): Promise<boolean> {
   const maxAttempts = 3;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const controller = new AbortController();
@@ -54,8 +57,11 @@ async function dispatchMode(baseUrl: string, secret: string, mode: CronMode): Pr
       const snippet = (await res.text().catch(() => '')).slice(0, 400);
       console.log(`ALMASAHA News Cron [${mode}] status:`, res.status, snippet);
 
-      if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) {
-        return;
+      if (res.ok) {
+        return true;
+      }
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+        return false;
       }
       if (attempt < maxAttempts - 1) {
         await sleep(backoffWithJitter(attempt));
@@ -69,6 +75,7 @@ async function dispatchMode(baseUrl: string, secret: string, mode: CronMode): Pr
       clearTimeout(timer);
     }
   }
+  return false;
 }
 
 export default {
@@ -89,8 +96,11 @@ export default {
     const minute = now.getUTCMinutes();
     const hour = now.getUTCHours();
 
-    const modes: CronMode[] = ['full'];
+    const modes: CronMode[] = ['ingest_only', 'process_ai', 'publish_ready'];
 
+    if (minute % 30 < 15) {
+      modes.push('archive_restore');
+    }
     if (hour % 6 === 0 && minute < 15) {
       modes.push('image_health');
     }

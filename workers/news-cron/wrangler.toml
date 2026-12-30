@@ -4,7 +4,7 @@ compatibility_date = "2026-01-01"
 
 [triggers]
 # Fires every 15 minutes (matching default Newsroom interval):
-#   - Every 15 minutes runs full pipeline (ingest -> AI -> covers -> publish)
+#   - Every 15 minutes runs decoupled sequence: ingest_only -> process_ai -> publish_ready
 #   - Every 30 minutes (minute 0 or 30) runs archive_restore batch
 #   - Every 6 hours runs published image health check
 crons = ["*/15 * * * *"]

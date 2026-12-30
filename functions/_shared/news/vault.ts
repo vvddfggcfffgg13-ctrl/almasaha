@@ -343,6 +343,9 @@ async function writeSiteSetting(
       ...(authCtx?.userId ? { updated_by: authCtx.userId } : {}),
     }),
   });
+  if (!res.ok) {
+    console.error(`[news-vault] writeSiteSetting(${key}) failed: HTTP ${res.status}`);
+  }
   return res.ok;
 }
 
@@ -405,6 +408,9 @@ async function writeAuditSnapshot(
       details,
     }),
   });
+  if (!res.ok) {
+    console.error(`[news-vault] writeAuditSnapshot(${entityType}/${entityId}) failed: HTTP ${res.status}`);
+  }
   return res.ok;
 }
 
@@ -589,17 +595,20 @@ export async function readNewsQueue(
   env: NewsRuntimeEnv,
   authCtx?: VaultAuthContext
 ): Promise<NewsQueuePayload> {
+  let kvQueue: NewsQueuePayload | null = null;
+  let dbQueue: NewsQueuePayload | null = null;
+
   const kv = getKv(env);
   if (kv) {
     try {
       const raw = await kv.get(KV_NEWS_QUEUE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<NewsQueuePayload>;
-        return {
+        kvQueue = {
           items: Array.isArray(parsed.items) ? parsed.items : [],
           logs: Array.isArray(parsed.logs) ? parsed.logs : [],
           runHistory: Array.isArray(parsed.runHistory) ? parsed.runHistory : [],
-          updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+          updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date(0).toISOString(),
         };
       }
     } catch {
@@ -610,16 +619,28 @@ export async function readNewsQueue(
     const snap = await readAuditSnapshot(env, AUDIT_NEWS_QUEUE_ENTITY, AUDIT_NEWS_QUEUE_ID, authCtx);
     if (snap.found && snap.details?.queue) {
       const q = snap.details.queue as Partial<NewsQueuePayload>;
-      return {
+      dbQueue = {
         items: Array.isArray(q.items) ? q.items : [],
         logs: Array.isArray(q.logs) ? q.logs : [],
         runHistory: Array.isArray(q.runHistory) ? q.runHistory : [],
-        updatedAt: typeof q.updatedAt === 'string' ? q.updatedAt : new Date().toISOString(),
+        updatedAt: typeof q.updatedAt === 'string' ? q.updatedAt : new Date(0).toISOString(),
       };
     }
   } catch {
     // Ignore
   }
+
+  if (kvQueue && dbQueue) {
+    const kvMs = Date.parse(kvQueue.updatedAt);
+    const dbMs = Date.parse(dbQueue.updatedAt);
+    if (Number.isFinite(dbMs) && (!Number.isFinite(kvMs) || dbMs >= kvMs)) {
+      return dbQueue;
+    }
+    return kvQueue;
+  }
+  if (dbQueue) return dbQueue;
+  if (kvQueue) return kvQueue;
+
   return memNewsQueue
     ? {
         items: [...memNewsQueue.items],

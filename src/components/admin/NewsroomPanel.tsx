@@ -412,7 +412,7 @@ export function NewsroomPanel() {
           ...overview.config.timeFilter,
           mode: 'dynamic_now' as const,
           customCutoffIso: '',
-          maxAgeHours: 24,
+          dynamicWindowHours: 24,
           rejectMissingDate: true,
         },
         autoPublish: {
@@ -939,7 +939,13 @@ export function NewsroomPanel() {
               { label: 'الحديثة المقبولة (<24س)', value: s.timeAccepted },
               { label: 'القديمة المرفوضة (>24س)', value: s.rejectedOld },
               { label: 'قيد المعالجة', value: s.pendingAi },
-              { label: 'الجاهزة للنشر', value: s.review },
+              {
+                label:
+                  (s.reviewOnlyCount ?? 0) > 0
+                    ? `الجاهزة للنشر (ومراجعة: ${s.reviewOnlyCount})`
+                    : 'الجاهزة للنشر',
+                value: s.publicationReadyCount ?? s.review,
+              },
               { label: 'المنشورة تلقائياً', value: s.autoPublishedCount ?? 0 },
               { label: 'المنشورة يدوياً', value: s.manualPublishedCount ?? 0 },
               { label: 'إجمالي المنشور', value: s.published },
