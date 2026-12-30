@@ -170,6 +170,8 @@ import {
 } from '../components/admin/ui/AdminUI';
 import { PoemListItem } from '../components/admin/PoemListItem';
 import { BatchEnrichmentPanel } from '../components/admin/BatchEnrichmentPanel';
+import { FactCheckAuditCenter } from '../components/admin/FactCheckAuditCenter';
+import { DraftsResetManager } from '../components/admin/DraftsResetManager';
 import { BulkActionBar } from '../components/admin/BulkActionBar';
 import { BulkPublishModal } from '../components/admin/BulkPublishModal';
 import { evaluateArticleEligibility } from '../lib/publishEligibility';
@@ -500,10 +502,11 @@ export function AdminDashboard() {
   const [archiveFilters, setArchiveFilters] = useState<ContentFilterState>(() =>
     createInitialFilterState({ status: 'archived' })
   );
-  const [reviewKindTab, setReviewKindTab] = useState<'articles' | 'poems' | 'enrich'>('articles');
+  const [reviewKindTab, setReviewKindTab] = useState<'articles' | 'poems' | 'enrich' | 'audit'>('articles');
   const [encyclopediaPoets, setEncyclopediaPoets] = useState<PoetRecord[]>([]);
   const [selectedContentIds, setSelectedContentIds] = useState<Set<string>>(new Set());
   const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
+  const [draftsResetOpen, setDraftsResetOpen] = useState(false);
 
   const toggleSelectedContent = (id: string) => {
     setSelectedContentIds((prev) => {
@@ -2916,6 +2919,7 @@ export function AdminDashboard() {
                       { id: 'articles', label: 'المقالات', count: isSectionLoaded('articles') ? articlesInReview.length : undefined },
                       { id: 'poems', label: 'القصائد', count: isSectionLoaded('articles') ? poemsInReview.length : undefined },
                       ...(isEditorOrHigher(role) ? [{ id: 'enrich' as const, label: 'استكمال النواقص' }] : []),
+                      ...(isEditorOrHigher(role) ? [{ id: 'audit' as const, label: 'تدقيق الحقائق' }] : []),
                     ]}
                   />
                 }
@@ -2923,6 +2927,17 @@ export function AdminDashboard() {
 
               {reviewKindTab === 'enrich' && isEditorOrHigher(role) ? (
                 <BatchEnrichmentPanel />
+              ) : reviewKindTab === 'audit' && isEditorOrHigher(role) ? (
+                <FactCheckAuditCenter
+                  articles={articles}
+                  onNavigateTab={(target) => {
+                    if (target === 'works') {
+                      setTab('poets');
+                    } else {
+                      setTab(target);
+                    }
+                  }}
+                />
               ) : (
                 <>
                   <ContentFilterBar
@@ -2987,15 +3002,27 @@ export function AdminDashboard() {
                 description="تابع مسوداتك وأعمالك قيد الإعداد قبل إرسالها للمراجعة أو نشرها."
                 icon={<FileEdit className="w-5 h-5" />}
                 actions={
-                  <AdminSegmentedControl
-                    ariaLabel="نوع المسودات"
-                    value={draftKindTab}
-                    onChange={setDraftKindTab}
-                    options={[
-                      { id: 'articles', label: 'مسودات المقالات', count: isSectionLoaded('articles') ? articleDrafts.length : undefined },
-                      { id: 'poems', label: 'مسودات القصائد', count: isSectionLoaded('articles') ? poemDrafts.length : undefined },
-                    ]}
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <AdminSegmentedControl
+                      ariaLabel="نوع المسودات"
+                      value={draftKindTab}
+                      onChange={setDraftKindTab}
+                      options={[
+                        { id: 'articles', label: 'مسودات المقالات', count: isSectionLoaded('articles') ? articleDrafts.length : undefined },
+                        { id: 'poems', label: 'مسودات القصائد', count: isSectionLoaded('articles') ? poemDrafts.length : undefined },
+                      ]}
+                    />
+                    {isAdminOrFounder(role) && (
+                      <AdminButton
+                        variant="danger"
+                        size="sm"
+                        icon={<Trash2 className="w-3.5 h-3.5" />}
+                        onClick={() => setDraftsResetOpen(true)}
+                      >
+                        تصفير المسودات (بنسخة احتياطية)
+                      </AdminButton>
+                    )}
+                  </div>
                 }
               />
               {((isEditorOrHigher(role) && draftKindTab === 'articles' && user && (showImportBatchBtn('b1') || showImportBatchBtn('b2') || showImportBatchBtn('b3') || showImportBatchBtn('b4') || showImportBatchBtn('poetry25'))) ||
@@ -4726,6 +4753,19 @@ export function AdminDashboard() {
           return { published, failed, errors };
         }}
       />
+
+      {isAdminOrFounder(role) && (
+        <DraftsResetManager
+          open={draftsResetOpen}
+          onClose={() => setDraftsResetOpen(false)}
+          actorId={user.id}
+          articles={articles}
+          onResetComplete={async () => {
+            await loadData();
+            toast('تم تحديث لوحة المسودات بعد تنفيذ عملية التصفير الآمنة.', 'success');
+          }}
+        />
+      )}
       </div>
     </div>
   );

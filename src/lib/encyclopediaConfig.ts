@@ -242,17 +242,21 @@ export function buildWorkDedupKey(ownerType: WorkOwnerType, ownerKey: string, ti
  */
 export function isPrimarilyPoetCandidate(text: string): boolean {
   const lower = (text || '').toLowerCase();
-  const hasPoetSignal = /\b(poet|poetess|lyricist)\b|شاعر|شاعرة|شعراء/.test(lower);
+  const sanitized = lower.replace(
+    /(?:غن[ّي]ى|تغن[ّي]ى|أد[ّي]ى|لح[ّ]ن|غناء|تلحين|أداء|مغني|مؤدي)\s+(?:ال)?(?:قصائد|شعر|أشعار|أغاني|كلمات)/g,
+    ' '
+  );
+  const hasPoetSignal = /\b(poet|poetess|lyricist)\b|شاعر|شاعرة|شعراء/.test(sanitized);
   if (!hasPoetSignal) return false;
   const hasStrongerNonPoetSignal =
-    /\b(philosopher|scientist|physicist|chemist|mathematician|physician|historian|politician|president|prime minister|minister|king|caliph|sultan|emperor|general|filmmaker|director|actor|actress|composer|musician|singer|painter|sculptor|novelist|journalist|economist|sociologist)\b|فيلسوف|مفكر|عالم|فيزيائي|كيميائي|رياضي|طبيب|مؤرخ|سياسي|رئيس|وزير|ملك|خليفة|سلطان|مخرج|ممثل|موسيقي|ملحن|مغني|رسام|نحات|تشكيلي|روائي|صحفي|إعلامي|اقتصادي|عالم اجتماع/.test(
-      lower
+    /\b(philosopher|scientist|physicist|chemist|mathematician|physician|historian|politician|president|prime minister|minister|king|caliph|sultan|emperor|general|filmmaker|director|actor|actress|composer|musician|singer|vocalist|performer|painter|sculptor|novelist|journalist|economist|sociologist)\b|فيلسوف|مفكر|عالم|فيزيائي|كيميائي|رياضي|طبيب|مؤرخ|سياسي|رئيس|وزير|ملك|خليفة|سلطان|مخرج|ممثل|موسيقي|ملحن|مغن[ٍي]|مغنية|مطرب|مطربة|منشد|عازف|فنان|فنانة|غناء|أغاني|رسام|نحات|تشكيلي|روائي|صحفي|إعلامي|اقتصادي|عالم اجتماع/.test(
+      sanitized
     );
   // If poet appears BEFORE any non-poet role in the opening clause, treat as poet
-  const opening = lower.slice(0, 140);
+  const opening = sanitized.slice(0, 140);
   const poetIdx = opening.search(/شاعر|شاعرة|\bpoet\b|\bpoetess\b/);
   const nonPoetIdx = opening.search(
-    /فيلسوف|مفكر|عالم|فيزيائي|كيميائي|رياضي|طبيب|مؤرخ|سياسي|رئيس|وزير|ملك|خليفة|سلطان|مخرج|ممثل|موسيقي|ملحن|مغني|رسام|نحات|تشكيلي|روائي|صحفي|إعلامي|اقتصادي|\bphilosopher\b|\bscientist\b|\bhistorian\b|\bpolitician\b|\bpresident\b|\bdirector\b|\bactor\b|\bcomposer\b|\bpainter\b|\bnovelist\b|\bjournalist\b/
+    /فيلسوف|مفكر|عالم|فيزيائي|كيميائي|رياضي|طبيب|مؤرخ|سياسي|رئيس|وزير|ملك|خليفة|سلطان|مخرج|ممثل|موسيقي|ملحن|مغن[ٍي]|مغنية|مطرب|مطربة|منشد|عازف|فنان|فنانة|غناء|أغاني|رسام|نحات|تشكيلي|روائي|صحفي|إعلامي|اقتصادي|\bphilosopher\b|\bscientist\b|\bhistorian\b|\bpolitician\b|\bpresident\b|\bdirector\b|\bactor\b|\bactress\b|\bcomposer\b|\bmusician\b|\bsinger\b|\bvocalist\b|\bperformer\b|\bpainter\b|\bnovelist\b|\bjournalist\b/
   );
   if (!hasStrongerNonPoetSignal) return true;
   if (poetIdx >= 0 && (nonPoetIdx < 0 || poetIdx < nonPoetIdx)) return true;

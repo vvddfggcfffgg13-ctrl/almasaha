@@ -290,12 +290,31 @@ export function classifyFigureTaxonomy(input: {
   // Only inspect explicit role statement + opening 180 chars of shortBio (avoids false positives from passing mentions)
   const openingText = `${input.roleText || ''} ${(input.shortBio || '').slice(0, 180)}`.toLowerCase();
 
-  // Check primary poet guard (strict separation)
-  const hasPoetQidFirst = qids.has('Q49757') && !qids.has('Q6625963') && !qids.has('Q4964182') && !qids.has('Q201788') && !qids.has('Q82955') && !qids.has('Q901') && !qids.has('Q39631') && !qids.has('Q169470');
-  const firstClause = openingText.slice(0, 110);
-  const poetIdx = firstClause.search(/شاعر|شاعرة|\bpoet\b|\bpoetess\b/);
-  const strongOtherIdx = firstClause.search(
-    /فيلسوف|مفكر|عالم|فيزيائي|كيميائي|رياضي|طبيب|مؤرخ|سياسي|رئيس|وزير|ملك|خليفة|مخرج|ممثل|موسيقي|ملحن|رسام|نحات|تشكيلي|روائي|صحفي|إعلامي|لاعب|مدرب|فقيه|عالم دين|\bphilosopher\b|\bscientist\b|\bhistorian\b|\bpolitician\b|\bpresident\b|\bdirector\b|\bactor\b|\bcomposer\b|\bpainter\b|\bnovelist\b|\bjournalist\b|\bfootballer\b/
+  // Check primary poet guard (strict separation — singers/composers/performers of poetry are NOT poets)
+  const hasPoetQidFirst =
+    qids.has('Q49757') &&
+    !qids.has('Q6625963') && // novelist
+    !qids.has('Q4964182') && // philosopher
+    !qids.has('Q201788') && // historian
+    !qids.has('Q82955') && // politician
+    !qids.has('Q901') && // scientist
+    !qids.has('Q39631') && // physician
+    !qids.has('Q169470') && // physicist
+    !qids.has('Q177220') && // singer
+    !qids.has('Q639669') && // musician
+    !qids.has('Q36834') && // composer
+    !qids.has('Q33999') && // actor
+    !qids.has('Q2526255') && // film director
+    !qids.has('Q483501'); // artist
+  const firstClause = openingText.slice(0, 140);
+  // Strip performing/composing references to other people's poetry before checking poet tokens
+  const clauseWithoutPerformedPoetry = firstClause.replace(
+    /(?:غن[ّي]ى|تغن[ّي]ى|أد[ّي]ى|لح[ّ]ن|غناء|تلحين|أداء|مغني|مؤدي)\s+(?:ال)?(?:قصائد|شعر|أشعار|أغاني|كلمات)/g,
+    ' '
+  );
+  const poetIdx = clauseWithoutPerformedPoetry.search(/شاعر|شاعرة|\bpoet\b|\bpoetess\b/);
+  const strongOtherIdx = clauseWithoutPerformedPoetry.search(
+    /فيلسوف|مفكر|عالم|فيزيائي|كيميائي|رياضي|طبيب|مؤرخ|سياسي|رئيس|وزير|ملك|خليفة|مخرج|ممثل|موسيقي|ملحن|مغن[ٍي]|مغنية|مطرب|مطربة|منشد|عازف|فنان|فنانة|غناء|أغاني|أغنية|رسام|نحات|تشكيلي|روائي|صحفي|إعلامي|لاعب|مدرب|فقيه|عالم دين|\bphilosopher\b|\bscientist\b|\bhistorian\b|\bpolitician\b|\bpresident\b|\bdirector\b|\bactor\b|\bactress\b|\bcomposer\b|\bmusician\b|\bsinger\b|\bvocalist\b|\bperformer\b|\bpainter\b|\bnovelist\b|\bjournalist\b|\bfootballer\b/
   );
   const rejectedAsPrimaryPoet =
     hasPoetQidFirst || (poetIdx >= 0 && (strongOtherIdx < 0 || poetIdx < strongOtherIdx));
