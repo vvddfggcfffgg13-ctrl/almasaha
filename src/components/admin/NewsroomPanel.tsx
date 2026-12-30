@@ -667,13 +667,17 @@ export function NewsroomPanel() {
           {sanitizeNewsPlainText(item.title)}
         </h4>
 
-        {(item.lastError || item.reviewReason) && mode !== 'published' && (
+        {(item.reviewReason || item.lastError) && mode !== 'published' && (
           <p
             className={`text-[11px] leading-relaxed ${
-              item.lastError ? 'text-rose-700 dark:text-rose-400' : 'text-amber-700 dark:text-amber-400'
+              item.status === 'pending_ai' && item.lastError
+                ? 'text-rose-700 dark:text-rose-400'
+                : 'text-amber-700 dark:text-amber-400'
             }`}
           >
-            {item.lastError || item.reviewReason}
+            {item.status === 'review'
+              ? item.reviewReason || item.lastError
+              : item.lastError || item.reviewReason}
           </p>
         )}
 

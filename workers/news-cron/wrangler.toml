@@ -1,6 +1,9 @@
-name = "almasaha-news-cron"
+name = "almasaha"
 main = "index.ts"
 compatibility_date = "2026-01-01"
+
+[observability]
+enabled = true
 
 [triggers]
 # Fires every 5 minutes for continuous 24/7 autonomous Newsroom operation:

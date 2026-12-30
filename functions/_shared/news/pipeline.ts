@@ -599,8 +599,10 @@ export async function runNewsPipeline(opts: {
      * Never depends on Gemini availability! Respects per-source cooldown/backoff.
      * ========================================================================== */
     if (mode === 'full' || mode === 'ingest_only') {
-      const activeSources = config.sources
-        .filter((s) => isSourceMatchingCoverage(config, s))
+      const coverageMatchingSources = config.sources.filter((s) => isSourceMatchingCoverage(config, s));
+      const skippedCoverageCount = Math.max(0, config.sources.filter((s) => s.enabled && !s.excluded).length - coverageMatchingSources.length);
+      let skippedCooldownCount = 0;
+      const activeSources = coverageMatchingSources
         .filter((s) => {
           if (trigger === 'manual') return true;
           if (!s.cooldownUntil) return true;
@@ -610,9 +612,18 @@ export async function runNewsPipeline(opts: {
             s.lastAutoAction = 'انتهت فترة التهدئة وأُعيد تفعيل المصدر تلقائياً';
             return true;
           }
+          skippedCooldownCount += 1;
           return false;
         })
         .sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
+
+      if (skippedCoverageCount > 0 || skippedCooldownCount > 0) {
+        logs = appendNewsLog(logs, {
+          level: 'info',
+          stage: 'rss',
+          message: `اختيار المصادر: ستُفحص ${activeSources.length} من أصل ${config.sources.length} مصدر (خارج نطاق التغطية: ${skippedCoverageCount} · في فترة تهدئة: ${skippedCooldownCount}).`,
+        });
+      }
 
       const fetchResults = await Promise.allSettled(
         activeSources.map(async (source) => {
@@ -1036,7 +1047,9 @@ export async function runNewsPipeline(opts: {
 
       // Incremental checkpoint: persist newly discovered/accepted items BEFORE slow Phase 2 AI
       // so a Worker/Pages timeout in Phase 2 can never wipe out Phase 1 progress.
-      config.lastRunAt = nowIso;
+      if (sourcesSucceeded > 0 || queuedForAi > 0) {
+        config.lastRunAt = nowIso;
+      }
       await writeNewsConfig(env, config, authCtx).catch((e) => {
         console.error('[news-pipeline] Phase 1 config checkpoint failed:', e);
       });
@@ -1418,6 +1431,8 @@ export async function runNewsPipeline(opts: {
 
             const preparedItem: NewsItem = {
               ...coverRes.item,
+              lastError: null,
+              nextRetryAt: null,
               revisions: appendItemRevision(coverRes.item, {
                 actor: 'system',
                 action: 'cover_prepared',
@@ -1481,12 +1496,18 @@ export async function runNewsPipeline(opts: {
                 draftReviewReason ||
                 (!completeness.ok
                   ? `الخبر غير مكتمل للنشر التلقائي: ${completeness.reason}`
+                  : !draftFactualOk
+                  ? 'لم يؤكد الفحص الآلي مطابقة جميع الوقائع للمصدر الأصلي — أُحيل للمراجعة البشرية.'
+                  : draftRequiresReview
+                  ? 'أوصى المحرك التحريري بمراجعة الخبر قبل النشر.'
                   : capReached
                   ? `تم بلوغ الحد اليومي للنشر التلقائي (${dailyCap}). أُرسل الخبر للمراجعة اليدوية.`
                   : catBlockedAuto
                   ? 'هذا القسم مضبوط على المراجعة قبل النشر التلقائي.'
                   : itemIsSensitive
                   ? 'خبر حساس (سياسة/أمن) بانتظار المراجعة البشرية.'
+                  : !config.autoPublish.autoPublishNormal
+                  ? 'وضع النشر اليدوي مفعّل — بانتظار اعتماد المحرر قبل النشر.'
                   : 'بانتظار اعتماد المحرر قبل النشر.');
               queueItems.unshift(preparedItem);
               sentToReview += 1;
@@ -1802,7 +1823,14 @@ export async function runNewsPipeline(opts: {
 
     const nextRunHistory = [historyEntry, ...(queue.runHistory ?? [])].slice(0, 40);
 
-    config.lastRunAt = nowIso;
+    const didRealExecution =
+      !allSourcesFailed &&
+      (mode === 'full' || mode === 'ingest_only'
+        ? sourcesSucceeded > 0 || processed > 0 || published > 0 || queuedForAi > 0
+        : processed > 0 || published > 0 || discovered > 0);
+    if (didRealExecution) {
+      config.lastRunAt = nowIso;
+    }
     config.lastRunSummary = summaryMsg;
     config.lastRunMetrics = metrics;
 
