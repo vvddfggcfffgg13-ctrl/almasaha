@@ -363,6 +363,8 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
 function buildEncyclopediaRuntimeEnv() {
   return {
     ...buildRuntimeEnv(),
+    GOOGLE_BOOKS_API_KEY: process.env.GOOGLE_BOOKS_API_KEY,
+    WORLDCAT_API_KEY: process.env.WORLDCAT_API_KEY,
     ENCYCLOPEDIA_CRON_SECRET: process.env.ENCYCLOPEDIA_CRON_SECRET,
   };
 }

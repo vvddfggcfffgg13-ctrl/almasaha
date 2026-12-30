@@ -1,15 +1,13 @@
 import React from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { SiteSettingsProvider } from './contexts/SiteSettingsContext';
 import { SiteControlProvider } from './contexts/SiteControlContext';
-import { AudioPlayerProvider } from './contexts/AudioPlayerContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { AiStatusProvider } from './contexts/AiStatusContext';
 import { MainLayout } from './components/layout/MainLayout';
 import { SectionGuard } from './components/layout/SectionGuard';
-import { GlobalAudioDock } from './components/layout/GlobalAudioDock';
 import { HomePage } from './pages/HomePage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { ArticlePage } from './pages/ArticlePage';
@@ -24,10 +22,6 @@ import { WorkDetailPage } from './pages/WorkDetailPage';
 import { SubmitPoemPage } from './pages/SubmitPoemPage';
 import { AuthorsPage } from './pages/AuthorsPage';
 import { AuthorProfilePage } from './pages/AuthorProfilePage';
-import { PodcastsPage } from './pages/PodcastsPage';
-import { PodcastEpisodeDetailPage } from './pages/PodcastEpisodeDetailPage';
-import { AudioWorksPage } from './pages/AudioWorksPage';
-import { AudioWorkDetailPage } from './pages/AudioWorkDetailPage';
 import { VideosPage } from './pages/VideosPage';
 import { VideoDetailPage } from './pages/VideoDetailPage';
 import { SearchPage } from './pages/SearchPage';
@@ -40,8 +34,6 @@ import { ContactPage } from './pages/ContactPage';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { FounderPage } from './pages/FounderPage';
 import { NotFoundPage, StaticPage } from './pages/StaticPages';
-import { NewsPage } from './pages/NewsPage';
-import { NewsDetailPage } from './pages/NewsDetailPage';
 
 const AskAlmasahaPage = React.lazy(() => import('./pages/AskAlmasahaPage'));
 
@@ -52,28 +44,13 @@ export default function App() {
         <AuthProvider>
           <SiteSettingsProvider>
             <SiteControlProvider>
-              <AudioPlayerProvider>
-                <AiStatusProvider>
-                  <BrowserRouter>
-                    <MainLayout>
-                      <Routes>
-                        <Route path="/" element={<HomePage />} />
-                        <Route
-                          path="/news"
-                          element={
-                            <SectionGuard controlId="news" sectionName="أخبار المساحة">
-                              <NewsPage />
-                            </SectionGuard>
-                          }
-                        />
-                        <Route
-                          path="/news/:slug"
-                          element={
-                            <SectionGuard controlId="news" sectionName="أخبار المساحة">
-                              <NewsDetailPage />
-                            </SectionGuard>
-                          }
-                        />
+              <AiStatusProvider>
+                <BrowserRouter>
+                  <MainLayout>
+                    <Routes>
+                      <Route path="/" element={<HomePage />} />
+                      <Route path="/news" element={<Navigate to="/" replace />} />
+                      <Route path="/news/*" element={<Navigate to="/" replace />} />
                         <Route
                           path="/categories"
                           element={
@@ -202,38 +179,11 @@ export default function App() {
                             </SectionGuard>
                           }
                         />
-                        <Route
-                          path="/podcasts"
-                          element={
-                            <SectionGuard controlId="podcasts" sectionName="البودكاست">
-                              <PodcastsPage />
-                            </SectionGuard>
-                          }
-                        />
-                        <Route
-                          path="/podcast/:slug"
-                          element={
-                            <SectionGuard controlId="podcasts" sectionName="البودكاست">
-                              <PodcastEpisodeDetailPage />
-                            </SectionGuard>
-                          }
-                        />
-                        <Route
-                          path="/audio"
-                          element={
-                            <SectionGuard controlId="audio" sectionName="الأغاني والشعر الصوتي">
-                              <AudioWorksPage />
-                            </SectionGuard>
-                          }
-                        />
-                        <Route
-                          path="/audio/:slug"
-                          element={
-                            <SectionGuard controlId="audio" sectionName="الأغاني والشعر الصوتي">
-                              <AudioWorkDetailPage />
-                            </SectionGuard>
-                          }
-                        />
+                        <Route path="/podcasts" element={<Navigate to="/videos" replace />} />
+                        <Route path="/podcasts/*" element={<Navigate to="/videos" replace />} />
+                        <Route path="/podcast/*" element={<Navigate to="/videos" replace />} />
+                        <Route path="/audio" element={<Navigate to="/poetry" replace />} />
+                        <Route path="/audio/*" element={<Navigate to="/poetry" replace />} />
                         <Route
                           path="/videos"
                           element={
@@ -353,10 +303,8 @@ export default function App() {
                         <Route path="*" element={<NotFoundPage />} />
                       </Routes>
                     </MainLayout>
-                    <GlobalAudioDock />
                   </BrowserRouter>
                 </AiStatusProvider>
-              </AudioPlayerProvider>
             </SiteControlProvider>
           </SiteSettingsProvider>
         </AuthProvider>

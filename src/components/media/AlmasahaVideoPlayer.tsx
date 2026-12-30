@@ -10,7 +10,6 @@ import {
   VolumeX,
   Youtube,
 } from 'lucide-react';
-import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
 import {
   detectVideoProvider,
   getVimeoEmbedUrl,
@@ -42,7 +41,6 @@ export function AlmasahaVideoPlayer({
   provider,
   subtitle,
 }: AlmasahaVideoPlayerProps) {
-  const { pauseAudio } = useAudioPlayer();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -94,7 +92,6 @@ export function AlmasahaVideoPlayer({
   }
 
   const handleActivateEmbed = () => {
-    pauseAudio();
     setEmbedActivated(true);
   };
 
@@ -102,7 +99,6 @@ export function AlmasahaVideoPlayer({
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
-      pauseAudio();
       el.play().catch(() => {
         setLoadError(true);
       });
@@ -239,7 +235,6 @@ export function AlmasahaVideoPlayer({
               preload="metadata"
               onClick={toggleVideoPlay}
               onPlay={() => {
-                pauseAudio();
                 setIsPlaying(true);
               }}
               onPause={() => setIsPlaying(false)}

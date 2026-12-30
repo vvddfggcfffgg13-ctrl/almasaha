@@ -8,6 +8,7 @@ import {
   ArrowRight,
   ArrowUp,
   Award,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -20,14 +21,12 @@ import {
   FileText,
   Film,
   FolderKanban,
-  Headphones,
+  Globe,
   History,
   LayoutDashboard,
   Mail,
   Menu,
   MessageSquare,
-  Music,
-  Newspaper,
   Plus,
   PlusCircle,
   RefreshCw,
@@ -46,6 +45,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { useSiteControl } from '../contexts/SiteControlContext';
+import { useAiStatus } from '../contexts/AiStatusContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatSupabaseError, isSupabaseConfigured, STORAGE_BUCKETS } from '../lib/supabase';
 import { peekCached, setCached } from '../lib/dataCache';
@@ -120,9 +120,6 @@ import { SubmissionsManager } from '../components/admin/SubmissionsManager';
 import { EmailLogsTab } from '../components/admin/EmailLogsTab';
 import { UsersManager } from '../components/admin/UsersManager';
 import { AuditLogsTab } from '../components/admin/AuditLogsTab';
-import { PodcastsManager } from '../components/admin/PodcastsManager';
-import { AudioWorksManager } from '../components/admin/AudioWorksManager';
-import { PlayerLogosManager } from '../components/admin/PlayerLogosManager';
 import { VideosManager } from '../components/admin/VideosManager';
 const PoetsManager = React.lazy(() =>
   import('../components/admin/PoetsManager').then((m) => ({ default: m.PoetsManager }))
@@ -184,9 +181,6 @@ const SmartEditorPanel = React.lazy(() =>
 const AiSettingsPanel = React.lazy(() =>
   import('../components/admin/AiSettingsPanel').then((m) => ({ default: m.AiSettingsPanel }))
 );
-const NewsroomPanel = React.lazy(() =>
-  import('../components/admin/NewsroomPanel').then((m) => ({ default: m.NewsroomPanel }))
-);
 const SiteControlPanel = React.lazy(() =>
   import('../components/admin/SiteControlPanel').then((m) => ({ default: m.SiteControlPanel }))
 );
@@ -198,6 +192,26 @@ const GlobalImageEnginePanel = React.lazy(() =>
 const EditorialStudioPanel = React.lazy(() =>
   import('../components/admin/EditorialStudioPanel').then((m) => ({
     default: m.EditorialStudioPanel,
+  }))
+);
+const KnowledgeSourcesPanel = React.lazy(() =>
+  import('../components/admin/KnowledgeSourcesPanel').then((m) => ({
+    default: m.KnowledgeSourcesPanel,
+  }))
+);
+const WorksRegistryPanel = React.lazy(() =>
+  import('../components/admin/WorksRegistryPanel').then((m) => ({
+    default: m.WorksRegistryPanel,
+  }))
+);
+const RecycleBinPanel = React.lazy(() =>
+  import('../components/admin/RecycleBinPanel').then((m) => ({
+    default: m.RecycleBinPanel,
+  }))
+);
+const FounderOverviewPanel = React.lazy(() =>
+  import('../components/admin/FounderOverviewPanel').then((m) => ({
+    default: m.FounderOverviewPanel,
   }))
 );
 import type { AudioWork } from '../lib/audioWorksConfig';
@@ -228,15 +242,10 @@ type AdminTab =
   | 'reviews'
   | 'drafts'
   | 'archive'
-  | 'podcasts'
-  | 'podcast-new'
-  | 'podcasts-published'
-  | 'podcasts-drafts'
-  | 'audio-works'
-  | 'audio-work-new'
-  | 'audio-works-published'
-  | 'audio-works-drafts'
-  | 'player-logos'
+  | 'recycle-bin'
+  | 'works'
+  | 'batch-import'
+  | 'knowledge-sources'
   | 'videos'
   | 'video-new'
   | 'videos-published'
@@ -256,7 +265,6 @@ type AdminTab =
   | 'settings'
   | 'smart-editor'
   | 'ai-settings'
-  | 'newsroom'
   | 'site-control'
   | 'global-media'
   | 'editorial-studio';
@@ -268,15 +276,10 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'reviews',
   'drafts',
   'archive',
-  'podcasts',
-  'podcast-new',
-  'podcasts-published',
-  'podcasts-drafts',
-  'audio-works',
-  'audio-work-new',
-  'audio-works-published',
-  'audio-works-drafts',
-  'player-logos',
+  'recycle-bin',
+  'works',
+  'batch-import',
+  'knowledge-sources',
   'videos',
   'video-new',
   'videos-published',
@@ -296,7 +299,6 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'settings',
   'smart-editor',
   'ai-settings',
-  'newsroom',
   'site-control',
   'global-media',
   'editorial-studio',
@@ -406,6 +408,7 @@ export function AdminDashboard() {
   const { user, role, loading: authLoading, roleLoading, roleError, refreshProfile } = useAuth();
   const { refreshSettings } = useSiteSettings();
   const { showButton } = useSiteControl();
+  const { askAlmasahaEnabled } = useAiStatus();
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
@@ -1486,7 +1489,7 @@ export function AdminDashboard() {
   const draftAudioWorksCount = audioWorks.filter((w) => !w.is_published).length;
   const draftVideosCount = adminVideos.filter((v) => !v.is_published).length;
 
-  type NavGroupId = 'editorial' | 'ai' | 'audio-works' | 'media-studio' | 'structure' | 'members' | 'system';
+  type NavGroupId = 'home' | 'editorial' | 'encyclopedia' | 'research' | 'review' | 'admin';
 
   const tabs: Array<{
     id: AdminTab;
@@ -1498,92 +1501,40 @@ export function AdminDashboard() {
     founderOnly?: boolean;
     badge?: number;
   }> = [
-    { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard, group: 'editorial' },
+    // 1. الرئيسية
+    { id: 'overview', label: 'لوحة المعلومات', icon: LayoutDashboard, group: 'home' },
+
+    // 2. التحرير
+    { id: 'editorial-studio', label: 'الاستوديو التحريري', icon: FolderKanban, group: 'editorial', founderOnly: true },
     { id: 'articles', label: 'المقالات', icon: FileText, group: 'editorial' },
     { id: 'poems', label: 'القصائد', icon: Feather, group: 'editorial' },
     {
-      id: 'reviews',
-      label: 'المراجعات',
-      icon: ClipboardCheck,
-      group: 'editorial',
-      badge: totalInReview > 0 ? totalInReview : undefined,
-    },
-    {
       id: 'drafts',
-      label: 'المسودات',
+      label: 'مركز المسودات',
       icon: FileEdit,
       group: 'editorial',
       badge: totalDrafts > 0 ? totalDrafts : undefined,
     },
-    {
-      id: 'archive',
-      label: 'الأرشيف',
-      icon: Archive,
-      group: 'editorial',
-      badge: totalArchived > 0 ? totalArchived : undefined,
-    },
-    {
-      id: 'audio-works',
-      label: 'إدارة الأغاني والشعر',
-      icon: Music,
-      group: 'audio-works',
-      staffOnly: true,
-    },
-    {
-      id: 'audio-work-new',
-      label: 'إضافة عمل صوتي',
-      icon: PlusCircle,
-      group: 'audio-works',
-      staffOnly: true,
-    },
-    {
-      id: 'audio-works-published',
-      label: 'الأعمال المنشورة',
-      icon: Music,
-      group: 'audio-works',
-      staffOnly: true,
-      badge: publishedAudioWorksCount > 0 ? publishedAudioWorksCount : undefined,
-    },
-    {
-      id: 'audio-works-drafts',
-      label: 'مسودات الصوتيات',
-      icon: FileEdit,
-      group: 'audio-works',
-      staffOnly: true,
-      badge: draftAudioWorksCount > 0 ? draftAudioWorksCount : undefined,
-    },
-    {
-      id: 'player-logos',
-      label: 'شعارات المشغّل الصوتي',
-      icon: SlidersHorizontal,
-      group: 'audio-works',
-      staffOnly: true,
-    },
-    { id: 'podcasts', label: 'إدارة البودكاست', icon: Headphones, group: 'media-studio', staffOnly: true },
-    { id: 'podcast-new', label: 'إضافة حلقة صوتية', icon: PlusCircle, group: 'media-studio', staffOnly: true },
-    {
-      id: 'podcasts-published',
-      label: 'الحلقات المنشورة',
-      icon: Headphones,
-      group: 'media-studio',
-      staffOnly: true,
-      badge: publishedPodcastsCount > 0 ? publishedPodcastsCount : undefined,
-    },
-    {
-      id: 'podcasts-drafts',
-      label: 'مسودات البودكاست',
-      icon: FileEdit,
-      group: 'media-studio',
-      staffOnly: true,
-      badge: draftPodcastsCount > 0 ? draftPodcastsCount : undefined,
-    },
-    { id: 'videos', label: 'إدارة المرئيات', icon: Video, group: 'media-studio', staffOnly: true },
-    { id: 'video-new', label: 'إضافة فيديو', icon: PlusCircle, group: 'media-studio', staffOnly: true },
+    { id: 'smart-editor', label: 'المحرر الذكي', icon: FileEdit, group: 'editorial', founderOnly: true },
+
+    // 3. الموسوعات
+    { id: 'poets', label: 'الشعراء', icon: Feather, group: 'encyclopedia', staffOnly: true },
+    { id: 'figures', label: 'الشخصيات', icon: UserRound, group: 'encyclopedia', staffOnly: true },
+    { id: 'works', label: 'الدواوين والأعمال الأدبية', icon: BookOpen, group: 'encyclopedia', staffOnly: true },
+
+    // 4. البحث والبيانات
+    { id: 'discovery-center', label: 'محرك البحث والاكتشاف', icon: ShieldCheck, group: 'research', staffOnly: true },
+    { id: 'knowledge-sources', label: 'مصادر المعلومات وAPI', icon: Globe, group: 'research', staffOnly: true },
+    { id: 'global-media', label: 'محرك الصور', icon: Eye, group: 'research', founderOnly: true },
+    { id: 'batch-import', label: 'الاستيراد الجماعي', icon: Upload, group: 'research', staffOnly: true },
+    { id: 'media', label: 'مكتبة الوسائط', icon: Upload, group: 'research', adminOnly: true },
+    { id: 'videos', label: 'المرئيات', icon: Video, group: 'research', staffOnly: true },
+    { id: 'video-new', label: 'إضافة فيديو', icon: PlusCircle, group: 'research', staffOnly: true },
     {
       id: 'videos-published',
       label: 'الفيديوهات المنشورة',
       icon: Film,
-      group: 'media-studio',
+      group: 'research',
       staffOnly: true,
       badge: publishedVideosCount > 0 ? publishedVideosCount : undefined,
     },
@@ -1591,46 +1542,55 @@ export function AdminDashboard() {
       id: 'videos-drafts',
       label: 'مسودات المرئيات',
       icon: FileEdit,
-      group: 'media-studio',
+      group: 'research',
       staffOnly: true,
       badge: draftVideosCount > 0 ? draftVideosCount : undefined,
     },
-    { id: 'categories', label: 'الأقسام', icon: FolderKanban, group: 'structure', adminOnly: true },
-    { id: 'poets', label: 'الشعراء', icon: Feather, group: 'structure', staffOnly: true },
-    { id: 'figures', label: 'الشخصيات', icon: UserRound, group: 'structure', staffOnly: true },
-    { id: 'discovery-center', label: 'مركز الاكتشاف', icon: ShieldCheck, group: 'structure', staffOnly: true },
-    { id: 'authors', label: 'الكتّاب', icon: Users, group: 'structure', adminOnly: true },
-    { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, group: 'structure', adminOnly: true },
-    { id: 'users', label: 'المستخدمون', icon: ShieldCheck, group: 'members', adminOnly: true },
+
+    // 5. المراجعة
+    {
+      id: 'reviews',
+      label: 'المراجعة والتدقيق',
+      icon: ClipboardCheck,
+      group: 'review',
+      badge: totalInReview > 0 ? totalInReview : undefined,
+    },
     {
       id: 'submissions',
-      label: 'الطلبات',
+      label: 'طلبات الانضمام والقصائد',
       icon: UserCheck,
-      group: 'members',
+      group: 'review',
       adminOnly: true,
       badge: pendingSubmissionsCount > 0 ? pendingSubmissionsCount : undefined,
     },
-    { id: 'emails', label: 'سجل البريد', icon: Mail, group: 'members', adminOnly: true },
-    { id: 'comments', label: 'التعليقات', icon: MessageSquare, group: 'system', adminOnly: true },
-    { id: 'media', label: 'الوسائط', icon: Upload, group: 'system', adminOnly: true },
-    { id: 'audit-logs', label: 'سجل التدقيق', icon: History, group: 'system', adminOnly: true },
-    { id: 'settings', label: 'الإعدادات', icon: Settings, group: 'system', adminOnly: true },
-    { id: 'newsroom', label: 'غرفة أخبار المساحة', icon: Newspaper, group: 'system', founderOnly: true },
-    { id: 'site-control', label: 'إدارة الأزرار والأقسام', icon: SlidersHorizontal, group: 'system', founderOnly: true },
-    { id: 'smart-editor', label: 'المحرر الذكي', icon: FileEdit, group: 'ai', founderOnly: true },
-    { id: 'editorial-studio', label: 'استوديو الإنتاج التحريري', icon: FolderKanban, group: 'ai', founderOnly: true },
-    { id: 'global-media', label: 'محرك الصور والاستوديو', icon: Eye, group: 'ai', founderOnly: true },
-    { id: 'ai-settings', label: 'إعدادات الذكاء الاصطناعي', icon: ShieldCheck, group: 'ai', founderOnly: true },
+    { id: 'comments', label: 'التعليقات', icon: MessageSquare, group: 'review', adminOnly: true },
+
+    // 6. الإدارة
+    { id: 'users', label: 'المستخدمون والصلاحيات', icon: ShieldCheck, group: 'admin', adminOnly: true },
+    { id: 'authors', label: 'الكتّاب', icon: Users, group: 'admin', adminOnly: true },
+    { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, group: 'admin', adminOnly: true },
+    { id: 'categories', label: 'الأقسام التحريرية', icon: FolderKanban, group: 'admin', adminOnly: true },
+    { id: 'audit-logs', label: 'سجل العمليات', icon: History, group: 'admin', adminOnly: true },
+    { id: 'emails', label: 'سجل البريد', icon: Mail, group: 'admin', adminOnly: true },
+    {
+      id: 'recycle-bin',
+      label: 'سلة المحذوفات',
+      icon: Trash2,
+      group: 'admin',
+      badge: totalArchived > 0 ? totalArchived : undefined,
+    },
+    { id: 'ai-settings', label: 'مساعد الذكاء الاصطناعي', icon: ShieldCheck, group: 'admin', founderOnly: true },
+    { id: 'site-control', label: 'إدارة الأزرار والأقسام', icon: SlidersHorizontal, group: 'admin', founderOnly: true },
+    { id: 'settings', label: 'إعدادات المجلة', icon: Settings, group: 'admin', adminOnly: true },
   ];
 
   const navGroups: Array<{ id: NavGroupId; label: string }> = [
-    { id: 'editorial', label: 'التحرير والمحتوى' },
-    { id: 'ai', label: 'الذكاء الاصطناعي' },
-    { id: 'audio-works', label: 'الأغاني والشعر الصوتي' },
-    { id: 'media-studio', label: 'البودكاست والمرئيات' },
-    { id: 'structure', label: 'البنية والكتّاب' },
-    { id: 'members', label: 'الأعضاء والطلبات' },
-    { id: 'system', label: 'التفاعل والنظام' },
+    { id: 'home', label: 'الرئيسية' },
+    { id: 'editorial', label: 'التحرير' },
+    { id: 'encyclopedia', label: 'الموسوعات' },
+    { id: 'research', label: 'البحث والبيانات' },
+    { id: 'review', label: 'المراجعة' },
+    { id: 'admin', label: 'الإدارة' },
   ];
 
   const visibleTabs = tabs.filter(
@@ -2084,7 +2044,7 @@ export function AdminDashboard() {
         return (
           <div
             key={group.id}
-            className={group.id === 'editorial' ? 'space-y-1' : 'pt-3 border-t admin-glass-divider space-y-1'}
+            className={group.id === 'home' ? 'space-y-1' : 'pt-3 border-t admin-glass-divider space-y-1'}
           >
             <p className="px-3 pb-1 text-[11px] font-semibold text-ink-muted">
               {group.label}
@@ -2439,224 +2399,63 @@ export function AdminDashboard() {
               </div>
             </form>
           ) : effectiveTab === 'overview' ? (
-            /* 1. الرئيسية والإحصائيات */
-            <div className="space-y-5">
-              <AdminPageHeader
-                title="ملخص غرفة التحرير والإدارة"
-                description={
-                  isSectionLoaded('categories') && categories.length < EDITORIAL_CATEGORIES.length
-                    ? `يتوفر حالياً ${categories.length} قسماً في قاعدة البيانات. يمكنك تجهيز جميع الأقسام الـ ${EDITORIAL_CATEGORIES.length} بنقرة واحدة.`
-                    : 'متابعة سريعة للمقالات والقصائد والمراجعات والمسودات وموسوعات الشعراء والشخصيات.'
-                }
-                icon={<LayoutDashboard className="w-5 h-5" />}
-                actions={
-                  <div className="flex flex-wrap items-center gap-2">
-                    {isSectionLoaded('categories') && isAdminOrFounder(role) && categories.length < EDITORIAL_CATEGORIES.length && (
-                      <AdminButton
-                        variant="soft"
-                        size="md"
-                        loading={busy}
-                        icon={<Check className="w-3.5 h-3.5" />}
-                        onClick={handleEnsureCoreCategories}
-                      >
-                        تجهيز الأقسام ({EDITORIAL_CATEGORIES.length})
-                      </AdminButton>
-                    )}
-                    {isEditorOrHigher(role) && (
-                      <AdminButton
-                        variant="secondary"
-                        size="md"
-                        icon={<ClipboardCheck className="w-3.5 h-3.5" />}
-                        onClick={() => {
-                          setReviewKindTab('enrich');
-                          setTab('reviews');
-                        }}
-                      >
-                        استكمال النواقص
-                      </AdminButton>
-                    )}
-                  </div>
-                }
+            /* 1. لوحة المؤسس والمدير الأعلى — بيانات حقيقية فقط */
+            <React.Suspense fallback={<AdminListSkeleton rows={5} />}>
+              <FounderOverviewPanel
+                articles={articles}
+                auditLogs={logs}
+                pendingSubmissionsCount={pendingSubmissionsCount}
+                usersCount={stats?.usersCount ?? 0}
+                authorsCount={stats?.authorsCount ?? 0}
+                editorialBoardCount={stats?.editorialBoardCount ?? 0}
+                aiEnabled={askAlmasahaEnabled}
+                loading={!isSectionLoaded('articles')}
+                userNameById={userNameById}
+                onNavigate={(nextTab) => setTab(nextTab as AdminTab)}
+                onCreateArticle={() => {
+                  setEditingPoem(null);
+                  setEditingArticle('new');
+                }}
+                onCreatePoem={() => {
+                  setEditingArticle(null);
+                  setEditingPoem('new');
+                }}
               />
-
-              {/* Editorial Split Counters */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                {([
-                  { label: 'المقالات', value: onlyArticles.length, target: 'articles' as AdminTab, icon: FileText },
-                  { label: 'القصائد', value: onlyPoems.length, target: 'poems' as AdminTab, icon: Feather },
-                  { label: 'بانتظار المراجعة', value: totalInReview, target: 'reviews' as AdminTab, icon: ClipboardCheck },
-                  { label: 'المسودات', value: totalDrafts, target: 'drafts' as AdminTab, icon: FileEdit },
-                ]).map((card) => {
-                  const Icon = card.icon;
-                  return (
-                    <button
-                      key={card.label}
-                      type="button"
-                      onClick={() => setTab(card.target)}
-                      className="admin-glass-stat p-4 sm:p-5 text-right flex flex-col justify-between gap-3 cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2 w-full">
-                        <span className="text-xs font-medium text-ink-muted">{card.label}</span>
-                        <span className="w-8 h-8 rounded-lg admin-glass-icon-box inline-flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4" />
-                        </span>
-                      </div>
-                      <p className="text-2xl sm:text-3xl font-bold tabular-nums text-ink">
-                        {isSectionLoaded('articles') ? formatNumber(card.value) : '—'}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {isAdminOrFounder(role) && !stats && !isSectionLoaded('stats') && (
-                <section className="space-y-2.5" aria-busy="true">
-                  <h2 className="px-1 text-xs font-semibold text-ink-muted">مؤشرات المنصة</h2>
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    {[
-                      { label: 'المنشورة', icon: CheckCircle2 },
-                      { label: 'الأقسام', icon: FolderKanban },
-                      { label: 'الكتّاب', icon: Users },
-                      { label: 'هيئة التحرير', icon: Award },
-                      { label: 'المستخدمون', icon: ShieldCheck },
-                      { label: 'التعليقات', icon: MessageSquare },
-                      { label: 'طلبات الانضمام', icon: UserCheck },
-                      { label: 'إجمالي القراءات', icon: TrendingUp },
-                    ].map((k) => {
-                      const Icon = k.icon;
-                      return (
-                        <div key={k.label} className="admin-glass-stat p-4 sm:p-5 flex flex-col justify-between gap-3">
-                          <div className="flex items-center justify-between gap-2 w-full">
-                            <span className="text-xs font-medium text-ink-muted">{k.label}</span>
-                            <span className="w-8 h-8 rounded-lg admin-glass-icon-box inline-flex items-center justify-center shrink-0">
-                              <Icon className="w-4 h-4" />
-                            </span>
-                          </div>
-                          <p className="text-2xl font-bold tabular-nums text-ink-muted/60">—</p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-              {stats && (
-                <section className="space-y-2.5">
-                  <h2 className="px-1 text-xs font-semibold text-ink-muted">مؤشرات المنصة</h2>
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    {([
-                      { label: 'المنشورة', value: stats.publishedCount, icon: CheckCircle2, target: 'articles' as AdminTab },
-                      { label: 'الأقسام', value: stats.categoriesCount, icon: FolderKanban, target: 'categories' as AdminTab },
-                      { label: 'الكتّاب', value: stats.authorsCount, icon: Users, target: 'authors' as AdminTab },
-                      { label: 'هيئة التحرير', value: stats.editorialBoardCount, icon: Award, target: 'editorial-board' as AdminTab },
-                      { label: 'المستخدمون', value: stats.usersCount, icon: ShieldCheck, target: 'users' as AdminTab },
-                      { label: 'التعليقات', value: stats.commentsCount, icon: MessageSquare, target: 'comments' as AdminTab },
-                      { label: 'طلبات الانضمام', value: stats.submissionsPendingCount, icon: UserCheck, target: 'submissions' as AdminTab },
-                      { label: 'إجمالي القراءات', value: stats.totalViews, icon: TrendingUp },
-                    ] as Array<{
-                      label: string;
-                      value: number;
-                      icon: typeof LayoutDashboard;
-                      target?: AdminTab;
-                    }>).map((k) => {
-                      const Icon = k.icon;
-                      const inner = (
-                        <>
-                          <div className="flex items-center justify-between gap-2 w-full">
-                            <span className="text-xs font-medium text-ink-muted">{k.label}</span>
-                            <span className="w-8 h-8 rounded-lg admin-glass-icon-box inline-flex items-center justify-center shrink-0">
-                              <Icon className="w-4 h-4" />
-                            </span>
-                          </div>
-                          <p className="text-2xl font-bold tabular-nums text-ink">
-                            {formatNumber(k.value)}
-                          </p>
-                        </>
-                      );
-                      return k.target ? (
-                        <button
-                          key={k.label}
-                          type="button"
-                          onClick={() => setTab(k.target!)}
-                          className="admin-glass-stat p-4 sm:p-5 text-right flex flex-col justify-between gap-3 cursor-pointer"
-                        >
-                          {inner}
-                        </button>
-                      ) : (
-                        <div
-                          key={k.label}
-                          className="admin-glass-stat p-4 sm:p-5 flex flex-col justify-between gap-3"
-                        >
-                          {inner}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-              {logs.length > 0 && (
-                <section className="admin-glass-panel p-5 sm:p-6 space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <h2 className="text-base font-bold text-ink">أحدث النشاطات الإدارية</h2>
-                    {isAdminOrFounder(role) && (
-                      <button
-                        type="button"
-                        onClick={() => setTab('audit-logs')}
-                        className="text-xs font-semibold text-accent inline-flex items-center gap-1 hover:underline cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <span>عرض السجل الكامل</span>
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <div className="divide-y admin-glass-divider text-xs">
-                    {logs.slice(0, 10).map((l) => {
-                      const actor = l.actor_id ? userNameById.get(l.actor_id) ?? 'مشرف' : 'النظام';
-                      const detailsObj =
-                        l.details && typeof l.details === 'object'
-                          ? (l.details as Record<string, unknown>)
-                          : null;
-                      const detailLabel =
-                        typeof detailsObj?.title === 'string' && detailsObj.title.trim()
-                          ? detailsObj.title.trim()
-                          : typeof detailsObj?.name === 'string' && detailsObj.name.trim()
-                          ? detailsObj.name.trim()
-                          : typeof detailsObj?.file === 'string' && detailsObj.file.trim()
-                          ? detailsObj.file.trim()
-                          : typeof detailsObj?.to_status === 'string' && detailsObj.to_status.trim()
-                          ? statusLabel(detailsObj.to_status.trim() as ArticleStatus)
-                          : '';
-                      return (
-                        <div
-                          key={l.id}
-                          className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
-                        >
-                          <div className="space-y-0.5 min-w-0">
-                            <p className="text-[13px] font-semibold text-ink truncate">
-                              {auditActionLabel(l.action)}
-                              {detailLabel && (
-                                <span className="font-normal text-ink-secondary">
-                                  {' — '}
-                                  {detailLabel}
-                                </span>
-                              )}
-                            </p>
-                            <p className="text-xs text-ink-muted">
-                              {actor}
-                              <span aria-hidden="true"> · </span>
-                              {entityTypeLabel(l.entity_type)}
-                            </p>
-                          </div>
-                          <span className="text-[11px] text-ink-muted tabular-nums shrink-0">
-                            {formatArabicDate(l.created_at)}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
+            </React.Suspense>
+          ) : effectiveTab === 'recycle-bin' ? (
+            <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+              <RecycleBinPanel
+                articles={articles}
+                actorId={user.id}
+                onRefresh={() => loadData(true)}
+                onToast={(msg, tone) => toast(msg, tone)}
+              />
+            </React.Suspense>
+          ) : effectiveTab === 'works' ? (
+            <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+              <WorksRegistryPanel />
+            </React.Suspense>
+          ) : effectiveTab === 'knowledge-sources' ? (
+            <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+              <KnowledgeSourcesPanel />
+            </React.Suspense>
+          ) : effectiveTab === 'batch-import' ? (
+            <div className="space-y-4">
+              <AdminPageHeader
+                title="الاستيراد الجماعي للقصائد"
+                description="استيراد القصائد والتحقق منها ومنع التكرار والتلوث قبل حفظها كمسودات."
+                icon={<Upload className="w-5 h-5" />}
+              />
+              <PoemBatchImporter
+                existingPoems={onlyPoems}
+                onOpenPoemInEditor={(article) => {
+                  upsertArticleInState(article);
+                  setEditingPoem(article);
+                }}
+                onRefreshPoems={() => {
+                  void refreshArticlesAndStats();
+                }}
+              />
             </div>
           ) : effectiveTab === 'articles' ? (
             /* 2. قسم المقالات (منفصل تماماً عن القصائد) */
@@ -2931,11 +2730,7 @@ export function AdminDashboard() {
                 <FactCheckAuditCenter
                   articles={articles}
                   onNavigateTab={(target) => {
-                    if (target === 'works') {
-                      setTab('poets');
-                    } else {
-                      setTab(target);
-                    }
+                    setTab(target);
                   }}
                 />
               ) : (
@@ -4081,68 +3876,6 @@ export function AdminDashboard() {
                 </AdminSurface>
               </section>
             </div>
-          ) : effectiveTab === 'audio-works' ||
-            effectiveTab === 'audio-work-new' ||
-            effectiveTab === 'audio-works-published' ||
-            effectiveTab === 'audio-works-drafts' ? (
-            !isSectionLoaded('audio-works') && effectiveTab !== 'audio-work-new' ? (
-              <AdminListSkeleton rows={5} />
-            ) : (
-              <AudioWorksManager
-                mode={
-                  effectiveTab === 'audio-work-new'
-                    ? 'create'
-                    : effectiveTab === 'audio-works-published'
-                    ? 'published'
-                    : effectiveTab === 'audio-works-drafts'
-                    ? 'drafts'
-                    : 'all'
-                }
-                works={audioWorks}
-                actorId={user.id}
-                loadError={sectionErrors['audio-works']}
-                onRefresh={() => loadData(true)}
-                onModeChange={(nextMode) => {
-                  if (nextMode === 'published') setTab('audio-works-published');
-                  else if (nextMode === 'drafts') setTab('audio-works-drafts');
-                  else if (nextMode === 'create') setTab('audio-work-new');
-                  else setTab('audio-works');
-                }}
-              />
-            )
-          ) : effectiveTab === 'player-logos' ? (
-            <PlayerLogosManager />
-          ) : effectiveTab === 'podcasts' ||
-            effectiveTab === 'podcast-new' ||
-            effectiveTab === 'podcasts-published' ||
-            effectiveTab === 'podcasts-drafts' ? (
-            !isSectionLoaded('podcasts') && effectiveTab !== 'podcast-new' ? (
-              <AdminListSkeleton rows={5} />
-            ) : (
-              <PodcastsManager
-                mode={
-                  effectiveTab === 'podcast-new'
-                    ? 'create'
-                    : effectiveTab === 'podcasts-published'
-                    ? 'published'
-                    : effectiveTab === 'podcasts-drafts'
-                    ? 'drafts'
-                    : 'all'
-                }
-                shows={podcastShows}
-                episodes={podcastEpisodes}
-                categories={categories}
-                actorId={user.id}
-                loadError={sectionErrors.podcasts}
-                onRefresh={() => loadData(true)}
-                onModeChange={(nextMode) => {
-                  if (nextMode === 'published') setTab('podcasts-published');
-                  else if (nextMode === 'drafts') setTab('podcasts-drafts');
-                  else if (nextMode === 'create') setTab('podcast-new');
-                  else setTab('podcasts');
-                }}
-              />
-            )
           ) : effectiveTab === 'videos' ||
             effectiveTab === 'video-new' ||
             effectiveTab === 'videos-published' ||
@@ -4190,8 +3923,6 @@ export function AdminDashboard() {
                       <option value={STORAGE_BUCKETS.articleImages}>صور المقالات</option>
                       <option value={STORAGE_BUCKETS.articleCovers}>أغلفة المقالات</option>
                       <option value={STORAGE_BUCKETS.authorAvatars}>صور الكتّاب</option>
-                      <option value={STORAGE_BUCKETS.podcastCovers}>أغلفة بودكاست</option>
-                      <option value={STORAGE_BUCKETS.podcastAudio}>ملفات صوتية</option>
                       <option value={STORAGE_BUCKETS.videoCovers}>أغلفة فيديو</option>
                       <option value={STORAGE_BUCKETS.videos}>ملفات فيديو</option>
                     </select>
@@ -4324,12 +4055,6 @@ export function AdminDashboard() {
             >
               <AiSettingsPanel />
             </React.Suspense>
-          ) : effectiveTab === 'newsroom' && role === 'founder' ? (
-            <React.Suspense
-              fallback={<AdminListSkeleton rows={4} />}
-            >
-              <NewsroomPanel />
-            </React.Suspense>
           ) : effectiveTab === 'site-control' && role === 'founder' ? (
             <React.Suspense
               fallback={<AdminListSkeleton rows={4} />}
@@ -4417,8 +4142,6 @@ export function AdminDashboard() {
                     <HomepageMediaSettingsPanel
                       value={settings.homepage_media}
                       onChange={(next) => setSettings({ ...settings, homepage_media: next })}
-                      audioWorks={audioWorks}
-                      podcastEpisodes={podcastEpisodes}
                       videos={adminVideos}
                     />
                   )}

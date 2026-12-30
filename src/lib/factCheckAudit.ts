@@ -106,6 +106,95 @@ const CONTAMINATION_PHRASES: ReadonlyArray<{ pattern: RegExp; label: string }> =
   { pattern: /(?:\.{3}|…)\s*(?:\.{3}|…)|\s\.{4,}/, label: 'علامات حذف/اقتطاع متكررة توحي بأن النص غير كامل' },
 ];
 
+/** Non-poetry materials that must NOT pollute the poetry or diwans sections */
+export const NON_POETRY_CONTAMINATION_RULES: ReadonlyArray<{
+  code: string;
+  pattern: RegExp;
+  label: string;
+  kind: 'unrelated' | 'book_or_study';
+}> = [
+  {
+    code: 'quran_tafsir_religious',
+    pattern: /(?:المصحف|تفسير القرآن|تفسير ابن كثير|صحيح البخاري|صحيح مسلم|سنن أبي داود|مسند أحمد|فقه السنة|كتاب الفقه|الحديث الشريف|أصول الفقه|أحكام التلاوة|القرآن الكريم)/i,
+    label: 'مادة دينية غير شعرية (مصحف / قرآن وتفسير / حديث / فقه)',
+    kind: 'unrelated',
+  },
+  {
+    code: 'academic_thesis_study',
+    pattern: /(?:رسالة ماجستير|أطروحة دكتوراه|رسالة دكتوراه|دراسة نقدية|دراسة تحليلية|دراسة أسلوبية|بحث أكاديمي|بحث محكم|قراءة نقدية في شعر|توظيف .* في شعر|الصورة الفنية في شعر|master'?s thesis|ph\.?d\.? dissertation)/i,
+    label: 'رسالة جامعية أو دراسة نقدية أو بحث عن الشاعر (وليس قصيدة/ديواناً)',
+    kind: 'book_or_study',
+  },
+  {
+    code: 'library_index_download',
+    pattern: /(?:فهرس المكتبة|فهرس المخطوطات|تحميل كتاب|نسخة pdf|ملف تحميل|فهرس عام|دليل المطبوعات|كشاف الدوريات|library catalog|download pdf)/i,
+    label: 'فهرس مكتبة أو ملف تحميل عام غير مناسب لقسم الشعر',
+    kind: 'unrelated',
+  },
+  {
+    code: 'general_history_heritage',
+    pattern: /(?:تاريخ الطبري|تاريخ ابن خلدون|تاريخ بغداد|موسوعة التاريخ العام|مقدمة ابن خلدون|وفيات الأعيان|سير أعلام النبلاء|كتاب الأغاني للأصفهاني)/i,
+    label: 'كتاب تاريخ عام أو تراث عام (ليس ديواناً ولا قصيدة)',
+    kind: 'book_or_study',
+  },
+  {
+    code: 'anonymous_incidental',
+    pattern: /(?:مجهول المؤلف|بدون مؤلف|غير منسوب لأحد|مؤلف مجهول|anonymous author|unknown author)/i,
+    label: 'مادة مجهولة المؤلف أو غير قابلة للنسبة التحريرية',
+    kind: 'unrelated',
+  },
+];
+
+export type PoetryRecordClassification =
+  | 'valid_poem'
+  | 'incomplete_poem'
+  | 'excerpt'
+  | 'real_diwan'
+  | 'book_or_study'
+  | 'unrelated'
+  | 'wrong_attribution'
+  | 'duplicate'
+  | 'unverifiable';
+
+export const POETRY_CLASSIFICATION_META: Record<
+  PoetryRecordClassification,
+  { label: string; tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral' }
+> = {
+  valid_poem: { label: 'قصيدة صحيحة', tone: 'success' },
+  real_diwan: { label: 'ديوان حقيقي', tone: 'info' },
+  incomplete_poem: { label: 'قصيدة ناقصة', tone: 'warning' },
+  excerpt: { label: 'مقتطف شعري', tone: 'warning' },
+  book_or_study: { label: 'كتاب أو دراسة', tone: 'warning' },
+  unrelated: { label: 'محتوى غير مرتبط', tone: 'danger' },
+  wrong_attribution: { label: 'نسبة خاطئة', tone: 'danger' },
+  duplicate: { label: 'سجل مكرر', tone: 'warning' },
+  unverifiable: { label: 'سجل غير قابل للتحقق', tone: 'neutral' },
+};
+
+export interface ClassifiedPoetryRecord {
+  id: string;
+  domain: 'poem' | 'work';
+  title: string;
+  ownerLabel: string;
+  status: string;
+  classification: PoetryRecordClassification;
+  reason: string;
+  auditLevel: VerificationLevel;
+}
+
+export function classifyNonPoetryContamination(
+  title: string,
+  body = ''
+): { code: string; label: string; kind: 'unrelated' | 'book_or_study' } | null {
+  const combined = `${title}\n${body.slice(0, 600)}`;
+  for (const rule of NON_POETRY_CONTAMINATION_RULES) {
+    if (rule.pattern.test(combined)) {
+      return { code: rule.code, label: rule.label, kind: rule.kind };
+    }
+  }
+  return null;
+}
+
 const NON_POET_ROLE_RE =
   /(مغن[ٍي]|مغنية|مطرب|مطربة|منشد|ملحن|موسيقي|عازف|فنان|فنانة|ممثل|ممثلة|مخرج|مخرجة|لاعب|مدرب|سياسي|رئيس|وزير|طبيب|مهندس|فيزيائي|كيميائي|\bsinger\b|\bvocalist\b|\bcomposer\b|\bmusician\b|\bactor\b|\bdirector\b)/i;
 
@@ -1031,4 +1120,107 @@ export function buildAuditSummary(results: AuditRecordResult[]): AuditSummary {
     warningCount,
     readyCount,
   };
+}
+
+/* ==================== Non-Destructive 9-Bucket Poetry & Diwan Classifier ==================== */
+
+export function classifyPoetryOrWorkRecord(
+  item: AuditRecordResult,
+  bodyText = '',
+  workType?: string
+): ClassifiedPoetryRecord {
+  const title = item.title || '';
+  const issues = item.issues || [];
+  const lineCount = bodyText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0).length;
+
+  const hasDuplicate = issues.some((i) => i.category === 'duplicate');
+  const hasAttributionError = issues.some(
+    (i) => i.category === 'attribution' || i.code === 'poet_looks_like_performer'
+  );
+  const nonPoetryHit = classifyNonPoetryContamination(title, bodyText);
+  const hasContamination = issues.some((i) => i.category === 'contamination');
+  const hasTruncated = issues.some((i) => /truncat|short_poem|incomplete|empty_poem/i.test(i.code));
+
+  let classification: PoetryRecordClassification = 'valid_poem';
+  let reason = 'مستوفٍ لمعايير التوثيق والاتساق الأولي.';
+
+  if (hasDuplicate) {
+    classification = 'duplicate';
+    reason = issues.find((i) => i.category === 'duplicate')?.message || 'تم رصد تطابق مع سجل آخر.';
+  } else if (hasAttributionError) {
+    classification = 'wrong_attribution';
+    reason =
+      issues.find((i) => i.category === 'attribution')?.message ||
+      'تعارض أو ضعف في نسبة النص إلى الشاعر الصحيح.';
+  } else if (nonPoetryHit) {
+    classification = nonPoetryHit.kind;
+    reason = nonPoetryHit.label;
+  } else if (item.domain === 'work') {
+    if (workType === 'diwan' || workType === 'poetry_collection') {
+      classification = item.sources.length > 0 ? 'real_diwan' : 'unverifiable';
+      reason =
+        item.sources.length > 0
+          ? 'ديوان/مجموعة شعرية مرتبطة بصاحبها مع مصدر مرجعي.'
+          : 'ديوان بحاجة لمصدر توثيقي لإثبات صحته.';
+    } else if (workType === 'book' || workType === 'study' || workType === 'essay' || workType === 'historical_work') {
+      classification = 'book_or_study';
+      reason = 'مصنّف ككتاب أو دراسة أو عمل تاريخي (ليس قصيدة).';
+    } else {
+      classification = item.level === 'verified' || item.level === 'partially_verified' ? 'real_diwan' : 'unverifiable';
+      reason = item.sources.length > 0 ? 'عمل موثّق جزئياً ضمن سجل الأعمال.' : 'لا يتوفر مصدر كافٍ للتحقق.';
+    }
+  } else {
+    // domain === 'poem'
+    if (hasContamination) {
+      classification = 'unrelated';
+      reason =
+        issues.find((i) => i.category === 'contamination')?.message ||
+        'يحتوي نص القصيدة على عبارات أو وسوم دخيلة.';
+    } else if (lineCount > 0 && lineCount <= 2) {
+      classification = 'excerpt';
+      reason = `مقتطف قصير جداً (${lineCount} ${lineCount === 1 ? 'سطر' : 'سطران'}) — لا يُعامل كقصيدة مكتملة تلقائياً.`;
+    } else if (lineCount === 0 || hasTruncated) {
+      classification = 'incomplete_poem';
+      reason =
+        lineCount === 0
+          ? 'النص فارغ أو لم يُحفظ متن القصيدة.'
+          : issues.find((i) => /truncat|short_poem|incomplete|empty_poem/i.test(i.code))?.message ||
+            'القصيدة تبدو ناقصة أو مقتطعة.';
+    } else if (item.level === 'no_source' || item.level === 'unverified') {
+      classification = 'unverifiable';
+      reason = 'لا يتوفر مصدر خارجي موثّق للتحقق الكامل من القصيدة.';
+    }
+  }
+
+  return {
+    id: item.id,
+    domain: item.domain === 'work' ? 'work' : 'poem',
+    title: item.title,
+    ownerLabel: item.subtitle,
+    status: item.status,
+    classification,
+    reason,
+    auditLevel: item.level,
+  };
+}
+
+export function buildPoetryAuditReport(records: ClassifiedPoetryRecord[]): Record<PoetryRecordClassification, number> {
+  const counts: Record<PoetryRecordClassification, number> = {
+    valid_poem: 0,
+    incomplete_poem: 0,
+    excerpt: 0,
+    real_diwan: 0,
+    book_or_study: 0,
+    unrelated: 0,
+    wrong_attribution: 0,
+    duplicate: 0,
+    unverifiable: 0,
+  };
+  for (const r of records) {
+    counts[r.classification] += 1;
+  }
+  return counts;
 }

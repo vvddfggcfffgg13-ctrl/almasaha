@@ -1,7 +1,5 @@
 import type { AiRuntimeEnv, RetrievedMagazineItem } from './types.ts';
 
-const AUDIO_WORKS_SHOW_SLUG = 'songs-and-audio-poetry';
-
 const ARABIC_STOP_WORDS = new Set([
   'ما', 'ماذا', 'من', 'في', 'عن', 'على', 'الى', 'إلى', 'هل', 'لديكم', 'عندكم',
   'أريد', 'اريد', 'اعطني', 'أعطني', 'ابحث', 'لي', 'لنا', 'عن', 'التي', 'الذي',
@@ -231,14 +229,36 @@ interface RawCategoryRow {
   is_active?: boolean;
 }
 
-interface RawPodcastRow {
+interface RawPoetRow {
   id: string;
   slug: string;
+  full_name: string;
+  english_name?: string | null;
+  country?: string | null;
+  era?: string | null;
+  poetry_track?: string | null;
+  short_bio?: string | null;
+  full_bio?: string | null;
+}
+
+interface RawFigureRow {
+  id: string;
+  slug: string;
+  full_name: string;
+  english_name?: string | null;
+  primary_role?: string | null;
+  nationality?: string | null;
+  short_bio?: string | null;
+  full_bio?: string | null;
+}
+
+interface RawWorkRow {
+  id: string;
+  owner_type: 'poet' | 'figure';
   title: string;
-  description?: string | null;
-  published_at?: string | null;
-  is_published?: boolean;
-  show?: { slug?: string | null; title?: string | null } | null;
+  work_type?: string | null;
+  year_info?: string | null;
+  short_description?: string | null;
 }
 
 interface RawVideoRow {
@@ -298,8 +318,8 @@ export async function searchPublishedMagazine(
     Accept: 'application/json',
   };
 
-  // Query ONLY published/visible public tables — strictly excludes drafts/admin/users
-  const [articles, authors, categories, podcasts, videos] = await Promise.all([
+  // Query ONLY published/visible public tables — strictly excludes drafts/admin/users/removed audio sections
+  const [articles, authors, categories, poets, figures, works, videos] = await Promise.all([
     fetchJsonSafe<RawArticleRow>(
       `${supabaseUrl}/rest/v1/articles?select=id,slug,title,subtitle,excerpt,body_text,kind,poetry_type,status,is_visible,published_at,scheduled_at,author_id,category_id&status=eq.published&is_visible=eq.true&order=published_at.desc.nullslast&limit=250`,
       headers
@@ -312,8 +332,16 @@ export async function searchPublishedMagazine(
       `${supabaseUrl}/rest/v1/categories?select=id,slug,name_ar,description,is_active&is_active=eq.true&limit=100`,
       headers
     ),
-    fetchJsonSafe<RawPodcastRow>(
-      `${supabaseUrl}/rest/v1/podcast_episodes?select=id,slug,title,description,published_at,is_published,show:podcast_shows(slug,title)&is_published=eq.true&order=published_at.desc.nullslast&limit=100`,
+    fetchJsonSafe<RawPoetRow>(
+      `${supabaseUrl}/rest/v1/poets?select=id,slug,full_name,english_name,country,era,poetry_track,short_bio,full_bio&status=eq.published&limit=200`,
+      headers
+    ),
+    fetchJsonSafe<RawFigureRow>(
+      `${supabaseUrl}/rest/v1/figures?select=id,slug,full_name,english_name,primary_role,nationality,short_bio,full_bio&status=eq.published&limit=200`,
+      headers
+    ),
+    fetchJsonSafe<RawWorkRow>(
+      `${supabaseUrl}/rest/v1/encyclopedia_works?select=id,owner_type,title,work_type,year_info,short_description&status=eq.published&limit=200`,
       headers
     ),
     fetchJsonSafe<RawVideoRow>(
@@ -358,29 +386,63 @@ export async function searchPublishedMagazine(
     }
   }
 
-  for (const ep of podcasts) {
-    if (!ep.is_published) continue;
-    const isAudioWork = ep.show?.slug === AUDIO_WORKS_SHOW_SLUG;
+  for (const p of poets) {
+    const bioText = [p.english_name || '', p.country || '', p.era || '', p.short_bio || '', p.full_bio || ''].join(' ');
     const baseItem = {
-      id: ep.id,
-      type: 'podcast' as const,
-      title: ep.title,
-      slug: ep.slug,
-      url: isAudioWork ? `/audio/${ep.slug}` : `/podcast/${ep.slug}`,
-      excerpt: (ep.description || '').trim().slice(0, 180),
-      bodySnippet: makeSnippet(ep.description || '', coreTerms, 280),
-      categoryName: ep.show?.title ?? (isAudioWork ? 'الأغاني والشعر الصوتي' : 'بودكاست'),
-      authorName: null,
-      publishedAt: ep.published_at ?? null,
+      id: p.id,
+      type: 'poet' as const,
+      title: p.full_name,
+      slug: p.slug,
+      url: `/poet/${encodeURIComponent(p.slug)}`,
+      excerpt: (p.short_bio || [p.country, p.era].filter(Boolean).join(' · ')).trim().slice(0, 180),
+      bodySnippet: makeSnippet(bioText, coreTerms, 320),
+      categoryName: 'موسوعة الشعراء',
+      authorName: p.full_name,
+      publishedAt: null,
+      poetryType: p.poetry_track ?? null,
     };
-    const score = scoreCandidate(
-      baseItem,
-      ep.description || '',
-      normalizedQuery,
-      coreTerms,
-      expandedTerms
-    );
-    if (score > 0) {
+    const score = scoreCandidate(baseItem, bioText, normalizedQuery, coreTerms, expandedTerms);
+    if (score >= 8) {
+      scored.push({ ...baseItem, score: score + 2 });
+    }
+  }
+
+  for (const f of figures) {
+    const bioText = [f.english_name || '', f.primary_role || '', f.nationality || '', f.short_bio || '', f.full_bio || ''].join(' ');
+    const baseItem = {
+      id: f.id,
+      type: 'figure' as const,
+      title: f.full_name,
+      slug: f.slug,
+      url: `/figure/${encodeURIComponent(f.slug)}`,
+      excerpt: (f.short_bio || [f.primary_role, f.nationality].filter(Boolean).join(' · ')).trim().slice(0, 180),
+      bodySnippet: makeSnippet(bioText, coreTerms, 320),
+      categoryName: 'موسوعة الشخصيات',
+      authorName: f.full_name,
+      publishedAt: null,
+    };
+    const score = scoreCandidate(baseItem, bioText, normalizedQuery, coreTerms, expandedTerms);
+    if (score >= 8) {
+      scored.push({ ...baseItem, score: score + 2 });
+    }
+  }
+
+  for (const w of works) {
+    const workText = [w.work_type || '', w.year_info || '', w.short_description || ''].join(' ');
+    const baseItem = {
+      id: w.id,
+      type: 'work' as const,
+      title: w.title,
+      slug: w.id,
+      url: `/work/${encodeURIComponent(w.id)}`,
+      excerpt: (w.short_description || [w.work_type, w.year_info].filter(Boolean).join(' · ')).trim().slice(0, 180),
+      bodySnippet: makeSnippet(workText, coreTerms, 280),
+      categoryName: w.owner_type === 'poet' ? 'دواوين وأعمال الشعراء' : 'أعمال ومؤلفات الشخصيات',
+      authorName: null,
+      publishedAt: null,
+    };
+    const score = scoreCandidate(baseItem, workText, normalizedQuery, coreTerms, expandedTerms);
+    if (score >= 8) {
       scored.push({ ...baseItem, score });
     }
   }
@@ -452,6 +514,7 @@ export async function searchPublishedMagazine(
     matched: scored.slice(0, maxMatches),
     recentFallback,
     catalogAvailable: true,
-    totalPublishedChecked: liveArticles.length + podcasts.length + videos.length + authors.length,
+    totalPublishedChecked:
+      liveArticles.length + poets.length + figures.length + works.length + videos.length + authors.length,
   };
 }

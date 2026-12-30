@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { MessageSquare } from 'lucide-react';
 import { isSupabaseConfigured } from '../../lib/supabase';
-import { useAudioPlayer } from '../../contexts/AudioPlayerContext';
 import { useAiStatus } from '../../contexts/AiStatusContext';
 import { useSiteControl } from '../../contexts/SiteControlContext';
 import {
@@ -12,14 +11,12 @@ import {
   SiteNavigationDrawer,
 } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
-import { classifyAudioUrl } from '../../lib/mediaMeta';
 
 const AskAlmasahaDrawer = React.lazy(() =>
   import('../ai/AskAlmasahaDrawer').then((m) => ({ default: m.AskAlmasahaDrawer }))
 );
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
-  const { currentEpisode, isExternalOnly } = useAudioPlayer();
   const { askAlmasahaEnabled, loaded } = useAiStatus();
   const { showButton } = useSiteControl();
   const { pathname } = useLocation();
@@ -36,29 +33,13 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
     }
   }, [askAlmasahaEnabled, showButton, askOpen]);
 
-  const hasOfficialEmbedDock =
-    Boolean(currentEpisode) && isExternalOnly && currentEpisode?.allow_official_embed !== false;
-  const activeKind = classifyAudioUrl(currentEpisode?.audio_url);
-  const bottomClearanceClass = hasOfficialEmbedDock
-    ? activeKind === 'youtube'
-      ? 'pb-[280px] sm:pb-[210px] lg:pb-[195px]'
-      : 'pb-[220px] sm:pb-[195px] lg:pb-[175px]'
-    : currentEpisode
-    ? 'pb-36 lg:pb-24'
-    : 'pb-20 lg:pb-0';
-
-  const askButtonBottomClass = hasOfficialEmbedDock
-    ? activeKind === 'youtube'
-      ? 'bottom-[245px] lg:bottom-[195px]'
-      : 'bottom-[205px] lg:bottom-[170px]'
-    : currentEpisode
-    ? 'bottom-36 lg:bottom-24'
-    : 'bottom-20 lg:bottom-6';
+  const bottomClearanceClass = 'pb-20 lg:pb-0';
+  const askButtonBottomClass = 'bottom-20 lg:bottom-6';
 
   if (isAdminRoute) {
     return (
       <div className="min-h-screen bg-canvas text-ink">
-        <main className={`min-h-screen ${currentEpisode ? 'pb-28' : ''}`}>{children}</main>
+        <main className="min-h-screen">{children}</main>
       </div>
     );
   }

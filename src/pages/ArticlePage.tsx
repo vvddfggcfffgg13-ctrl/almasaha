@@ -35,7 +35,6 @@ import { RichInlineText } from '../components/articles/RichInlineText';
 import { stripInlineLinkSyntax } from '../lib/articleLinks';
 import { getPoemDisplaySubtitle, resolvePoemPoetName } from '../lib/poetryConfig';
 import { PoemView } from '../components/articles/PoemView';
-import { PoemCover } from '../components/articles/PoemCover';
 import { CommentsSection } from '../components/articles/CommentsSection';
 import { EditorialCard, EditorialSectionHeader } from '../components/editorial/EditorialCard';
 import { fetchPublicPoets } from '../services/poetsService';
@@ -371,26 +370,7 @@ export function ArticlePage() {
   const headerSubtitle = isPoem ? getPoemDisplaySubtitle(article) : article.subtitle;
 
   const renderDefaultHero = () =>
-    isPoem ? (
-      <figure className="max-w-4xl mx-auto px-4 sm:px-6 mb-10 sm:mb-12 space-y-2.5">
-        <PoemCover
-          title={article.title}
-          poetName={resolvedPoetName}
-          excerpt={article.excerpt}
-          coverUrl={article.cover_image_url}
-          poetryType={article.poetry_type}
-          categorySlug={article.category?.slug}
-          variant="hero"
-          priority
-          className="rounded-2xl shadow-sm"
-        />
-        {article.cover_image_url && article.cover_caption && (
-          <figcaption className="text-xs text-ink-muted text-center">
-            {article.cover_caption}
-          </figcaption>
-        )}
-      </figure>
-    ) : (
+    isPoem ? null : (
       article.cover_image_url && (
         <figure className={`${isFeature ? 'max-w-6xl' : 'max-w-5xl'} mx-auto px-4 sm:px-6 mb-10 sm:mb-12 space-y-2.5`}>
           <EditorialImage
@@ -413,7 +393,7 @@ export function ArticlePage() {
 
   const renderArticleBodyContent = () =>
     isPoem ? (
-      <div className={templateSnapshot ? '' : 'poem-sheet p-6 sm:p-10 lg:p-14'}>
+      <div className="py-2 sm:py-4">
         <PoemView
           title={article.title}
           body={article.body_text || article.excerpt || ''}
@@ -553,28 +533,7 @@ export function ArticlePage() {
 
     const renderHero = (fullBleed = false) => {
       if (tpl.heroPosition === 'none') return null;
-      if (isPoem) {
-        return (
-          <figure className={`${fullBleed ? 'w-full' : 'max-w-4xl mx-auto'} space-y-2.5`}>
-            <PoemCover
-              title={article.title}
-              poetName={resolvedPoetName}
-              excerpt={article.excerpt}
-              coverUrl={article.cover_image_url}
-              poetryType={article.poetry_type}
-              categorySlug={article.category?.slug}
-              variant="hero"
-              priority
-              className={fullBleed ? '' : `${radiusClass} shadow-sm`}
-            />
-            {article.cover_image_url && article.cover_caption && (
-              <figcaption className={`text-xs ${isCentered ? 'text-center' : 'text-right'}`} style={{ color: surface.muted }}>
-                {article.cover_caption}
-              </figcaption>
-            )}
-          </figure>
-        );
-      }
+      if (isPoem) return null;
       if (!article.cover_image_url) return null;
       return (
         <figure className={`${fullBleed ? 'w-full' : 'max-w-5xl mx-auto'} space-y-2.5`}>
@@ -609,7 +568,7 @@ export function ArticlePage() {
           <div className="w-full">{renderHero(true)}</div>
         )}
 
-        {isOverlay && (
+        {isOverlay && !isPoem && (
           <div className="relative w-full min-h-[340px] sm:min-h-[440px] flex items-end overflow-hidden bg-slate-900 text-white">
             {article.cover_image_url && (
               <img

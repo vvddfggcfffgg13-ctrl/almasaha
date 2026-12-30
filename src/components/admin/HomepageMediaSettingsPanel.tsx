@@ -1,32 +1,24 @@
-import { ArrowDown, ArrowUp, Film, Headphones, Music } from 'lucide-react';
+import { ArrowDown, ArrowUp, Film } from 'lucide-react';
 import {
   ALL_HOME_SECTIONS,
   normalizeHomepageMediaSettings,
   type HomepageMediaSettings,
   type HomeSectionKey,
 } from '../../lib/homepageMediaSettings';
-import type { AudioWork } from '../../lib/audioWorksConfig';
-import type { PodcastEpisode, VideoItem } from '../../types/database';
+import type { VideoItem } from '../../types/database';
 
 interface HomepageMediaSettingsPanelProps {
   value?: HomepageMediaSettings;
   onChange: (next: HomepageMediaSettings) => void;
-  audioWorks: AudioWork[];
-  podcastEpisodes: PodcastEpisode[];
   videos: VideoItem[];
 }
 
 export function HomepageMediaSettingsPanel({
   value,
   onChange,
-  audioWorks,
-  podcastEpisodes,
   videos,
 }: HomepageMediaSettingsPanelProps) {
   const cfg = normalizeHomepageMediaSettings(value);
-
-  const publishedAudio = audioWorks.filter((w) => w.is_published);
-  const publishedPodcasts = podcastEpisodes.filter((ep) => ep.is_published);
   const publishedVideos = videos.filter((v) => v.is_published);
 
   const moveSection = (index: number, delta: -1 | 1) => {
@@ -45,49 +37,12 @@ export function HomepageMediaSettingsPanel({
       <div className="space-y-1">
         <h3 className="text-base font-bold text-ink">التحكم بأقسام الصفحة الرئيسية</h3>
         <p className="text-xs text-ink-muted leading-relaxed">
-          تحكّم في إظهار أو إخفاء أقسام الصوتيات والبودكاست والمرئيات في الصفحة الرئيسية،
-          وثبّت عملاً مميزاً لكل قسم، وأعد ترتيب الأقسام. لا تظهر للمسودات غير المنشورة أي معاينة للزوار.
+          تحكّم في إظهار أو إخفاء قسم المرئيات في الصفحة الرئيسية، وثبّت فيديو مميزاً، وأعد ترتيب الأقسام.
         </p>
       </div>
 
-      {/* Visibility toggles */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-        <label className="ios-card p-4 flex items-start justify-between gap-3 cursor-pointer">
-          <div className="space-y-1">
-            <span className="text-sm font-bold text-ink inline-flex items-center gap-1.5">
-              <Music className="w-4 h-4 text-accent" />
-              <span>الأغاني والصوتيات</span>
-            </span>
-            <p className="text-[11px] text-ink-muted">
-              المنشور حالياً: {publishedAudio.length}
-            </p>
-          </div>
-          <input
-            type="checkbox"
-            checked={cfg.showAudioWorks}
-            onChange={(e) => onChange({ ...cfg, showAudioWorks: e.target.checked })}
-            className="accent-[var(--brand-accent)] w-4 h-4 mt-1 cursor-pointer"
-          />
-        </label>
-
-        <label className="ios-card p-4 flex items-start justify-between gap-3 cursor-pointer">
-          <div className="space-y-1">
-            <span className="text-sm font-bold text-ink inline-flex items-center gap-1.5">
-              <Headphones className="w-4 h-4 text-accent" />
-              <span>البودكاست</span>
-            </span>
-            <p className="text-[11px] text-ink-muted">
-              المنشور حالياً: {publishedPodcasts.length}
-            </p>
-          </div>
-          <input
-            type="checkbox"
-            checked={cfg.showPodcasts}
-            onChange={(e) => onChange({ ...cfg, showPodcasts: e.target.checked })}
-            className="accent-[var(--brand-accent)] w-4 h-4 mt-1 cursor-pointer"
-          />
-        </label>
-
+      {/* Visibility toggle */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         <label className="ios-card p-4 flex items-start justify-between gap-3 cursor-pointer">
           <div className="space-y-1">
             <span className="text-sm font-bold text-ink inline-flex items-center gap-1.5">
@@ -107,53 +62,13 @@ export function HomepageMediaSettingsPanel({
         </label>
       </div>
 
-      {/* Featured pinned items */}
+      {/* Featured pinned video */}
       <div className="space-y-3.5 pt-2 hairline-t">
         <h4 className="text-sm font-bold text-ink">
           تثبيت المحتوى المميز في الصفحة الرئيسية (الأعمال المنشورة فقط)
         </h4>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-ink-secondary">
-              العمل الصوتي المميز
-            </label>
-            <select
-              value={cfg.featuredAudioWorkId ?? ''}
-              onChange={(e) =>
-                onChange({ ...cfg, featuredAudioWorkId: e.target.value || null })
-              }
-              className="w-full min-h-[42px] px-3 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
-            >
-              <option value="">بدون تثبيت</option>
-              {publishedAudio.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.title}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-ink-secondary">
-              حلقة البودكاست المميزة
-            </label>
-            <select
-              value={cfg.featuredPodcastEpisodeId ?? ''}
-              onChange={(e) =>
-                onChange({ ...cfg, featuredPodcastEpisodeId: e.target.value || null })
-              }
-              className="w-full min-h-[42px] px-3 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
-            >
-              <option value="">بدون تثبيت</option>
-              {publishedPodcasts.map((ep) => (
-                <option key={ep.id} value={ep.id}>
-                  {ep.title}
-                </option>
-              ))}
-            </select>
-          </div>
-
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1.5">
             <label className="block text-xs font-semibold text-ink-secondary">
               الفيديو المميز

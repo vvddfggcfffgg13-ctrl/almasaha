@@ -61,23 +61,13 @@ export interface SiteControlConfig {
 
 export const SITE_CONTROL_GROUPS: Array<{ id: SiteControlGroup; label: string }> = [
   { id: 'main', label: 'الأقسام الرئيسية والقراءة' },
-  { id: 'media', label: 'الصوتيات والبودكاست والمرئيات' },
+  { id: 'media', label: 'المرئيات والفيديو' },
   { id: 'tools', label: 'البحث والمساعد والأدوات الذكية' },
   { id: 'participation', label: 'المشاركة والتفاعل' },
   { id: 'magazine', label: 'صفحات المجلة والسياسات' },
 ];
 
 export const SITE_CONTROL_ITEMS: readonly SiteControlDefinition[] = [
-  {
-    id: 'news',
-    label: 'الأخبار (ALMASAHA NEWS)',
-    description: 'غرفة الأخبار المستقلة المساران /news و /news/:slug — لا تظهر في الصفحة الرئيسية.',
-    group: 'main',
-    routes: ['/news'],
-    hasSection: true,
-    defaultSectionEnabled: true,
-    defaultButtonVisible: true,
-  },
   {
     id: 'articles',
     label: 'المقالات والمواد التحريرية',
@@ -144,26 +134,6 @@ export const SITE_CONTROL_ITEMS: readonly SiteControlDefinition[] = [
     description: 'زر وصفحة الكتّاب /authors وملفاتهم /author/:slug وقسمهم بالرئيسية.',
     group: 'main',
     routes: ['/authors', '/author'],
-    hasSection: true,
-    defaultSectionEnabled: true,
-    defaultButtonVisible: true,
-  },
-  {
-    id: 'podcasts',
-    label: 'البودكاست',
-    description: 'زر وصفحة البودكاست /podcasts والحلقات /podcast/:slug وقسمها بالرئيسية.',
-    group: 'media',
-    routes: ['/podcasts', '/podcast'],
-    hasSection: true,
-    defaultSectionEnabled: true,
-    defaultButtonVisible: true,
-  },
-  {
-    id: 'audio',
-    label: 'الأغاني والشعر الصوتي',
-    description: 'زر وصفحة الصوتيات /audio والتفاصيل /audio/:slug وقسمها بالرئيسية.',
-    group: 'media',
-    routes: ['/audio'],
     hasSection: true,
     defaultSectionEnabled: true,
     defaultButtonVisible: true,
@@ -303,6 +273,10 @@ export const SITE_CONTROL_ITEMS: readonly SiteControlDefinition[] = [
 
 export function createDefaultSiteControlConfig(): SiteControlConfig {
   const items = {} as Record<SiteControlId, SiteControlItemState>;
+  // Deprecated sections remain disabled by default for backward compatibility
+  items.news = { sectionEnabled: false, buttonVisible: false };
+  items.podcasts = { sectionEnabled: false, buttonVisible: false };
+  items.audio = { sectionEnabled: false, buttonVisible: false };
   for (const def of SITE_CONTROL_ITEMS) {
     items[def.id] = {
       sectionEnabled: def.defaultSectionEnabled,

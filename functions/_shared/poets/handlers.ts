@@ -56,6 +56,49 @@ import {
   type PoetImportBatchLogEntry,
   type RightsStatus,
 } from '../../../src/lib/poetsConfig.ts';
+import { classifyNonPoetryContamination } from '../../../src/lib/factCheckAudit.ts';
+
+const PLACEHOLDER_POEM_TITLE_RE =
+  /^(بدون عنوان|عنوان غير محدد|غير محدد|غير معروف|مسودة جديدة|اختبار|تجربة|test|untitled|n\/a|unknown|placeholder)$/i;
+
+const UNATTRIBUTED_POET_RE =
+  /^(|شاعر غير محدد|غير محدد|غير معروف|مجهول|مجهول المؤلف|بدون مؤلف|unknown|anonymous)$/i;
+
+function evaluatePoemImportCandidate(title: string, poetName: string, rawText: string): {
+  blocked: boolean;
+  reason: string | null;
+} {
+  const cleanTitle = title.trim();
+  const cleanPoet = poetName.trim();
+  if (!cleanTitle || !rawText.trim()) {
+    return { blocked: true, reason: 'العنوان أو نص القصيدة مفقود.' };
+  }
+  if (PLACEHOLDER_POEM_TITLE_RE.test(cleanTitle)) {
+    return { blocked: true, reason: 'عنوان مؤقت أو فارغ غير صالح للاستيراد في ديوان الشعر.' };
+  }
+  const contamination = classifyNonPoetryContamination(`${cleanTitle}\n${cleanPoet}`, rawText);
+  if (contamination) {
+    return { blocked: true, reason: `تم حجب الاستيراد: ${contamination.label}.` };
+  }
+  if (UNATTRIBUTED_POET_RE.test(cleanPoet)) {
+    return {
+      blocked: true,
+      reason: 'اسم الشاعر غير محدد أو مجهول — يجب تحديد النسبة التحريرية يدوياً قبل الاستيراد.',
+    };
+  }
+  const nonEmptyLines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const compactChars = rawText.replace(/\s+/g, '').length;
+  if (nonEmptyLines.length < 2 || compactChars < 24) {
+    return {
+      blocked: true,
+      reason: 'النص قصير جداً أو مقتطف من سطر واحد — يُمنع استيراده كقصيدة كاملة.',
+    };
+  }
+  return { blocked: false, reason: null };
+}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -553,6 +596,7 @@ export async function handlePoemBatchesRequest(
       });
       const dup = detectDuplicatePoem(title, poetName, parsed.versesRaw, existingPoems);
       const mismatch = detectPoemAttributionMismatch(title, poetName, existingPoems);
+      const importGuard = evaluatePoemImportCandidate(title, poetName, parsed.versesRaw || rawText);
       return {
         ...raw,
         title,
@@ -560,7 +604,9 @@ export async function handlePoemBatchesRequest(
         rawText: parsed.formattedBody,
         rightsStatus: rights.status,
         rightsNote: rights.note,
-        allowFullImport: rights.allowFullImport,
+        allowFullImport: rights.allowFullImport && !importGuard.blocked,
+        blockedByGuard: importGuard.blocked,
+        guardReason: importGuard.reason,
         duplicateDetected: dup.duplicate,
         duplicateReason: dup.reason || null,
         attributionMismatch: mismatch.mismatch,
@@ -627,14 +673,21 @@ export async function handlePoemBatchStepRequest(
     const rawText = String(raw.rawText || raw.bodyText || '').trim();
     const now = new Date().toISOString();
 
-    if (!title || !rawText) {
+    const parsed = parseImportedPoemText(rawText);
+    const guardCheck = evaluatePoemImportCandidate(title, poetName, parsed.versesRaw || rawText);
+    if (guardCheck.blocked) {
       failed += 1;
       processed += 1;
-      log.unshift({ title: title || `عنصر #${cursor + 1}`, poetName, status: 'failed', reason: 'العنوان أو نص القصيدة مفقود.', at: now });
+      log.unshift({
+        title: title || `عنصر #${cursor + 1}`,
+        poetName,
+        status: 'failed',
+        reason: guardCheck.reason || 'مرفوض بفحص جودة الشعر ومنع المواد الدخيلة.',
+        at: now,
+      });
       continue;
     }
 
-    const parsed = parseImportedPoemText(rawText);
     const rights = classifyPoemRights({
       era: typeof raw.era === 'string' ? raw.era : undefined,
       deathYearGregorian: typeof raw.deathYearGregorian === 'number' ? raw.deathYearGregorian : null,

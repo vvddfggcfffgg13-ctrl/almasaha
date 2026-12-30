@@ -232,7 +232,7 @@ export function CategoryPage() {
         />
       ) : (
         <div className="space-y-8">
-          {articles.length >= 3 && (
+          {articles.length >= 3 && articles[0].kind !== 'poem' && (
             <Link
               to={`/article/${articles[0].slug}`}
               className="ios-tap group block editorial-lead-card ios-card-lg overflow-hidden hairline"
@@ -253,12 +253,8 @@ export function CategoryPage() {
                       <span className={`font-semibold ${visual.accentTextClass}`}>الأبرز في القسم</span>
                       <span aria-hidden="true">·</span>
                       <span>{kindLabel(articles[0].kind)}</span>
-                      {articles[0].kind !== 'poem' && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">{articles[0].reading_time_minutes} د</span>
-                        </>
-                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">{articles[0].reading_time_minutes} د</span>
                     </p>
                     <h2 className="text-2xl sm:text-3xl font-bold text-ink leading-[1.3] line-clamp-3 group-hover:text-accent transition-colors">
                       {articles[0].title}
@@ -271,9 +267,7 @@ export function CategoryPage() {
                   </div>
                   <div className="pt-3 hairline-t flex items-center justify-between gap-3 text-xs text-ink-muted">
                     <span className="font-semibold text-ink truncate">
-                      {articles[0].kind === 'poem'
-                        ? resolvePoemPoetName(articles[0]) || articles[0].author?.display_name || 'مجلة المساحة'
-                        : articles[0].author?.display_name || 'هيئة التحرير'}
+                      {articles[0].author?.display_name || 'هيئة التحرير'}
                       {' · '}
                       {formatArabicDate(articles[0].published_at)}
                     </span>
@@ -287,7 +281,7 @@ export function CategoryPage() {
             </Link>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-            {(articles.length >= 3 ? articles.slice(1) : articles).map((art, idx) => (
+            {(articles.length >= 3 && articles[0].kind !== 'poem' ? articles.slice(1) : articles).map((art, idx) => (
               <EditorialCard key={art.id} article={art} priority={idx < 3} />
             ))}
           </div>

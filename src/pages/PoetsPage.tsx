@@ -16,6 +16,7 @@ export function PoetsPage() {
   const [eraFilter, setEraFilter] = useState('all');
   const [countryFilter, setCountryFilter] = useState('all');
   const [schoolFilter, setSchoolFilter] = useState('all');
+  const [sortBy, setSortBy] = useState<'alpha' | 'recent'>('alpha');
 
   useEffect(() => {
     applyPageSeo({
@@ -43,7 +44,7 @@ export function PoetsPage() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return poets.filter((p) => {
+    const list = poets.filter((p) => {
       if (eraFilter !== 'all' && p.era !== eraFilter) return false;
       if (countryFilter !== 'all' && p.country !== countryFilter) return false;
       if (schoolFilter !== 'all' && p.poetic_school !== schoolFilter) return false;
@@ -56,7 +57,15 @@ export function PoetsPage() {
         (p.poetic_school || '').toLowerCase().includes(q)
       );
     });
-  }, [poets, query, eraFilter, countryFilter, schoolFilter]);
+    return [...list].sort((a, b) => {
+      if (sortBy === 'recent') {
+        const da = new Date(a.updated_at || a.created_at || 0).getTime();
+        const db = new Date(b.updated_at || b.created_at || 0).getTime();
+        return db - da;
+      }
+      return a.full_name.localeCompare(b.full_name, 'ar');
+    });
+  }, [poets, query, eraFilter, countryFilter, schoolFilter, sortBy]);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter" dir="rtl">
@@ -76,7 +85,7 @@ export function PoetsPage() {
       />
 
       {/* Filter & Search Bar */}
-      <div className="border-y border-[var(--border-hairline)] py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="border-y border-[var(--border-hairline)] py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
         <label className="relative lg:col-span-2 block">
           <span className="sr-only">ابحث باسم الشاعر</span>
           <Search className="w-4 h-4 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -126,6 +135,15 @@ export function PoetsPage() {
               {s}
             </option>
           ))}
+        </select>
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as 'alpha' | 'recent')}
+          aria-label="ترتيب الشعراء"
+          className="min-h-[42px] px-3 bg-surface hairline text-xs text-ink outline-none focus:border-accent"
+        >
+          <option value="alpha">الترتيب: أبجدي</option>
+          <option value="recent">الترتيب: الأحدث</option>
         </select>
       </div>
 

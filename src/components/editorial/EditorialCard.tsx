@@ -4,7 +4,6 @@ import { ArrowLeft } from 'lucide-react';
 import { isIraqiPopularPoem, resolvePoemPoetName } from '../../lib/poetryConfig';
 import { formatArabicDate, kindLabel } from '../../lib/utils';
 import { EditorialImage } from '../ui/EditorialImage';
-import { PoemCover } from '../articles/PoemCover';
 import type { Article, Author } from '../../types/database';
 
 /* -------------------------------------------------------------------------- */
@@ -133,7 +132,6 @@ export const EditorialCardCover = memo(function EditorialCardCover({
   aspectClass = 'aspect-[4/3]',
   className = '',
   priority = false,
-  poemVariant = 'compact',
 }: {
   article: Article;
   aspectClass?: string;
@@ -142,22 +140,7 @@ export const EditorialCardCover = memo(function EditorialCardCover({
   poemVariant?: 'hero' | 'card' | 'compact';
 }) {
   if (article.kind === 'poem') {
-    return (
-      <PoemCover
-        title={article.title}
-        poetName={resolvePoemPoetName(article)}
-        coverUrl={article.cover_image_url}
-        poetryType={article.poetry_type}
-        categorySlug={article.category?.slug}
-        isIraqi={isIraqiPopularPoem(article)}
-        variant={poemVariant}
-        aspectClass={aspectClass}
-        showExcerpt={false}
-        showTextOnPhoto={false}
-        priority={priority}
-        className={className}
-      />
-    );
+    return null;
   }
   return (
     <EditorialImage
@@ -215,6 +198,28 @@ export const EditorialCard = memo(function EditorialCard({
     (isDossier || isInvestigation || isDialogue) && article.category?.name_ar
       ? article.category.name_ar
       : null;
+
+  if (isPoem) {
+    return (
+      <Link
+        to={`/article/${article.slug}`}
+        className={`ios-tap group flex flex-col justify-between gap-2 py-4 border-b border-[var(--border-hairline)] hover:border-accent/50 transition-colors h-full ${className}`}
+      >
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-semibold truncate text-ink-muted">
+            <span className={typeMeta.cls}>{typeMeta.label}</span>
+          </p>
+          <h3 className="font-poetry text-lg sm:text-xl font-bold text-ink leading-[1.45] line-clamp-2 group-hover:text-accent transition-colors">
+            {article.title}
+          </h3>
+        </div>
+        <p className="text-[11px] text-ink-muted flex items-center justify-between gap-2 min-w-0">
+          <span className="truncate font-medium text-ink-secondary">{byline}</span>
+          <span className="shrink-0 text-accent font-medium">قراءة ←</span>
+        </p>
+      </Link>
+    );
+  }
 
   return (
     <Link

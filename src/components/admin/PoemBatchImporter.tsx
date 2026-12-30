@@ -28,6 +28,7 @@ import {
   RIGHTS_STATUS_META,
   type PoemImportBatch,
 } from '../../lib/poetsConfig';
+import { classifyNonPoetryContamination } from '../../lib/factCheckAudit';
 import {
   createPoemBatch,
   fetchPoemBatches,
@@ -35,6 +36,42 @@ import {
   stepPoemBatch,
   type AldiwanProbeStatus,
 } from '../../services/poetsService';
+
+const PLACEHOLDER_TITLE_RE =
+  /^(بدون عنوان|عنوان غير محدد|غير محدد|غير معروف|مسودة جديدة|اختبار|تجربة|test|untitled|n\/a|unknown|placeholder)$/i;
+
+const UNATTRIBUTED_POET_RE =
+  /^(|شاعر غير محدد|غير محدد|غير معروف|مجهول|مجهول المؤلف|بدون مؤلف|unknown|anonymous)$/i;
+
+function evaluateCandidateGuard(title: string, poetName: string, rawText: string): {
+  blocked: boolean;
+  reason: string | null;
+} {
+  const cleanTitle = title.trim();
+  const cleanPoet = poetName.trim();
+  if (!cleanTitle || !rawText.trim()) {
+    return { blocked: true, reason: 'العنوان أو نص القصيدة مفقود.' };
+  }
+  if (PLACEHOLDER_TITLE_RE.test(cleanTitle)) {
+    return { blocked: true, reason: 'عنوان مؤقت أو فارغ غير صالح للاستيراد في ديوان الشعر.' };
+  }
+  const contamination = classifyNonPoetryContamination(`${cleanTitle}\n${cleanPoet}`, rawText);
+  if (contamination) {
+    return { blocked: true, reason: `محجوب: ${contamination.label}` };
+  }
+  if (UNATTRIBUTED_POET_RE.test(cleanPoet)) {
+    return { blocked: true, reason: 'يجب تحديد اسم الشاعر (يُمنع الاستيراد باسم «شاعر غير محدد» أو مجهول).' };
+  }
+  const nonEmptyLines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const compactChars = rawText.replace(/\s+/g, '').length;
+  if (nonEmptyLines.length < 2 || compactChars < 24) {
+    return { blocked: true, reason: 'النص قصير جداً أو مقتطف من سطر واحد — لا يُقبل كقصيدة كاملة.' };
+  }
+  return { blocked: false, reason: null };
+}
 
 interface PoemCandidateRow {
   id: string;
@@ -183,6 +220,11 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
     }
     const parsedYear = singleDeathYear.trim() ? Number(singleDeathYear.trim()) : null;
     const effectivePoet = singlePoet.trim() || poetImportName.trim() || 'شاعر غير محدد';
+    const guard = evaluateCandidateGuard(singleTitle, effectivePoet, singleText);
+    if (guard.blocked) {
+      toast(guard.reason || 'هذا النص غير صالح للاستيراد في قسم الشعر.', 'error');
+      return;
+    }
     const row: PoemCandidateRow = {
       id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       selected: true,
@@ -233,11 +275,20 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
           explicitLicense: obj.explicitLicense as PoemCandidateRow['explicitLicense'],
         };
       });
-      const validRows = rows.filter((r) => r.title && r.rawText);
+      const validRows = rows.filter((r) => r.title && r.rawText).map((r) => {
+        const g = evaluateCandidateGuard(r.title, r.poetName, r.rawText);
+        return g.blocked ? { ...r, selected: false } : r;
+      });
+      const blockedCount = validRows.filter((r) => !r.selected).length;
       setStaged((prev) => [...validRows, ...prev]);
       if (validRows[0]) setPreviewStagedId(validRows[0].id);
       setRawJsonInput('');
-      toast(`تمت إضافة ${validRows.length} قصيدة إلى القائمة النصية للمعاينة.`, 'success');
+      toast(
+        blockedCount > 0
+          ? `أُضيف ${validRows.length} عنصر للمعاينة (حُجب تلقائياً ${blockedCount} سجل غير صالح/غير شعري/مقتطف).`
+          : `تمت إضافة ${validRows.length} قصيدة إلى القائمة النصية للمعاينة.`,
+        blockedCount > 0 ? 'info' : 'success'
+      );
     } catch {
       toast('صيغة JSON غير صالحة.', 'error');
     }
@@ -254,7 +305,8 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
         });
         const dup = detectDuplicatePoem(row.title, row.poetName, parsed.versesRaw, existingRefs);
         const mismatch = detectPoemAttributionMismatch(row.title, row.poetName, existingRefs);
-        return { row, parsed, rights, dup, mismatch };
+        const guard = evaluateCandidateGuard(row.title, row.poetName, parsed.versesRaw || row.rawText);
+        return { row, parsed, rights, dup, mismatch, guard };
       }),
     [staged, existingRefs]
   );
@@ -283,9 +335,9 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
   };
 
   const handleStartBatchImport = async (labelOverride?: string) => {
-    const selected = evaluatedStaged.filter((e) => e.row.selected);
+    const selected = evaluatedStaged.filter((e) => e.row.selected && !e.guard.blocked);
     if (selected.length === 0) {
-      toast('اختر قصيدة واحدة على الأقل للاستيراد.', 'error');
+      toast('اختر قصيدة صالحة واحدة على الأقل (العناصر المحجوبة بالفحص لا تُستورد).', 'error');
       return;
     }
     setCreatingBatch(true);
@@ -764,20 +816,21 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
           </div>
 
           <div className="divide-y divide-[var(--border-hairline)] hairline bg-canvas">
-            {evaluatedStaged.map(({ row, parsed, rights, dup, mismatch }) => {
+            {evaluatedStaged.map(({ row, parsed, rights, dup, mismatch, guard }) => {
               const isOpen = previewStagedId === row.id;
               return (
-                <div key={row.id} className="p-3.5 space-y-2 text-xs">
+                <div key={row.id} className={`p-3.5 space-y-2 text-xs ${guard.blocked ? 'bg-rose-50/40 dark:bg-rose-950/15' : ''}`}>
                   <div className="flex flex-wrap items-start gap-3">
                     <input
                       type="checkbox"
-                      checked={row.selected}
+                      checked={!guard.blocked && row.selected}
+                      disabled={guard.blocked}
                       onChange={(e) =>
                         setStaged((prev) =>
                           prev.map((r) => (r.id === row.id ? { ...r, selected: e.target.checked } : r))
                         )
                       }
-                      className="mt-1 accent-accent"
+                      className="mt-1 accent-accent disabled:opacity-40"
                     />
                     <div className="flex-1 min-w-0 space-y-1">
                       <button
@@ -802,6 +855,12 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
                           row.meter ? `البحر: ${row.meter}` : 'البحر: غير محدد',
                         ].join(' · ')}
                       </p>
+                      {guard.blocked && (
+                        <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1">
+                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                          <span>{guard.reason}</span>
+                        </p>
+                      )}
                       {dup.duplicate && (
                         <p className="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3 shrink-0" />

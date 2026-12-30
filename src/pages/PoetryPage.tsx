@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Feather, Loader2, PenLine, ScrollText, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Feather, Loader2, PenLine, ScrollText, Search } from 'lucide-react';
 import {
   fetchArticles,
   fetchAuthors,
@@ -14,12 +14,13 @@ import {
   isIraqiPopularPoem,
   matchesClassicalPoetryFilter,
   normalizeClassicalPoetryForm,
-  parsePoemLines,
   resolvePoemPoetName,
 } from '../lib/poetryConfig';
 import { EmptyState } from '../components/ui/EmptyState';
 import { EditorialAuthorCard, EditorialPageHeader } from '../components/editorial/EditorialCard';
 import type { Article, Author } from '../types/database';
+
+const PAGE_SIZE = 20;
 
 export function PoetryPage() {
   const { showButton } = useSiteControl();
@@ -35,6 +36,9 @@ export function PoetryPage() {
   const [poets, setPoets] = useState<Author[]>(() => cachedPoets ?? []);
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('الكل');
+  const [poetFilter, setPoetFilter] = useState('الكل');
+  const [sortBy, setSortBy] = useState<'alpha' | 'latest' | 'poet'>('alpha');
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState<boolean>(() => cachedPoems === undefined);
 
   useEffect(() => {
@@ -62,6 +66,15 @@ export function PoetryPage() {
     [allPoems]
   );
 
+  const poetOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const p of classicalPoems) {
+      const name = resolvePoemPoetName(p)?.trim();
+      if (name) names.add(name);
+    }
+    return ['الكل', ...Array.from(names).sort((a, b) => a.localeCompare(b, 'ar'))];
+  }, [classicalPoems]);
+
   const poetTypesMap = useMemo(() => {
     const map = new Map<string, Set<string>>();
     for (const poem of allPoems) {
@@ -76,24 +89,49 @@ export function PoetryPage() {
   const types = ['الكل', ...CLASSICAL_POETRY_TYPES.map((t) => t.value)];
   const q = query.trim().toLowerCase();
 
-  const filteredPoems = classicalPoems.filter((p) => {
-    const typeOk =
-      typeFilter === 'الكل' || matchesClassicalPoetryFilter(p.poetry_type, typeFilter);
-    const poetName = resolvePoemPoetName(p) ?? '';
-    const textOk =
-      !q ||
-      p.title.toLowerCase().includes(q) ||
-      (p.body_text ?? '').toLowerCase().includes(q) ||
-      poetName.toLowerCase().includes(q);
-    return typeOk && textOk;
-  });
+  const filteredPoems = useMemo(() => {
+    const matches = classicalPoems.filter((p) => {
+      const typeOk =
+        typeFilter === 'الكل' || matchesClassicalPoetryFilter(p.poetry_type, typeFilter);
+      const poetName = resolvePoemPoetName(p)?.trim() ?? '';
+      const poetOk = poetFilter === 'الكل' || poetName === poetFilter;
+      const textOk =
+        !q ||
+        p.title.toLowerCase().includes(q) ||
+        (p.body_text ?? '').toLowerCase().includes(q) ||
+        poetName.toLowerCase().includes(q);
+      return typeOk && poetOk && textOk;
+    });
+    return [...matches].sort((a, b) => {
+      if (sortBy === 'alpha') {
+        return a.title.localeCompare(b.title, 'ar');
+      }
+      if (sortBy === 'poet') {
+        const pa = resolvePoemPoetName(a) ?? 'ي';
+        const pb = resolvePoemPoetName(b) ?? 'ي';
+        const cmp = pa.localeCompare(pb, 'ar');
+        return cmp !== 0 ? cmp : a.title.localeCompare(b.title, 'ar');
+      }
+      const da = new Date(a.published_at || a.created_at || 0).getTime();
+      const db = new Date(b.published_at || b.created_at || 0).getTime();
+      return db - da;
+    });
+  }, [classicalPoems, typeFilter, poetFilter, q, sortBy]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, typeFilter, poetFilter, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredPoems.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagePoems = filteredPoems.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-10 animate-soft-enter">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter">
       <EditorialPageHeader
         kicker="ديوان المساحة"
         title="الشعر الفصيح والقصائد"
-        description="مساحة أدبية مستقلة تحتفي بالقصيدة العربية الفصيحة، العمودية وشعر التفعيلة (الحر) وقصيدة النثر، بتنسيق يليق بإيقاع البيت والسطر."
+        description="فهرس أدبي صافٍ للقصيدة العربية الفصيحة — العمودية وشعر التفعيلة وقصيدة النثر — دون بطاقات أو أغلفة مكررة."
         actions={
           <>
             {showButton('submit_poem') && (
@@ -102,7 +140,7 @@ export function PoetryPage() {
                 className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-accent text-white text-xs sm:text-sm font-semibold whitespace-nowrap"
               >
                 <PenLine className="w-4 h-4" />
-                <span>قدّم قصيدة للمراجعة</span>
+                <span>قدّم قصيدة</span>
               </Link>
             )}
             {showButton('iraqi_poetry') && (
@@ -128,38 +166,71 @@ export function PoetryPage() {
         }
       />
 
-      {/* Search & Poetry Type Filter */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-ink-muted absolute right-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="ابحث عن قصيدة أو شاعر..."
-            className="w-full min-h-[44px] pr-10 pl-4 rounded-full bg-surface hairline text-sm text-ink outline-none focus:border-accent"
-          />
+      {/* Literary Filter Bar */}
+      <div className="space-y-3 border-b border-[var(--border-hairline)] pb-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+          <div className="relative lg:col-span-5">
+            <Search className="w-4 h-4 text-ink-muted absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="ابحث عن عنوان قصيدة أو شاعر..."
+              className="w-full min-h-[42px] pr-10 pl-4 rounded-full bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+            />
+          </div>
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            aria-label="تصفية حسب نوع الشعر"
+            className="lg:col-span-2 min-h-[42px] px-3.5 rounded-full bg-surface hairline text-xs font-medium text-ink outline-none focus:border-accent cursor-pointer"
+          >
+            {types.map((t) => (
+              <option key={t} value={t}>
+                {t === 'الكل' ? 'النوع: الكل' : t}
+              </option>
+            ))}
+          </select>
+          <select
+            value={poetFilter}
+            onChange={(e) => setPoetFilter(e.target.value)}
+            aria-label="تصفية حسب الشاعر"
+            className="lg:col-span-3 min-h-[42px] px-3.5 rounded-full bg-surface hairline text-xs font-medium text-ink outline-none focus:border-accent cursor-pointer"
+          >
+            {poetOptions.map((p) => (
+              <option key={p} value={p}>
+                {p === 'الكل' ? 'الشاعر: الكل' : p}
+              </option>
+            ))}
+          </select>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'alpha' | 'latest' | 'poet')}
+            aria-label="ترتيب القصائد"
+            className="lg:col-span-2 min-h-[42px] px-3.5 rounded-full bg-surface hairline text-xs font-medium text-ink outline-none focus:border-accent cursor-pointer"
+          >
+            <option value="alpha">ترتيب: أبجدي</option>
+            <option value="latest">ترتيب: الأحدث</option>
+            <option value="poet">ترتيب: الشاعر</option>
+          </select>
         </div>
-        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar">
-          {types.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTypeFilter(t)}
-              className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer transition-colors ${
-                typeFilter === t ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
+
+        {!loading && filteredPoems.length > 0 && (
+          <div className="flex items-center justify-between text-xs text-ink-muted tabular-nums">
+            <span>عدد القصائد: {filteredPoems.length}</span>
+            {totalPages > 1 && (
+              <span>
+                صفحة {safePage} من {totalPages}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Poems List */}
+      {/* Pure Literary Cardless Diwan Index */}
       {loading && filteredPoems.length === 0 ? (
         <div
-          className="ios-card p-6 sm:p-8 flex items-center justify-center gap-2.5 text-sm text-ink-muted"
+          className="py-16 flex items-center justify-center gap-2.5 text-sm text-ink-muted"
           aria-busy="true"
         >
           <Loader2 className="w-4 h-4 animate-spin text-accent shrink-0" />
@@ -168,61 +239,91 @@ export function PoetryPage() {
       ) : !loading && filteredPoems.length === 0 ? (
         <EmptyState
           icon={<Feather className="w-7 h-7" />}
-          title="لا توجد قصائد حالياً"
-          description={q ? 'لم تُعثر على قصائد مطابقة لبحثك.' : 'ستظهر القصائد الفصيحة المنشورة هنا فور إضافتها من لوحة التحرير.'}
+          title="لا توجد قصائد مطابقة"
+          description={
+            q || poetFilter !== 'الكل' || typeFilter !== 'الكل'
+              ? 'جرّب تغيير البحث أو الشاعر أو نوع الشعر.'
+              : 'ستظهر القصائد الفصيحة المنشورة هنا فور إضافتها من لوحة التحرير.'
+          }
         />
       ) : (
-        <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)] bg-surface">
-          {filteredPoems.map((poem) => {
-            const previewLines = parsePoemLines(poem.body_text || poem.excerpt || '')
-              .filter((l) => l.type !== 'blank')
-              .slice(0, 2)
-              .map((l) => (l.type === 'hemistich' ? `${l.sadr}   ···   ${l.ajuz}` : l.text));
-            const poetName = resolvePoemPoetName(poem);
-            const formLabel = poem.poetry_type
-              ? normalizeClassicalPoetryForm(poem.poetry_type)
-              : 'قصيدة';
-            return (
-              <Link
-                key={poem.id}
-                to={`/article/${poem.slug}`}
-                className="block py-5 px-3 sm:px-5 hover:bg-surface-subtle transition-colors group space-y-2.5"
+        <div className="space-y-6">
+          <ol className="divide-y divide-[var(--border-hairline)]">
+            {pagePoems.map((poem) => {
+              const poetName = resolvePoemPoetName(poem);
+              const formLabel = poem.poetry_type
+                ? normalizeClassicalPoetryForm(poem.poetry_type)
+                : '';
+              const metaParts = [poetName, formLabel].filter(Boolean);
+              return (
+                <li key={poem.id}>
+                  <Link
+                    to={`/article/${poem.slug}`}
+                    className="group flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 py-5 px-1 sm:px-2 hover:bg-surface-subtle/40 transition-colors"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <h2 className="font-poetry text-xl sm:text-[1.4rem] font-bold text-ink group-hover:text-accent transition-colors leading-snug">
+                        {poem.title}
+                      </h2>
+                      {metaParts.length > 0 && (
+                        <p className="text-xs sm:text-[13px] text-ink-muted">
+                          {metaParts.join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-accent shrink-0">
+                      <span>قراءة القصيدة</span>
+                      <ArrowLeft className="w-3.5 h-3.5 transition-transform group-hover:-translate-x-0.5" />
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ol>
+
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <nav
+              aria-label="التنقل بين صفحات القصائد"
+              className="pt-4 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3"
+            >
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="ios-tap inline-flex items-center gap-1.5 px-4 h-9 rounded-full bg-surface hairline text-xs font-medium text-ink disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
               >
-                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1.5">
-                  <div className="space-y-0.5 min-w-0">
-                    <h2 className="font-display text-lg sm:text-xl font-bold text-ink group-hover:text-accent transition-colors leading-snug">
-                      {poem.title}
-                    </h2>
-                    <p className="text-xs text-ink-muted">
-                      {[poetName, formLabel].filter(Boolean).join(' · ')}
-                    </p>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-accent shrink-0">
-                    <span>قراءة القصيدة</span>
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-                {previewLines.length > 0 && (
-                  <div className="poem-verse text-base sm:text-lg text-ink-secondary space-y-1 pr-3 border-r-2 border-[var(--border-hairline)] group-hover:border-accent/60 transition-colors">
-                    {previewLines.map((line, i) => (
-                      <p key={i} className="m-0 whitespace-pre-wrap leading-[2]">
-                        {line}
-                      </p>
-                    ))}
-                  </div>
-                )}
-              </Link>
-            );
-          })}
+                <ArrowRight className="w-3.5 h-3.5" />
+                <span>السابق</span>
+              </button>
+              <span className="text-xs text-ink-muted tabular-nums">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="ios-tap inline-flex items-center gap-1.5 px-4 h-9 rounded-full bg-surface hairline text-xs font-medium text-ink disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span>التالي</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+            </nav>
+          )}
         </div>
       )}
 
-      {/* Poets Directory */}
+      {/* Poets Directory Link-Out */}
       {poets.length > 0 && (
-        <section className="pt-8 hairline-t space-y-6">
-          <h2 className="text-2xl font-bold text-ink">شعراء المساحة</h2>
+        <section className="pt-8 hairline-t space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xl font-bold text-ink">شعراء المساحة</h2>
+            <Link to="/poets" className="text-xs font-semibold text-accent hover:underline">
+              الموسوعة الكاملة ←
+            </Link>
+          </div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {poets.map((poet) => {
+            {poets.slice(0, 6).map((poet) => {
               const poetTypes = Array.from(poetTypesMap.get(poet.id) ?? []);
               return (
                 <EditorialAuthorCard

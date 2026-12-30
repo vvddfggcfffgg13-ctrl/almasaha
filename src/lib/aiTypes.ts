@@ -490,7 +490,7 @@ export interface AiModelsVerificationResponse {
 }
 
 export interface AskAlmasahaItem {
-  type: 'article' | 'poem' | 'podcast' | 'video' | 'author';
+  type: 'article' | 'poem' | 'poet' | 'figure' | 'work' | 'podcast' | 'video' | 'author';
   title: string;
   url: string;
   description: string;
@@ -503,7 +503,7 @@ export interface AskAlmasahaItem {
 export interface AskAlmasahaSuggestedItem {
   title: string;
   url: string;
-  type: 'article' | 'poem' | 'podcast' | 'video' | 'author';
+  type: 'article' | 'poem' | 'poet' | 'figure' | 'work' | 'podcast' | 'video' | 'author';
   categoryName: string | null;
 }
 

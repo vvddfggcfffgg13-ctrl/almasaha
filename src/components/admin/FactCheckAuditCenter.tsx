@@ -26,6 +26,7 @@ import {
 import { fetchStaffPoets } from '../../services/poetsService';
 import { fetchOwnerWorks, fetchStaffFigures } from '../../services/encyclopediaService';
 import {
+  POETRY_CLASSIFICATION_META,
   VERIFICATION_LEVEL_META,
   auditArticleRecord,
   auditFigureRecord,
@@ -33,8 +34,12 @@ import {
   auditPoetRecord,
   auditWorkRecord,
   buildAuditSummary,
+  buildPoetryAuditReport,
+  classifyPoetryOrWorkRecord,
   type AuditEntityDomain,
   type AuditRecordResult,
+  type ClassifiedPoetryRecord,
+  type PoetryRecordClassification,
   type VerificationLevel,
 } from '../../lib/factCheckAudit';
 import type { Article } from '../../types/database';
@@ -76,6 +81,7 @@ export function FactCheckAuditCenter({ articles, onNavigateTab }: FactCheckAudit
 
   const [domainFilter, setDomainFilter] = useState<DomainFilter>('all');
   const [levelFilter, setLevelFilter] = useState<'all' | VerificationLevel>('all');
+  const [classificationFilter, setClassificationFilter] = useState<'all' | PoetryRecordClassification>('all');
   const [criticalOnly, setCriticalOnly] = useState(false);
   const [search, setSearch] = useState('');
 
@@ -128,11 +134,39 @@ export function FactCheckAuditCenter({ articles, onNavigateTab }: FactCheckAudit
 
   const summary = useMemo(() => buildAuditSummary(allResults), [allResults]);
 
+  const poetryClassified = useMemo<ClassifiedPoetryRecord[]>(() => {
+    const poemById = new Map(articles.filter((a) => a.kind === 'poem').map((a) => [a.id, a]));
+    const workById = new Map(works.map((w) => [w.id, w]));
+    return allResults
+      .filter((r) => r.domain === 'poem' || r.domain === 'work')
+      .map((r) =>
+        classifyPoetryOrWorkRecord(
+          r,
+          r.domain === 'poem' ? poemById.get(r.id)?.body_text || '' : '',
+          r.domain === 'work' ? workById.get(r.id)?.work_type : undefined
+        )
+      );
+  }, [allResults, articles, works]);
+
+  const classificationCounts = useMemo(
+    () => buildPoetryAuditReport(poetryClassified),
+    [poetryClassified]
+  );
+
+  const classificationById = useMemo(
+    () => new Map(poetryClassified.map((c) => [`${c.domain}-${c.id}`, c])),
+    [poetryClassified]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allResults.filter((item) => {
       if (domainFilter !== 'all' && item.domain !== domainFilter) return false;
       if (levelFilter !== 'all' && item.level !== levelFilter) return false;
+      if (classificationFilter !== 'all') {
+        const cls = classificationById.get(`${item.domain}-${item.id}`);
+        if (!cls || cls.classification !== classificationFilter) return false;
+      }
       if (criticalOnly && !item.issues.some((i) => i.severity === 'critical')) return false;
       if (q) {
         const hay = [item.title, item.subtitle, ...item.issues.map((i) => i.message)].join(' ').toLowerCase();
@@ -140,14 +174,16 @@ export function FactCheckAuditCenter({ articles, onNavigateTab }: FactCheckAudit
       }
       return true;
     });
-  }, [allResults, domainFilter, levelFilter, criticalOnly, search]);
+  }, [allResults, domainFilter, levelFilter, classificationFilter, classificationById, criticalOnly, search]);
 
   const handleExportReport = () => {
     const nowIso = new Date().toISOString();
     const payload = {
-      schema: 'almasaha.fact_check_audit.v1',
+      schema: 'almasaha.fact_check_audit.v2',
       generatedAt: nowIso,
       summary,
+      poetryClassificationSummary: classificationCounts,
+      poetryClassifications: poetryClassified,
       records: allResults,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -272,6 +308,45 @@ export function FactCheckAuditCenter({ articles, onNavigateTab }: FactCheckAudit
             </button>
           );
         })}
+      </AdminSurface>
+
+      {/* Non-destructive 9-bucket Poetry & Diwan Classification Audit */}
+      <AdminSurface padding="sm" className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <p className="text-xs font-bold text-ink">
+            تصنيف القصائد والدواوين والسجلات (تدقيق آلي غير مدمّر — لا يحذف ولا يعدّل أي سجل تلقائياً)
+          </p>
+          {classificationFilter !== 'all' && (
+            <button
+              type="button"
+              onClick={() => setClassificationFilter('all')}
+              className="text-[11px] font-semibold text-accent hover:underline cursor-pointer"
+            >
+              إلغاء فلتر التصنيف
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(Object.keys(POETRY_CLASSIFICATION_META) as PoetryRecordClassification[]).map((key) => {
+            const meta = POETRY_CLASSIFICATION_META[key];
+            const active = classificationFilter === key;
+            const count = classificationCounts[key];
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setClassificationFilter(active ? 'all' : key)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer tabular-nums ${
+                  active
+                    ? 'bg-accent text-white'
+                    : 'bg-[var(--admin-subtle-bg)] text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {meta.label} ({count})
+              </button>
+            );
+          })}
+        </div>
       </AdminSurface>
 
       {/* Filters */}

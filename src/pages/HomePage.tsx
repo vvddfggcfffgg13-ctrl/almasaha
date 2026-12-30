@@ -3,14 +3,10 @@ import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, BookOpen, Loader2, PenLine, RefreshCw } from 'lucide-react';
 import {
   fetchArticles,
-  fetchAudioWorks,
   fetchAuthors,
-  fetchPodcastEpisodes,
   fetchVideos,
   peekArticles,
-  peekAudioWorks,
   peekAuthors,
-  peekPodcastEpisodes,
   peekVideos,
 } from '../services/contentService';
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
@@ -37,14 +33,9 @@ import {
 import { HorizontalEditorialRail } from '../components/editorial/HorizontalEditorialRail';
 import { EmptyState } from '../components/ui/EmptyState';
 import { NewsletterForm } from '../components/ui/NewsletterForm';
-import {
-  HomeAudioWorksSection,
-  HomePodcastsSection,
-  HomeVideosSection,
-} from '../components/home/HomeMediaSections';
+import { HomeVideosSection } from '../components/home/HomeMediaSections';
 import { normalizeHomepageMediaSettings, type HomeSectionKey } from '../lib/homepageMediaSettings';
-import type { AudioWork } from '../lib/audioWorksConfig';
-import type { Article, Author, PodcastEpisode, VideoItem } from '../types/database';
+import type { Article, Author, VideoItem } from '../types/database';
 
 interface LoadIssue {
   section: string;
@@ -69,59 +60,60 @@ const LiteraryHighlightsRail = memo(function LiteraryHighlightsRail({
 }) {
   if (items.length === 0) return null;
 
+  const poemItems = items.filter((a) => a.kind === 'poem');
+  const proseItems = items.filter((a) => a.kind !== 'poem');
+
   return (
-    <section className="home-section-cv space-y-4">
+    <section className="home-section-cv space-y-6">
       <EditorialSectionHeader
         kicker="مختارات أدبية"
         title="من الشعر والنصوص المنشورة"
-        subtitle="إسهامات مختارة من القصائد والأعمال الأدبية المنشورة"
+        subtitle="فهرس أدبي صافٍ للقصائد المختارة دون بطاقات أو أغلفة"
         to="/poetry"
         linkLabel="الديوان"
       />
-      <HorizontalEditorialRail ariaLabel="مختارات من الشعر والنصوص المنشورة">
-        {items.map((art) => {
-          const isPoem = art.kind === 'poem';
-          const isIraqi = isPoem && isIraqiPopularPoem(art);
-          const byline = isPoem
-            ? resolvePoemPoetName(art) || art.author?.display_name || 'مجلة المساحة'
-            : art.author?.display_name || 'هيئة التحرير';
-          return (
-            <Link
-              key={art.id}
-              to={`/article/${art.slug}`}
-              className="ios-tap editorial-card-hover ios-card group snap-start shrink-0 w-[72vw] sm:w-[42vw] md:w-[31%] lg:w-[23.5%] overflow-hidden flex flex-col"
-            >
-              <div className="overflow-hidden bg-surface-subtle">
-                <EditorialCardCover
-                  article={art}
-                  aspectClass="aspect-[4/3]"
-                  poemVariant="compact"
-                />
-              </div>
-              <div className="p-3.5 sm:p-4 flex-1 flex flex-col gap-1.5">
-                <p className="text-[11px] font-semibold text-accent truncate">
-                  {isIraqi
-                    ? 'شعر شعبي عراقي'
-                    : isPoem
-                    ? art.poetry_type?.trim() || 'قصيدة'
-                    : art.category?.name_ar || kindLabel(art.kind)}
-                </p>
-                <h3
-                  className={`text-[15px] font-bold text-ink leading-[1.45] line-clamp-2 group-hover:text-accent transition-colors ${
-                    isPoem ? 'font-poetry text-base' : ''
-                  }`}
+      {poemItems.length > 0 && (
+        <ul className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
+          {poemItems.slice(0, 6).map((poem) => {
+            const isIraqi = isIraqiPopularPoem(poem);
+            const byline = resolvePoemPoetName(poem) || poem.author?.display_name || '';
+            const typeLabel = isIraqi ? 'شعر شعبي عراقي' : poem.poetry_type?.trim() || 'قصيدة';
+            return (
+              <li key={poem.id}>
+                <Link
+                  to={`/article/${poem.slug}`}
+                  className="group flex flex-col sm:flex-row sm:items-baseline justify-between gap-1.5 py-4 px-1 hover:bg-surface-subtle/40 transition-colors"
                 >
-                  {art.title}
-                </h3>
-                <p className="mt-auto pt-2 hairline-t text-[11px] text-ink-muted flex items-center justify-between gap-2">
-                  <span className="truncate font-medium text-ink-secondary">{byline}</span>
-                  <span className="shrink-0">{formatArabicDate(art.published_at)}</span>
-                </p>
-              </div>
-            </Link>
-          );
-        })}
-      </HorizontalEditorialRail>
+                  <div className="min-w-0 space-y-0.5">
+                    <h3 className="font-poetry text-lg sm:text-xl font-bold text-ink group-hover:text-accent transition-colors leading-snug">
+                      {poem.title}
+                    </h3>
+                    <p className="text-xs text-ink-muted">
+                      {[byline, typeLabel].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-accent shrink-0">
+                    <span>قراءة القصيدة</span>
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {proseItems.length > 0 && (
+        <HorizontalEditorialRail ariaLabel="مختارات أدبية وحوارات وملفات">
+          {proseItems.map((art) => (
+            <div
+              key={art.id}
+              className="snap-start shrink-0 w-[72vw] sm:w-[42vw] md:w-[31%] lg:w-[23.5%] flex"
+            >
+              <EditorialCard article={art} aspectClass="aspect-[4/3]" showExcerpt={false} className="w-full" />
+            </div>
+          ))}
+        </HorizontalEditorialRail>
+      )}
     </section>
   );
 });
@@ -145,12 +137,6 @@ export function HomePage() {
   const [articles, setArticles] = useState<Article[]>(
     () => peekArticles(initialHomeArticlesQuery) ?? []
   );
-  const [audioWorks, setAudioWorks] = useState<AudioWork[]>(
-    () => peekAudioWorks(undefined, { limit: MEDIA_INITIAL_LIMIT }) ?? []
-  );
-  const [podcastEpisodes, setPodcastEpisodes] = useState<PodcastEpisode[]>(
-    () => peekPodcastEpisodes(undefined, { limit: MEDIA_INITIAL_LIMIT }) ?? []
-  );
   const [videos, setVideos] = useState<VideoItem[]>(
     () => peekVideos(undefined, { limit: MEDIA_INITIAL_LIMIT }) ?? []
   );
@@ -161,8 +147,6 @@ export function HomePage() {
   const hasInitialSnapshot = useMemo(() => {
     return (
       peekArticles(initialHomeArticlesQuery) !== undefined ||
-      peekAudioWorks(undefined, { limit: MEDIA_INITIAL_LIMIT }) !== undefined ||
-      peekPodcastEpisodes(undefined, { limit: MEDIA_INITIAL_LIMIT }) !== undefined ||
       peekVideos(undefined, { limit: MEDIA_INITIAL_LIMIT }) !== undefined
     );
   }, [initialHomeArticlesQuery]);
@@ -186,8 +170,6 @@ export function HomePage() {
 
       const hasVisibleData =
         articles.length > 0 ||
-        audioWorks.length > 0 ||
-        podcastEpisodes.length > 0 ||
         videos.length > 0 ||
         peekArticles(initialHomeArticlesQuery) !== undefined;
 
@@ -204,14 +186,6 @@ export function HomePage() {
         }),
         fetchAuthors({ includeCounts: false, forceRefresh }).then((data) => {
           setAuthors(data);
-          return data;
-        }),
-        fetchAudioWorks(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }).then((data) => {
-          setAudioWorks(data);
-          return data;
-        }),
-        fetchPodcastEpisodes(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }).then((data) => {
-          setPodcastEpisodes(data);
           return data;
         }),
         fetchVideos(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }).then((data) => {
@@ -305,11 +279,14 @@ export function HomePage() {
     [settings.homepage_media]
   );
   const lead = useMemo(
-    () => articles.find((a) => a.is_featured) ?? articles[0],
+    () =>
+      articles.find((a) => a.is_featured && a.kind !== 'poem') ??
+      articles.find((a) => a.kind !== 'poem') ??
+      articles[0],
     [articles]
   );
   const heroCompanions = useMemo(
-    () => articles.filter((a) => a.id !== lead?.id).slice(0, 3),
+    () => articles.filter((a) => a.id !== lead?.id && a.kind !== 'poem').slice(0, 3),
     [articles, lead?.id]
   );
   const companionIds = useMemo(
@@ -317,7 +294,10 @@ export function HomePage() {
     [lead?.id, heroCompanions]
   );
   const featured = useMemo(
-    () => articles.filter((a) => a.is_editors_pick && !companionIds.has(a.id)).slice(0, 8),
+    () =>
+      articles
+        .filter((a) => a.is_editors_pick && a.kind !== 'poem' && !companionIds.has(a.id))
+        .slice(0, 8),
     [articles, companionIds]
   );
   const featuredIds = useMemo(
@@ -345,33 +325,12 @@ export function HomePage() {
   );
   const canLoadMoreLatest = visibleLatestCount < allLatest.length || hasMoreRemote;
 
-  const hasAnyMedia =
-    (homeConfig.showAudioWorks && audioWorks.length > 0) ||
-    (homeConfig.showPodcasts && podcastEpisodes.length > 0) ||
-    (homeConfig.showVideos && videos.length > 0);
+  const hasAnyMedia = homeConfig.showVideos && videos.length > 0;
   const hasAnyContent = articles.length > 0 || hasAnyMedia;
 
   const renderSection = (key: HomeSectionKey) => {
-    if (key === 'audio') {
-      if (!sectionEnabled('audio') || !homeConfig.showAudioWorks || audioWorks.length === 0) return null;
-      return (
-        <HomeAudioWorksSection
-          key="audio"
-          works={audioWorks}
-          featuredId={homeConfig.featuredAudioWorkId}
-        />
-      );
-    }
-
-    if (key === 'podcasts') {
-      if (!sectionEnabled('podcasts') || !homeConfig.showPodcasts || podcastEpisodes.length === 0) return null;
-      return (
-        <HomePodcastsSection
-          key="podcasts"
-          episodes={podcastEpisodes}
-          featuredId={homeConfig.featuredPodcastEpisodeId}
-        />
-      );
+    if (key === 'audio' || key === 'podcasts') {
+      return null;
     }
 
     if (key === 'videos') {

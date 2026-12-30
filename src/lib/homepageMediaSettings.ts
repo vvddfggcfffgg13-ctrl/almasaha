@@ -17,16 +17,6 @@ export const ALL_HOME_SECTIONS: readonly { key: HomeSectionKey; label: string; d
     description: 'المقال الافتتاحي، اختيارات هيئة التحرير، أحدث المقالات، والرفوف الموضوعية.',
   },
   {
-    key: 'audio',
-    label: 'الأغاني والصوتيات',
-    description: 'الأغاني، القصائد الصوتية، الشعر الفصيح المسموع، والشعر الشعبي العراقي.',
-  },
-  {
-    key: 'podcasts',
-    label: 'البودكاست',
-    description: 'أحدث حلقات البودكاست الثقافي والحلقة المميزة المثبتة.',
-  },
-  {
     key: 'videos',
     label: 'المرئيات',
     description: 'الفيديوهات الثقافية والأدبية والأمسيات واللقاءات المصورة.',
@@ -40,15 +30,13 @@ export const ALL_HOME_SECTIONS: readonly { key: HomeSectionKey; label: string; d
 
 export const DEFAULT_SECTION_ORDER: HomeSectionKey[] = [
   'articles',
-  'audio',
-  'podcasts',
   'videos',
   'poetry',
 ];
 
 export const DEFAULT_HOMEPAGE_MEDIA_SETTINGS: HomepageMediaSettings = {
-  showAudioWorks: true,
-  showPodcasts: true,
+  showAudioWorks: false,
+  showPodcasts: false,
   showVideos: true,
   featuredAudioWorkId: null,
   featuredPodcastEpisodeId: null,

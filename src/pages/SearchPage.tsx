@@ -17,7 +17,6 @@ import {
   normalizeClassicalPoetryForm,
   resolvePoemPoetName,
 } from '../lib/poetryConfig';
-import { PoemCover } from '../components/articles/PoemCover';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EditorialAuthorCard, EditorialPageHeader } from '../components/editorial/EditorialCard';
 
@@ -229,25 +228,14 @@ export function SearchPage() {
                   const iraqi = isIraqiPopularPoem(p);
                   const poetName = resolvePoemPoetName(p);
                   return (
-                    <Link key={p.id} to={`/article/${p.slug}`} className="py-4 group flex items-center gap-4">
-                      <div className="w-24 sm:w-32 shrink-0">
-                        <PoemCover
-                          title={p.title}
-                          poetName={poetName}
-                          coverUrl={p.cover_image_url}
-                          poetryType={p.poetry_type}
-                          categorySlug={p.category?.slug}
-                          isIraqi={iraqi}
-                          variant="compact"
-                          aspectClass="aspect-[4/3]"
-                          showExcerpt={false}
-                          showTextOnPhoto={false}
-                          className="rounded-xl"
-                        />
-                      </div>
+                    <Link
+                      key={p.id}
+                      to={`/article/${p.slug}`}
+                      className="py-4 group flex items-baseline justify-between gap-4 hover:bg-surface-subtle/30 px-2 -mx-2 rounded-lg transition-colors"
+                    >
                       <div className="min-w-0 flex-1 space-y-1">
                         <p className="text-xs text-ink-muted">
-                          <span className={iraqi ? 'text-amber-800 dark:text-amber-300 font-semibold' : ''}>
+                          <span className={iraqi ? 'text-amber-800 dark:text-amber-300 font-semibold' : 'text-accent font-medium'}>
                             {p.poetry_type
                               ? iraqi
                                 ? p.poetry_type
@@ -259,8 +247,11 @@ export function SearchPage() {
                           {iraqi ? ' · شعر شعبي عراقي' : ''}
                           {poetName ? ` · ${poetName}` : ''}
                         </p>
-                        <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{p.title}</h3>
+                        <h3 className="font-poetry text-xl font-bold text-ink group-hover:text-accent transition-colors">
+                          {p.title}
+                        </h3>
                       </div>
+                      <span className="text-xs font-medium text-accent shrink-0">قراءة ←</span>
                     </Link>
                   );
                 })}

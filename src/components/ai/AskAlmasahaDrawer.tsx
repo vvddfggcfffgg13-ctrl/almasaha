@@ -4,7 +4,6 @@ import {
   ArrowUpLeft,
   BookOpen,
   Feather,
-  Headphones,
   Loader2,
   MessageSquare,
   RotateCcw,
@@ -40,8 +39,12 @@ function itemTypeMeta(type: string) {
   switch (type) {
     case 'poem':
       return { label: 'قصيدة', Icon: Feather };
-    case 'podcast':
-      return { label: 'صوتيات وبودكاست', Icon: Headphones };
+    case 'poet':
+      return { label: 'شاعر', Icon: Feather };
+    case 'figure':
+      return { label: 'شخصية', Icon: User };
+    case 'work':
+      return { label: 'ديوان / عمل', Icon: BookOpen };
     case 'video':
       return { label: 'مرئيات', Icon: Video };
     case 'author':

@@ -477,7 +477,7 @@ export interface AiRuntimeEnv {
 
 export interface RetrievedMagazineItem {
   id: string;
-  type: 'article' | 'poem' | 'podcast' | 'video' | 'author';
+  type: 'article' | 'poem' | 'poet' | 'figure' | 'work' | 'video' | 'author' | 'podcast';
   title: string;
   slug: string;
   url: string;
@@ -496,7 +496,7 @@ export interface AskAlmasahaResponse {
   magazineFacts: string[];
   aiNote: string | null;
   relatedItems: Array<{
-    type: 'article' | 'poem' | 'podcast' | 'video' | 'author';
+    type: 'article' | 'poem' | 'poet' | 'figure' | 'work' | 'podcast' | 'video' | 'author';
     title: string;
     url: string;
     description: string;
@@ -508,7 +508,7 @@ export interface AskAlmasahaResponse {
   suggestedItems: Array<{
     title: string;
     url: string;
-    type: 'article' | 'poem' | 'podcast' | 'video' | 'author';
+    type: 'article' | 'poem' | 'poet' | 'figure' | 'work' | 'podcast' | 'video' | 'author';
     categoryName: string | null;
   }>;
   aiUsed: boolean;
