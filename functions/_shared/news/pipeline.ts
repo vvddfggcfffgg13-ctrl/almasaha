@@ -1215,8 +1215,11 @@ export async function runNewsPipeline(opts: {
 
               processed += 1;
 
+              const resolvedCountryCode =
+                draft.countryCode || (draft.region === 'global' ? 'GLOBAL' : null);
+
               postCov = evaluateNewsCoverage(config, {
-                countryCode: draft.countryCode,
+                countryCode: resolvedCountryCode,
                 region: draft.region,
                 governorateId: draft.governorateId,
                 category: draft.category,
@@ -1436,9 +1439,13 @@ export async function runNewsPipeline(opts: {
                 message: `منع إعادة نشر خبر مكرر قبل النشر النهائي: «${preparedItem.title.slice(0, 50)}»`,
               });
             } else {
+              const pubAtIso = new Date().toISOString();
               preparedItem.status = 'published';
               preparedItem.reviewReason = null;
+              preparedItem.magazinePublishedAt = preparedItem.magazinePublishedAt || pubAtIso;
+              preparedItem.publishMethod = 'auto';
               preparedItem.revisions = appendItemRevision(preparedItem, {
+                at: pubAtIso,
                 actor: 'system',
                 action: 'published',
                 summary: 'نشر تلقائي بعد اكتمال التحرير وتجهيز الغلاف والتحقق من التاريخ والمصدر (ضمن 24 ساعة).',
@@ -1542,12 +1549,16 @@ export async function runNewsPipeline(opts: {
         }
         if (isDuplicateOfPublished(rItem, publishedItems)) continue;
         queueItems = queueItems.filter((q) => q.id !== rItem.id);
+        const pubAtIso = new Date().toISOString();
         const pub: NewsItem = {
           ...rItem,
           status: 'published',
           reviewReason: null,
-          updatedAt: new Date().toISOString(),
+          magazinePublishedAt: rItem.magazinePublishedAt || pubAtIso,
+          publishMethod: 'auto',
+          updatedAt: pubAtIso,
           revisions: appendItemRevision(rItem, {
+            at: pubAtIso,
             actor: 'system',
             action: 'published',
             summary: 'نشر تلقائي من قائمة الجاهز للنشر بعد التحقق من شرط الـ24 ساعة.',

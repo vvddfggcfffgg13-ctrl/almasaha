@@ -1,25 +1,47 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Activity,
   AlertTriangle,
+  Archive,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  Clock,
   ExternalLink,
+  FileEdit,
+  Globe,
+  Inbox,
   KeyRound,
+  Layers,
   Loader2,
+  Palette,
+  Play,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Save,
+  ScrollText,
+  Search,
+  Send,
+  Settings,
+  ShieldCheck,
+  Sparkles,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import { NewsEditorialCover } from '../news/NewsEditorialCover';
+import { NewsCoverStudio } from './NewsCoverStudio';
+import { NewsFullEditorModal } from './NewsFullEditorModal';
 import { NewsOpenRouterSettingsCard } from './NewsOpenRouterSettingsCard';
 import { sanitizeNewsPlainText } from '../../lib/newsMediaSanitizer';
 import {
   formatIraqDisplay,
   getNewsCategoryLabel,
+  NEWS_CATEGORIES,
   type NewsAdminOverview,
   type NewsAiConfigResponse,
+  type NewsCategoryId,
+  type NewsGeoScope,
+  type NewsItem,
   type NewsRssSource,
 } from '../../lib/newsTypes';
 import {
@@ -28,11 +50,28 @@ import {
   fetchNewsAdminOverview,
   fetchNewsAiConfig,
   performNewsItemAction,
+  performNewsQueueAction,
+  rediscoverRejectedPoliticalNews,
   runNewsPipelineNow,
   saveNewsAdminConfig,
+  setPrimaryNewsAiKey,
   testNewsAiConnection,
+  testNewsAiKey,
   testNewsRssSource,
+  updateNewsAiKey,
 } from '../../services/newsService';
+
+type NewsroomTabId =
+  | 'overview'
+  | 'sources'
+  | 'discovered'
+  | 'processing'
+  | 'ready'
+  | 'published'
+  | 'rejected'
+  | 'covers'
+  | 'logs'
+  | 'settings';
 
 type ToastKind = 'success' | 'error' | 'info';
 
@@ -42,38 +81,80 @@ interface ToastState {
   kind: ToastKind;
 }
 
-/**
- * Radically simplified ALMASAHA NEWSROOM control screen.
- * Shows only the 6 daily essentials:
- *   1. حالة غرفة الأخبار
- *   2. آخر عملية جلب
- *   3. عدد الأخبار الجديدة
- *   4. عدد الأخبار التي تم نشرها
- *   5. زر «جلب الأخبار الآن»
- *   6. سجل مختصر للأخطاء الحقيقية عند حدوثها
- *
- * Existing RSS sources, Gemini keys, and OpenRouter settings remain safely
- * accessible inside a single collapsed secondary section without cluttering daily use.
- */
+const LOG_STAGE_LABELS: Record<string, string> = {
+  rss: 'RSS',
+  time: 'التاريخ',
+  filter: 'تصفية',
+  dedup: 'تكرار',
+  ai: 'الذكاء الاصطناعي',
+  publish: 'النشر',
+  config: 'إعدادات',
+  cron: 'جدولة',
+  search: 'بحث',
+  media: 'وسائط',
+  media_search: 'بحث صور',
+  cover: 'أغلفة',
+  video: 'فيديو',
+  full_text: 'نص كامل',
+  archive_restore: 'أرشيف الصور',
+  queue: 'طابور',
+  health: 'فحص',
+};
+
+const TRIGGER_LABELS: Record<string, string> = {
+  manual: 'يدوي',
+  cron: 'تلقائي (24/7)',
+  retry_queue: 'إعادة محاولة',
+  process_ai: 'معالجة ذكية',
+  ingest_only: 'جلب فقط',
+  publish_ready: 'نشر الجاهز',
+};
+
 export function NewsroomPanel() {
+  const [activeTab, setActiveTab] = useState<NewsroomTabId>('overview');
   const [overview, setOverview] = useState<NewsAdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [running, setRunning] = useState(false);
-  const [runMessage, setRunMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [toastState, setToastState] = useState<ToastState | null>(null);
 
-  // Subtle collapsed settings area (sources & AI keys)
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Full editor & cover studio state
+  const [editingItem, setEditingItem] = useState<NewsItem | null>(null);
+  const [coverStudioItem, setCoverStudioItem] = useState<NewsItem | null>(null);
+
+  // Filters
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [logLevelFilter, setLogLevelFilter] = useState<'all' | 'error' | 'warning' | 'info'>('all');
+
+  // New RSS source form
+  const [newSourceName, setNewSourceName] = useState('');
+  const [newSourceUrl, setNewSourceUrl] = useState('');
+  const [newSourceRegion, setNewSourceRegion] = useState<NewsGeoScope>('iraq');
+  const [newSourceCountry, setNewSourceCountry] = useState('IQ');
+  const [newSourceCategory, setNewSourceCategory] = useState<NewsCategoryId>('politics');
+  const [addingSource, setAddingSource] = useState(false);
+
+  // AI Keys state
   const [aiConfig, setAiConfig] = useState<NewsAiConfigResponse | null>(null);
   const [loadingAi, setLoadingAi] = useState(false);
-  const [testingAi, setTestingAi] = useState(false);
-  const [savingEngine, setSavingEngine] = useState(false);
   const [newKeyLabel, setNewKeyLabel] = useState('');
   const [newKeyValue, setNewKeyValue] = useState('');
   const [addingKey, setAddingKey] = useState(false);
-  const [testingSourceId, setTestingSourceId] = useState<string | null>(null);
-  const [unpublishingId, setUnpublishingId] = useState<string | null>(null);
+  const [testingKeyId, setTestingKeyId] = useState<string | null>(null);
+
+  // Editable config draft for Settings tab
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [intervalMinutes, setIntervalMinutes] = useState(15);
+  const [maxItemsPerRun, setMaxItemsPerRun] = useState(12);
+  const [dailyPublishCap, setDailyPublishCap] = useState(0);
+  const [requireReviewForSensitive, setRequireReviewForSensitive] = useState(false);
+  const [allowedAutoCats, setAllowedAutoCats] = useState<NewsCategoryId[]>(
+    NEWS_CATEGORIES.map((c) => c.id)
+  );
+  const [engineEnabledDraft, setEngineEnabledDraft] = useState(true);
+  const [schedulerEnabledDraft, setSchedulerEnabledDraft] = useState(true);
+  const [autoPublishDraft, setAutoPublishDraft] = useState(true);
 
   const toast = useCallback((message: string, kind: ToastKind = 'info') => {
     const id = Date.now();
@@ -83,20 +164,39 @@ export function NewsroomPanel() {
     }, 4500);
   }, []);
 
-  const loadOverview = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    setLoadError(null);
-    try {
-      const data = await fetchNewsAdminOverview();
-      setOverview(data);
-    } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : 'تعذّر تحميل بيانات غرفة الأخبار حالياً.'
-      );
-    } finally {
-      if (!silent) setLoading(false);
-    }
+  const syncDraftFromOverview = useCallback((data: NewsAdminOverview) => {
+    setEngineEnabledDraft(data.config.engineEnabled);
+    setSchedulerEnabledDraft(Boolean(data.config.autoPublish.serverSchedulerEnabled));
+    setAutoPublishDraft(data.config.autoPublish.autoPublishNormal);
+    setIntervalMinutes(Math.max(5, Math.min(180, data.config.autoPublish.intervalMinutes || 15)));
+    setMaxItemsPerRun(Math.max(1, data.config.autoPublish.maxItemsPerRun || 12));
+    setDailyPublishCap(Math.max(0, data.config.autoPublish.dailyPublishCap || 0));
+    setRequireReviewForSensitive(Boolean(data.config.autoPublish.requireReviewForSensitive));
+    setAllowedAutoCats(
+      data.config.autoPublish.allowedAutoPublishCategories?.length
+        ? data.config.autoPublish.allowedAutoPublishCategories
+        : NEWS_CATEGORIES.map((c) => c.id)
+    );
   }, []);
+
+  const loadOverview = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setLoadError(null);
+      try {
+        const data = await fetchNewsAdminOverview();
+        setOverview(data);
+        syncDraftFromOverview(data);
+      } catch (err) {
+        setLoadError(
+          err instanceof Error ? err.message : 'تعذّر تحميل بيانات غرفة الأخبار حالياً.'
+        );
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [syncDraftFromOverview]
+  );
 
   const loadAi = useCallback(async () => {
     setLoadingAi(true);
@@ -104,7 +204,10 @@ export function NewsroomPanel() {
       const cfg = await fetchNewsAiConfig();
       setAiConfig(cfg);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تحميل إعدادات مفاتيح الذكاء الاصطناعي.', 'error');
+      toast(
+        err instanceof Error ? err.message : 'تعذّر تحميل إعدادات مفاتيح Gemini.',
+        'error'
+      );
     } finally {
       setLoadingAi(false);
     }
@@ -115,73 +218,227 @@ export function NewsroomPanel() {
   }, [loadOverview]);
 
   useEffect(() => {
-    if (settingsOpen && !aiConfig && !loadingAi) {
+    if (activeTab === 'settings' && !aiConfig && !loadingAi) {
       void loadAi();
     }
-  }, [settingsOpen, aiConfig, loadingAi, loadAi]);
+  }, [activeTab, aiConfig, loadingAi, loadAi]);
 
-  const handleFetchNow = async () => {
-    if (running) return;
-    setRunning(true);
-    setRunMessage(null);
-    try {
-      const res = await runNewsPipelineNow({ mode: 'full' });
-      if (res.skippedLocked) {
-        setRunMessage({
-          text: 'دورة جلب تلقائية قيد التنفيذ حالياً. تم تحديث الحالة.',
-          isError: false,
-        });
-      } else if (!res.ok) {
-        setRunMessage({
-          text: res.errorMessages?.[0] || res.message || 'تعذّر إتمام عملية الجلب.',
-          isError: true,
-        });
+  // Derived real queues
+  const allItems = useMemo(
+    () => (overview ? [...overview.publishedItems, ...overview.queueItems] : []),
+    [overview]
+  );
+
+  const discoveredItems = useMemo(
+    () =>
+      (overview?.queueItems ?? []).filter(
+        (i) => i.status === 'pending_ai' || i.status === 'review'
+      ),
+    [overview]
+  );
+
+  const processingGroups = useMemo(() => {
+    const items = (overview?.queueItems ?? []).filter((i) => i.status === 'pending_ai');
+    const pendingFresh: NewsItem[] = [];
+    const retryQueue: NewsItem[] = [];
+    const failedJobs: NewsItem[] = [];
+    for (const item of items) {
+      const aiFailedHard =
+        item.aiAttempts >= 8 ||
+        Boolean(item.lastError && !item.nextRetryAt && item.aiAttempts > 0 && !item.aiProcessed);
+      const coverFailedHard = item.aiProcessed && !item.coverPrepared && (item.coverAttempts ?? 0) >= 6;
+      if (aiFailedHard || coverFailedHard) {
+        failedJobs.push(item);
+      } else if (item.nextRetryAt || item.aiAttempts > 0 || (item.aiProcessed && !item.coverPrepared)) {
+        retryQueue.push(item);
       } else {
-        const parts: string[] = [];
-        const freshCount = res.queuedForAi ?? res.timeAccepted ?? 0;
-        parts.push(`أخبار جديدة: ${freshCount}`);
-        parts.push(`نُشرت تلقائياً: ${res.published}`);
-        if (res.rejectedOld > 0) parts.push(`رُفضت قديمة: ${res.rejectedOld}`);
-        if (res.errors > 0) parts.push(`أخطاء: ${res.errors}`);
-        setRunMessage({
-          text: `اكتملت عملية الجلب — ${parts.join(' · ')}`,
-          isError: res.errors > 0 && res.published === 0 && freshCount === 0,
-        });
+        pendingFresh.push(item);
+      }
+    }
+    return { pendingFresh, retryQueue, failedJobs };
+  }, [overview]);
+
+  const readyItems = useMemo(
+    () => (overview?.queueItems ?? []).filter((i) => i.status === 'review'),
+    [overview]
+  );
+
+  const publishedItems = useMemo(() => overview?.publishedItems ?? [], [overview]);
+
+  const rejectedItems = useMemo(
+    () =>
+      (overview?.queueItems ?? []).filter(
+        (i) => i.status === 'rejected' || i.status === 'archived'
+      ),
+    [overview]
+  );
+
+  const filterList = useCallback(
+    (items: NewsItem[]) => {
+      const q = searchQuery.trim().toLowerCase();
+      return items.filter((item) => {
+        if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+        if (!q) return true;
+        return (
+          item.title.toLowerCase().includes(q) ||
+          (item.sourceName || '').toLowerCase().includes(q) ||
+          (item.summary || '').toLowerCase().includes(q)
+        );
+      });
+    },
+    [searchQuery, categoryFilter]
+  );
+
+  const filteredLogs = useMemo(() => {
+    const logs = overview?.logs ?? [];
+    if (logLevelFilter === 'all') return logs;
+    return logs.filter((l) => l.level === logLevelFilter);
+  }, [overview, logLevelFilter]);
+
+  // Actions
+  const handleRunPipeline = async (
+    mode: 'full' | 'ingest_only' | 'process_ai' | 'retry_queue' | 'publish_ready',
+    forceRetryAll = false
+  ) => {
+    const key = `run-${mode}`;
+    setBusyKey(key);
+    try {
+      const res = await runNewsPipelineNow({ mode, forceRetryAll });
+      if (res.skippedLocked) {
+        toast('هناك دورة جلب قيد التنفيذ حالياً. تم تحديث البيانات.', 'info');
+      } else if (!res.ok) {
+        toast(res.errorMessages?.[0] || res.message || 'تعذّر إتمام الدورة.', 'error');
+      } else {
+        toast(
+          `اكتملت الدورة — جديدة: ${res.queuedForAi ?? res.timeAccepted} · معالجة: ${res.processed} · منشورة: ${res.published} · مرفوضة قديمة: ${res.rejectedOld}${res.errors > 0 ? ` · أخطاء: ${res.errors}` : ''}`,
+          res.errors > 0 && res.published === 0 ? 'error' : 'success'
+        );
       }
       await loadOverview(true);
     } catch (err) {
-      setRunMessage({
-        text: err instanceof Error ? err.message : 'تعذّر تشغيل عملية الجلب.',
-        isError: true,
-      });
+      toast(err instanceof Error ? err.message : 'تعذّر تشغيل الدورة.', 'error');
     } finally {
-      setRunning(false);
+      setBusyKey(null);
     }
   };
 
-  const handleToggleEngine = async () => {
-    if (!overview || savingEngine) return;
-    setSavingEngine(true);
+  const handleQueueAction = async (
+    action: 'requeue_failed' | 'run_process_ai' | 'run_retry_queue' | 'publish_ready'
+  ) => {
+    setBusyKey(`q-${action}`);
     try {
-      const next = {
-        ...overview.config,
-        engineEnabled: !overview.config.engineEnabled,
+      const res = await performNewsQueueAction(action);
+      toast(res.message || 'تم تنفيذ إجراء الطابور بنجاح.', res.ok ? 'success' : 'error');
+      await loadOverview(true);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تنفيذ إجراء الطابور.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRediscoverPolitical = async () => {
+    setBusyKey('rediscover');
+    try {
+      const res = await rediscoverRejectedPoliticalNews({ limit: 20 });
+      toast(res.message, 'success');
+      await loadOverview(true);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّرت إعادة اكتشاف الأخبار.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleItemAction = async (
+    itemId: string,
+    action: 'publish' | 'unpublish' | 'reject' | 'archive' | 'retry_ai' | 'delete'
+  ) => {
+    setBusyKey(`item-${itemId}-${action}`);
+    try {
+      await performNewsItemAction(itemId, action);
+      const labels: Record<string, string> = {
+        publish: 'تم اعتماد ونشر الخبر يدوياً على الموقع.',
+        unpublish: 'تم إلغاء نشر الخبر وإعادته للمراجعة.',
+        reject: 'تم رفض الخبر.',
+        archive: 'تمت أرشفة الخبر.',
+        retry_ai: 'تمت إعادة معالجة الخبر بالذكاء الاصطناعي.',
+        delete: 'تم حذف الخبر.',
       };
-      await saveNewsAdminConfig(next);
+      toast(labels[action] || 'تم تنفيذ الإجراء.', 'success');
+      await loadOverview(true);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تنفيذ الإجراء.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleQuickToggleAutoPublish = async (enableAuto: boolean) => {
+    if (!overview) return;
+    setBusyKey('mode-toggle');
+    try {
+      const nextConfig = {
+        ...overview.config,
+        autoPublish: {
+          ...overview.config.autoPublish,
+          autoPublishNormal: enableAuto,
+        },
+      };
+      await saveNewsAdminConfig(nextConfig);
       toast(
-        next.engineEnabled ? 'تم تفعيل التشغيل التلقائي لغرفة الأخبار.' : 'تم إيقاف التشغيل التلقائي مؤقتاً.',
+        enableAuto
+          ? 'تم تفعيل وضع النشر التلقائي (جلب + معالجة + نشر مؤهل تلقائياً).'
+          : 'تم التحويل إلى وضع النشر اليدوي (يستمر الجلب والمعالجة، وتنتظر الأخبار قرارك).',
         'success'
       );
       await loadOverview(true);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة المحرك.', 'error');
+      toast(err instanceof Error ? err.message : 'تعذّر تغيير وضع النشر.', 'error');
     } finally {
-      setSavingEngine(false);
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!overview || savingSettings) return;
+    setSavingSettings(true);
+    try {
+      const nextConfig = {
+        ...overview.config,
+        engineEnabled: engineEnabledDraft,
+        timeFilter: {
+          ...overview.config.timeFilter,
+          mode: 'dynamic_now' as const,
+          customCutoffIso: '',
+          maxAgeHours: 24,
+          rejectMissingDate: true,
+        },
+        autoPublish: {
+          ...overview.config.autoPublish,
+          serverSchedulerEnabled: schedulerEnabledDraft,
+          autoPublishNormal: autoPublishDraft,
+          intervalMinutes: Math.max(5, Math.min(180, intervalMinutes)),
+          maxItemsPerRun: Math.max(1, Math.min(40, maxItemsPerRun)),
+          dailyPublishCap: Math.max(0, dailyPublishCap),
+          requireReviewForSensitive,
+          allowedAutoPublishCategories: allowedAutoCats,
+        },
+      };
+      await saveNewsAdminConfig(nextConfig);
+      toast('تم حفظ إعدادات التشغيل والنشر بنجاح.', 'success');
+      await loadOverview(true);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر حفظ الإعدادات.', 'error');
+    } finally {
+      setSavingSettings(false);
     }
   };
 
   const handleToggleSource = async (src: NewsRssSource) => {
     if (!overview) return;
+    setBusyKey(`src-toggle-${src.id}`);
     try {
       const nextSources = overview.config.sources.map((s) =>
         s.id === src.id ? { ...s, enabled: !s.enabled } : s
@@ -193,24 +450,78 @@ export function NewsroomPanel() {
       );
       await loadOverview(true);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة المصدر.', 'error');
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث المصدر.', 'error');
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleTestSource = async (src: NewsRssSource) => {
-    setTestingSourceId(src.id);
+    setBusyKey(`src-test-${src.id}`);
     try {
       const res = await testNewsRssSource({ url: src.url, sourceId: src.id });
-      if (res.ok) {
-        toast(`يعمل ${src.name}: ${res.itemCount} خبر متاح (${res.latencyMs}ms)`, 'success');
-      } else {
-        toast(`تعذّر ${src.name}: ${res.error || 'لا يستجيب'}`, 'error');
-      }
+      toast(
+        res.ok
+          ? `يعمل ${src.name}: ${res.itemCount} خبر متاح (${res.latencyMs}ms)`
+          : `تعذّر ${src.name}: ${res.error || 'لا يستجيب'}`,
+        res.ok ? 'success' : 'error'
+      );
       await loadOverview(true);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر فحص المصدر.', 'error');
     } finally {
-      setTestingSourceId(null);
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeleteSource = async (src: NewsRssSource) => {
+    if (!overview) return;
+    setBusyKey(`src-del-${src.id}`);
+    try {
+      const nextSources = overview.config.sources.filter((s) => s.id !== src.id);
+      await saveNewsAdminConfig({ ...overview.config, sources: nextSources });
+      toast(`تمت إزالة المصدر: ${src.name}`, 'success');
+      await loadOverview(true);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر حذف المصدر.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleAddSource = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!overview || !newSourceName.trim() || !newSourceUrl.trim() || addingSource) return;
+    setAddingSource(true);
+    try {
+      const newSrc: NewsRssSource = {
+        id: `custom-${Date.now().toString(36)}`,
+        name: newSourceName.trim(),
+        url: newSourceUrl.trim(),
+        region: newSourceRegion,
+        countryCode: newSourceRegion === 'iraq' ? 'IQ' : newSourceCountry.trim().toUpperCase() || 'GLOBAL',
+        categories: [newSourceCategory],
+        enabled: true,
+        excluded: false,
+        priority: 2,
+        lastFetchedAt: null,
+        lastStatus: 'untested',
+        lastError: null,
+        lastItemCount: 0,
+        lastLatencyMs: null,
+      };
+      await saveNewsAdminConfig({
+        ...overview.config,
+        sources: [newSrc, ...overview.config.sources],
+      });
+      setNewSourceName('');
+      setNewSourceUrl('');
+      toast(`تمت إضافة المصدر: ${newSrc.name}`, 'success');
+      await loadOverview(true);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر إضافة المصدر.', 'error');
+    } finally {
+      setAddingSource(false);
     }
   };
 
@@ -230,115 +541,216 @@ export function NewsroomPanel() {
       toast('تم حفظ مفتاح Gemini بنجاح.', 'success');
       await loadOverview(true);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر إضافة مفتاح Gemini.', 'error');
+      toast(err instanceof Error ? err.message : 'تعذّر إضافة المفتاح.', 'error');
     } finally {
       setAddingKey(false);
     }
   };
 
-  const handleDeleteGeminiKey = async (keyId: string) => {
+  const handleTestSingleKey = async (keyId: string) => {
+    setTestingKeyId(keyId);
     try {
-      const updated = await deleteNewsAiKeyById(keyId);
-      setAiConfig(updated);
-      toast('تم حذف المفتاح.', 'success');
-      await loadOverview(true);
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر حذف المفتاح.', 'error');
-    }
-  };
-
-  const handleTestGemini = async () => {
-    setTestingAi(true);
-    try {
-      const res = await testNewsAiConnection();
-      if (res.ok) {
-        toast(`اتصال Gemini ناجح (${res.latencyMs}ms · ${res.model})`, 'success');
-      } else {
-        toast(`فشل اتصال Gemini: ${res.error || 'تحقق من المفتاح'}`, 'error');
-      }
+      const res = await testNewsAiKey(keyId);
+      toast(
+        res.ok
+          ? `المفتاح يعمل (${res.latencyMs}ms · ${res.model})`
+          : `فشل المفتاح: ${res.error || 'تحقق منه'}`,
+        res.ok ? 'success' : 'error'
+      );
       if (res.config) setAiConfig(res.config);
       await loadOverview(true);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر اختبار اتصال Gemini.', 'error');
+      toast(err instanceof Error ? err.message : 'تعذّر اختبار المفتاح.', 'error');
     } finally {
-      setTestingAi(false);
+      setTestingKeyId(null);
     }
   };
 
-  const handleUnpublish = async (itemId: string) => {
-    setUnpublishingId(itemId);
+  const handleTestGeminiChain = async () => {
+    setBusyKey('ai-chain-test');
     try {
-      await performNewsItemAction(itemId, 'unpublish');
-      toast('تم إلغاء نشر الخبر وإعادته للمراجعة.', 'success');
+      const res = await testNewsAiConnection();
+      toast(
+        res.ok
+          ? `اتصال Gemini ناجح (${res.latencyMs}ms · ${res.model})`
+          : `فشل اتصال Gemini: ${res.error || 'تحقق من المفاتيح'}`,
+        res.ok ? 'success' : 'error'
+      );
+      if (res.config) setAiConfig(res.config);
       await loadOverview(true);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة الخبر.', 'error');
+      toast(err instanceof Error ? err.message : 'تعذّر اختبار الاتصال.', 'error');
     } finally {
-      setUnpublishingId(null);
+      setBusyKey(null);
     }
   };
 
-  // Real recent errors only (deduplicated, concise, max 8)
-  const realErrors = useMemo(() => {
-    if (!overview) return [];
-    const seen = new Set<string>();
-    const out: Array<{ id: string; at: string; source: string | null; message: string }> = [];
+  const openCoverStudioForItem = (item: NewsItem) => {
+    setCoverStudioItem(item);
+    setActiveTab('covers');
+  };
 
-    if (overview.stats.schedulerAlert) {
-      const msg = overview.stats.schedulerAlert.trim();
-      if (msg && !seen.has(msg)) {
-        seen.add(msg);
-        out.push({
-          id: 'scheduler-alert',
-          at: overview.stats.lastFetchAt || overview.config.lastRunAt || new Date().toISOString(),
-          source: 'النظام التلقائي',
-          message: msg,
-        });
-      }
-    }
+  const tabs: Array<{ id: NewsroomTabId; label: string; icon: typeof Activity; count?: number }> = [
+    { id: 'overview', label: 'لوحة الحالة', icon: Activity },
+    { id: 'sources', label: 'الجلب والمصادر', icon: Globe, count: overview?.stats.activeSources },
+    { id: 'discovered', label: 'المكتشفة', icon: Inbox, count: discoveredItems.length },
+    {
+      id: 'processing',
+      label: 'قيد المعالجة',
+      icon: Sparkles,
+      count: overview?.stats.pendingAi,
+    },
+    { id: 'ready', label: 'الجاهزة للنشر', icon: Send, count: readyItems.length },
+    { id: 'published', label: 'المنشورة', icon: CheckCircle2, count: publishedItems.length },
+    { id: 'rejected', label: 'المرفوضة', icon: XCircle, count: rejectedItems.length },
+    { id: 'covers', label: 'استوديو الأغلفة', icon: Palette },
+    {
+      id: 'logs',
+      label: 'السجل والأخطاء',
+      icon: ScrollText,
+      count: overview?.errorLogs.length,
+    },
+    { id: 'settings', label: 'الإعدادات والتحكم', icon: Settings },
+  ];
 
-    for (const log of overview.errorLogs ?? []) {
-      const msg = (log.message || '').trim();
-      if (!msg || seen.has(msg)) continue;
-      seen.add(msg);
-      out.push({
-        id: log.id,
-        at: log.at,
-        source: log.sourceName || null,
-        message: msg,
-      });
-      if (out.length >= 8) break;
-    }
+  const renderNewsRow = (item: NewsItem, mode: 'discovered' | 'processing' | 'ready' | 'published' | 'rejected') => (
+    <div
+      key={item.id}
+      className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3.5 hover:bg-surface-subtle/40 transition-colors"
+    >
+      <div className="w-full sm:w-32 aspect-[16/10] shrink-0 overflow-hidden bg-surface-subtle border border-[var(--border-hairline)]">
+        <NewsEditorialCover item={item} variant="compact" />
+      </div>
 
-    return out;
-  }, [overview]);
+      <div className="flex-1 min-w-0 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-muted">
+          {item.isBreaking && (
+            <span className="font-extrabold text-rose-600 dark:text-rose-400">عاجل</span>
+          )}
+          <span className="font-bold text-accent">{getNewsCategoryLabel(item.category)}</span>
+          <span>·</span>
+          <span>{item.sourceName}</span>
+          <span>·</span>
+          <span className="tabular-nums">
+            المصدر: {formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}
+          </span>
+          {mode === 'published' && (
+            <>
+              <span>·</span>
+              <span
+                className={`font-bold ${
+                  item.publishMethod === 'manual'
+                    ? 'text-blue-700 dark:text-blue-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {item.publishMethod === 'manual' ? 'نشر يدوي' : 'نشر تلقائي'}
+              </span>
+            </>
+          )}
+          {item.aiProcessed && (
+            <span className="text-emerald-700 dark:text-emerald-400 font-semibold">· معالج ذكياً</span>
+          )}
+        </div>
 
-  // Derive single honest status
-  const statusInfo = useMemo(() => {
-    if (!overview) {
-      return { label: '—', tone: 'muted' as const };
-    }
-    if (!overview.config.engineEnabled) {
-      return { label: 'متوقفة', tone: 'stopped' as const };
-    }
-    const lastErrCount = overview.config.lastRunMetrics?.errors ?? 0;
-    const hasRecentAlert = Boolean(overview.stats.schedulerAlert) || lastErrCount > 0;
-    if (hasRecentAlert) {
-      return { label: 'تعمل مع أخطاء', tone: 'warn' as const };
-    }
-    return { label: 'تعمل تلقائياً', tone: 'ok' as const };
-  }, [overview]);
+        <h4 className="text-sm font-bold text-ink leading-snug line-clamp-2">
+          {sanitizeNewsPlainText(item.title)}
+        </h4>
 
-  const lastFetchIso = overview?.stats.lastFetchAt || overview?.config.lastRunAt || null;
-  const newCountLastRun =
-    overview?.config.lastRunMetrics?.queuedForAi ??
-    overview?.config.lastRunMetrics?.timeAccepted ??
-    0;
-  const publishedTotal = overview?.stats.published ?? 0;
-  const publishedToday = overview?.stats.todayPublished ?? 0;
-  const latestPublished = useMemo(
-    () => (overview?.publishedItems ?? []).slice(0, 8),
-    [overview]
+        {(item.lastError || item.reviewReason) && mode !== 'published' && (
+          <p
+            className={`text-[11px] leading-relaxed ${
+              item.lastError ? 'text-rose-700 dark:text-rose-400' : 'text-amber-700 dark:text-amber-400'
+            }`}
+          >
+            {item.lastError || item.reviewReason}
+          </p>
+        )}
+
+        {item.magazinePublishedAt && mode === 'published' && (
+          <p className="text-[11px] text-ink-muted tabular-nums">
+            نُشر بالمجلة: {formatIraqDisplay(item.magazinePublishedAt)}
+          </p>
+        )}
+      </div>
+
+      <div className="flex flex-wrap sm:flex-col items-stretch sm:items-end gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => setEditingItem(item)}
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer"
+        >
+          <FileEdit className="w-3.5 h-3.5" />
+          <span>تحرير</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openCoverStudioForItem(item)}
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-[var(--border-hairline)] text-ink-secondary hover:text-ink hover:border-accent cursor-pointer"
+        >
+          <Palette className="w-3.5 h-3.5" />
+          <span>الغلاف</span>
+        </button>
+
+        {(mode === 'ready' || mode === 'discovered') && (
+          <button
+            type="button"
+            onClick={() => void handleItemAction(item.id, 'publish')}
+            disabled={busyKey !== null}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-ink text-bg hover:opacity-90 cursor-pointer disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>نشر</span>
+          </button>
+        )}
+
+        {mode === 'processing' && (
+          <button
+            type="button"
+            onClick={() => void handleItemAction(item.id, 'retry_ai')}
+            disabled={busyKey !== null}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-accent text-accent hover:bg-accent/10 cursor-pointer disabled:opacity-50"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>إعادة محاولة</span>
+          </button>
+        )}
+
+        {mode === 'published' && (
+          <div className="flex items-center gap-2 text-[11px] pt-0.5">
+            <Link
+              to={`/news/${item.slug}`}
+              target="_blank"
+              className="inline-flex items-center gap-1 font-bold text-accent hover:underline"
+            >
+              <span>عرض</span>
+              <ExternalLink className="w-3 h-3" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => void handleItemAction(item.id, 'unpublish')}
+              disabled={busyKey !== null}
+              className="text-ink-muted hover:text-rose-600 cursor-pointer disabled:opacity-50"
+            >
+              إلغاء النشر
+            </button>
+          </div>
+        )}
+
+        {mode === 'rejected' && (
+          <button
+            type="button"
+            onClick={() => void handleItemAction(item.id, 'delete')}
+            disabled={busyKey !== null}
+            className="inline-flex items-center justify-center gap-1 px-2.5 py-1 text-[11px] text-rose-600 hover:underline cursor-pointer disabled:opacity-50"
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>حذف</span>
+          </button>
+        )}
+      </div>
+    </div>
   );
 
   if (loading && !overview) {
@@ -366,13 +778,17 @@ export function NewsroomPanel() {
     );
   }
 
+  if (!overview) return null;
+  const s = overview.stats;
+  const isAutoPublishOn = overview.config.autoPublish.autoPublishNormal;
+
   return (
-    <div dir="rtl" className="space-y-8 pb-12">
-      {/* Inline toast notification */}
+    <div dir="rtl" className="space-y-6 pb-16">
+      {/* Toast */}
       {toastState && (
         <div
           role="status"
-          className={`fixed bottom-5 left-5 z-50 px-4 py-3 text-xs font-semibold border shadow-sm ${
+          className={`fixed bottom-5 left-5 z-50 px-4 py-3 text-xs font-semibold border shadow-sm max-w-md ${
             toastState.kind === 'error'
               ? 'bg-rose-50 dark:bg-rose-950/90 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200'
               : toastState.kind === 'success'
@@ -384,361 +800,973 @@ export function NewsroomPanel() {
         </div>
       )}
 
-      {/* Header + Single Primary Action */}
-      <header className="border-b border-[var(--border-hairline)] pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Header */}
+      <header className="border-b border-[var(--border-hairline)] pb-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
-          <h2 className="text-xl sm:text-2xl font-extrabold text-ink">غرفة الأخبار</h2>
-          <p className="text-xs text-ink-muted">
-            جلب تلقائي للأخبار الحديثة (آخر 24 ساعة فقط) ومعالجة ونشر تلقائي دون تدخل يدوي.
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-xl sm:text-2xl font-extrabold text-ink">غرفة أخبار المساحة</h2>
+            <span
+              className={`px-2 py-0.5 text-[11px] font-bold border ${
+                overview.config.engineEnabled
+                  ? 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400'
+                  : 'border-rose-600/40 text-rose-700 dark:text-rose-400'
+              }`}
+            >
+              {overview.config.engineEnabled ? 'تعمل على مدار 24 ساعة' : 'متوقفة'}
+            </span>
+            <span className="px-2 py-0.5 text-[11px] font-semibold border border-[var(--border-hairline)] text-ink-secondary">
+              {isAutoPublishOn ? 'وضع النشر: تلقائي' : 'وضع النشر: يدوي'}
+            </span>
+          </div>
+          <p className="text-xs text-ink-muted tabular-nums">
+            بتوقيت بغداد: {s.iraqNowDisplay} · شرط الحداثة الصارم: آخر 24 ساعة فقط ({s.cutoffDisplay})
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleFetchNow()}
-          disabled={running}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-ink text-bg text-sm font-bold hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer shrink-0"
-        >
-          {running ? (
-            <>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadOverview(false)}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>تحديث</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleRunPipeline('full')}
+            disabled={busyKey !== null}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-ink text-bg text-xs sm:text-sm font-bold hover:opacity-90 cursor-pointer disabled:opacity-60"
+          >
+            {busyKey === 'run-full' ? (
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>جارٍ الجلب...</span>
-            </>
-          ) : (
-            <>
-              <RefreshCw className="w-4 h-4" />
-              <span>جلب الأخبار الآن</span>
-            </>
-          )}
-        </button>
+            ) : (
+              <Play className="w-4 h-4" />
+            )}
+            <span>جلب الأخبار الآن</span>
+          </button>
+        </div>
       </header>
 
-      {/* Run feedback banner (honest result of latest manual run) */}
-      {runMessage && (
-        <div
-          className={`px-4 py-3 text-xs font-medium border flex items-start gap-2.5 ${
-            runMessage.isError
-              ? 'border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200'
-              : 'border-[var(--border-hairline)] bg-surface-subtle text-ink'
-          }`}
-        >
-          {runMessage.isError ? (
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+      {/* Main Navigation Tabs */}
+      <nav
+        aria-label="أقسام غرفة الأخبار"
+        className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-[var(--border-hairline)]"
+      >
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+                active
+                  ? 'border-accent text-ink bg-surface-subtle/60'
+                  : 'border-transparent text-ink-secondary hover:text-ink'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+              {typeof tab.count === 'number' && tab.count > 0 && (
+                <span className="text-[10px] font-bold px-1.5 py-0.2 bg-surface-subtle border border-[var(--border-hairline)] text-ink-secondary tabular-nums">
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* TAB 1: OVERVIEW */}
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          {/* Scheduler Alert */}
+          {s.schedulerAlert && (
+            <div className="p-3.5 border border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">تنبيه من محرك التشغيل التلقائي</p>
+                <p>{s.schedulerAlert}</p>
+              </div>
+            </div>
           )}
-          <span>{runMessage.text}</span>
+
+          {/* Auto vs Manual Quick Mode Banner */}
+          <div className="border border-[var(--border-hairline)] bg-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-xs font-bold text-ink flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-accent" />
+                <span>وضع النشر الحالي: {isAutoPublishOn ? 'النشر التلقائي مفعّل' : 'النشر اليدوي مفعّل'}</span>
+              </p>
+              <p className="text-[11px] text-ink-muted">
+                {isAutoPublishOn
+                  ? 'الأخبار الحديثة التي تجتاز التحقق والمعالجة والغلاف تُنشر تلقائياً على الموقع، مع بقاء التحرير اليدوي متاحاً دائماً.'
+                  : 'يستمر جلب الأخبار ومعالجتها تلقائياً، وتُحفظ في تبويب «الجاهزة للنشر» بانتظار قرارك اليدوي.'}
+              </p>
+            </div>
+            <div className="flex items-center border border-[var(--border-hairline)] shrink-0">
+              <button
+                type="button"
+                disabled={busyKey === 'mode-toggle'}
+                onClick={() => void handleQuickToggleAutoPublish(true)}
+                className={`px-3.5 py-2 text-xs font-bold cursor-pointer ${
+                  isAutoPublishOn ? 'bg-ink text-bg' : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                نشر تلقائي
+              </button>
+              <button
+                type="button"
+                disabled={busyKey === 'mode-toggle'}
+                onClick={() => void handleQuickToggleAutoPublish(false)}
+                className={`px-3.5 py-2 text-xs font-bold cursor-pointer ${
+                  !isAutoPublishOn ? 'bg-ink text-bg' : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                نشر يدوي
+              </button>
+            </div>
+          </div>
+
+          {/* Real Database Stats Grid */}
+          <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 border border-[var(--border-hairline)] bg-surface">
+            {[
+              { label: 'آخر عملية جلب', value: s.lastFetchAt ? formatIraqDisplay(s.lastFetchAt) : 'لم تُنفَّذ بعد', small: true },
+              { label: 'المكتشفة (آخر دورة)', value: s.discovered },
+              { label: 'الحديثة المقبولة (<24س)', value: s.timeAccepted },
+              { label: 'القديمة المرفوضة (>24س)', value: s.rejectedOld },
+              { label: 'قيد المعالجة', value: s.pendingAi },
+              { label: 'الجاهزة للنشر', value: s.review },
+              { label: 'المنشورة تلقائياً', value: s.autoPublishedCount ?? 0 },
+              { label: 'المنشورة يدوياً', value: s.manualPublishedCount ?? 0 },
+              { label: 'إجمالي المنشور', value: s.published },
+              { label: 'المهام الفاشلة', value: s.failedCount ?? 0, warn: (s.failedCount ?? 0) > 0 },
+            ].map((stat, idx) => (
+              <div
+                key={idx}
+                className="p-4 border-b border-l border-[var(--border-hairline)] space-y-1"
+              >
+                <p className="text-[11px] text-ink-muted">{stat.label}</p>
+                <p
+                  className={`font-extrabold tabular-nums ${
+                    stat.small ? 'text-xs leading-snug' : 'text-2xl'
+                  } ${stat.warn ? 'text-rose-600 dark:text-rose-400' : 'text-ink'}`}
+                >
+                  {stat.value}
+                </p>
+              </div>
+            ))}
+          </section>
+
+          {/* Quick Operational Controls */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void handleRunPipeline('ingest_only')}
+              disabled={busyKey !== null}
+              className="px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+            >
+              جلب من المصادر فقط
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleQueueAction('run_process_ai')}
+              disabled={busyKey !== null}
+              className="px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+            >
+              تشغيل المعالجة الذكية
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleQueueAction('publish_ready')}
+              disabled={busyKey !== null}
+              className="px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+            >
+              نشر الأخبار الجاهزة المؤهلة
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('covers')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border border-accent text-accent hover:bg-accent/10 cursor-pointer"
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>فتح استوديو الأغلفة والقوالب</span>
+            </button>
+            <Link
+              to="/news"
+              target="_blank"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-accent hover:underline"
+            >
+              <span>معاينة صفحة الأخبار العامة</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          {/* Latest Published Preview */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-2">
+              <h3 className="text-sm font-bold text-ink">أحدث الأخبار المنشورة</h3>
+              <button
+                type="button"
+                onClick={() => setActiveTab('published')}
+                className="text-xs font-bold text-accent hover:underline cursor-pointer"
+              >
+                عرض الكل ({publishedItems.length})
+              </button>
+            </div>
+            {publishedItems.length === 0 ? (
+              <p className="text-xs text-ink-muted py-4">
+                لا توجد أخبار منشورة حالياً. تأكد من تفعيل المصادر وإعداد مفتاح Gemini أو OpenRouter.
+              </p>
+            ) : (
+              <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface">
+                {publishedItems.slice(0, 5).map((item) => renderNewsRow(item, 'published'))}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
-      {/* The 4 Core Indicators (Status, Last Fetch, New Items, Published Count) */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-[var(--border-hairline)] divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-[var(--border-hairline)] bg-surface">
-        <div className="p-5 space-y-1.5">
-          <p className="text-[11px] font-semibold text-ink-muted">حالة غرفة الأخبار</p>
-          <p
-            className={`text-lg font-extrabold flex items-center gap-2 ${
-              statusInfo.tone === 'ok'
-                ? 'text-emerald-700 dark:text-emerald-400'
-                : statusInfo.tone === 'warn'
-                ? 'text-amber-700 dark:text-amber-400'
-                : 'text-rose-700 dark:text-rose-400'
-            }`}
-          >
-            <span
-              className={`inline-block w-2 h-2 rounded-full ${
-                statusInfo.tone === 'ok'
-                  ? 'bg-emerald-600'
-                  : statusInfo.tone === 'warn'
-                  ? 'bg-amber-500'
-                  : 'bg-rose-600'
-              }`}
-              aria-hidden="true"
-            />
-            <span>{statusInfo.label}</span>
-          </p>
-        </div>
-
-        <div className="p-5 space-y-1.5">
-          <p className="text-[11px] font-semibold text-ink-muted">آخر عملية جلب</p>
-          <p className="text-sm font-bold text-ink tabular-nums">
-            {lastFetchIso ? formatIraqDisplay(lastFetchIso) : 'لم تُنفَّذ بعد'}
-          </p>
-        </div>
-
-        <div className="p-5 space-y-1.5">
-          <p className="text-[11px] font-semibold text-ink-muted">الأخبار الجديدة (آخر دورة)</p>
-          <p className="text-2xl font-extrabold text-ink tabular-nums">{newCountLastRun}</p>
-        </div>
-
-        <div className="p-5 space-y-1.5">
-          <p className="text-[11px] font-semibold text-ink-muted">الأخبار المنشورة</p>
-          <p className="text-2xl font-extrabold text-ink tabular-nums">
-            {publishedTotal}
-            <span className="text-xs font-medium text-ink-muted mr-2">
-              (اليوم: {publishedToday})
-            </span>
-          </p>
-        </div>
-      </section>
-
-      {/* Brief Real Error Log */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-2">
-          <h3 className="text-sm font-bold text-ink">سجل الأخطاء</h3>
-          {realErrors.length > 0 && (
-            <span className="text-xs font-semibold text-rose-700 dark:text-rose-400 tabular-nums">
-              {realErrors.length}
-            </span>
-          )}
-        </div>
-
-        {realErrors.length === 0 ? (
-          <p className="text-xs text-ink-muted py-2">
-            لا توجد أخطاء مسجّلة في آخر دورات التشغيل.
-          </p>
-        ) : (
-          <ul className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
-            {realErrors.map((err) => (
-              <li key={err.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-xs">
-                <div className="space-y-0.5 min-w-0">
-                  {err.source && (
-                    <span className="font-bold text-rose-700 dark:text-rose-400 ml-2">
-                      {err.source}:
-                    </span>
-                  )}
-                  <span className="text-ink leading-relaxed">{err.message}</span>
-                </div>
-                <span className="text-[11px] text-ink-muted shrink-0 tabular-nums">
-                  {formatIraqDisplay(err.at)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* Latest Published News Preview (Uses Unified NewsEditorialCover) */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-2">
-          <h3 className="text-sm font-bold text-ink">أحدث الأخبار المنشورة</h3>
-          <Link
-            to="/news"
-            className="inline-flex items-center gap-1 text-xs font-bold text-accent hover:underline"
-          >
-            <span>عرض صفحة الأخبار</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-
-        {latestPublished.length === 0 ? (
-          <p className="text-xs text-ink-muted py-4">
-            لا توجد أخبار منشورة حالياً. عند توفر مصادر فعّالة ومفتاح ذكاء اصطناعي صالح ستُنشر الأخبار الحديثة تلقائياً.
-          </p>
-        ) : (
-          <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
-            {latestPublished.map((item) => (
-              <div
-                key={item.id}
-                className="p-3.5 flex items-center gap-3.5"
+      {/* TAB 2: SOURCES & FETCH */}
+      {activeTab === 'sources' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--border-hairline)] p-4 bg-surface">
+            <div className="text-xs space-y-0.5">
+              <p className="font-bold text-ink">
+                المصادر النشطة: {s.activeSources} / {s.totalSources} (سليمة: {s.okSources} · أخطاء: {s.errorSources})
+              </p>
+              <p className="text-ink-muted">
+                يعمل الجلب التلقائي كل {s.schedulerIntervalMinutes || 15} دقيقة بشكل مستقل عن لوحة الإدارة، ولا يتوقف عند فشل مصدر واحد.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void handleRunPipeline('full')}
+                disabled={busyKey !== null}
+                className="px-4 py-2 bg-ink text-bg text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                <div className="w-24 sm:w-28 aspect-[16/10] shrink-0 overflow-hidden bg-surface-subtle">
-                  <NewsEditorialCover item={item} variant="compact" />
-                </div>
-                <div className="flex-1 min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-ink-muted">
-                    <span className="font-bold text-accent">{getNewsCategoryLabel(item.category)}</span>
-                    <span>·</span>
-                    <span>{item.sourceName}</span>
-                    <span>·</span>
-                    <span className="tabular-nums">
-                      {formatIraqDisplay(item.publishedAtIraq || item.publishedAt)}
+                جلب ومعالجة ونشر الآن
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRunPipeline('ingest_only')}
+                disabled={busyKey !== null}
+                className="px-3.5 py-2 border border-[var(--border-hairline)] text-xs font-bold text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+              >
+                جلب فقط
+              </button>
+            </div>
+          </div>
+
+          {/* Add New Source */}
+          <form
+            onSubmit={(e) => void handleAddSource(e)}
+            className="border border-[var(--border-hairline)] p-4 bg-surface space-y-3"
+          >
+            <h3 className="text-xs font-bold text-ink flex items-center gap-1.5">
+              <Plus className="w-3.5 h-3.5 text-accent" />
+              <span>إضافة مصدر RSS جديد</span>
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <input
+                type="text"
+                value={newSourceName}
+                onChange={(e) => setNewSourceName(e.target.value)}
+                placeholder="اسم المصدر"
+                required
+                className="px-3 py-2 text-xs bg-bg border border-[var(--border-hairline)] text-ink"
+              />
+              <input
+                type="url"
+                dir="ltr"
+                value={newSourceUrl}
+                onChange={(e) => setNewSourceUrl(e.target.value)}
+                placeholder="https://example.com/rss.xml"
+                required
+                className="lg:col-span-2 px-3 py-2 text-xs bg-bg border border-[var(--border-hairline)] text-ink"
+              />
+              <select
+                value={newSourceRegion}
+                onChange={(e) => setNewSourceRegion(e.target.value as NewsGeoScope)}
+                className="px-2.5 py-2 text-xs bg-bg border border-[var(--border-hairline)] text-ink"
+              >
+                <option value="iraq">العراق</option>
+                <option value="arab">العالم العربي</option>
+                <option value="global">دولي</option>
+              </select>
+              <select
+                value={newSourceCategory}
+                onChange={(e) => setNewSourceCategory(e.target.value as NewsCategoryId)}
+                className="px-2.5 py-2 text-xs bg-bg border border-[var(--border-hairline)] text-ink"
+              >
+                {NEWS_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.labelAr}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {newSourceRegion !== 'iraq' && (
+                <input
+                  type="text"
+                  value={newSourceCountry}
+                  onChange={(e) => setNewSourceCountry(e.target.value)}
+                  placeholder="رمز الدولة (مثل EG, SA, GLOBAL)"
+                  className="px-3 py-1.5 text-xs bg-bg border border-[var(--border-hairline)] text-ink w-48"
+                />
+              )}
+              <button
+                type="submit"
+                disabled={addingSource}
+                className="px-4 py-2 text-xs font-bold bg-ink text-bg cursor-pointer disabled:opacity-50"
+              >
+                {addingSource ? 'جارٍ الإضافة...' : 'إضافة المصدر'}
+              </button>
+            </div>
+          </form>
+
+          {/* Sources Table */}
+          <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface">
+            {overview.config.sources.map((src) => (
+              <div
+                key={src.id}
+                className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-ink">{src.name}</span>
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 border ${
+                        src.lastStatus === 'ok'
+                          ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
+                          : src.lastStatus === 'error'
+                          ? 'border-rose-500/40 text-rose-700 dark:text-rose-400'
+                          : 'border-[var(--border-hairline)] text-ink-muted'
+                      }`}
+                    >
+                      {src.lastStatus === 'ok' ? 'يعمل' : src.lastStatus === 'error' ? 'خطأ' : 'غير مفحوص'}
                     </span>
+                    {typeof src.lastLatencyMs === 'number' && (
+                      <span className="text-[10px] text-ink-muted tabular-nums">{src.lastLatencyMs}ms</span>
+                    )}
+                    {typeof src.lastAcceptedCount === 'number' && (
+                      <span className="text-[10px] text-ink-secondary tabular-nums">
+                        مقبول: {src.lastAcceptedCount}
+                      </span>
+                    )}
                   </div>
-                  <Link
-                    to={`/news/${item.slug}`}
-                    className="block text-sm font-bold text-ink hover:text-accent transition-colors line-clamp-2"
-                  >
-                    {sanitizeNewsPlainText(item.title)}
-                  </Link>
+                  <p className="text-[11px] text-ink-muted truncate" dir="ltr">
+                    {src.url}
+                  </p>
+                  {src.lastError && (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400">{src.lastError}</p>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleUnpublish(item.id)}
-                  disabled={unpublishingId === item.id}
-                  className="text-[11px] text-ink-muted hover:text-rose-600 shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  {unpublishingId === item.id ? '...' : 'إلغاء النشر'}
-                </button>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleTestSource(src)}
+                    disabled={busyKey === `src-test-${src.id}`}
+                    className="px-2.5 py-1.5 text-[11px] font-semibold border border-[var(--border-hairline)] text-accent hover:border-accent cursor-pointer disabled:opacity-50"
+                  >
+                    {busyKey === `src-test-${src.id}` ? '...' : 'اختبار'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleSource(src)}
+                    disabled={busyKey === `src-toggle-${src.id}`}
+                    className={`px-2.5 py-1.5 text-[11px] font-bold border cursor-pointer ${
+                      src.enabled
+                        ? 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400'
+                        : 'border-[var(--border-hairline)] text-ink-muted'
+                    }`}
+                  >
+                    {src.enabled ? 'مفعّل' : 'متوقف'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteSource(src)}
+                    disabled={busyKey === `src-del-${src.id}`}
+                    aria-label="حذف المصدر"
+                    className="p-1.5 text-ink-muted hover:text-rose-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
-        )}
-      </section>
+        </div>
+      )}
 
-      {/* Collapsed Secondary Settings (Preserves RSS Sources & AI Keys without Daily Clutter) */}
-      <section className="border-t border-[var(--border-hairline)] pt-5">
-        <button
-          type="button"
-          onClick={() => setSettingsOpen((prev) => !prev)}
-          className="inline-flex items-center gap-2 text-xs font-semibold text-ink-secondary hover:text-ink cursor-pointer"
-        >
-          {settingsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          <span>إعدادات المصادر ومفاتيح الذكاء الاصطناعي</span>
-        </button>
+      {/* SHARED FILTER BAR for list tabs */}
+      {(activeTab === 'discovered' || activeTab === 'ready' || activeTab === 'published' || activeTab === 'rejected') && (
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث بالعنوان أو المصدر..."
+              className="w-full pr-9 pl-3 py-2 text-xs bg-surface border border-[var(--border-hairline)] text-ink focus:outline-none focus:border-accent"
+            />
+          </div>
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="px-3 py-2 text-xs bg-surface border border-[var(--border-hairline)] text-ink sm:w-48"
+          >
+            <option value="all">جميع التصنيفات</option>
+            {NEWS_CATEGORIES.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.labelAr}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
-        {settingsOpen && overview && (
-          <div className="mt-5 space-y-8">
-            {/* Engine Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--border-hairline)] p-4 bg-surface">
-              <div className="space-y-0.5">
-                <p className="text-xs font-bold text-ink">التشغيل التلقائي في الخلفية</p>
-                <p className="text-[11px] text-ink-muted">
-                  يعمل الخادم تلقائياً دون الحاجة لفتح المتصفح أو لوحة الإدارة.
-                </p>
+      {/* TAB 3: DISCOVERED */}
+      {activeTab === 'discovered' && (
+        <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface">
+          {filterList(discoveredItems).length === 0 ? (
+            <p className="p-6 text-xs text-ink-muted text-center">لا توجد أخبار مكتشفة مطابقة حالياً.</p>
+          ) : (
+            filterList(discoveredItems).map((item) => renderNewsRow(item, 'discovered'))
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: PROCESSING */}
+      {activeTab === 'processing' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void handleQueueAction('run_process_ai')}
+              disabled={busyKey !== null}
+              className="px-4 py-2 text-xs font-bold bg-ink text-bg cursor-pointer disabled:opacity-50"
+            >
+              معالجة قائمة الانتظار الآن
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleQueueAction('run_retry_queue')}
+              disabled={busyKey !== null}
+              className="px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+            >
+              تشغيل إعادة المحاولات
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleQueueAction('requeue_failed')}
+              disabled={busyKey !== null}
+              className="px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+            >
+              إعادة المهام الفاشلة للطابور
+            </button>
+          </div>
+
+          {[
+            { title: 'بانتظار المعالجة الأولية', items: processingGroups.pendingFresh },
+            { title: 'في قائمة إعادة المحاولة', items: processingGroups.retryQueue },
+            { title: 'مهام متعثرة / فاشلة', items: processingGroups.failedJobs },
+          ].map((group) => (
+            <section key={group.title} className="space-y-2">
+              <h3 className="text-xs font-bold text-ink flex items-center gap-2">
+                <Layers className="w-3.5 h-3.5 text-accent" />
+                <span>
+                  {group.title} ({group.items.length})
+                </span>
+              </h3>
+              <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface">
+                {group.items.length === 0 ? (
+                  <p className="p-4 text-xs text-ink-muted">لا توجد عناصر في هذه القائمة.</p>
+                ) : (
+                  group.items.map((item) => renderNewsRow(item, 'processing'))
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => void handleToggleEngine()}
-                disabled={savingEngine}
-                className={`px-3.5 py-1.5 text-xs font-bold border cursor-pointer disabled:opacity-50 ${
-                  overview.config.engineEnabled
-                    ? 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400'
-                    : 'border-rose-600/40 text-rose-700 dark:text-rose-400'
-                }`}
-              >
-                {overview.config.engineEnabled ? 'مفعّل — اضغط للإيقاف' : 'متوقف — اضغط للتفعيل'}
-              </button>
-            </div>
+            </section>
+          ))}
+        </div>
+      )}
 
-            {/* Gemini Keys */}
-            <div className="space-y-3 border border-[var(--border-hairline)] p-4 bg-surface">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-xs font-bold text-ink flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-accent" />
-                  <span>مفاتيح Gemini لغرفة الأخبار</span>
-                </h4>
-                <button
-                  type="button"
-                  onClick={() => void handleTestGemini()}
-                  disabled={testingAi}
-                  className="text-xs font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50"
-                >
-                  {testingAi ? 'جارٍ الاختبار...' : 'اختبار الاتصال'}
-                </button>
+      {/* TAB 5: READY TO PUBLISH */}
+      {activeTab === 'ready' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-ink-muted">
+              الأخبار التي أكملت المعالجة وبانتظار الاعتماد اليدوي أو النشر الجماعي.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleQueueAction('publish_ready')}
+              disabled={busyKey !== null || readyItems.length === 0}
+              className="px-4 py-2 text-xs font-bold bg-ink text-bg cursor-pointer disabled:opacity-50"
+            >
+              نشر جميع الأخبار الجاهزة المؤهلة
+            </button>
+          </div>
+          <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface">
+            {filterList(readyItems).length === 0 ? (
+              <p className="p-6 text-xs text-ink-muted text-center">
+                لا توجد أخبار بانتظار المراجعة اليدوية حالياً.
+              </p>
+            ) : (
+              filterList(readyItems).map((item) => renderNewsRow(item, 'ready'))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: PUBLISHED */}
+      {activeTab === 'published' && (
+        <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface">
+          {filterList(publishedItems).length === 0 ? (
+            <p className="p-6 text-xs text-ink-muted text-center">لا توجد أخبار منشورة مطابقة.</p>
+          ) : (
+            filterList(publishedItems).map((item) => renderNewsRow(item, 'published'))
+          )}
+        </div>
+      )}
+
+      {/* TAB 7: REJECTED & ARCHIVED */}
+      {activeTab === 'rejected' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-ink-muted">
+              الأخبار المرفوضة (مثل تجاوز 24 ساعة) أو المؤرشفة دون حذف الأرشيف المنشور.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleRediscoverPolitical()}
+              disabled={busyKey === 'rediscover'}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span>إعادة اكتشاف الأخبار السياسية المرفوضة</span>
+            </button>
+          </div>
+          <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface">
+            {filterList(rejectedItems).length === 0 ? (
+              <p className="p-6 text-xs text-ink-muted text-center">لا توجد أخبار مرفوضة أو مؤرشفة حالياً.</p>
+            ) : (
+              filterList(rejectedItems).map((item) => renderNewsRow(item, 'rejected'))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 8: FULL PRESERVED COVER STUDIO */}
+      {activeTab === 'covers' && (
+        <div className="border border-[var(--border-hairline)] bg-surface p-3 sm:p-5">
+          <NewsCoverStudio
+            items={allItems}
+            initialItem={coverStudioItem}
+            onCoverSaved={() => {
+              void loadOverview(true);
+            }}
+          />
+        </div>
+      )}
+
+      {/* TAB 9: LOGS & RUN HISTORY */}
+      {activeTab === 'logs' && (
+        <div className="space-y-6">
+          {/* Run History */}
+          {(overview.runHistory ?? []).length > 0 && (
+            <section className="space-y-2.5">
+              <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-accent" />
+                <span>سجل دورات الجلب الأخيرة</span>
+              </h3>
+              <div className="overflow-x-auto border border-[var(--border-hairline)] bg-surface">
+                <table className="w-full text-xs text-right">
+                  <thead className="bg-surface-subtle border-b border-[var(--border-hairline)] text-[11px] text-ink-muted">
+                    <tr>
+                      <th className="p-2.5 font-semibold">الوقت</th>
+                      <th className="p-2.5 font-semibold">النوع</th>
+                      <th className="p-2.5 font-semibold">المصادر</th>
+                      <th className="p-2.5 font-semibold">مكتشف</th>
+                      <th className="p-2.5 font-semibold">مقبول &lt;24س</th>
+                      <th className="p-2.5 font-semibold">مرفوض قديم</th>
+                      <th className="p-2.5 font-semibold">معالج</th>
+                      <th className="p-2.5 font-semibold">منشور</th>
+                      <th className="p-2.5 font-semibold">أخطاء</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)] tabular-nums">
+                    {(overview.runHistory ?? []).slice(0, 15).map((r) => (
+                      <tr key={r.id}>
+                        <td className="p-2.5 whitespace-nowrap">{formatIraqDisplay(r.at)}</td>
+                        <td className="p-2.5">{TRIGGER_LABELS[r.trigger] || r.trigger}</td>
+                        <td className="p-2.5">{r.sourcesChecked}</td>
+                        <td className="p-2.5">{r.discovered}</td>
+                        <td className="p-2.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                          {r.timeAccepted}
+                        </td>
+                        <td className="p-2.5">{r.rejectedOld}</td>
+                        <td className="p-2.5">{r.processed}</td>
+                        <td className="p-2.5 font-bold text-ink">{r.published}</td>
+                        <td
+                          className={`p-2.5 font-bold ${
+                            r.errors > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-ink-muted'
+                          }`}
+                        >
+                          {r.errors}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
+            </section>
+          )}
 
-              {loadingAi ? (
-                <p className="text-xs text-ink-muted">جارٍ تحميل المفاتيح...</p>
-              ) : (
-                <>
-                  {aiConfig && aiConfig.keys.length > 0 ? (
-                    <ul className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)]">
-                      {aiConfig.keys.map((k) => (
-                        <li key={k.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                          <div className="min-w-0">
-                            <span className="font-bold text-ink">{k.label}</span>
-                            <span className="mx-2 text-ink-muted font-mono">{k.maskedKey}</span>
-                            {k.isPrimary && (
-                              <span className="text-[10px] font-bold text-accent">أساسي</span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteGeminiKey(k.id)}
-                            aria-label="حذف المفتاح"
-                            className="text-ink-muted hover:text-rose-600 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-xs text-ink-muted">
-                      {aiConfig?.hasKey
-                        ? `مفتاح مفعّل من بيئة الخادم (${aiConfig.maskedKey || aiConfig.keySource}).`
-                        : 'لا يوجد مفتاح Gemini محفوظ بعد.'}
-                    </p>
-                  )}
-
-                  <form onSubmit={(e) => void handleAddGeminiKey(e)} className="flex flex-col sm:flex-row gap-2 pt-1">
-                    <input
-                      type="text"
-                      value={newKeyLabel}
-                      onChange={(e) => setNewKeyLabel(e.target.value)}
-                      placeholder="اسم المفتاح (اختياري)"
-                      className="sm:w-40 px-3 py-2 text-xs bg-transparent border border-[var(--border-hairline)] text-ink focus:outline-none focus:border-accent"
-                    />
-                    <input
-                      type="password"
-                      value={newKeyValue}
-                      onChange={(e) => setNewKeyValue(e.target.value)}
-                      placeholder="أدخل مفتاح Gemini API الجديد"
-                      className="flex-1 px-3 py-2 text-xs bg-transparent border border-[var(--border-hairline)] text-ink focus:outline-none focus:border-accent"
-                    />
-                    <button
-                      type="submit"
-                      disabled={addingKey || !newKeyValue.trim()}
-                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold bg-ink text-bg cursor-pointer disabled:opacity-50"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>إضافة</span>
-                    </button>
-                  </form>
-                </>
-              )}
-            </div>
-
-            {/* OpenRouter Settings (Preserved Intact) */}
-            <NewsOpenRouterSettingsCard onToast={toast} onUpdated={() => void loadOverview(true)} />
-
-            {/* RSS Sources List */}
-            <div className="space-y-3 border border-[var(--border-hairline)] p-4 bg-surface">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold text-ink">
-                  مصادر الأخبار ({overview.config.sources.filter((s) => s.enabled).length} مفعّل من {overview.config.sources.length})
-                </h4>
-              </div>
-              <div className="divide-y divide-[var(--border-hairline)] max-h-96 overflow-y-auto">
-                {overview.config.sources.map((src) => (
-                  <div key={src.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="font-semibold text-ink truncate">{src.name}</p>
-                      <p className="text-[11px] text-ink-muted truncate" dir="ltr">
-                        {src.url}
-                      </p>
-                      {src.lastError && (
-                        <p className="text-[11px] text-rose-600 dark:text-rose-400 truncate">
-                          {src.lastError}
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void handleTestSource(src)}
-                        disabled={testingSourceId === src.id}
-                        className="text-[11px] text-accent hover:underline cursor-pointer disabled:opacity-50"
-                      >
-                        {testingSourceId === src.id ? '...' : 'اختبار'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleSource(src)}
-                        className={`text-[11px] font-bold cursor-pointer ${
-                          src.enabled ? 'text-emerald-700 dark:text-emerald-400' : 'text-ink-muted'
-                        }`}
-                      >
-                        {src.enabled ? 'مفعّل' : 'متوقف'}
-                      </button>
-                    </div>
-                  </div>
+          {/* Event Logs */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-ink">سجل العمليات والأخطاء التفصيلي</h3>
+              <div className="flex border border-[var(--border-hairline)]">
+                {(['all', 'error', 'warning', 'info'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setLogLevelFilter(lvl)}
+                    className={`px-3 py-1 text-[11px] font-bold cursor-pointer ${
+                      logLevelFilter === lvl ? 'bg-ink text-bg' : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    {lvl === 'all' ? 'الكل' : lvl === 'error' ? 'أخطاء' : lvl === 'warning' ? 'تحذيرات' : 'معلومات'}
+                  </button>
                 ))}
               </div>
             </div>
-          </div>
-        )}
-      </section>
+
+            <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface max-h-[520px] overflow-y-auto">
+              {filteredLogs.length === 0 ? (
+                <p className="p-6 text-xs text-ink-muted text-center">لا توجد سجلات مطابقة.</p>
+              ) : (
+                filteredLogs.map((log) => (
+                  <div key={log.id} className="p-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-xs">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 border ${
+                            log.level === 'error'
+                              ? 'border-rose-500/40 text-rose-700 dark:text-rose-400'
+                              : log.level === 'warning'
+                              ? 'border-amber-500/40 text-amber-700 dark:text-amber-400'
+                              : 'border-[var(--border-hairline)] text-ink-muted'
+                          }`}
+                        >
+                          {LOG_STAGE_LABELS[log.stage] || log.stage}
+                        </span>
+                        {log.sourceName && <span className="font-bold text-ink">{log.sourceName}</span>}
+                      </div>
+                      <p className="text-ink leading-relaxed">{log.message}</p>
+                      {log.autoAction && <p className="text-[11px] text-ink-muted">{log.autoAction}</p>}
+                    </div>
+                    <span className="text-[10px] text-ink-muted shrink-0 tabular-nums">
+                      {formatIraqDisplay(log.at)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 10: SETTINGS & AI KEYS */}
+      {activeTab === 'settings' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={(e) => void handleSaveSettings(e)}
+            className="border border-[var(--border-hairline)] bg-surface p-5 space-y-5"
+          >
+            <h3 className="text-sm font-bold text-ink border-b border-[var(--border-hairline)] pb-2.5">
+              إعدادات التشغيل والنشر على مدار 24 ساعة
+            </h3>
+
+            {/* Auto vs Manual Publish Mode */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setAutoPublishDraft(true)}
+                className={`p-3.5 text-right border cursor-pointer space-y-1 ${
+                  autoPublishDraft ? 'border-accent bg-accent/5' : 'border-[var(--border-hairline)]'
+                }`}
+              >
+                <p className="text-xs font-extrabold text-ink">وضع النشر التلقائي</p>
+                <p className="text-[11px] text-ink-muted">
+                  يجلب الأخبار الحديثة ويعالجها وينشر الأخبار المؤهلة تلقائياً على الموقع.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAutoPublishDraft(false)}
+                className={`p-3.5 text-right border cursor-pointer space-y-1 ${
+                  !autoPublishDraft ? 'border-accent bg-accent/5' : 'border-[var(--border-hairline)]'
+                }`}
+              >
+                <p className="text-xs font-extrabold text-ink">وضع النشر اليدوي</p>
+                <p className="text-[11px] text-ink-muted">
+                  يجلب ويعالج الأخبار تلقائياً، ثم يترك قرار النشر النهائي للمحرر.
+                </p>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+              <label className="flex items-center gap-2 font-semibold text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={engineEnabledDraft}
+                  onChange={(e) => setEngineEnabledDraft(e.target.checked)}
+                />
+                <span>تفعيل محرك غرفة الأخبار</span>
+              </label>
+              <label className="flex items-center gap-2 font-semibold text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={schedulerEnabledDraft}
+                  onChange={(e) => setSchedulerEnabledDraft(e.target.checked)}
+                />
+                <span>تشغيل الجدولة التلقائية بالخادم (24/7)</span>
+              </label>
+              <label className="flex items-center gap-2 font-semibold text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={requireReviewForSensitive}
+                  onChange={(e) => setRequireReviewForSensitive(e.target.checked)}
+                />
+                <span>مراجعة الأخبار الحساسة قبل النشر</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+              <div className="space-y-1">
+                <label className="text-ink-muted block">فترة الجلب التلقائي (دقيقة)</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={180}
+                  value={intervalMinutes}
+                  onChange={(e) => setIntervalMinutes(Number(e.target.value) || 15)}
+                  className="w-full px-3 py-2 bg-bg border border-[var(--border-hairline)] text-ink"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-ink-muted block">الحد الأقصى للمعالجة بكل دورة</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={40}
+                  value={maxItemsPerRun}
+                  onChange={(e) => setMaxItemsPerRun(Number(e.target.value) || 12)}
+                  className="w-full px-3 py-2 bg-bg border border-[var(--border-hairline)] text-ink"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-ink-muted block">السقف اليومي للنشر (0 = بلا حد)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  value={dailyPublishCap}
+                  onChange={(e) => setDailyPublishCap(Number(e.target.value) || 0)}
+                  className="w-full px-3 py-2 bg-bg border border-[var(--border-hairline)] text-ink"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <p className="text-ink-muted font-semibold">التصنيفات المسموح بنشرها تلقائياً:</p>
+              <div className="flex flex-wrap gap-2">
+                {NEWS_CATEGORIES.map((cat) => {
+                  const checked = allowedAutoCats.includes(cat.id);
+                  return (
+                    <label
+                      key={cat.id}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border cursor-pointer ${
+                        checked ? 'border-accent bg-accent/5 text-ink font-semibold' : 'border-[var(--border-hairline)] text-ink-muted'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setAllowedAutoCats((prev) =>
+                            prev.includes(cat.id)
+                              ? prev.filter((id) => id !== cat.id)
+                              : [...prev, cat.id]
+                          )
+                        }
+                      />
+                      <span>{cat.labelAr}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="border-t border-[var(--border-hairline)] pt-3 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[11px] text-ink-muted">
+                قاعدة الحداثة الإلزامية مفعّلة دائماً: تُقبل فقط الأخبار المنشورة خلال آخر 24 ساعة من وقت المصدر الأصلي.
+              </p>
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="inline-flex items-center gap-1.5 px-5 py-2 bg-ink text-bg text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {savingSettings ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                <span>حفظ الإعدادات</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Gemini Multi-Key Pool */}
+          <section className="border border-[var(--border-hairline)] bg-surface p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-2.5">
+              <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
+                <KeyRound className="w-4 h-4 text-accent" />
+                <span>مفاتيح Gemini لغرفة الأخبار (التبديل التلقائي)</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => void handleTestGeminiChain()}
+                disabled={busyKey === 'ai-chain-test'}
+                className="text-xs font-bold text-accent hover:underline cursor-pointer disabled:opacity-50"
+              >
+                {busyKey === 'ai-chain-test' ? 'جارٍ الاختبار...' : 'اختبار السلسلة'}
+              </button>
+            </div>
+
+            {loadingAi ? (
+              <p className="text-xs text-ink-muted">جارٍ تحميل المفاتيح...</p>
+            ) : (
+              <>
+                {aiConfig && aiConfig.keys.length > 0 ? (
+                  <ul className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)]">
+                    {aiConfig.keys.map((k) => (
+                      <li key={k.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-ink">{k.label}</span>
+                            <span className="font-mono text-ink-muted">{k.maskedKey}</span>
+                            {k.isPrimary && <span className="text-[10px] font-bold text-accent">أساسي</span>}
+                            <span className="text-[10px] text-ink-muted">({k.status})</span>
+                          </div>
+                          {k.lastError && <p className="text-[11px] text-rose-600">{k.lastError}</p>}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleTestSingleKey(k.id)}
+                            disabled={testingKeyId === k.id}
+                            className="text-[11px] text-accent hover:underline cursor-pointer"
+                          >
+                            {testingKeyId === k.id ? '...' : 'اختبار'}
+                          </button>
+                          {!k.isPrimary && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const updated = await setPrimaryNewsAiKey(k.id);
+                                setAiConfig(updated);
+                                toast('تم تعيين المفتاح كأساسي.', 'success');
+                              }}
+                              className="text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
+                            >
+                              تعيين أساسي
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const updated = await updateNewsAiKey(k.id, { enabled: !k.enabled });
+                              setAiConfig(updated);
+                            }}
+                            className="text-[11px] text-ink-secondary hover:text-ink cursor-pointer"
+                          >
+                            {k.enabled ? 'تعطيل' : 'تفعيل'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const updated = await deleteNewsAiKeyById(k.id);
+                              setAiConfig(updated);
+                              toast('تم حذف المفتاح.', 'success');
+                              void loadOverview(true);
+                            }}
+                            className="text-ink-muted hover:text-rose-600 cursor-pointer"
+                            aria-label="حذف"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-ink-muted">
+                    {aiConfig?.hasKey
+                      ? `مفتاح مفعّل من بيئة الخادم (${aiConfig.maskedKey || aiConfig.keySource}).`
+                      : 'لا توجد مفاتيح Gemini محفوظة بعد.'}
+                  </p>
+                )}
+
+                <form onSubmit={(e) => void handleAddGeminiKey(e)} className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={newKeyLabel}
+                    onChange={(e) => setNewKeyLabel(e.target.value)}
+                    placeholder="اسم المفتاح"
+                    className="sm:w-44 px-3 py-2 text-xs bg-bg border border-[var(--border-hairline)] text-ink"
+                  />
+                  <input
+                    type="password"
+                    value={newKeyValue}
+                    onChange={(e) => setNewKeyValue(e.target.value)}
+                    placeholder="أدخل مفتاح Gemini API"
+                    className="flex-1 px-3 py-2 text-xs bg-bg border border-[var(--border-hairline)] text-ink"
+                  />
+                  <button
+                    type="submit"
+                    disabled={addingKey || !newKeyValue.trim()}
+                    className="px-4 py-2 text-xs font-bold bg-ink text-bg cursor-pointer disabled:opacity-50"
+                  >
+                    إضافة مفتاح
+                  </button>
+                </form>
+              </>
+            )}
+          </section>
+
+          {/* OpenRouter Settings (Preserved Intact) */}
+          <NewsOpenRouterSettingsCard onToast={toast} onUpdated={() => void loadOverview(true)} />
+        </div>
+      )}
+
+      {/* Full Editorial Editor Modal */}
+      {editingItem && (
+        <NewsFullEditorModal
+          item={editingItem}
+          onClose={() => setEditingItem(null)}
+          onSaved={async (msg) => {
+            if (msg) toast(msg, 'success');
+            await loadOverview(true);
+          }}
+          onOpenCoverStudio={(it) => openCoverStudioForItem(it)}
+        />
+      )}
     </div>
   );
 }

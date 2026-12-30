@@ -251,19 +251,24 @@ export async function runNewsPipelineNow(opts?: {
 
 export async function performNewsItemAction(
   itemId: string,
-  action: 'publish' | 'unpublish' | 'reject' | 'archive' | 'retry_ai' | 'reprocess' | 'edit' | 'delete',
+  action: 'publish' | 'unpublish' | 'reject' | 'archive' | 'retry_ai' | 'reprocess' | 'edit' | 'save_draft' | 'delete',
   patch?: {
     title?: string;
+    subtitle?: string | null;
     summary?: string;
     body?: string;
     category?: string;
     subcategory?: string | null;
+    keywords?: string[];
+    authorName?: string | null;
+    sourceName?: string;
     imageUrl?: string | null;
     imageAlt?: string | null;
     imageSourceName?: string | null;
     imageLicense?: string | null;
     imageIsIllustrative?: boolean;
     coverUrl?: string | null;
+    coverMeta?: Record<string, unknown> | null;
     isBreaking?: boolean;
   }
 ): Promise<void> {

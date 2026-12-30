@@ -341,11 +341,22 @@ export async function handleNewsAdminOverviewRequest(
         }, null)
       : null);
 
+  const autoPublishedCount = publishedItems.filter((i) => {
+    if (i.publishMethod === 'auto') return true;
+    if (i.publishMethod === 'manual') return false;
+    const pubRev = (i.revisions ?? []).find((r) => r.action === 'published');
+    return pubRev ? pubRev.actor === 'system' : false;
+  }).length;
+  const manualPublishedCount = Math.max(0, publishedItems.length - autoPublishedCount);
+
   const overview: NewsAdminOverview = {
     config,
     stats: {
       published: publishedItems.length,
       todayPublished: publishedItems.filter((i) => Boolean(i.publishedAt) && getIraqDateKey(i.publishedAt) === todayKey).length,
+      autoPublishedCount,
+      manualPublishedCount,
+      failedCount: queues.failedJobs.length,
       review: queue.items.filter((i) => i.status === 'review').length,
       pendingAi: queue.items.filter((i) => i.status === 'pending_ai').length,
       freshPendingCount: queues.pendingFresh.length,
@@ -765,16 +776,21 @@ export async function handleNewsItemActionRequest(
   let body: {
     action?: string;
     title?: string;
+    subtitle?: string | null;
     summary?: string;
     body?: string;
     category?: string;
     subcategory?: string | null;
+    keywords?: string[];
+    authorName?: string | null;
+    sourceName?: string;
     imageUrl?: string | null;
     imageAlt?: string | null;
     imageSourceName?: string | null;
     imageLicense?: string | null;
     imageIsIllustrative?: boolean;
     coverUrl?: string | null;
+    coverMeta?: Record<string, unknown> | null;
     restorePreviousCover?: boolean;
     isRestore?: boolean;
     isBreaking?: boolean;
@@ -801,12 +817,20 @@ export async function handleNewsItemActionRequest(
   const nowIso = new Date().toISOString();
 
   if (action === 'publish') {
+    if (!item.title?.trim() || item.title.trim().length < 5) {
+      return json({ ok: false, error: 'لا يمكن نشر خبر بعنوان فارغ أو قصير جداً.' }, 400);
+    }
+    if (!item.body?.trim() || item.body.trim().length < 20) {
+      return json({ ok: false, error: 'لا يمكن نشر خبر بمحتوى فارغ أو ناقص.' }, 400);
+    }
     if (qIdx >= 0) queueItems.splice(qIdx, 1);
     const updated = {
       ...item,
       status: 'published' as const,
       reviewReason: null,
       publishedAt: item.publishedAt || nowIso,
+      magazinePublishedAt: item.magazinePublishedAt || nowIso,
+      publishMethod: 'manual' as const,
       updatedAt: nowIso,
       revisions: appendItemRevision(item, {
         at: nowIso,
@@ -819,7 +843,7 @@ export async function handleNewsItemActionRequest(
     logs = appendNewsLog(logs, {
       level: 'info',
       stage: 'publish',
-      message: `تم اعتماد ونشر الخبر: «${updated.title.slice(0, 60)}»`,
+      message: `تم اعتماد ونشر الخبر يدوياً: «${updated.title.slice(0, 60)}»`,
     });
   } else if (action === 'unpublish') {
     if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
@@ -841,11 +865,12 @@ export async function handleNewsItemActionRequest(
       stage: 'publish',
       message: `تم إلغاء نشر الخبر وإعادته للمراجعة: «${updated.title.slice(0, 55)}»`,
     });
-  } else if (action === 'edit') {
+  } else if (action === 'edit' || action === 'save_draft') {
     const validCat = NEWS_CATEGORIES.some((c) => c.id === body.category)
       ? (body.category as NewsCategoryId)
       : item.category;
     const isCoverOnly =
+      action === 'edit' &&
       (body.coverUrl !== undefined || body.restorePreviousCover === true) &&
       body.title === undefined &&
       body.body === undefined;
@@ -892,13 +917,38 @@ export async function handleNewsItemActionRequest(
       }
     }
 
+    const nextKeywords = Array.isArray(body.keywords)
+      ? body.keywords
+          .map((k) => String(k || '').trim())
+          .filter(Boolean)
+          .slice(0, 20)
+      : item.keywords;
+
+    const nextCoverMeta =
+      body.coverMeta && typeof body.coverMeta === 'object'
+        ? ({ ...(item.coverMeta ?? {}), ...body.coverMeta, preparedAt: nowIso } as typeof item.coverMeta)
+        : item.coverMeta;
+
     const updated = {
       ...item,
       title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 220) : item.title,
+      subtitle:
+        body.subtitle !== undefined
+          ? (body.subtitle ? String(body.subtitle).trim().slice(0, 260) : null)
+          : item.subtitle,
       summary: typeof body.summary === 'string' && body.summary.trim() ? body.summary.trim().slice(0, 600) : item.summary,
-      body: typeof body.body === 'string' && body.body.trim() ? body.body.trim().slice(0, 8000) : item.body,
+      body: typeof body.body === 'string' && body.body.trim() ? body.body.trim().slice(0, 12000) : item.body,
       category: validCat,
       subcategory: body.subcategory !== undefined ? body.subcategory : item.subcategory,
+      keywords: nextKeywords,
+      authorName:
+        body.authorName !== undefined
+          ? (body.authorName ? String(body.authorName).trim().slice(0, 120) : null)
+          : item.authorName,
+      sourceName:
+        typeof body.sourceName === 'string' && body.sourceName.trim()
+          ? body.sourceName.trim().slice(0, 120)
+          : item.sourceName,
       imageUrl: body.imageUrl !== undefined ? body.imageUrl : item.imageUrl,
       imageAlt: body.imageAlt !== undefined ? body.imageAlt : item.imageAlt,
       imageSourceName: body.imageSourceName !== undefined ? body.imageSourceName : item.imageSourceName,
@@ -906,12 +956,22 @@ export async function handleNewsItemActionRequest(
       imageIsIllustrative:
         typeof body.imageIsIllustrative === 'boolean' ? body.imageIsIllustrative : item.imageIsIllustrative,
       coverUrl: nextCoverUrl,
+      coverMeta: nextCoverMeta,
       previousCoverUrl: nextPreviousCoverUrl,
       coverRestoredAt: nextCoverRestoredAt,
       coverPrepared: nextCoverPrepared,
       coverPreparedAt: nextCoverPreparedAt,
       coverError: nextCoverUrl ? null : item.coverError,
       isBreaking: typeof body.isBreaking === 'boolean' ? body.isBreaking : item.isBreaking,
+      // Always preserve original source publishedAt (never allow backdating/forward-dating as fresh news)
+      publishedAt: item.publishedAt,
+      publishedAtIraq: item.publishedAtIraq,
+      ...(action === 'save_draft'
+        ? {
+            status: 'review' as const,
+            reviewReason: 'مسودة محفوظة بانتظار المراجعة والنشر.',
+          }
+        : {}),
       updatedAt: nowIso,
       revisions: appendItemRevision(item, {
         at: nowIso,
@@ -924,11 +984,20 @@ export async function handleNewsItemActionRequest(
             ? 'إعادة توليد وحفظ الغلاف العربي مع الاحتفاظ بالنسخة السابقة كاحتياط.'
             : isCoverOnly
             ? 'تحديث غلاف الخبر من استوديو الأغلفة مع حفظ نسخة احتياطية.'
+            : action === 'save_draft'
+            ? 'حفظ تعديلات الخبر كمسودة للمراجعة.'
             : 'تعديل يدوي لمحتوى أو بيانات الخبر.',
       }),
     };
-    if (pubIdx >= 0) publishedItems[pubIdx] = updated;
-    if (qIdx >= 0) queueItems[qIdx] = updated;
+
+    if (action === 'save_draft') {
+      if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
+      queueItems = [updated, ...queueItems.filter((i) => i.id !== item.id)];
+    } else {
+      if (pubIdx >= 0) publishedItems[pubIdx] = updated;
+      if (qIdx >= 0) queueItems[qIdx] = updated;
+    }
+
     logs = appendNewsLog(logs, {
       level: 'info',
       stage: isCoverOnly ? 'cover' : 'config',
@@ -937,6 +1006,8 @@ export async function handleNewsItemActionRequest(
           ? `تمت استعادة الغلاف السابق للخبر: «${updated.title.slice(0, 50)}»`
           : isCoverOnly
           ? `تم حفظ غلاف جديد للخبر: «${updated.title.slice(0, 50)}»`
+          : action === 'save_draft'
+          ? `تم حفظ مسودة الخبر: «${updated.title.slice(0, 50)}»`
           : `تم تعديل الخبر يدوياً: «${updated.title.slice(0, 50)}»`,
     });
   } else if (action === 'reject') {

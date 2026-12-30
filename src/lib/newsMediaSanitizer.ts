@@ -142,9 +142,21 @@ export interface CanonicalNewsCover {
   source: 'custom' | 'photo' | 'fallback';
 }
 
+const SAFE_RASTER_DATA_URL_RE = /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+
+export function isValidCanonicalCoverUrl(raw: string | null | undefined): string | null {
+  const s = (raw || '').trim();
+  if (!s) return null;
+  if (SAFE_RASTER_DATA_URL_RE.test(s) && s.length <= 3_500_000) {
+    return s;
+  }
+  return sanitizeNewsImageUrl(s);
+}
+
 /**
  * Single source of truth for news covers across Admin, Public cards, detail views, and OG tags.
- * Order: custom non-SVG coverUrl -> sanitized source imageUrl -> unified ALMASAHA branded SVG plate.
+ * Order: custom non-SVG coverUrl (incl. saved raster data:image from Cover Studio)
+ *        -> sanitized source imageUrl -> unified ALMASAHA branded SVG plate.
  */
 export function resolveCanonicalNewsCover(item: {
   slug?: string | null;
@@ -154,7 +166,7 @@ export function resolveCanonicalNewsCover(item: {
   const safeSlug = encodeURIComponent((item.slug || 'news').trim() || 'news');
   const fallbackSvgUrl = `/api/news/${safeSlug}/cover.svg`;
 
-  const customCover = sanitizeNewsImageUrl(item.coverUrl);
+  const customCover = isValidCanonicalCoverUrl(item.coverUrl);
   if (customCover && !/^\/api\/news\/[^/]+\/cover\.svg$/i.test(customCover)) {
     return { url: customCover, fallbackSvgUrl, source: 'custom' };
   }

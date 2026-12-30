@@ -737,6 +737,10 @@ export interface NewsItem {
   nextRetryAt?: string | null;
   publishedAt: string;
   publishedAtIraq?: string | null;
+  magazinePublishedAt?: string | null;
+  publishMethod?: 'auto' | 'manual' | null;
+  subtitle?: string | null;
+  authorName?: string | null;
   sourceUpdatedAt?: string | null;
   fetchedAt: string;
   updatedAt: string;
@@ -882,6 +886,9 @@ export interface NewsAdminOverview {
   stats: {
     published: number;
     todayPublished: number;
+    autoPublishedCount?: number;
+    manualPublishedCount?: number;
+    failedCount?: number;
     review: number;
     pendingAi: number;
     freshPendingCount?: number;
@@ -1629,7 +1636,7 @@ export function evaluateNewsCoverage(
     return { decision: 'reject', reason: `التصنيف «${getNewsCategoryLabel(meta.category)}» معطّل حالياً.` };
   }
 
-  if (!meta.countryCode || meta.region === 'unknown') {
+  if (meta.region === 'unknown' || (meta.region !== 'global' && !meta.countryCode)) {
     return cov.uncertainLocationPolicy === 'reject'
       ? { decision: 'reject', reason: 'لم يُتحقق من الموقع الجغرافي للخبر.' }
       : { decision: 'review', reason: 'الموقع الجغرافي للخبر غير مؤكد ويحتاج مراجعة بشرية.' };
@@ -1642,14 +1649,17 @@ export function evaluateNewsCoverage(
     };
   }
 
-  if (cov.allowedCountries.length > 0 && !cov.allowedCountries.includes(meta.countryCode.toUpperCase())) {
+  if (
+    cov.allowedCountries.length > 0 &&
+    (!meta.countryCode || !cov.allowedCountries.includes(meta.countryCode.toUpperCase()))
+  ) {
     return {
       decision: 'reject',
       reason: `الدولة (${getCountryNameAr(meta.countryCode)}) غير مدرجة ضمن الدول المسموح بنشر أخبارها.`,
     };
   }
 
-  if (meta.countryCode.toUpperCase() === 'IQ') {
+  if (meta.countryCode?.toUpperCase() === 'IQ') {
     if (meta.governorateId && cov.excludedGovernorates.includes(meta.governorateId)) {
       return {
         decision: 'reject',

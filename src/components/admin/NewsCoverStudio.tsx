@@ -816,6 +816,24 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
       await performNewsItemAction(selectedItemId, 'edit', {
         coverUrl: dataUrl,
         imageIsIllustrative: settings.imageIsIllustrative,
+        coverMeta: {
+          templateId: settings.templateId,
+          headline: settings.headline,
+          subtitle: settings.subtitle,
+          categoryLabel: settings.categoryLabel,
+          sourceLabel: settings.sourceLabel,
+          dateLabel: settings.dateLabel,
+          isBreaking: settings.isBreaking,
+          headlineFont: settings.headlineFont,
+          accentColor: settings.accentColor,
+          bgColorStart: settings.bgColorStart,
+          bgColorEnd: settings.bgColorEnd,
+          textColor: settings.textColor,
+          overlayOpacity: settings.overlayOpacity,
+          showFrame: settings.showFrame,
+          showBrandMark: settings.showBrandMark,
+          isTypographicFallback: !settings.imageUrl?.trim(),
+        },
       });
       showToast('ok', 'تم تثبيت النص العربي داخل الغلاف وحفظه مع نسخة احتياطية من الغلاف السابق.');
       onCoverSaved?.();

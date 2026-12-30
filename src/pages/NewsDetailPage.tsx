@@ -210,6 +210,12 @@ export function NewsDetailPage() {
           {displayTitle}
         </h1>
 
+        {item.subtitle && (
+          <p className="text-base sm:text-xl font-medium text-ink-secondary leading-[1.6]">
+            {sanitizeNewsPlainText(item.subtitle)}
+          </p>
+        )}
+
         {displaySummary && (
           <p className="border-t border-b border-[var(--border-hairline)] py-4 text-base sm:text-lg text-ink-secondary leading-[1.85]">
             {displaySummary}
@@ -217,8 +223,18 @@ export function NewsDetailPage() {
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
-          <span>
-            المصدر: <strong className="text-ink font-bold">{item.sourceName}</strong>
+          <span className="flex flex-wrap items-center gap-x-2">
+            <span>
+              المصدر: <strong className="text-ink font-bold">{item.sourceName}</strong>
+            </span>
+            {item.authorName && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  إعداد: <strong className="text-ink font-semibold">{sanitizeNewsPlainText(item.authorName)}</strong>
+                </span>
+              </>
+            )}
           </span>
           <ShareButtons
             title={displayTitle}
@@ -311,6 +327,16 @@ export function NewsDetailPage() {
                 <h3 key={idx} className="text-lg font-bold text-ink pt-2 leading-snug">
                   {block.replace(/^###\s+/, '')}
                 </h3>
+              );
+            }
+            if (block.startsWith('> ')) {
+              return (
+                <blockquote
+                  key={idx}
+                  className="border-r-2 border-accent pr-4 py-1 text-ink-secondary italic leading-[1.9]"
+                >
+                  {block.replace(/^>\s+/gm, '')}
+                </blockquote>
               );
             }
             return (
