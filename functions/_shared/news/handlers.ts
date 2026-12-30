@@ -1108,6 +1108,10 @@ export async function handleNewsItemActionRequest(
       if (body.coverUrl === null || String(body.coverUrl).trim() === '') {
         nextPreviousCoverUrl = item.coverUrl ?? nextPreviousCoverUrl;
         nextCoverUrl = null;
+        const effectiveImg = body.imageUrl !== undefined ? body.imageUrl : item.imageUrl;
+        if (!effectiveImg) {
+          nextCoverPrepared = false;
+        }
       } else {
         const safeCover = sanitizeHttpsOrSafeMediaUrl(String(body.coverUrl));
         if (!safeCover) {

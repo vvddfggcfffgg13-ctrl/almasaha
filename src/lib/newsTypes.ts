@@ -602,6 +602,7 @@ export interface NewsItemRevision {
     | 'archived'
     | 'cover_updated'
     | 'cover_prepared'
+    | 'cover_skipped'
     | 'media_extracted'
     | 'media_backfilled'
     | 'full_text_fetched'

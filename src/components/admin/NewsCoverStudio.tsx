@@ -3,6 +3,7 @@ import {
   Bookmark,
   Check,
   Download,
+  ExternalLink,
   Image as ImageIcon,
   Loader2,
   RotateCcw,
@@ -33,7 +34,8 @@ import {
   type NewsMediaCandidate,
   type ScannedOldCoverItem,
 } from '../../services/newsService';
-import { generateAiImages } from '../../services/mediaStudioService';
+import { generateAiImages, searchGlobalImages } from '../../services/mediaStudioService';
+import type { PinterestSearchHandoff } from '../../lib/mediaStudioTypes';
 
 const COVER_W = 1200;
 const COVER_H = 675;
@@ -159,9 +161,12 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
   const [mediaQuery, setMediaQuery] = useState<string>('');
   const [mediaResults, setMediaResults] = useState<NewsMediaCandidate[]>([]);
   const [mediaSearching, setMediaSearching] = useState(false);
+  const [globalSearching, setGlobalSearching] = useState(false);
+  const [pinterestHandoff, setPinterestHandoff] = useState<PinterestSearchHandoff | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [providerNotes, setProviderNotes] = useState<string[]>([]);
   const [generatingBg, setGeneratingBg] = useState(false);
+  const [removingCover, setRemovingCover] = useState(false);
 
   const [savedTemplates, setSavedTemplates] = useState<SavedCoverTemplate[]>([]);
   const [templateName, setTemplateName] = useState('');
@@ -717,6 +722,64 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
     }
   };
 
+  const handleSearchGlobalWithPinterest = async () => {
+    const q = (mediaQuery.trim() || settings.headline.trim()).slice(0, 120);
+    if (!q) return;
+    setGlobalSearching(true);
+    setMediaError(null);
+    setProviderNotes([]);
+    setPinterestHandoff(null);
+    try {
+      const res = await searchGlobalImages({
+        query: q,
+        contentType: 'news',
+        title: settings.headline.trim() || q,
+      });
+      setPinterestHandoff(res.pinterestHandoff || null);
+      const mapped: NewsMediaCandidate[] = (res.results || [])
+        .filter((r) => r.provider !== 'pinterest' && r.rightsCategory !== 'rights_unclear')
+        .slice(0, 12)
+        .map((r) => ({
+          id: r.id,
+          url: r.url,
+          thumbnailUrl: r.thumbUrl || r.url,
+          title: r.title || r.alt || q,
+          alt: r.alt || r.title || q,
+          provider: r.provider,
+          sourceName: r.sourceName,
+          license: r.license || 'ترخيص مفتوح',
+          attribution: r.attributionText || r.sourceName,
+          isIllustrative: false,
+        }));
+      setMediaResults(mapped);
+      if (mapped.length === 0) {
+        setMediaError('لم تُرجع المصادر المفتوحة صوراً مطابقة موثّقة الحقوق — يمكنك استخدام روابط Pinterest أدناه كمرجع بصري أو رفع صورة من جهازك.');
+      }
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : 'تعذّر البحث عبر محرك الصور العالمي.');
+    } finally {
+      setGlobalSearching(false);
+    }
+  };
+
+  const handleRemoveCoverFromNewsItem = async () => {
+    if (!selectedItemId) return;
+    setRemovingCover(true);
+    try {
+      await performNewsItemAction(selectedItemId, 'edit', {
+        coverUrl: null,
+        imageUrl: null,
+      });
+      setSettings((prev) => ({ ...prev, imageUrl: '' }));
+      showToast('ok', 'تمت إزالة الغلاف دون حذف الخبر أو إعادة نشره (سيظهر تصميم المساحة الافتراضي).');
+      onCoverSaved?.();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'تعذّرت إزالة الغلاف.');
+    } finally {
+      setRemovingCover(false);
+    }
+  };
+
   const handleGenerateAiBackground = async () => {
     const promptBase = mediaQuery.trim() || settings.headline.trim();
     if (!promptBase) {
@@ -924,7 +987,16 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
           </button>
           <button
             type="button"
-            disabled={attaching || !selectedItemId}
+            disabled={attaching || removingCover || !selectedItemId}
+            onClick={() => void handleRemoveCoverFromNewsItem()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-800 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-50"
+          >
+            {removingCover ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+            إزالة الغلاف
+          </button>
+          <button
+            type="button"
+            disabled={attaching || removingCover || !selectedItemId}
             onClick={handleAttachToNewsItem}
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
           >
@@ -1050,13 +1122,46 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
               <button
                 type="button"
                 onClick={() => void handleSearchMedia()}
-                disabled={mediaSearching}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 px-4 py-2 text-xs font-semibold text-white dark:text-stone-900 disabled:opacity-50"
+                disabled={mediaSearching || globalSearching}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 px-3.5 py-2 text-xs font-semibold text-white dark:text-stone-900 disabled:opacity-50"
               >
                 {mediaSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
                 بحث
               </button>
+              <button
+                type="button"
+                onClick={() => void handleSearchGlobalWithPinterest()}
+                disabled={mediaSearching || globalSearching}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 dark:border-stone-700 px-3 py-2 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50"
+              >
+                {globalSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ExternalLink className="h-3.5 w-3.5" />}
+                المحرك العالمي / Pinterest
+              </button>
             </div>
+            {pinterestHandoff && (
+              <div className="rounded-lg border border-amber-300/70 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-[11px] space-y-1.5">
+                <p className="font-semibold text-amber-900 dark:text-amber-200">
+                  Pinterest (مرجع بصري فقط — لا يُعتمد تلقائياً دون مراجعة الحقوق)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {pinterestHandoff.links
+                    .filter((l) => /^https?:\/\//i.test(l.url))
+                    .slice(0, 4)
+                    .map((link) => (
+                      <a
+                        key={link.id}
+                        href={link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-400/60 bg-white/80 dark:bg-stone-900 text-amber-900 dark:text-amber-200 hover:underline"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        <span>{link.label}</span>
+                      </a>
+                    ))}
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <input
                 value={settings.imageUrl.startsWith('data:') ? '' : settings.imageUrl}

@@ -143,13 +143,12 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
 
   for (const item of queueItems) {
     if (item.status === 'pending_ai') {
-      const coverFailedHard = item.aiProcessed && !item.coverPrepared && (item.coverAttempts ?? 0) >= 6;
       const aiFailedHard =
         item.aiAttempts >= MAX_AI_ATTEMPTS ||
         Boolean(item.lastError && !item.nextRetryAt && item.aiAttempts > 0 && !item.aiProcessed);
-      if (aiFailedHard || coverFailedHard) {
+      if (aiFailedHard) {
         failedJobs.push(item);
-      } else if (item.nextRetryAt || item.aiAttempts > 0 || (item.aiProcessed && !item.coverPrepared)) {
+      } else if (item.nextRetryAt || item.aiAttempts > 0) {
         retryQueue.push(item);
       } else {
         pendingFresh.push(item);
@@ -158,7 +157,6 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
       const check = isItemCompleteForAutoPublish(item);
       const isReady =
         item.aiProcessed &&
-        item.coverPrepared &&
         !item.isSensitive &&
         check.ok &&
         (!item.reviewReason ||
@@ -273,9 +271,7 @@ function isItemCompleteForAutoPublish(item: NewsItem): { ok: boolean; reason?: s
   if (!item.publishedAt || Number.isNaN(Date.parse(item.publishedAt))) {
     return { ok: false, reason: 'تاريخ النشر الأصلي غير صالح.' };
   }
-  if (!item.coverPrepared) {
-    return { ok: false, reason: 'غلاف الخبر لم يُجهَّز بعد.' };
-  }
+  // Cover image is strictly optional: never block auto-publish when a cover is missing or failed.
   return { ok: true };
 }
 
@@ -1245,7 +1241,7 @@ export async function runNewsPipeline(opts: {
         if (forceRetryAll) return true;
         if (mode === 'retry_queue' && i.aiAttempts === 0 && !i.nextRetryAt && !i.aiProcessed) return false;
         if (i.nextRetryAt && Date.parse(i.nextRetryAt) > nowMs) return false;
-        if (i.aiProcessed && !i.coverPrepared) return (i.coverAttempts ?? 0) < 6;
+        if (i.aiProcessed) return false;
         return i.aiAttempts < MAX_AI_ATTEMPTS;
       });
 
@@ -1530,61 +1526,87 @@ export async function runNewsPipeline(opts: {
               continue;
             }
 
-            // PHASE 2.5: Prepare verified topic image + branded editorial cover BEFORE publishing
-            const coverRes = await prepareNewsItemCover(updated, env, {
-              savedTemplates: savedCoverTemplates,
-              nowIso: new Date().toISOString(),
-            });
-
-            if (!coverRes.ok) {
-              coverErrors += 1;
-              errors += 1;
-              const coverErrMsg = coverRes.error || 'تعذّر تجهيز غلاف الخبر.';
-              pushErr(`غلاف «${updated.title.slice(0, 36)}»: ${coverErrMsg}`);
-              const failedItem: NewsItem = {
-                ...coverRes.item,
-                status: (coverRes.item.coverAttempts ?? 0) >= 6 ? 'review' : 'pending_ai',
-                reviewReason:
-                  (coverRes.item.coverAttempts ?? 0) >= 6
-                    ? `تعذّر تجهيز غلاف الخبر بعد عدة محاولات: ${coverErrMsg}`
-                    : null,
-                lastError: coverErrMsg,
-                nextRetryAt: coverRes.retryable
-                  ? new Date(Date.now() + Math.min(30, Math.pow(2, coverRes.item.coverAttempts ?? 1)) * 60_000).toISOString()
-                  : null,
-                updatedAt: new Date().toISOString(),
-              };
-              queueItems.unshift(failedItem);
-              logs = appendNewsLog(logs, {
-                level: 'error',
-                stage: 'cover',
-                sourceName: updated.sourceName,
-                message: `تعذّر تجهيز غلاف «${updated.title.slice(0, 48)}»: ${coverErrMsg} — لن يُنشر قبل اكتمال التجهيز.`,
-              });
-              continue;
-            }
-
-            const preparedItem: NewsItem = {
-              ...coverRes.item,
+            // PHASE 2.5: Opportunistic cover preparation — NEVER blocks publishing if missing/failed!
+            let preparedItem: NewsItem = {
+              ...updated,
               lastError: null,
               nextRetryAt: null,
-              revisions: appendItemRevision(coverRes.item, {
-                actor: 'system',
-                action: 'cover_prepared',
-                summary: coverRes.isTypographicFallback
-                  ? 'تم تجهيز غلاف تحريري طباعي معتمد وفق قالب المساحة.'
-                  : coverRes.usedSearchFallback
-                  ? 'تم جلب صورة مناسبة من المصادر المفتوحة وتجهيز الغلاف التحريري.'
-                  : 'تم التحقق من صورة المصدر وتجهيز الغلاف التحريري.',
-              }),
             };
-            coversPrepared += 1;
-            if (coverRes.warning) {
+            try {
+              const coverRes = await prepareNewsItemCover(updated, env, {
+                savedTemplates: savedCoverTemplates,
+                nowIso: new Date().toISOString(),
+              });
+
+              if (!coverRes.ok) {
+                coverErrors += 1;
+                const coverErrMsg = coverRes.error || 'تعذّر تجهيز غلاف الخبر.';
+                preparedItem = {
+                  ...coverRes.item,
+                  coverPrepared: false,
+                  coverError: coverErrMsg,
+                  lastError: null,
+                  nextRetryAt: null,
+                  updatedAt: new Date().toISOString(),
+                  revisions: appendItemRevision(coverRes.item, {
+                    actor: 'system',
+                    action: 'cover_skipped',
+                    summary: `متابعة النشر دون غلاف بعد تعذّر البحث/تجهيز الصورة: ${coverErrMsg}`,
+                  }),
+                };
+                logs = appendNewsLog(logs, {
+                  level: 'warning',
+                  stage: 'cover',
+                  sourceName: updated.sourceName,
+                  message: `تعذّر تجهيز غلاف «${updated.title.slice(0, 48)}»: ${coverErrMsg} — سيستمر النشر التلقائي بدون غلاف ويمكن إضافته لاحقاً.`,
+                });
+              } else {
+                preparedItem = {
+                  ...coverRes.item,
+                  lastError: null,
+                  nextRetryAt: null,
+                  revisions: appendItemRevision(coverRes.item, {
+                    actor: 'system',
+                    action: 'cover_prepared',
+                    summary: coverRes.isTypographicFallback
+                      ? 'متابعة النشر بتصميم المساحة الافتراضي (دون صورة غلاف) مع إمكانية إضافة غلاف لاحقاً.'
+                      : coverRes.usedSearchFallback
+                      ? 'تم جلب صورة مناسبة من المصادر المفتوحة وتجهيز الغلاف التحريري.'
+                      : 'تم التحقق من صورة المصدر وتجهيز الغلاف التحريري.',
+                  }),
+                };
+                coversPrepared += 1;
+                if (coverRes.warning) {
+                  logs = appendNewsLog(logs, {
+                    level: 'warning',
+                    stage: 'cover',
+                    sourceName: preparedItem.sourceName,
+                    message: `«${preparedItem.title.slice(0, 42)}»: ${coverRes.warning}`,
+                  });
+                }
+              }
+            } catch (coverErr) {
+              coverErrors += 1;
+              const coverErrMsg =
+                coverErr instanceof Error ? coverErr.message : 'تعذّر الاتصال بمصادر الصور.';
+              preparedItem = {
+                ...updated,
+                coverPrepared: false,
+                coverError: coverErrMsg,
+                lastError: null,
+                nextRetryAt: null,
+                updatedAt: new Date().toISOString(),
+                revisions: appendItemRevision(updated, {
+                  actor: 'system',
+                  action: 'cover_skipped',
+                  summary: `متابعة النشر دون غلاف بسبب تعذّر الاتصال بمصادر الصور: ${coverErrMsg}`,
+                }),
+              };
               logs = appendNewsLog(logs, {
                 level: 'warning',
                 stage: 'cover',
-                sourceName: preparedItem.sourceName,
-                message: `«${preparedItem.title.slice(0, 42)}»: ${coverRes.warning}`,
+                sourceName: updated.sourceName,
+                message: `تعذّر تجهيز غلاف «${updated.title.slice(0, 48)}»: ${coverErrMsg} — سيستمر النشر التلقائي بدون غلاف.`,
               });
             }
 
@@ -1664,7 +1686,10 @@ export async function runNewsPipeline(opts: {
                 at: pubAtIso,
                 actor: 'system',
                 action: 'published',
-                summary: 'نشر تلقائي بعد اكتمال التحرير وتجهيز الغلاف والتحقق من التاريخ والمصدر (ضمن 24 ساعة).',
+                summary:
+                  preparedItem.coverUrl || preparedItem.imageUrl
+                    ? 'نشر تلقائي بعد اكتمال المعالجة والتحقق من التاريخ والمصدر (ضمن 24 ساعة).'
+                    : 'نشر تلقائي بدون صورة غلاف (بتصميم المساحة الافتراضي) — يمكن إضافة الغلاف لاحقاً دون إعادة النشر.',
               });
               publishedItems.unshift(preparedItem);
               published += 1;
@@ -1738,7 +1763,6 @@ export async function runNewsPipeline(opts: {
         (i) =>
           i.status === 'review' &&
           i.aiProcessed &&
-          i.coverPrepared &&
           !i.isSensitive &&
           config.autoPublish.autoPublishNormal &&
           (!i.reviewReason || /الحد اليومي/.test(i.reviewReason)) &&
