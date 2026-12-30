@@ -151,6 +151,16 @@ import {
   handleReviewFigureRequest,
 } from './functions/_shared/encyclopedia/enrichmentHandlers.ts';
 import {
+  handleAutonomousCronRequest,
+  handleAutonomousEngineRunRequest,
+  handleAutonomousEngineUpdateRequest,
+  handleAutonomousMasterToggleRequest,
+  handleAutonomousOverviewRequest,
+  handleAutonomousReviewActionRequest,
+  handleAutonomousReviewQueueRequest,
+  handleAutonomousRunControlRequest,
+} from './functions/_shared/encyclopedia/autonomousHandlers.ts';
+import {
   handleEditorialStudioBatchesRequest,
   handleEditorialStudioBatchItemActionRequest,
   handleEditorialStudioBatchRunRequest,
@@ -347,6 +357,13 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     NEWS_CRON_SECRET: process.env.NEWS_CRON_SECRET,
     NEWS_LOCK_WORKER_URL: remoteLockUrl || undefined,
     ...(remoteLockUrl ? {} : { NEWS_LOCK: localNewsLockBinding }),
+  };
+}
+
+function buildEncyclopediaRuntimeEnv() {
+  return {
+    ...buildRuntimeEnv(),
+    ENCYCLOPEDIA_CRON_SECRET: process.env.ENCYCLOPEDIA_CRON_SECRET,
   };
 }
 
@@ -1589,6 +1606,91 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر تحميل ملف العمل.' });
+    }
+  });
+
+  // Autonomous Discovery Center & Explicit Manual Publish Approval Routes
+  app.get('/api/encyclopedia/autonomous/overview', async (req, res) => {
+    try {
+      const webRes = await handleAutonomousOverviewRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل مركز الاكتشاف التلقائي.' });
+    }
+  });
+
+  app.patch('/api/encyclopedia/autonomous/master', async (req, res) => {
+    try {
+      const webRes = await handleAutonomousMasterToggleRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث المفتاح الرئيسي.' });
+    }
+  });
+
+  app.patch('/api/encyclopedia/autonomous/engines/:engineId', async (req, res) => {
+    try {
+      const webRes = await handleAutonomousEngineUpdateRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.engineId
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث إعدادات المحرك.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/autonomous/engines/:engineId/run', async (req, res) => {
+    try {
+      const webRes = await handleAutonomousEngineRunRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.engineId
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تشغيل المحرك يدوياً.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/autonomous/runs/:runId/control', async (req, res) => {
+    try {
+      const webRes = await handleAutonomousRunControlRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.runId
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر التحكم بالمهمة.' });
+    }
+  });
+
+  app.get('/api/encyclopedia/autonomous/review-queue', async (req, res) => {
+    try {
+      const webRes = await handleAutonomousReviewQueueRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل قائمة المراجعة.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/autonomous/review-action', async (req, res) => {
+    try {
+      const webRes = await handleAutonomousReviewActionRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تنفيذ إجراء المراجعة.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/autonomous/cron', async (req, res) => {
+    try {
+      const webRes = await handleAutonomousCronRequest(toWebRequest(req), buildEncyclopediaRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تنفيذ دورة الاكتشاف المجدولة.' });
     }
   });
 

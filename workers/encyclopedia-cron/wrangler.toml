@@ -1,0 +1,19 @@
+name = "almasaha-encyclopedia-cron"
+main = "index.ts"
+compatibility_date = "2026-01-01"
+
+[observability]
+enabled = true
+
+[triggers]
+# Fires every 15 minutes independently of any browser or admin panel.
+# Each tick invokes POST /api/encyclopedia/autonomous/cron which checks:
+#   - Master ON/OFF switch
+#   - Each of the 6 independent engine toggles & next_run_at schedules
+#   - Atomic DB lease lock (prevents duplicate/overlapping execution)
+#   - ZERO auto-publish invariant (all discoveries land in Review Queue)
+crons = ["*/15 * * * *"]
+
+[vars]
+SITE_URL = "https://almasaha.pages.dev"
+# Set secret via: wrangler secret put ENCYCLOPEDIA_CRON_SECRET

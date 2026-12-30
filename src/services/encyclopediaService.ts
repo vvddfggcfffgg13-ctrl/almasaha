@@ -1124,4 +1124,164 @@ export async function reviewFigureApi(
   return { ok: Boolean(res.ok && data.ok), figure: data.figure, error: data.error };
 }
 
+/* ==================== AUTONOMOUS DISCOVERY CENTER & REVIEW QUEUE ==================== */
 
+import type {
+  AutonomousDashboardStats,
+  AutonomousEngineId,
+  DiscoveryRunRecord,
+  EngineConfigRecord,
+  ReviewQueueDomain,
+  ReviewQueueItem,
+  SchedulePreset,
+} from '../lib/autonomousDiscoveryConfig';
+
+export interface AutonomousOverviewResponse {
+  ok: boolean;
+  schemaReady: boolean;
+  migrationRequired?: boolean;
+  migrationMessage?: string | null;
+  configs: EngineConfigRecord[];
+  runs: DiscoveryRunRecord[];
+  stats: AutonomousDashboardStats;
+  cronConfigured: boolean;
+  userRole?: string;
+  error?: string;
+}
+
+export async function fetchAutonomousOverview(): Promise<AutonomousOverviewResponse> {
+  const res = await fetch('/api/encyclopedia/autonomous/overview', {
+    headers: await getAuthHeaders(),
+  });
+  const data = await parseJson<AutonomousOverviewResponse>(res);
+  if (!res.ok) {
+    return {
+      ok: false,
+      schemaReady: false,
+      configs: [],
+      runs: [],
+      stats: {
+        discovered: 0,
+        enriching: 0,
+        readyForReview: 0,
+        needsCompletion: 0,
+        needsVerification: 0,
+        approved: 0,
+        published: 0,
+        rejected: 0,
+        duplicatesExcluded: 0,
+        runsRunning: 0,
+        runsPaused: 0,
+        runsFailed: 0,
+      },
+      cronConfigured: false,
+      error: data.error || 'تعذّر تحميل مركز الاكتشاف التلقائي.',
+    };
+  }
+  return data;
+}
+
+export async function toggleAutonomousMaster(enabled: boolean): Promise<{ ok: boolean; config?: EngineConfigRecord; error?: string }> {
+  const res = await fetch('/api/encyclopedia/autonomous/master', {
+    method: 'PATCH',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ enabled }),
+  });
+  const data = await parseJson<{ ok?: boolean; config?: EngineConfigRecord; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), config: data.config, error: data.error };
+}
+
+export async function updateAutonomousEngine(
+  engineId: AutonomousEngineId,
+  patch: {
+    enabled?: boolean;
+    schedule_preset?: SchedulePreset;
+    interval_hours?: number;
+    target_results?: number;
+    batch_size?: number;
+    enabled_sources?: string[];
+    refresh_completed?: boolean;
+  }
+): Promise<{ ok: boolean; config?: EngineConfigRecord; error?: string }> {
+  const res = await fetch(`/api/encyclopedia/autonomous/engines/${encodeURIComponent(engineId)}`, {
+    method: 'PATCH',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(patch),
+  });
+  const data = await parseJson<{ ok?: boolean; config?: EngineConfigRecord; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), config: data.config, error: data.error };
+}
+
+export async function runAutonomousEngineNow(
+  engineId: AutonomousEngineId
+): Promise<{ ok: boolean; result?: Record<string, unknown>; error?: string }> {
+  const res = await fetch(`/api/encyclopedia/autonomous/engines/${encodeURIComponent(engineId)}/run`, {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+  });
+  const data = await parseJson<{ ok?: boolean; result?: Record<string, unknown>; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), result: data.result, error: data.error };
+}
+
+export async function controlAutonomousRun(
+  runId: string,
+  action: 'pause' | 'resume' | 'cancel'
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(`/api/encyclopedia/autonomous/runs/${encodeURIComponent(runId)}/control`, {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ action }),
+  });
+  const data = await parseJson<{ ok?: boolean; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), error: data.error };
+}
+
+export async function fetchReviewQueue(params: {
+  domain: ReviewQueueDomain;
+  stage?: string;
+  q?: string;
+  duplicatesOnly?: boolean;
+}): Promise<{ ok: boolean; items: ReviewQueueItem[]; error?: string }> {
+  const sp = new URLSearchParams();
+  sp.set('domain', params.domain);
+  if (params.stage && params.stage !== 'all') sp.set('stage', params.stage);
+  if (params.q) sp.set('q', params.q);
+  if (params.duplicatesOnly) sp.set('duplicatesOnly', 'true');
+  const res = await fetch(`/api/encyclopedia/autonomous/review-queue?${sp.toString()}`, {
+    headers: await getAuthHeaders(),
+  });
+  const data = await parseJson<{ ok?: boolean; items?: ReviewQueueItem[]; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), items: data.items || [], error: data.error };
+}
+
+export async function executeReviewAction(payload: {
+  domain: ReviewQueueDomain;
+  action: 'approve' | 'reject' | 'draft' | 'publish' | 'bulk_publish' | 'update_item';
+  id?: string;
+  ids?: string[];
+  rejectionReason?: string;
+  updates?: Record<string, unknown>;
+}): Promise<{
+  ok: boolean;
+  publishedCount?: number;
+  blockedUnapprovedCount?: number;
+  error?: string;
+}> {
+  const res = await fetch('/api/encyclopedia/autonomous/review-action', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    publishedCount?: number;
+    blockedUnapprovedCount?: number;
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    publishedCount: data.publishedCount,
+    blockedUnapprovedCount: data.blockedUnapprovedCount,
+    error: data.error,
+  };
+}

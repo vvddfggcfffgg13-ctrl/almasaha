@@ -132,6 +132,11 @@ const FiguresEncyclopediaManager = React.lazy(() =>
     default: m.FiguresEncyclopediaManager,
   }))
 );
+const AutonomousDiscoveryCenter = React.lazy(() =>
+  import('../components/admin/AutonomousDiscoveryCenter').then((m) => ({
+    default: m.AutonomousDiscoveryCenter,
+  }))
+);
 import { HomepageMediaSettingsPanel } from '../components/admin/HomepageMediaSettingsPanel';
 import { DEFAULT_HOMEPAGE_MEDIA_SETTINGS } from '../lib/homepageMediaSettings';
 import { ContentFilterBar } from '../components/admin/ContentFilterBar';
@@ -218,6 +223,7 @@ type AdminTab =
   | 'categories'
   | 'poets'
   | 'figures'
+  | 'discovery-center'
   | 'authors'
   | 'editorial-board'
   | 'users'
@@ -257,6 +263,7 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'categories',
   'poets',
   'figures',
+  'discovery-center',
   'authors',
   'editorial-board',
   'users',
@@ -1552,6 +1559,7 @@ export function AdminDashboard() {
     { id: 'categories', label: 'الأقسام', icon: FolderKanban, group: 'structure', adminOnly: true },
     { id: 'poets', label: 'الشعراء', icon: Feather, group: 'structure', staffOnly: true },
     { id: 'figures', label: 'الشخصيات', icon: UserRound, group: 'structure', staffOnly: true },
+    { id: 'discovery-center', label: 'مركز الاكتشاف', icon: ShieldCheck, group: 'structure', staffOnly: true },
     { id: 'authors', label: 'الكتّاب', icon: Users, group: 'structure', adminOnly: true },
     { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, group: 'structure', adminOnly: true },
     { id: 'users', label: 'المستخدمون', icon: ShieldCheck, group: 'members', adminOnly: true },
@@ -4249,6 +4257,12 @@ export function AdminDashboard() {
               fallback={<AdminListSkeleton rows={4} />}
             >
               <FiguresEncyclopediaManager />
+            </React.Suspense>
+          ) : effectiveTab === 'discovery-center' ? (
+            <React.Suspense
+              fallback={<AdminListSkeleton rows={4} />}
+            >
+              <AutonomousDiscoveryCenter />
             </React.Suspense>
           ) : (
             /* 11. إعدادات المجلة والتواصل والصفحات الرسمية + النشرة البريدية */
