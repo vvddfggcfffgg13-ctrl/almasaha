@@ -1141,14 +1141,15 @@ export async function handleNewsAiKeysRequest(
     try {
       body = (await request.json()) as typeof body;
     } catch {
-      return json({ ok: false, error: 'صيغة البيانات غير صالحة.' }, 400);
+      return json({ ok: false, error: 'صيغة البيانات المرسلة غير صالحة (JSON).' }, 400);
     }
+    const rawKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
     try {
       const config = await addNewsAiKey(
         env,
         {
-          label: body.label,
-          apiKey: body.apiKey || '',
+          label: typeof body.label === 'string' ? body.label : undefined,
+          apiKey: rawKey,
           makePrimary: body.makePrimary,
           enabled: body.enabled,
         },
@@ -1156,7 +1157,13 @@ export async function handleNewsAiKeysRequest(
       );
       return json({ ok: true, config });
     } catch (err) {
-      return json({ ok: false, error: err instanceof Error ? err.message : 'تعذّر إضافة المفتاح.' }, 400);
+      let msg = err instanceof Error ? err.message : 'تعذّر إضافة المفتاح.';
+      if (rawKey.length >= 6) {
+        msg = msg.split(rawKey).join('[REDACTED]');
+      }
+      msg = msg.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED]');
+      const status = /AI_KEY_ENCRYPTION_SECRET/.test(msg) ? 503 : 400;
+      return json({ ok: false, error: msg }, status);
     }
   }
 

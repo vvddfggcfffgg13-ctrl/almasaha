@@ -81,7 +81,7 @@ export const NEWS_CATEGORIES: readonly NewsCategoryDefinition[] = [
   {
     id: 'politics',
     labelAr: 'السياسة',
-    sensitive: true,
+    sensitive: false,
     keywords: [
       'سياسة', 'حكومة', 'برلمان', 'وزير', 'رئيس', 'انتخابات', 'دبلوماسية', 'قمة',
       'مجلس النواب', 'مجلس الوزراء', 'خارجية', 'سفير', 'اتفاقية', 'مفاوضات', 'تحالف',
@@ -283,7 +283,7 @@ export const NEWS_CATEGORIES: readonly NewsCategoryDefinition[] = [
   },
 ];
 
-export const SENSITIVE_CATEGORIES_DEFAULT: NewsCategoryId[] = ['politics', 'security'];
+export const SENSITIVE_CATEGORIES_DEFAULT: NewsCategoryId[] = ['security'];
 
 export interface CountryDefinition {
   code: string;
@@ -976,9 +976,9 @@ export function createDefaultNewsConfig(): NewsConfig {
       uncertainLocationPolicy: 'review',
     },
     timeFilter: {
-      mode: 'custom',
+      mode: 'dynamic_now',
       customCutoffIso: DEFAULT_TEST_CUTOFF_IRAQ_ISO,
-      dynamicWindowHours: 24,
+      dynamicWindowHours: 48,
       rejectMissingDate: true,
       timezone: IRAQ_TIMEZONE,
     },

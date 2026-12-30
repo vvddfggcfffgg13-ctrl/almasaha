@@ -27,10 +27,56 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   };
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  timeoutMsg: string
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      throw new Error(timeoutMsg);
+    }
+    throw new Error('تعذّر الاتصال بالخادم (خطأ شبكة أو انقطاع مؤقت).');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function parseJson<T>(res: Response, fallbackError: string): Promise<T> {
-  const data = (await res.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
+  const rawText = await res.text().catch(() => '');
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  let data: (T & { ok?: boolean; error?: string }) | null = null;
+  if (rawText.trim()) {
+    try {
+      data = JSON.parse(rawText) as T & { ok?: boolean; error?: string };
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!data) {
+    const looksHtml =
+      contentType.includes('text/html') || /^\s*<!doctype\s+html/i.test(rawText) || /^\s*<html/i.test(rawText);
+    if (!res.ok) {
+      throw new Error(
+        looksHtml
+          ? `${fallbackError} (أعاد الخادم صفحة HTML برمز HTTP ${res.status} — تأكد من نشر مسارات API).`
+          : `${fallbackError} (رمز HTTP ${res.status}).`
+      );
+    }
+    if (looksHtml) {
+      throw new Error(`${fallbackError} (مسار API غير منشور أو يعيد صفحة الموقع HTML).`);
+    }
+    throw new Error(`${fallbackError} (استجابة فارغة أو غير صالحة من الخادم).`);
+  }
+
   if (!res.ok) {
-    throw new Error((data as { error?: string })?.error || fallbackError);
+    throw new Error(data.error || `${fallbackError} (HTTP ${res.status}).`);
   }
   return data;
 }
@@ -137,16 +183,22 @@ export async function testNewsRssSource(input: {
   feedTitle: string | null;
   itemCount: number;
   latencyMs: number;
+  httpStatus?: number;
   sampleTitles: string[];
   error: string | null;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/news/admin/sources/test', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(input),
-  });
-  return res.json();
+  const res = await fetchWithTimeout(
+    '/api/news/admin/sources/test',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(input),
+    },
+    25_000,
+    'انتهت مهلة اختبار مصدر RSS.'
+  );
+  return parseJson(res, 'تعذّر اختبار مصدر RSS.');
 }
 
 export async function runNewsPipelineNow(opts?: {
@@ -155,28 +207,41 @@ export async function runNewsPipelineNow(opts?: {
 }): Promise<{
   ok: boolean;
   skippedLocked?: boolean;
+  recoveredStaleLock?: boolean;
   message: string;
   sourcesChecked: number;
+  sourcesSucceeded?: number;
+  sourcesFailed?: number;
   discovered: number;
   timeAccepted: number;
   rejectedOld: number;
   rejectedNoDate: number;
+  rejectedFuture?: number;
   processed: number;
+  coversPrepared?: number;
+  coverErrors?: number;
   published: number;
   sentToReview: number;
   pendingAi: number;
   filteredOut: number;
   duplicatesSkipped: number;
+  queuedForAi?: number;
   errors: number;
+  errorMessages?: string[];
   cutoffDisplay?: string;
   iraqNowDisplay?: string;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/news/admin/pipeline/run', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(opts ?? { mode: 'full' }),
-  });
+  const res = await fetchWithTimeout(
+    '/api/news/admin/pipeline/run',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(opts ?? { mode: 'full' }),
+    },
+    95_000,
+    'انتهت مهلة طلب التشغيل من المتصفح (قد تستمر الدورة في الخادم — حدّث الصفحة بعد قليل للاطلاع على النتائج).'
+  );
   return parseJson(res, 'تعذّر تشغيل جلب ومعالجة الأخبار.');
 }
 
@@ -394,11 +459,16 @@ export async function addNewsAiKey(input: {
   makePrimary?: boolean;
 }): Promise<NewsAiConfigResponse> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/news/ai/keys', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(input),
-  });
+  const res = await fetchWithTimeout(
+    '/api/news/ai/keys',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(input),
+    },
+    25_000,
+    'انتهت مهلة حفظ مفتاح Gemini على الخادم.'
+  );
   const data = await parseJson<{ config: NewsAiConfigResponse }>(
     res,
     'تعذّر إضافة مفتاح Gemini الجديد.'
@@ -485,11 +555,16 @@ export async function testNewsAiKey(keyId: string): Promise<{
   config?: NewsAiConfigResponse;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch(`/api/news/ai/keys/${encodeURIComponent(keyId)}/test`, {
-    method: 'POST',
-    headers,
-  });
-  return res.json();
+  const res = await fetchWithTimeout(
+    `/api/news/ai/keys/${encodeURIComponent(keyId)}/test`,
+    {
+      method: 'POST',
+      headers,
+    },
+    35_000,
+    'انتهت مهلة اختبار مفتاح Gemini.'
+  );
+  return parseJson(res, 'تعذّر اختبار مفتاح Gemini.');
 }
 
 export async function testNewsAiConnection(): Promise<{
@@ -508,11 +583,16 @@ export async function testNewsAiConnection(): Promise<{
   config?: NewsAiConfigResponse;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/news/ai/test', {
-    method: 'POST',
-    headers,
-  });
-  return res.json();
+  const res = await fetchWithTimeout(
+    '/api/news/ai/test',
+    {
+      method: 'POST',
+      headers,
+    },
+    45_000,
+    'انتهت مهلة اختبار سلسلة مفاتيح Gemini.'
+  );
+  return parseJson(res, 'تعذّر اختبار اتصال Gemini للأخبار.');
 }
 
 /* ============================================================================

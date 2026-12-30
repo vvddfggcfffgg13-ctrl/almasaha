@@ -186,6 +186,8 @@ export interface PipelineRunSummary {
   recoveredStaleLock?: boolean;
   trigger: 'manual' | 'cron' | 'retry_queue' | 'process_ai' | 'ingest_only' | 'publish_ready';
   sourcesChecked: number;
+  sourcesSucceeded?: number;
+  sourcesFailed?: number;
   discovered: number;
   timeAccepted: number;
   rejectedOld: number;
@@ -202,6 +204,7 @@ export interface PipelineRunSummary {
   sentToReview: number;
   pendingAi: number;
   errors: number;
+  errorMessages?: string[];
   fullTextFetched: number;
   fullTextFailed: number;
   videosFound: number;
@@ -243,6 +246,33 @@ function isItemCompleteForAutoPublish(item: NewsItem): { ok: boolean; reason?: s
   return { ok: true };
 }
 
+const DEDUP_TITLE_WINDOW_MS = 72 * 3_600_000;
+
+function isProbableTitleAndContentDuplicate(
+  existing: { title: string; originalTitle?: string; summary?: string; body?: string; publishedAt?: string | null },
+  candTitle: string,
+  candBody: string,
+  candPublishedAtIso?: string | null
+): boolean {
+  const existingMs = existing.publishedAt ? Date.parse(existing.publishedAt) : NaN;
+  const candMs = candPublishedAtIso ? Date.parse(candPublishedAtIso) : NaN;
+  // Never treat news from distant days as duplicates solely by title wording
+  if (Number.isFinite(existingMs) && Number.isFinite(candMs)) {
+    if (Math.abs(existingMs - candMs) > DEDUP_TITLE_WINDOW_MS) return false;
+  }
+
+  const origSim = existing.originalTitle ? computeArabicSimilarity(existing.originalTitle, candTitle) : 0;
+  const titleSim = computeArabicSimilarity(existing.title, candTitle);
+  const maxTitleSim = Math.max(origSim, titleSim);
+  if (maxTitleSim >= 0.9) return true;
+  if (maxTitleSim < 0.78) return false;
+
+  const existingSnippet = `${existing.summary || ''} ${(existing.body || '').slice(0, 320)}`.trim();
+  const candSnippet = (candBody || '').slice(0, 320).trim();
+  if (!existingSnippet || !candSnippet) return false;
+  return computeArabicSimilarity(existingSnippet, candSnippet) >= 0.25;
+}
+
 function isDuplicateOfPublished(candidate: NewsItem, publishedItems: NewsItem[]): boolean {
   const candUrl = normalizeCanonicalUrl(candidate.sourceUrl || '');
   return publishedItems.some((p) => {
@@ -250,8 +280,12 @@ function isDuplicateOfPublished(candidate: NewsItem, publishedItems: NewsItem[])
     if (candUrl && p.sourceUrl && normalizeCanonicalUrl(p.sourceUrl) === candUrl) return true;
     if (candidate.sourceGuidHash && p.sourceGuidHash === candidate.sourceGuidHash) return true;
     if (candidate.contentFingerprint && p.contentFingerprint === candidate.contentFingerprint) return true;
-    if (computeArabicSimilarity(p.title, candidate.title) >= 0.78) return true;
-    return false;
+    return isProbableTitleAndContentDuplicate(
+      p,
+      candidate.title,
+      candidate.summary || candidate.body || '',
+      candidate.publishedAt
+    );
   });
 }
 
@@ -476,6 +510,8 @@ export async function runNewsPipeline(opts: {
     let queueItems = [...queue.items];
 
     let sourcesChecked = 0;
+    let sourcesSucceeded = 0;
+    let sourcesFailed = 0;
     let discovered = 0;
     let timeAccepted = 0;
     let rejectedOld = 0;
@@ -591,6 +627,7 @@ export async function runNewsPipeline(opts: {
           source.lastError = res.error;
           source.lastAcceptedCount = 0;
           source.consecutiveFailures = (source.consecutiveFailures ?? 0) + 1;
+          sourcesFailed += 1;
           let autoAction = 'سيُعاد فحص المصدر في الدورة القادمة';
           if (source.consecutiveFailures >= 3) {
             const expMin = Math.min(180, 15 * Math.pow(2, Math.min(3, source.consecutiveFailures - 3)));
@@ -612,6 +649,7 @@ export async function runNewsPipeline(opts: {
           continue;
         }
 
+        sourcesSucceeded += 1;
         source.lastStatus = 'ok';
         source.lastSuccessAt = nowIso;
         source.lastError = null;
@@ -720,10 +758,13 @@ export async function runNewsPipeline(opts: {
           urlIndex.get(canonicalUrl) ||
           guidIndex.get(guidHash) ||
           fpIndex.get(contentFingerprint) ||
-          allKnownItems().find(
-            (t) =>
-              computeArabicSimilarity(t.originalTitle, rawItem.title) >= 0.7 ||
-              computeArabicSimilarity(t.title, rawItem.title) >= 0.72
+          allKnownItems().find((t) =>
+            isProbableTitleAndContentDuplicate(
+              t,
+              rawItem.title,
+              rawItem.description || rawItem.content || '',
+              timeDecision.publishedAtIso
+            )
           );
 
         if (dupTarget) {
@@ -1508,10 +1549,20 @@ export async function runNewsPipeline(opts: {
       authCtx
     );
 
+    const allSourcesFailed =
+      (mode === 'full' || mode === 'ingest_only') &&
+      sourcesChecked > 0 &&
+      sourcesSucceeded === 0 &&
+      queuedForAi === 0 &&
+      processed === 0 &&
+      published === 0;
+
     return {
-      ok: true,
+      ok: !allSourcesFailed,
       trigger,
       sourcesChecked,
+      sourcesSucceeded,
+      sourcesFailed,
       discovered,
       timeAccepted,
       rejectedOld,
@@ -1528,6 +1579,7 @@ export async function runNewsPipeline(opts: {
       sentToReview,
       pendingAi: pendingAiTotal,
       errors,
+      errorMessages,
       fullTextFetched,
       fullTextFailed,
       videosFound,

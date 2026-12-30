@@ -182,11 +182,50 @@ function safeImageUrl(raw: string | null | undefined): string | null {
   }
 }
 
+function extractAtomAlternateLink(entry: string): string {
+  const linkTags = entry.match(/<link\b[^>]*\/?>/gi) ?? [];
+  let fallback = '';
+  for (const tag of linkTags) {
+    const hrefMatch = tag.match(/\bhref=["']([^"']+)["']/i);
+    if (!hrefMatch?.[1]) continue;
+    const href = decodeXmlEntities(hrefMatch[1]).trim();
+    if (!href) continue;
+    const relMatch = tag.match(/\brel=["']([^"']+)["']/i);
+    const rel = (relMatch?.[1] || '').trim().toLowerCase();
+    if (rel === 'alternate') return href;
+    if (!rel && !fallback) fallback = href;
+    if (
+      rel &&
+      !['self', 'enclosure', 'hub', 'replies', 'via', 'related', 'edit'].includes(rel) &&
+      !fallback
+    ) {
+      fallback = href;
+    }
+  }
+  return fallback || stripHtml(extractTag(entry, 'link'));
+}
+
+function extractImageEnclosureUrl(block: string): string {
+  const tags = block.match(/<enclosure\b[^>]*\/?>/gi) ?? [];
+  for (const tag of tags) {
+    const urlM = tag.match(/\burl=["']([^"']+)["']/i);
+    if (!urlM?.[1]) continue;
+    const typeM = tag.match(/\btype=["']([^"']+)["']/i);
+    const url = decodeXmlEntities(urlM[1]).trim();
+    const isImageType = typeM ? /^image\//i.test(typeM[1].trim()) : false;
+    const isNonImageType = typeM ? /^(audio|video|application)\//i.test(typeM[1].trim()) : false;
+    if (isImageType || (!isNonImageType && /\.(jpe?g|png|webp|avif|gif)(\?|$)/i.test(url))) {
+      return url;
+    }
+  }
+  return '';
+}
+
 function extractImageFromItem(block: string, rawDescription: string): string | null {
   const mediaUrl =
     extractAttr(block, 'media:content', 'url') ||
     extractAttr(block, 'media:thumbnail', 'url') ||
-    extractAttr(block, 'enclosure', 'url');
+    extractImageEnclosureUrl(block);
   const safeMedia = safeImageUrl(sanitizeNewsImageUrl(mediaUrl));
   if (safeMedia) return safeMedia;
   const decoded = decodeXmlEntities(rawDescription);
@@ -252,8 +291,7 @@ export function parseRssOrAtomXml(xml: string, maxItems = 30): {
     const entryMatches = cleanXml.match(/<entry[\s\S]*?<\/entry>/gi) ?? [];
     for (const entry of entryMatches.slice(0, maxItems)) {
       const title = stripHtml(extractTag(entry, 'title'));
-      const link =
-        extractAttr(entry, 'link', 'href') || stripHtml(extractTag(entry, 'link'));
+      const link = extractAtomAlternateLink(entry);
       const guid = stripHtml(extractTag(entry, 'id')) || link || title;
       const summaryRaw = extractTag(entry, 'summary');
       const contentRaw = extractTag(entry, 'content');
@@ -287,7 +325,8 @@ export function parseRssOrAtomXml(xml: string, maxItems = 30): {
   const itemMatches = cleanXml.match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/gi) ?? [];
   for (const item of itemMatches.slice(0, maxItems)) {
     const title = stripHtml(extractTag(item, 'title'));
-    const link = stripHtml(extractTag(item, 'link'));
+    const link =
+      stripHtml(extractTag(item, 'link')) || extractAttr(item, 'atom:link', 'href');
     const guid = stripHtml(extractTag(item, 'guid')) || link || title;
     const descRaw = extractTag(item, 'description');
     const contentRaw = extractTag(item, 'content:encoded') || descRaw;
@@ -349,28 +388,49 @@ export async function fetchRssSource(
 
   let lastResult: RssFetchResult | null = null;
 
+  let relaxedHeaders = false;
+
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch(safeUrl.toString(), {
         method: 'GET',
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; ALMASAHA-Newsroom/2.3; +https://almasaha.pages.dev/news)',
-          Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
-          'Accept-Language': 'ar,en;q=0.8',
-        },
+        headers: relaxedHeaders
+          ? {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+              Accept: '*/*',
+            }
+          : {
+              'User-Agent': 'Mozilla/5.0 (compatible; ALMASAHA-Newsroom/2.3; +https://almasaha.pages.dev/news)',
+              Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
+              'Accept-Language': 'ar,en;q=0.8',
+            },
         redirect: 'follow',
         signal: controller.signal,
       });
 
       if (!res.ok) {
+        if (res.status === 406 && !relaxedHeaders) {
+          relaxedHeaders = true;
+          // Retry immediately with permissive Accept header for strict feeds (e.g. Euronews)
+          attempt -= 1;
+          continue;
+        }
         const retryableHttp = res.status === 429 || res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504;
+        const hint =
+          res.status === 403
+            ? ' (قد يكون الموقع محمياً بجدار ناري أو حماية بوت)'
+            : res.status === 404
+            ? ' (مسار الخلاصة غير موجود أو تغيّر رابط RSS)'
+            : res.status === 429
+            ? ' (تجاوز مؤقت لحد الطلبات من المصدر)'
+            : '';
         lastResult = {
           ok: false,
           latencyMs: Date.now() - start,
           items: [],
-          error: `فشل الاتصال بالمصدر (رمز HTTP ${res.status}).`,
+          error: `فشل الاتصال بالمصدر (رمز HTTP ${res.status})${hint}.`,
           feedTitle: null,
           httpStatus: res.status,
         };
@@ -381,13 +441,43 @@ export async function fetchRssSource(
         return lastResult;
       }
 
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
       const xml = await res.text();
-      if (!xml || (!/<item[\s>]/i.test(xml) && !/<entry[\s>]/i.test(xml))) {
+      const trimmedHead = xml.slice(0, 1200).toLowerCase();
+      const hasFeedEntries = /<item[\s>]/i.test(xml) || /<entry[\s>]/i.test(xml);
+
+      if (!xml.trim()) {
         return {
           ok: false,
           latencyMs: Date.now() - start,
           items: [],
-          error: 'الاستجابة لا تحتوي على خلاصة RSS أو Atom صالحة (قد يكون الموقع يعيد HTML أو حماية بوت).',
+          error: 'أعاد المصدر استجابة فارغة بدون أي أخبار.',
+          feedTitle: null,
+          httpStatus: res.status,
+        };
+      }
+
+      if (!hasFeedEntries) {
+        const isBotChallenge =
+          /cf-challenge|just a moment|attention required|verify you are human|captcha|ddos-guard/i.test(
+            trimmedHead
+          );
+        const isHtml =
+          contentType.includes('text/html') ||
+          contentType.includes('application/xhtml+xml') ||
+          /^\s*(<!doctype\s+html|<html|<head|<body)/i.test(xml);
+        const errorMsg = isBotChallenge
+          ? 'المصدر يعيد صفحة حماية بوت/Cloudflare بدلاً من خلاصة RSS — يُنصح باستخدام بديل Google News RSS.'
+          : isHtml
+          ? 'المصدر يعيد صفحة ويب HTML بدلاً من خلاصة RSS/Atom — تحقق من رابط الخلاصة أو استخدم بديل Google News RSS.'
+          : /<rss[\s>]|<feed[\s>]/i.test(xml)
+          ? 'خلاصة RSS/Atom صالحة لكنها لا تحتوي على أي مواد منشورة حالياً.'
+          : 'الاستجابة لا تحتوي على خلاصة RSS أو Atom صالحة (XML غير مطابق).';
+        return {
+          ok: false,
+          latencyMs: Date.now() - start,
+          items: [],
+          error: errorMsg,
           feedTitle: null,
           httpStatus: res.status,
         };

@@ -1237,9 +1237,14 @@ export async function getPublicNewsAiConfig(
 
   const warnings: string[] = [];
 
-  if (backend === 'supabase_vault' && !hasSecret && envKeys.length === 0) {
+  if (backend === 'supabase_vault' && !hasSecret) {
     warnings.push(
-      'لحفظ مفاتيح Gemini بشكل دائم ومشفّر في Supabase، أضف AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) أو عرّف NEWS_GEMINI_API_KEY في متغيرات الخادم.'
+      'لحفظ مفاتيح Gemini بشكل دائم ومشفّر داخل خزنة Supabase، أضف متغير AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في إعدادات الخادم/الاستضافة ثم أعد النشر.'
+    );
+  }
+  if (backend === 'cloudflare_kv' && !hasSecret) {
+    warnings.push(
+      'لحفظ مفاتيح Gemini بشكل دائم ومشفّر داخل Cloudflare KV، أضف متغير AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في إعدادات الخادم/الاستضافة.'
     );
   }
   if (backend === 'server_memory' && envKeys.length === 0) {
@@ -1302,9 +1307,15 @@ export async function addNewsAiKey(
   input: { label?: string; apiKey: string; makePrimary?: boolean; enabled?: boolean },
   authCtx?: VaultAuthContext
 ): Promise<NewsAiConfigResponse> {
-  const cleanKey = (input.apiKey ?? '').trim();
+  const cleanKey = (input.apiKey ?? '').trim().replace(/^["']+|["']+$/g, '').trim();
+  if (!cleanKey) {
+    throw new Error('أدخل مفتاح Google Gemini أولاً.');
+  }
+  if (/\s/.test(cleanKey)) {
+    throw new Error('مفتاح Google Gemini يحتوي على مسافات غير صالحة. انسخ المفتاح وحده دون نص إضافي.');
+  }
   if (cleanKey.length < 15 || cleanKey.length > 512) {
-    throw new Error('مفتاح Google Gemini غير صالح أو قصير جداً.');
+    throw new Error('مفتاح Google Gemini غير صالح أو قصير جداً (تأكد من نسخ المفتاح كاملاً).');
   }
 
   const vault = await readNewsAiVault(env, authCtx);
@@ -1316,8 +1327,22 @@ export async function addNewsAiKey(
   const secret = getEncryptionSecret(env);
   if ((backend === 'cloudflare_kv' || backend === 'supabase_vault') && !secret) {
     throw new Error(
-      'يتطلب الحفظ الدائم المشفّر إضافة AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في متغيرات الخادم.'
+      'يتطلب الحفظ الدائم المشفّر إضافة متغير AI_KEY_ENCRYPTION_SECRET (16 حرفاً على الأقل) في إعدادات الخادم/الاستضافة ثم إعادة التشغيل.'
     );
+  }
+
+  // Prevent accidentally adding the exact same secret twice
+  for (const existing of vault.keys) {
+    try {
+      const dec = (await decryptApiKey(existing.encryptedKey, secret)).trim();
+      if (dec === cleanKey) {
+        throw new Error(`هذا المفتاح مضاف مسبقاً باسم «${existing.label}».`);
+      }
+    } catch (dupErr) {
+      if (dupErr instanceof Error && dupErr.message.includes('مضاف مسبقاً')) {
+        throw dupErr;
+      }
+    }
   }
 
   const id = `nk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;

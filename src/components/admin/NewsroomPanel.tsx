@@ -159,6 +159,28 @@ export function NewsroomPanel() {
   const [testingKeyId, setTestingKeyId] = useState<string | null>(null);
   const [savingGemini, setSavingGemini] = useState(false);
   const [retryingQueue, setRetryingQueue] = useState(false);
+  const [lastManualRunReport, setLastManualRunReport] = useState<{
+    at: string;
+    ok: boolean;
+    message: string;
+    sourcesChecked: number;
+    sourcesSucceeded?: number;
+    sourcesFailed?: number;
+    discovered: number;
+    timeAccepted: number;
+    rejectedOld: number;
+    rejectedNoDate: number;
+    duplicatesSkipped: number;
+    queuedForAi?: number;
+    processed: number;
+    coversPrepared?: number;
+    coverErrors?: number;
+    published: number;
+    sentToReview: number;
+    pendingAi: number;
+    errors: number;
+    errorMessages?: string[];
+  } | null>(null);
 
   // Full editorial item edit modal & revisions viewer
   const [editingItem, setEditingItem] = useState<NewsItem | null>(null);
@@ -222,7 +244,37 @@ export function NewsroomPanel() {
     else setRunningPipeline(true);
     try {
       const res = await runNewsPipelineNow({ mode, forceRetryAll: mode === 'retry_queue' });
-      toast(res.message, res.errors > 0 ? 'info' : 'success');
+      setLastManualRunReport({
+        at: new Date().toISOString(),
+        ok: Boolean(res.ok),
+        message: res.message,
+        sourcesChecked: res.sourcesChecked,
+        sourcesSucceeded: res.sourcesSucceeded,
+        sourcesFailed: res.sourcesFailed,
+        discovered: res.discovered,
+        timeAccepted: res.timeAccepted,
+        rejectedOld: res.rejectedOld,
+        rejectedNoDate: res.rejectedNoDate,
+        duplicatesSkipped: res.duplicatesSkipped,
+        queuedForAi: res.queuedForAi,
+        processed: res.processed,
+        coversPrepared: res.coversPrepared,
+        coverErrors: res.coverErrors,
+        published: res.published,
+        sentToReview: res.sentToReview,
+        pendingAi: res.pendingAi,
+        errors: res.errors,
+        errorMessages: res.errorMessages,
+      });
+      if (!res.ok) {
+        toast(res.message || 'فشلت دورة جلب الأخبار.', 'error');
+      } else if (res.skippedLocked) {
+        toast(res.message, 'info');
+      } else if (res.errors > 0) {
+        toast(res.message, 'info');
+      } else {
+        toast(res.message, 'success');
+      }
       await loadAll();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تشغيل دورة الأخبار.', 'error');
@@ -290,27 +342,62 @@ export function NewsroomPanel() {
   };
 
   const handleAddKey = async () => {
-    if (!newKeyInput.trim()) {
+    const cleanedKey = newKeyInput.trim().replace(/^["']+|["']+$/g, '').trim();
+    if (!cleanedKey) {
       toast('أدخل مفتاح Google Gemini أولاً.', 'error');
+      return;
+    }
+    if (/\s/.test(cleanedKey) || cleanedKey.length < 15) {
+      toast('مفتاح Google Gemini غير صالح أو قصير جداً. انسخ المفتاح وحده كاملاً.', 'error');
       return;
     }
     setSavingGemini(true);
     try {
       const saved = await addNewsAiKey({
-        label: newKeyLabel.trim() || `مفتاح ${((aiCfg?.keys?.length ?? 0) + 1)}`,
-        apiKey: newKeyInput.trim(),
+        label: newKeyLabel.trim() || `مفتاح ${(aiCfg?.keys?.length ?? 0) + 1}`,
+        apiKey: cleanedKey,
         makePrimary: newKeyPrimary || (aiCfg?.keys?.length ?? 0) === 0,
       });
       setAiCfg(saved);
       setNewKeyInput('');
       setNewKeyLabel('');
       setNewKeyPrimary(false);
-      toast('تمت إضافة المفتاح المشفّر إلى مجموعة مفاتيح الأخبار.', 'success');
+      toast('تمت إضافة المفتاح المشفّر بنجاح إلى مجموعة مفاتيح الأخبار.', 'success');
       await loadAll();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر إضافة المفتاح.', 'error');
     } finally {
       setSavingGemini(false);
+    }
+  };
+
+  const handleSetPrimaryKeySafe = async (keyId: string) => {
+    try {
+      const updated = await setPrimaryNewsAiKey(keyId);
+      setAiCfg(updated);
+      toast('تم تعيين المفتاح كأساسي بنجاح.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تعيين المفتاح الأساسي.', 'error');
+    }
+  };
+
+  const handleToggleKeySafe = async (keyId: string, enabled: boolean) => {
+    try {
+      const updated = await updateNewsAiKey(keyId, { enabled });
+      setAiCfg(updated);
+      toast(enabled ? 'تم تفعيل المفتاح.' : 'تم تعطيل المفتاح.', 'info');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث حالة المفتاح.', 'error');
+    }
+  };
+
+  const handleDeleteKeySafe = async (keyId: string) => {
+    try {
+      const updated = await deleteNewsAiKeyById(keyId);
+      setAiCfg(updated);
+      toast('تم حذف المفتاح من الخزنة.', 'info');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر حذف المفتاح.', 'error');
     }
   };
 
@@ -1109,7 +1196,91 @@ export function NewsroomPanel() {
                 </div>
               )}
             </div>
+            {config.timeFilter.mode === 'custom' && (() => {
+              const parsed = Date.parse(config.timeFilter.customCutoffIso);
+              const isFuture = Number.isFinite(parsed) && parsed > Date.now();
+              const isVeryOld = Number.isFinite(parsed) && Date.now() - parsed > 7 * 86_400_000;
+              if (!isFuture && !isVeryOld) return null;
+              return (
+                <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200">
+                  <span>
+                    {isFuture
+                      ? 'تنبيه: وقت البداية المخصص في المستقبل، مما سيرفض جميع الأخبار الحالية كأخبار قديمة!'
+                      : 'تنبيه: وقت البداية المخصص أقدم من 7 أيام. يُنصح بالتحويل إلى الوضع الديناميكي (آخر 48 ساعة).'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleSaveConfig({
+                        ...config,
+                        timeFilter: {
+                          ...config.timeFilter,
+                          mode: 'dynamic_now',
+                          dynamicWindowHours: 48,
+                        },
+                      })
+                    }
+                    className="h-7 px-3 rounded-lg bg-amber-600 text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    التبديل إلى آخر 48 ساعة
+                  </button>
+                </div>
+              );
+            })()}
           </div>
+
+          {lastManualRunReport && (
+            <div
+              className={`ios-card p-4 space-y-2 border ${
+                !lastManualRunReport.ok
+                  ? 'border-rose-300 dark:border-rose-800 bg-rose-50/60 dark:bg-rose-950/20'
+                  : lastManualRunReport.errors > 0
+                  ? 'border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/20'
+                  : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/20'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-ink">
+                  تقرير آخر تشغيل يدوي ({formatIraqDisplay(lastManualRunReport.at)})
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setLastManualRunReport(null)}
+                  className="text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  إخفاء
+                </button>
+              </div>
+              <p className="text-xs text-ink-secondary">{lastManualRunReport.message}</p>
+              <div className="flex flex-wrap gap-3 text-[11px] text-ink-muted">
+                <span>المصادر المفحوصة: {lastManualRunReport.sourcesChecked}</span>
+                {typeof lastManualRunReport.sourcesSucceeded === 'number' && (
+                  <span className="text-emerald-700 dark:text-emerald-400">
+                    ناجحة: {lastManualRunReport.sourcesSucceeded}
+                  </span>
+                )}
+                {typeof lastManualRunReport.sourcesFailed === 'number' && lastManualRunReport.sourcesFailed > 0 && (
+                  <span className="text-rose-600">فاشلة: {lastManualRunReport.sourcesFailed}</span>
+                )}
+                <span>مكتشف: {lastManualRunReport.discovered}</span>
+                <span>مقبول زمنياً: {lastManualRunReport.timeAccepted}</span>
+                <span>قديم: {lastManualRunReport.rejectedOld}</span>
+                <span>بلا تاريخ: {lastManualRunReport.rejectedNoDate}</span>
+                <span>مكرر: {lastManualRunReport.duplicatesSkipped}</span>
+                <span>معالج: {lastManualRunReport.processed}</span>
+                <span>منشور: {lastManualRunReport.published}</span>
+                <span>مراجعة: {lastManualRunReport.sentToReview}</span>
+                <span>انتظار: {lastManualRunReport.pendingAi}</span>
+              </div>
+              {lastManualRunReport.errorMessages && lastManualRunReport.errorMessages.length > 0 && (
+                <ul className="text-[11px] text-rose-700 dark:text-rose-300 space-y-0.5 list-disc pr-4">
+                  {lastManualRunReport.errorMessages.map((em, idx) => (
+                    <li key={idx}>{em}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           <div className="ios-card p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1742,7 +1913,7 @@ export function NewsroomPanel() {
                         {!k.isPrimary && (
                           <button
                             type="button"
-                            onClick={() => void setPrimaryNewsAiKey(k.id).then(setAiCfg)}
+                            onClick={() => void handleSetPrimaryKeySafe(k.id)}
                             className="h-7 px-2.5 rounded-lg bg-amber-500/10 text-amber-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Star className="w-3 h-3" />
@@ -1751,7 +1922,7 @@ export function NewsroomPanel() {
                         )}
                         <button
                           type="button"
-                          onClick={() => void updateNewsAiKey(k.id, { enabled: !k.enabled }).then(setAiCfg)}
+                          onClick={() => void handleToggleKeySafe(k.id, !k.enabled)}
                           className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
                             k.enabled ? 'bg-emerald-500/10 text-emerald-700' : 'bg-surface-subtle text-ink-muted'
                           }`}
@@ -1769,7 +1940,7 @@ export function NewsroomPanel() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void deleteNewsAiKeyById(k.id).then(setAiCfg)}
+                          onClick={() => void handleDeleteKeySafe(k.id)}
                           className="h-7 w-7 rounded-lg bg-rose-500/10 text-rose-600 inline-flex items-center justify-center cursor-pointer"
                           title="حذف المفتاح"
                         >
