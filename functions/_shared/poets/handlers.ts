@@ -99,7 +99,7 @@ export async function handlePublicPoetDetailRequest(
   if (!res.ok) {
     return json({ ok: false, error: res.error, migrationRequired: res.migrationRequired }, res.status);
   }
-  return json({ ok: true, poet: res.poet, poems: res.poems });
+  return json({ ok: true, poet: res.poet, poems: res.poems, publishedWorks: res.publishedWorks });
 }
 
 /* ==================== STAFF ==================== */

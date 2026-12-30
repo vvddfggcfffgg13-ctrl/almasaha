@@ -46,7 +46,22 @@ import {
   type RightsStatus,
 } from '../../lib/poetsConfig';
 import { PORTRAIT_STATUS_META } from '../../lib/figuresConfig';
+import type {
+  PoetOriginScope,
+  PoetPeriodFilter,
+  PoetStyleFilter,
+  PoetsOnlyStats,
+  SourceConnectorHealth,
+} from '../../lib/encyclopediaConfig';
+import {
+  discoverPoetsOnlyApi,
+  fetchPoetsOnlyStats,
+  type SeparatedPoetCandidate,
+} from '../../services/encyclopediaService';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
+import { WorksManagerPanel } from './WorksManagerPanel';
+import { PoemsDiscoveryPanel } from './PoemsDiscoveryPanel';
+import { DomainJobsPanel } from './DomainJobsPanel';
 
 const STATUS_LABELS: Record<PoetStatus, string> = {
   draft: 'مسودة',
@@ -65,7 +80,18 @@ type SearchCandidateWithDup = ExternalPoetCandidate & {
 
 export const PoetsManager: React.FC = () => {
   const { toast } = useToast();
-  const [subTab, setSubTab] = useState<'list' | 'search' | 'batch' | 'create'>('list');
+  const [subTab, setSubTab] = useState<
+    'list' | 'discover' | 'poems' | 'works' | 'search' | 'batch' | 'jobs' | 'portraits' | 'create'
+  >('list');
+  const [poetOnlyStats, setPoetOnlyStats] = useState<PoetsOnlyStats | null>(null);
+  const [discScope, setDiscScope] = useState<PoetOriginScope>('iraqi');
+  const [discPeriod, setDiscPeriod] = useState<PoetPeriodFilter>('all');
+  const [discStyle, setDiscStyle] = useState<PoetStyleFilter>('all');
+  const [discLoading, setDiscLoading] = useState(false);
+  const [discResults, setDiscResults] = useState<SeparatedPoetCandidate[]>([]);
+  const [discSkippedPub, setDiscSkippedPub] = useState(0);
+  const [discConnectors, setDiscConnectors] = useState<SourceConnectorHealth[]>([]);
+  const [discImportingRef, setDiscImportingRef] = useState<string | null>(null);
   const [poets, setPoets] = useState<PoetRecord[]>([]);
   const [batches, setBatches] = useState<PoetImportBatch[]>([]);
   const [migrationRequired, setMigrationRequired] = useState(false);
@@ -116,11 +142,13 @@ export const PoetsManager: React.FC = () => {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [poetsRes, statusRes] = await Promise.all([
+      const [poetsRes, statusRes, statsRes] = await Promise.all([
         fetchStaffPoets(),
         fetchPoetsSourceStatus().catch(() => null),
+        fetchPoetsOnlyStats().catch(() => null),
       ]);
       setPoets(poetsRes.poets);
+      if (statsRes?.ok && statsRes.stats) setPoetOnlyStats(statsRes.stats);
       setMigrationRequired(Boolean(poetsRes.migrationRequired));
       if (poetsRes.schema) setSchemaDiag(poetsRes.schema);
       else if (statusRes?.schema) setSchemaDiag(statusRes.schema);
@@ -544,17 +572,19 @@ export const PoetsManager: React.FC = () => {
         </div>
       )}
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {/* Independent Poets-Only Stats */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         {[
-          { label: 'إجمالي الشعراء', value: stats.total },
-          { label: 'منشورون', value: stats.published },
-          { label: 'قيد المراجعة', value: stats.inReview },
-          { label: 'مسودات', value: stats.draft },
+          { label: 'إجمالي الشعراء', value: poetOnlyStats?.totalPoets ?? stats.total },
+          { label: 'منشورون', value: poetOnlyStats?.publishedPoets ?? stats.published },
+          { label: 'شعراء عراقيون', value: poetOnlyStats?.iraqiPoets ?? '—' },
+          { label: 'شعراء عرب / عالميون', value: poetOnlyStats ? `${poetOnlyStats.arabPoets} / ${poetOnlyStats.globalPoets}` : '—' },
+          { label: 'قصائد / أعمال', value: poetOnlyStats ? `${poetOnlyStats.poemsTotal} / ${poetOnlyStats.poetWorksTotal}` : '—' },
+          { label: 'صور ناقصة / فشل مهام', value: poetOnlyStats ? `${poetOnlyStats.missingImages} / ${poetOnlyStats.failedJobs}` : '—' },
         ].map((st) => (
-          <div key={st.label} className="ios-card p-3.5">
+          <div key={st.label} className="ios-card p-3">
             <span className="text-[11px] text-ink-muted block">{st.label}</span>
-            <span className="text-xl font-bold text-ink tabular-nums">{st.value}</span>
+            <span className="text-lg font-bold text-ink tabular-nums">{st.value}</span>
           </div>
         ))}
       </div>
@@ -563,9 +593,14 @@ export const PoetsManager: React.FC = () => {
       <div className="flex flex-wrap gap-1.5 border-b border-[var(--border-hairline)] pb-2.5">
         {(
           [
-            { id: 'list', label: `السجل (${poets.length})` },
-            { id: 'search', label: 'بحث واستيراد شاعر' },
-            { id: 'batch', label: `استيراد دفعات (${batches.length})` },
+            { id: 'list', label: `إدارة الشعراء (${poets.length})` },
+            { id: 'discover', label: 'اكتشاف واستيراد الشعراء' },
+            { id: 'poems', label: 'اكتشاف واستيراد القصائد' },
+            { id: 'works', label: 'دواوين الشعر والأعمال' },
+            { id: 'search', label: 'بحث يدوي' },
+            { id: 'batch', label: `دفعات JSON (${batches.length})` },
+            { id: 'jobs', label: 'سجل المهام' },
+            { id: 'portraits', label: 'فحص وإصلاح الصور' },
             { id: 'create', label: editingId ? 'تعديل ملف شاعر' : 'إضافة شاعر يدوياً' },
           ] as const
         ).map((t) => (
@@ -576,7 +611,7 @@ export const PoetsManager: React.FC = () => {
               if (t.id === 'create' && !editingId) resetForm();
               setSubTab(t.id);
             }}
-            className={`px-3.5 py-1.5 text-xs font-bold border cursor-pointer ${
+            className={`px-3 py-1.5 text-xs font-bold border cursor-pointer ${
               subTab === t.id
                 ? 'border-accent bg-accent text-white'
                 : 'border-[var(--border-hairline)] text-ink-secondary hover:text-ink'
@@ -1267,6 +1302,145 @@ export const PoetsManager: React.FC = () => {
           </div>
         </form>
       )}
+
+      {/* TAB: INDEPENDENT POETS DISCOVERY */}
+      {subTab === 'discover' && (
+        <div className="space-y-4">
+          <div className="p-4 border border-[var(--border-hairline)] bg-surface space-y-3">
+            <h3 className="font-display text-base font-bold text-ink">محرك اكتشاف الشعراء المستقل (يتخطى المنشورين تلقائياً)</h3>
+            <div className="flex flex-wrap gap-2 items-center">
+              <select
+                value={discScope}
+                onChange={(e) => setDiscScope(e.target.value as PoetOriginScope)}
+                className="min-h-[38px] px-3 bg-surface hairline text-xs text-ink"
+              >
+                <option value="iraqi">شعراء عراقيون</option>
+                <option value="arab">شعراء عرب</option>
+                <option value="global">شعراء عالميون</option>
+              </select>
+              <select
+                value={discPeriod}
+                onChange={(e) => setDiscPeriod(e.target.value as PoetPeriodFilter)}
+                className="min-h-[38px] px-3 bg-surface hairline text-xs text-ink"
+              >
+                <option value="all">جميع العصور</option>
+                <option value="classical">كلاسيكي / تراثي</option>
+                <option value="modern">حديث</option>
+                <option value="contemporary">معاصر</option>
+              </select>
+              <select
+                value={discStyle}
+                onChange={(e) => setDiscStyle(e.target.value as PoetStyleFilter)}
+                className="min-h-[38px] px-3 bg-surface hairline text-xs text-ink"
+              >
+                <option value="all">كل الأنماط</option>
+                <option value="fusha">فصحى</option>
+                <option value="popular_iraqi">شعبي عراقي</option>
+                <option value="global">عالمي</option>
+              </select>
+              <button
+                type="button"
+                disabled={discLoading}
+                onClick={async () => {
+                  setDiscLoading(true);
+                  const res = await discoverPoetsOnlyApi({
+                    originScope: discScope,
+                    period: discPeriod,
+                    poetryStyle: discStyle,
+                    limit: 15,
+                  });
+                  setDiscLoading(false);
+                  setDiscResults(res.candidates);
+                  setDiscSkippedPub(res.skippedPublished);
+                  setDiscConnectors(res.connectors);
+                  if (!res.ok && res.error) toast(res.error, 'error');
+                }}
+                className="min-h-[38px] px-4 bg-accent text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                {discLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                <span>اكتشاف شعراء جدد</span>
+              </button>
+            </div>
+            {discConnectors.length > 0 && (
+              <p className="text-[11px] text-ink-muted">
+                تم تخطي {discSkippedPub} شاعر منشور مسبقاً · المصادر الداخلية:{' '}
+                {discConnectors.map((c) => `${c.name} (${c.count ?? 0})`).join(' · ')}
+              </p>
+            )}
+          </div>
+
+          {discResults.length > 0 && (
+            <div className="border border-[var(--border-hairline)] bg-surface divide-y divide-[var(--border-hairline)]">
+              {discResults.map((c) => (
+                <div key={c.sourceRef} className="p-4 flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <h4 className="font-display text-base font-bold text-ink">{c.fullName}</h4>
+                    <p className="text-[11px] text-ink-muted">
+                      {[c.country, c.era, c.poetryStyle === 'popular_iraqi' ? 'شعر شعبي عراقي' : c.poetryStyle === 'global' ? 'عالمي' : 'فصحى'].filter(Boolean).join(' · ')}
+                    </p>
+                    <p className="text-xs text-ink-secondary line-clamp-2">{c.shortBio}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={discImportingRef === c.sourceRef}
+                    onClick={async () => {
+                      setDiscImportingRef(c.sourceRef);
+                      try {
+                        await createPoet({
+                          full_name: c.fullName,
+                          english_name: c.englishName,
+                          short_bio: c.shortBio,
+                          literary_biography: c.literaryBiography,
+                          era: c.era,
+                          country: c.country,
+                          birth_info: c.birthInfo,
+                          death_info: c.deathInfo,
+                          poetic_school: c.poeticSchool,
+                          source_name: c.sourceName,
+                          source_url: c.sourceUrl || null,
+                          source_ref: c.sourceRef,
+                          rights_status: c.rightsStatus,
+                          rights_note: c.rightsNote,
+                          status: 'draft',
+                        });
+                        setDiscResults((prev) => prev.filter((x) => x.sourceRef !== c.sourceRef));
+                        toast(`تم استيراد الشاعر «${c.fullName}» كمسودة.`, 'success');
+                        void loadAll();
+                      } catch (err) {
+                        toast(err instanceof Error ? err.message : 'تعذّر استيراد الشاعر.', 'error');
+                      } finally {
+                        setDiscImportingRef(null);
+                      }
+                    }}
+                    className="px-3 py-1.5 bg-accent text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {discImportingRef === c.sourceRef ? 'جارٍ الاستيراد...' : 'استيراد كمسودة'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: POEMS DISCOVERY */}
+      {subTab === 'poems' && (
+        <PoemsDiscoveryPanel poets={poets.map((p) => ({ id: p.id, full_name: p.full_name, english_name: p.english_name }))} />
+      )}
+
+      {/* TAB: POET WORKS & DIWANS */}
+      {subTab === 'works' && (
+        <WorksManagerPanel
+          ownerType="poet"
+          owners={poets.map((p) => ({ id: p.id, full_name: p.full_name, english_name: p.english_name }))}
+        />
+      )}
+
+      {/* TAB: POETS JOBS LOG */}
+      {subTab === 'jobs' && <DomainJobsPanel domain="poets" mode="jobs" />}
+
+      {/* TAB: POETS PORTRAITS SCAN & REPAIR */}
+      {subTab === 'portraits' && <DomainJobsPanel domain="poets" mode="portraits" />}
     </div>
   );
 };

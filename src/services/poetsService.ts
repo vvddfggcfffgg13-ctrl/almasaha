@@ -88,13 +88,37 @@ export async function fetchPublicPoets(filters?: {
 export async function fetchPublicPoetDetail(slug: string): Promise<{
   poet: PoetRecord;
   poems: PublishedPoemItem[];
+  publishedWorks: Array<{
+    id: string;
+    title: string;
+    work_type: string;
+    year_info: string;
+    short_description: string;
+    language: string;
+  }>;
 }> {
   const res = await fetch(`/api/poets/${encodeURIComponent(slug)}`, { cache: 'no-store' });
-  const data = await parseJson<{ ok: boolean; poet: PoetRecord; poems: PublishedPoemItem[] }>(
+  const data = await parseJson<{
+    ok: boolean;
+    poet: PoetRecord;
+    poems: PublishedPoemItem[];
+    publishedWorks?: Array<{
+      id: string;
+      title: string;
+      work_type: string;
+      year_info: string;
+      short_description: string;
+      language: string;
+    }>;
+  }>(
     res,
     'تعذّر تحميل صفحة الشاعر.'
   );
-  return { poet: data.poet, poems: data.poems || [] };
+  return {
+    poet: data.poet,
+    poems: data.poems || [],
+    publishedWorks: Array.isArray(data.publishedWorks) ? data.publishedWorks : [],
+  };
 }
 
 /* ==================== STAFF ==================== */

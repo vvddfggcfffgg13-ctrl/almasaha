@@ -3,14 +3,25 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowRight, Feather, Loader2 } from 'lucide-react';
 import { fetchPublicPoetDetail, type PublishedPoemItem } from '../services/poetsService';
 import type { PoetRecord } from '../lib/poetsConfig';
+import { getWorkTypeLabel } from '../lib/encyclopediaConfig';
 import { applyPageSeo } from '../lib/seo';
 import { formatArabicDate } from '../lib/utils';
 import { EmptyState } from '../components/ui/EmptyState';
+
+interface PublicWorkSummary {
+  id: string;
+  title: string;
+  work_type: string;
+  year_info: string;
+  short_description: string;
+  language: string;
+}
 
 export function PoetProfilePage() {
   const { slug } = useParams();
   const [poet, setPoet] = useState<PoetRecord | null>(null);
   const [poems, setPoems] = useState<PublishedPoemItem[]>([]);
+  const [publishedWorks, setPublishedWorks] = useState<PublicWorkSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,6 +35,7 @@ export function PoetProfilePage() {
         if (!active) return;
         setPoet(res.poet);
         setPoems(res.poems);
+        setPublishedWorks(res.publishedWorks || []);
         applyPageSeo({
           title: `${res.poet.full_name} — موسوعة الشعراء | المساحة`,
           description: res.poet.short_bio || `السيرة الأدبية والقصائد المنشورة للشاعر ${res.poet.full_name}.`,
@@ -73,8 +85,18 @@ export function PoetProfilePage() {
     { label: 'المدرسة الشعرية', value: poet.poetic_school || '' },
   ].filter((f) => Boolean(f.value.trim()));
 
+  const hiddenExtraKeys = new Set([
+    'license',
+    'source',
+    'sourceUrl',
+    'source_url',
+    'wikidataId',
+    'normalizedName',
+    'portraitStatus',
+    'portrait_source_name',
+  ]);
   const extraEntries = Object.entries(poet.extra_info || {}).filter(
-    ([k, v]) => k !== 'license' && k !== 'normalizedName' && typeof v === 'string' && v.trim()
+    ([k, v]) => !hiddenExtraKeys.has(k) && typeof v === 'string' && v.trim()
   );
 
   return (
@@ -104,23 +126,10 @@ export function PoetProfilePage() {
               {poet.full_name.slice(0, 1)}
             </div>
           )}
-          {poet.avatar_url && poet.portrait_source_name && (
-            <p className="text-[10px] text-ink-muted max-w-[120px] leading-snug">
-              المصدر: {poet.portrait_source_name}
-            </p>
-          )}
         </div>
         <div className="space-y-3 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] font-semibold tracking-wider text-accent">موسوعة الشعراء</p>
-            {poet.linked_figure_slug && (
-              <Link
-                to={`/figure/${encodeURIComponent(poet.linked_figure_slug)}`}
-                className="text-[11px] font-semibold text-accent hover:underline"
-              >
-                الملف الشامل في الشخصيات ←
-              </Link>
-            )}
           </div>
           <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">
             {poet.full_name}
@@ -151,15 +160,32 @@ export function PoetProfilePage() {
         </section>
       )}
 
-      {/* Notable Works */}
-      {Array.isArray(poet.notable_works) && poet.notable_works.length > 0 && (
-        <section className="border-t border-[var(--border-hairline)] pt-7 space-y-3">
-          <h2 className="font-display text-xl font-bold text-ink">أبرز الأعمال والدواوين</h2>
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm text-ink-secondary list-disc pr-5">
-            {poet.notable_works.map((work, i) => (
-              <li key={i}>{work}</li>
-            ))}
-          </ul>
+      {/* Published Independent Works & Diwans */}
+      {(publishedWorks.length > 0 || (Array.isArray(poet.notable_works) && poet.notable_works.length > 0)) && (
+        <section className="border-t border-[var(--border-hairline)] pt-7 space-y-4">
+          <h2 className="font-display text-xl font-bold text-ink">الدواوين والأعمال الأدبية</h2>
+          {publishedWorks.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {publishedWorks.map((w) => (
+                <article key={w.id} className="border border-[var(--border-hairline)] bg-surface p-4 space-y-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h3 className="font-display text-base font-bold text-ink">{w.title}</h3>
+                    {w.year_info && <span className="text-xs text-ink-muted tabular-nums">{w.year_info}</span>}
+                  </div>
+                  <p className="text-[11px] font-medium text-accent">{getWorkTypeLabel(w.work_type)}</p>
+                  {w.short_description && (
+                    <p className="text-xs text-ink-secondary leading-relaxed">{w.short_description}</p>
+                  )}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm text-ink-secondary list-disc pr-5">
+              {poet.notable_works.map((work, i) => (
+                <li key={i}>{work}</li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 

@@ -27,8 +27,9 @@ import {
   type FigureWorkItem,
   type PortraitStatus,
 } from '../../../src/lib/figuresConfig.ts';
+import { stripPublicFigureFields, stripPublicWorkFields } from '../../../src/lib/encyclopediaConfig.ts';
 import type { PoetRecord, PoetStatus, RightsStatus } from '../../../src/lib/poetsConfig.ts';
-import { listStaffPoets, type PublishedPoemsSummary } from '../poets/store.ts';
+import { listStaffPoets } from '../poets/store.ts';
 
 function getDbConfig(env: AiRuntimeEnv): { url: string; apiKey: string; serviceRole: string } | null {
   const url = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
@@ -147,7 +148,7 @@ export async function listPublicFigures(
   const params = new URLSearchParams();
   params.set(
     'select',
-    'id,slug,full_name,english_name,aliases,normalized_name,origin_scope,categories,primary_role,nationality,birth_place,birth_info,death_info,short_bio,avatar_url,portrait_status,portrait_source_name,portrait_license,poet_id,status,verified,created_at,updated_at'
+    'id,slug,full_name,english_name,aliases,normalized_name,origin_scope,categories,primary_role,nationality,birth_place,birth_info,death_info,short_bio,avatar_url,portrait_status,status,verified,created_at,updated_at'
   );
   params.set('status', 'eq.published');
   params.set('order', filters.sort === 'recent' ? 'updated_at.desc' : 'full_name.asc');
@@ -197,7 +198,8 @@ export async function listPublicFigures(
       });
     }
 
-    return { ok: true, figures, schemaReady: true };
+    const cleanFigures = figures.map((f) => stripPublicFigureFields(f as unknown as Record<string, unknown>) as unknown as FigureRecord);
+    return { ok: true, figures: cleanFigures, schemaReady: true };
   } catch {
     return { ok: false, error: 'تعذّر الاتصال بقاعدة البيانات لتحميل الشخصيات.' };
   }
@@ -211,8 +213,7 @@ export async function getPublicFigureBySlug(
       ok: true;
       figure: FigureRecord;
       articles: LinkedArticleSummary[];
-      poems: PublishedPoemsSummary[];
-      linkedPoet: { id: string; slug: string; full_name: string } | null;
+      publishedWorks: Array<Record<string, unknown>>;
     }
   | { ok: false; status: number; error: string; migrationRequired?: boolean }
 > {
@@ -225,7 +226,7 @@ export async function getPublicFigureBySlug(
 
   try {
     const res = await fetch(
-      `${cfg.url}/rest/v1/figures?slug=eq.${encodeURIComponent(safeSlug)}&status=eq.published&select=*&limit=1`,
+      `${cfg.url}/rest/v1/figures?slug=eq.${encodeURIComponent(safeSlug)}&status=eq.published&select=id,slug,full_name,english_name,aliases,normalized_name,origin_scope,categories,primary_role,nationality,birth_place,birth_info,death_info,short_bio,biography,early_life,career,milestones,achievements,awards,works,extra_info,avatar_url,portrait_status,status,verified,created_at,updated_at&limit=1`,
       { method: 'GET', headers: buildHeaders(env) }
     );
     if (!res.ok) {
@@ -245,10 +246,9 @@ export async function getPublicFigureBySlug(
     if (!figure) return { ok: false, status: 404, error: 'الشخصية غير موجودة أو لم تُنشر بعد.' };
 
     let articles: LinkedArticleSummary[] = [];
-    let poems: PublishedPoemsSummary[] = [];
-    let linkedPoet: { id: string; slug: string; full_name: string } | null = null;
+    let publishedWorks: Array<Record<string, unknown>> = [];
 
-    const tasks: Array<Promise<void>> = [
+    await Promise.all([
       (async () => {
         try {
           const artRes = await fetch(
@@ -263,39 +263,24 @@ export async function getPublicFigureBySlug(
           articles = [];
         }
       })(),
-    ];
-
-    if (figure.poet_id) {
-      tasks.push(
-        (async () => {
-          try {
-            const [poetRes, poemsRes] = await Promise.all([
-              fetch(
-                `${cfg.url}/rest/v1/poets?id=eq.${encodeURIComponent(figure.poet_id!)}&status=eq.published&select=id,slug,full_name&limit=1`,
-                { method: 'GET', headers: buildHeaders(env) }
-              ),
-              fetch(
-                `${cfg.url}/rest/v1/articles?poet_id=eq.${encodeURIComponent(figure.poet_id!)}&kind=eq.poem&status=eq.published&is_visible=eq.true&select=id,slug,title,subtitle,excerpt,poetry_type,published_at,cover_image_url&order=published_at.desc.nullslast&limit=100`,
-                { method: 'GET', headers: buildHeaders(env) }
-              ),
-            ]);
-            if (poetRes.ok) {
-              const pr = (await poetRes.json()) as Array<{ id: string; slug: string; full_name: string }>;
-              if (pr?.[0]) linkedPoet = pr[0];
-            }
-            if (poemsRes.ok) {
-              const pm = (await poemsRes.json()) as PublishedPoemsSummary[];
-              poems = Array.isArray(pm) ? pm : [];
-            }
-          } catch {
-            // Keep graceful empty linked lists
+      (async () => {
+        try {
+          const wRes = await fetch(
+            `${cfg.url}/rest/v1/encyclopedia_works?owner_type=eq.figure&owner_id=eq.${encodeURIComponent(figure.id)}&status=eq.published&select=id,owner_type,owner_id,title,normalized_title,work_type,year_info,short_description,language,status,verified,created_at,updated_at&order=year_info.asc,title.asc&limit=100`,
+            { method: 'GET', headers: buildHeaders(env) }
+          );
+          if (wRes.ok) {
+            const wRows = (await wRes.json()) as Array<Record<string, unknown>>;
+            publishedWorks = Array.isArray(wRows) ? wRows.map((w) => stripPublicWorkFields(w)) : [];
           }
-        })()
-      );
-    }
+        } catch {
+          publishedWorks = [];
+        }
+      })(),
+    ]);
 
-    await Promise.all(tasks);
-    return { ok: true, figure, articles, poems, linkedPoet };
+    const cleanFigure = stripPublicFigureFields(figure as unknown as Record<string, unknown>) as unknown as FigureRecord;
+    return { ok: true, figure: cleanFigure, articles, publishedWorks };
   } catch {
     return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
   }

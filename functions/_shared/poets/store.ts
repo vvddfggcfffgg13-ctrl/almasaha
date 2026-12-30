@@ -12,6 +12,7 @@
 
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
+import { stripPublicPoetFields, stripPublicWorkFields } from '../../../src/lib/encyclopediaConfig.ts';
 import {
   normalizePoetName,
   scorePoetNameMatch,
@@ -195,7 +196,10 @@ export async function listPublicPoets(
       return { ok: false, error: `تعذّر تحميل موسوعة الشعراء (${res.status}).` };
     }
     const rows = (await res.json()) as PoetRecord[];
-    return { ok: true, poets: Array.isArray(rows) ? rows : [], schemaReady: true };
+    const cleanPoets = (Array.isArray(rows) ? rows : []).map(
+      (p) => stripPublicPoetFields(p as unknown as Record<string, unknown>) as unknown as PoetRecord
+    );
+    return { ok: true, poets: cleanPoets, schemaReady: true };
   } catch {
     return { ok: false, error: 'تعذّر الاتصال بقاعدة البيانات لتحميل الشعراء.' };
   }
@@ -205,7 +209,7 @@ export async function getPublicPoetBySlug(
   env: AiRuntimeEnv,
   slug: string
 ): Promise<
-  | { ok: true; poet: PoetRecord; poems: PublishedPoemsSummary[] }
+  | { ok: true; poet: PoetRecord; poems: PublishedPoemsSummary[]; publishedWorks: Array<Record<string, unknown>> }
   | { ok: false; status: number; error: string; migrationRequired?: boolean }
 > {
   const cfg = getDbConfig(env);
@@ -241,8 +245,9 @@ export async function getPublicPoetBySlug(
     const poet = rows?.[0];
     if (!poet) return { ok: false, status: 404, error: 'الشاعر غير موجود أو لم يُنشر بعد.' };
 
-    // Fetch ONLY published poems linked to this poet + optional unified figure slug (Migration 014)
+    // Fetch ONLY published poems and published poet works (strictly no figure cross-link)
     let poems: PublishedPoemsSummary[] = [];
+    let publishedWorks: Array<Record<string, unknown>> = [];
     await Promise.all([
       (async () => {
         try {
@@ -260,21 +265,22 @@ export async function getPublicPoetBySlug(
       })(),
       (async () => {
         try {
-          const figRes = await fetch(
-            `${cfg.url}/rest/v1/figures?poet_id=eq.${encodeURIComponent(poet.id)}&status=eq.published&select=slug&limit=1`,
+          const wRes = await fetch(
+            `${cfg.url}/rest/v1/encyclopedia_works?owner_type=eq.poet&owner_id=eq.${encodeURIComponent(poet.id)}&status=eq.published&select=id,owner_type,owner_id,title,normalized_title,work_type,year_info,short_description,language,status,verified,created_at,updated_at&order=year_info.asc,title.asc&limit=100`,
             { method: 'GET', headers: buildHeaders(env) }
           );
-          if (figRes.ok) {
-            const figRows = (await figRes.json()) as Array<{ slug: string }>;
-            if (figRows?.[0]?.slug) poet.linked_figure_slug = figRows[0].slug;
+          if (wRes.ok) {
+            const wRows = (await wRes.json()) as Array<Record<string, unknown>>;
+            publishedWorks = Array.isArray(wRows) ? wRows.map((w) => stripPublicWorkFields(w)) : [];
           }
         } catch {
-          // Ignore if Migration 014 not yet applied
+          publishedWorks = [];
         }
       })(),
     ]);
 
-    return { ok: true, poet, poems };
+    const cleanPoet = stripPublicPoetFields(poet as unknown as Record<string, unknown>) as unknown as PoetRecord;
+    return { ok: true, poet: cleanPoet, poems, publishedWorks };
   } catch {
     return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
   }

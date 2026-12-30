@@ -75,6 +75,8 @@ export const FIGURE_CATEGORIES: ReadonlyArray<{
   { id: 'other', label: 'شخصيات ذات أثر إنساني', shortLabel: 'مجالات أخرى' },
 ];
 
+export const FIGURE_NON_POET_CATEGORIES = FIGURE_CATEGORIES.filter((c) => c.id !== 'poetry');
+
 export function getFigureCategoryLabel(id: string): string {
   return FIGURE_CATEGORIES.find((c) => c.id === id)?.label || id;
 }

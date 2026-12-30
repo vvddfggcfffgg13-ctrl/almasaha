@@ -123,6 +123,27 @@ import {
   handlePublicFiguresListRequest,
 } from './functions/_shared/encyclopedia/handlers.ts';
 import {
+  handleFiguresDiscoverRequest,
+  handleFiguresImportOneRequest,
+  handleFiguresJobsRequest,
+  handleFiguresJobStepRequest,
+  handleFiguresSearchRequest,
+  handleFiguresStatsRequest,
+  handleFiguresWorkItemRequest,
+  handleFiguresWorksDiscoverRequest,
+  handleFiguresWorksListOrCreateRequest,
+  handlePoetsDiscoverRequest,
+  handlePoetsJobsRequest,
+  handlePoetsJobStepRequest,
+  handlePoetsPoemsDiscoverRequest,
+  handlePoetsPoemsImportRequest,
+  handlePoetsStatsRequest,
+  handlePoetsWorkItemRequest,
+  handlePoetsWorksDiscoverRequest,
+  handlePoetsWorksListOrCreateRequest,
+  handleSourcesStatusRequest,
+} from './functions/_shared/encyclopedia/separatedHandlers.ts';
+import {
   handleEditorialStudioBatchesRequest,
   handleEditorialStudioBatchItemActionRequest,
   handleEditorialStudioBatchRunRequest,
@@ -1376,6 +1397,87 @@ async function startServer() {
     }
   });
 
+  app.get('/api/poets/stats', async (req, res) => {
+    try {
+      const webRes = await handlePoetsStatsRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر حساب إحصاءات موسوعة الشعراء.' });
+    }
+  });
+
+  app.post('/api/poets/discover', async (req, res) => {
+    try {
+      const webRes = await handlePoetsDiscoverRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر اكتشاف الشعراء.' });
+    }
+  });
+
+  app.post('/api/poets/poems/discover', async (req, res) => {
+    try {
+      const webRes = await handlePoetsPoemsDiscoverRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر اكتشاف القصائد.' });
+    }
+  });
+
+  app.post('/api/poets/poems/import', async (req, res) => {
+    try {
+      const webRes = await handlePoetsPoemsImportRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر استيراد القصيدة.' });
+    }
+  });
+
+  app.post('/api/poets/works/discover', async (req, res) => {
+    try {
+      const webRes = await handlePoetsWorksDiscoverRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر اكتشاف أعمال ودواوين الشاعر.' });
+    }
+  });
+
+  app.all('/api/poets/works', async (req, res) => {
+    try {
+      const webRes = await handlePoetsWorksListOrCreateRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة دواوين وأعمال الشعراء.' });
+    }
+  });
+
+  app.all('/api/poets/works/:id', async (req, res) => {
+    try {
+      const webRes = await handlePoetsWorkItemRequest(toWebRequest(req), buildRuntimeEnv(), req.params.id);
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تعديل أو حذف عمل الشاعر.' });
+    }
+  });
+
+  app.all('/api/poets/jobs', async (req, res) => {
+    try {
+      const webRes = await handlePoetsJobsRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة مهام موسوعة الشعراء.' });
+    }
+  });
+
+  app.post('/api/poets/jobs/:id/step', async (req, res) => {
+    try {
+      const webRes = await handlePoetsJobStepRequest(toWebRequest(req), buildRuntimeEnv(), req.params.id);
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت متابعة مهمة الشعراء.' });
+    }
+  });
+
   app.post('/api/poets/relink-poems', async (req, res) => {
     try {
       const webRes = await handleRelinkPoemsRequest(toWebRequest(req), buildRuntimeEnv());
@@ -1433,7 +1535,88 @@ async function startServer() {
     }
   });
 
-  // Public single figure detail (must remain AFTER /api/figures/manage*)
+  app.get('/api/figures/stats', async (req, res) => {
+    try {
+      const webRes = await handleFiguresStatsRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر حساب إحصاءات موسوعة الشخصيات.' });
+    }
+  });
+
+  app.post('/api/figures/discover', async (req, res) => {
+    try {
+      const webRes = await handleFiguresDiscoverRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر اكتشاف الشخصيات.' });
+    }
+  });
+
+  app.post('/api/figures/search', async (req, res) => {
+    try {
+      const webRes = await handleFiguresSearchRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر البحث عن الشخصية.' });
+    }
+  });
+
+  app.post('/api/figures/import-one', async (req, res) => {
+    try {
+      const webRes = await handleFiguresImportOneRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر استيراد الشخصية.' });
+    }
+  });
+
+  app.post('/api/figures/works/discover', async (req, res) => {
+    try {
+      const webRes = await handleFiguresWorksDiscoverRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر اكتشاف أعمال الشخصية.' });
+    }
+  });
+
+  app.all('/api/figures/works', async (req, res) => {
+    try {
+      const webRes = await handleFiguresWorksListOrCreateRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة أعمال الشخصيات.' });
+    }
+  });
+
+  app.all('/api/figures/works/:id', async (req, res) => {
+    try {
+      const webRes = await handleFiguresWorkItemRequest(toWebRequest(req), buildRuntimeEnv(), req.params.id);
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تعديل أو حذف عمل الشخصية.' });
+    }
+  });
+
+  app.all('/api/figures/jobs', async (req, res) => {
+    try {
+      const webRes = await handleFiguresJobsRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة مهام موسوعة الشخصيات.' });
+    }
+  });
+
+  app.post('/api/figures/jobs/:id/step', async (req, res) => {
+    try {
+      const webRes = await handleFiguresJobStepRequest(toWebRequest(req), buildRuntimeEnv(), req.params.id);
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت متابعة مهمة الشخصيات.' });
+    }
+  });
+
+  // Public single figure detail (must remain AFTER /api/figures/manage* and all static routes)
   app.get('/api/figures/:slug', async (req, res) => {
     try {
       const webRes = await handlePublicFigureDetailRequest(
@@ -1523,12 +1706,21 @@ async function startServer() {
     }
   });
 
+  app.get('/api/encyclopedia/sources-status', async (req, res) => {
+    try {
+      const webRes = await handleSourcesStatusRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر فحص حالة المصادر.' });
+    }
+  });
+
   app.post('/api/encyclopedia/reconcile', async (req, res) => {
     try {
       const webRes = await handleEncyclopediaReconcileRequest(toWebRequest(req), buildRuntimeEnv());
       await sendWebResponse(res, webRes);
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّرت مطابقة وربط الملفات الموحّدة.' });
+      res.status(500).json({ ok: false, error: 'تم إلغاء ميزة مطابقة وربط الموسوعتين.' });
     }
   });
 

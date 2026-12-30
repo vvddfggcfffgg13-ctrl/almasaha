@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, BookOpen, ExternalLink, Feather, Loader2, UserRound } from 'lucide-react';
+import { ArrowRight, BookOpen, Loader2, UserRound } from 'lucide-react';
 import {
   fetchPublicFigureBySlug,
   type LinkedFigureArticle,
-  type LinkedFigurePoem,
+  type PublicPublishedWork,
 } from '../services/encyclopediaService';
+import { getWorkTypeLabel } from '../lib/encyclopediaConfig';
 import {
   getFigureCategoryLabel,
   getFigureScopeLabel,
@@ -19,8 +20,7 @@ export function FigureProfilePage() {
   const { slug } = useParams();
   const [figure, setFigure] = useState<FigureRecord | null>(null);
   const [articles, setArticles] = useState<LinkedFigureArticle[]>([]);
-  const [poems, setPoems] = useState<LinkedFigurePoem[]>([]);
-  const [linkedPoet, setLinkedPoet] = useState<{ id: string; slug: string; full_name: string } | null>(null);
+  const [publishedWorks, setPublishedWorks] = useState<PublicPublishedWork[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,8 +38,7 @@ export function FigureProfilePage() {
         }
         setFigure(res.figure);
         setArticles(res.articles);
-        setPoems(res.poems);
-        setLinkedPoet(res.linkedPoet);
+        setPublishedWorks(res.publishedWorks || []);
         applyPageSeo({
           title: `${res.figure.full_name} — موسوعة الشخصيات | المساحة`,
           description:
@@ -102,16 +101,6 @@ export function FigureProfilePage() {
           <ArrowRight className="w-3.5 h-3.5" />
           <span>موسوعة الشخصيات</span>
         </Link>
-
-        {linkedPoet && (
-          <Link
-            to={`/poet/${encodeURIComponent(linkedPoet.slug)}`}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline"
-          >
-            <Feather className="w-3.5 h-3.5" />
-            <span>صفحة الشاعر في موسوعة الشعراء</span>
-          </Link>
-        )}
       </div>
 
       {/* Editorial Header */}
@@ -128,12 +117,6 @@ export function FigureProfilePage() {
             <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-surface-subtle hairline flex items-center justify-center text-ink-muted">
               <UserRound className="w-12 h-12" />
             </div>
-          )}
-          {figure.avatar_url && figure.portrait_source_name && (
-            <p className="text-[10px] text-ink-muted max-w-[140px] leading-snug">
-              المصدر: {figure.portrait_source_name}
-              {figure.portrait_license ? ` (${figure.portrait_license})` : ''}
-            </p>
           )}
         </div>
 
@@ -152,9 +135,9 @@ export function FigureProfilePage() {
           {figure.short_bio && (
             <p className="text-base text-ink-secondary leading-relaxed">{figure.short_bio}</p>
           )}
-          {figure.categories?.length > 0 && (
+          {figure.categories?.filter((c) => c !== 'poetry').length > 0 && (
             <p className="text-xs font-medium text-ink-muted">
-              المجالات: {figure.categories.map((c) => getFigureCategoryLabel(c)).join(' · ')}
+              المجالات: {figure.categories.filter((c) => c !== 'poetry').map((c) => getFigureCategoryLabel(c)).join(' · ')}
             </p>
           )}
         </div>
@@ -222,18 +205,35 @@ export function FigureProfilePage() {
         </section>
       )}
 
-      {figure.works?.length > 0 && (
-        <section className="border-t border-[var(--border-hairline)] pt-7 space-y-3">
+      {(publishedWorks.length > 0 || (figure.works && figure.works.length > 0)) && (
+        <section className="border-t border-[var(--border-hairline)] pt-7 space-y-4">
           <h2 className="font-display text-xl font-bold text-ink">أبرز الأعمال والمؤلفات</h2>
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm text-ink-secondary list-disc pr-5">
-            {figure.works.map((w, i) => (
-              <li key={i}>
-                <span className="text-ink font-medium">{w.title}</span>
-                {w.year ? <span className="text-xs text-ink-muted"> ({w.year})</span> : null}
-                {w.type ? <span className="text-xs text-ink-muted"> — {w.type}</span> : null}
-              </li>
-            ))}
-          </ul>
+          {publishedWorks.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {publishedWorks.map((w) => (
+                <article key={w.id} className="border border-[var(--border-hairline)] bg-surface p-4 space-y-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h3 className="font-display text-base font-bold text-ink">{w.title}</h3>
+                    {w.year_info && <span className="text-xs text-ink-muted tabular-nums">{w.year_info}</span>}
+                  </div>
+                  <p className="text-[11px] font-medium text-accent">{getWorkTypeLabel(w.work_type)}</p>
+                  {w.short_description && (
+                    <p className="text-xs text-ink-secondary leading-relaxed">{w.short_description}</p>
+                  )}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm text-ink-secondary list-disc pr-5">
+              {figure.works.map((w, i) => (
+                <li key={i}>
+                  <span className="text-ink font-medium">{w.title}</span>
+                  {w.year ? <span className="text-xs text-ink-muted"> ({w.year})</span> : null}
+                  {w.type ? <span className="text-xs text-ink-muted"> — {w.type}</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 
@@ -248,37 +248,7 @@ export function FigureProfilePage() {
         </section>
       )}
 
-      {/* Linked Poems (when unified with a poet profile) */}
-      {poems.length > 0 && (
-        <section className="border-t border-[var(--border-hairline)] pt-7 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2">
-              <Feather className="w-5 h-5 text-accent" />
-              <span>القصائد المنشورة</span>
-            </h2>
-            <span className="text-xs text-ink-muted tabular-nums">{poems.length}</span>
-          </div>
-          <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
-            {poems.map((poem) => (
-              <Link
-                key={poem.id}
-                to={`/article/${encodeURIComponent(poem.slug)}`}
-                className="block p-4 hover:bg-surface-subtle transition-colors space-y-1"
-              >
-                <h3 className="font-display text-base font-bold text-ink">{poem.title}</h3>
-                {poem.excerpt && (
-                  <p className="text-xs text-ink-secondary line-clamp-2">{poem.excerpt}</p>
-                )}
-                <p className="text-[11px] text-ink-muted">
-                  {[poem.poetry_type || 'قصيدة', poem.published_at ? formatArabicDate(poem.published_at) : '']
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
+
 
       {/* Linked Articles & Dialogues */}
       <section className="border-t border-[var(--border-hairline)] pt-7 space-y-4">
@@ -314,33 +284,6 @@ export function FigureProfilePage() {
           </div>
         )}
       </section>
-
-      {/* Sources & References */}
-      {figure.references_list?.length > 0 && (
-        <section className="border-t border-[var(--border-hairline)] pt-7 space-y-3">
-          <h2 className="font-display text-lg font-bold text-ink">المصادر والمراجع</h2>
-          <ul className="space-y-2 text-xs text-ink-secondary">
-            {figure.references_list.map((ref, i) => (
-              <li key={i} className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-ink">{ref.sourceName}:</span>
-                <span>{ref.title}</span>
-                {ref.license && <span className="text-ink-muted">({ref.license})</span>}
-                {ref.url && (
-                  <a
-                    href={ref.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-accent hover:underline"
-                  >
-                    <span>الرابط</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </div>
   );
 }

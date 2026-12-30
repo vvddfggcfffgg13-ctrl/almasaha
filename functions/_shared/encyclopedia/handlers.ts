@@ -102,8 +102,7 @@ export async function handlePublicFigureDetailRequest(
     ok: true,
     figure: res.figure,
     articles: res.articles,
-    poems: res.poems,
-    linkedPoet: res.linkedPoet,
+    publishedWorks: res.publishedWorks,
   });
 }
 
@@ -173,48 +172,16 @@ export async function handleFiguresManageListOrCreateRequest(
       }
     }
 
-    // Check if this figure already matches a poet profile to avoid duplicating identity
-    let linkedPoetId = body.poet_id || null;
-    if (!linkedPoetId) {
-      const poetsRes = await listStaffPoets(env, vaultAuth);
-      if (poetsRes.ok) {
-        const pMatch = matchUnifiedPerson(
-          {
-            fullName: body.full_name,
-            englishName: body.english_name,
-            aliases: body.aliases,
-            birthInfo: body.birth_info,
-            deathInfo: body.death_info,
-          },
-          poetsRes.poets.map((p) => ({
-            id: p.id,
-            full_name: p.full_name,
-            english_name: p.english_name,
-            aliases: p.aliases,
-            birth_info: p.birth_info,
-            death_info: p.death_info,
-            slug: p.slug,
-          }))
-        );
-        if (pMatch.matched && (pMatch.exact || pMatch.score >= 0.9)) {
-          linkedPoetId = pMatch.matched.id;
-        }
-      }
-    }
-
     const created = await createFigureRecord(env, vaultAuth, {
       ...body,
-      poet_id: linkedPoetId,
+      poet_id: null,
+      categories: Array.isArray(body.categories)
+        ? body.categories.filter((c) => c !== 'poetry')
+        : ['other'],
     });
     if (!created.ok) return json({ ok: false, error: created.error }, created.status);
 
-    if (linkedPoetId) {
-      await updatePoetRecord(env, vaultAuth, linkedPoetId, {
-        figure_id: created.figure.id,
-      }).catch(() => null);
-    }
-
-    return json({ ok: true, figure: created.figure, linkedToExistingPoet: Boolean(linkedPoetId) }, 201);
+    return json({ ok: true, figure: created.figure }, 201);
   }
 
   return json({ ok: false, error: 'Method not allowed' }, 405);
@@ -491,38 +458,17 @@ export async function handleEncyclopediaImportOneRequest(
       verified: canAutoPublish,
     });
     if (!created.ok) return json({ ok: false, error: created.error, portraitMessage }, created.status);
-
-    // Also link if matching figure exists
-    await reconcileUnifiedPoetFigureLinks(env, vaultAuth).catch(() => null);
     return json({ ok: true, entityType: 'poet', record: created.poet, portraitStatus, portraitMessage }, 201);
   }
 
-  // Create Figure (auto-links to existing poet if matched!)
-  const poetsRes = await listStaffPoets(env, vaultAuth);
-  let matchedPoetId: string | null = null;
-  if (poetsRes.ok) {
-    const pm = matchUnifiedPerson(
-      c,
-      poetsRes.poets.map((p) => ({
-        id: p.id,
-        full_name: p.full_name,
-        english_name: p.english_name,
-        aliases: p.aliases,
-        birth_info: p.birth_info,
-        death_info: p.death_info,
-        slug: p.slug,
-      }))
-    );
-    if (pm.matched && (pm.exact || pm.score >= 0.9)) matchedPoetId = pm.matched.id;
-  }
-
+  // Create Figure (strictly separated from poets — NO cross-linking)
   const created = await createFigureRecord(env, vaultAuth, {
     full_name: c.fullName,
     english_name: c.englishName,
     aliases: c.aliases,
     slug: `${slugifyFigureName(c.fullName)}-${Date.now().toString(36).slice(-4)}`,
     origin_scope: c.originScope,
-    categories: c.categories,
+    categories: (c.categories || []).filter((cat) => cat !== 'poetry'),
     primary_role: c.primaryRole,
     nationality: c.nationality,
     birth_place: c.birthPlace,
@@ -539,7 +485,7 @@ export async function handleEncyclopediaImportOneRequest(
     portrait_source_url: portraitSourceUrl,
     portrait_license: portraitLicense,
     portrait_library_id: portraitLibraryId,
-    poet_id: matchedPoetId,
+    poet_id: null,
     status: targetStatus,
     source_name: c.sourceLabel,
     source_url: c.sourceUrl || null,
@@ -552,13 +498,7 @@ export async function handleEncyclopediaImportOneRequest(
   });
   if (!created.ok) return json({ ok: false, error: created.error, portraitMessage }, created.status);
 
-  if (matchedPoetId) {
-    await updatePoetRecord(env, vaultAuth, matchedPoetId, {
-      figure_id: created.figure.id,
-    }).catch(() => null);
-  }
-
-  return json({ ok: true, entityType: 'figure', record: created.figure, portraitStatus, portraitMessage, linkedToExistingPoet: Boolean(matchedPoetId) }, 201);
+  return json({ ok: true, entityType: 'figure', record: created.figure, portraitStatus, portraitMessage }, 201);
 }
 
 /* ==================== SMART PORTRAIT ENGINE ENDPOINTS ==================== */
@@ -752,9 +692,11 @@ export async function handleEncyclopediaJobsRequest(
         }
       }
       queue = targets.slice(0, 200);
-    } else if (queue.length === 0 && jobType === 'link_reconcile') {
-      const rec = await reconcileUnifiedPoetFigureLinks(env, vaultAuth);
-      return json({ ok: rec.ok, reconcile: rec });
+    } else if (jobType === 'link_reconcile') {
+      return json({
+        ok: false,
+        error: 'تم فصل موسوعة الشعراء عن موسوعة الشخصيات بالكامل؛ ميزة الربط بين الموسوعتين ملغاة.',
+      }, 410);
     }
 
     const created = await createEncyclopediaJob(env, vaultAuth, {
@@ -1094,7 +1036,7 @@ export async function handleEncyclopediaJobStepRequest(
         portrait_source_url: portraitSourceUrl,
         portrait_license: portraitLicense,
         portrait_library_id: portraitLibraryId,
-        poet_id: poetDup.matched && (poetDup.exact || poetDup.score >= 0.9) ? poetDup.matched.id : null,
+        poet_id: null,
         status: canAutoPublish ? 'published' : 'draft',
         source_name: c.sourceLabel,
         source_url: c.sourceUrl || null,
@@ -1110,12 +1052,6 @@ export async function handleEncyclopediaJobStepRequest(
         errorItems.push(raw);
         log.unshift({ name: fullName, entityType: 'figure', status: 'failed', reason: created.error, at: now });
       } else {
-        const linkedPoetIdForFig = poetDup.matched && (poetDup.exact || poetDup.score >= 0.9) ? poetDup.matched.id : null;
-        if (linkedPoetIdForFig) {
-          await updatePoetRecord(env, vaultAuth, linkedPoetIdForFig, {
-            figure_id: created.figure.id,
-          }).catch(() => null);
-        }
         existingFigures.push(created.figure);
         if (portraitStatus !== 'fetched' && portraitStatus !== 'existing') {
           needsReview += 1;
@@ -1155,15 +1091,14 @@ export async function handleEncyclopediaJobStepRequest(
 }
 
 export async function handleEncyclopediaReconcileRequest(
-  request: Request,
-  env: AiRuntimeEnv
+  _request: Request,
+  _env: AiRuntimeEnv
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
-  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
-  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
-  const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
-
-  const res = await reconcileUnifiedPoetFigureLinks(env, vaultAuth);
-  if (!res.ok) return json({ ok: false, error: res.error }, 503);
-  return json(res);
+  return json(
+    {
+      ok: false,
+      error: 'تم إلغاء ميزة مطابقة وربط الشعراء بالشخصيات؛ الموسوعتان مفصولتان بالكامل.',
+    },
+    410
+  );
 }

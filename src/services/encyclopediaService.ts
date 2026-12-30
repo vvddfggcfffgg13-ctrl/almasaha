@@ -18,6 +18,19 @@ import type {
   PortraitCandidate,
   PortraitStatus,
 } from '../lib/figuresConfig';
+import type {
+  DiscoveredPoemCandidate,
+  DiscoveredWorkCandidate,
+  EncyclopediaWorkRecord,
+  FiguresOnlyStats,
+  PoetOriginScope,
+  PoetPeriodFilter,
+  PoetStyleFilter,
+  PoetsOnlyStats,
+  SourceConnectorHealth,
+  WorkOwnerType,
+  WorkType,
+} from '../lib/encyclopediaConfig';
 import type { PoetStatus, RightsStatus } from '../lib/poetsConfig';
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
@@ -107,12 +120,20 @@ export async function fetchPublicFigures(filters: {
   };
 }
 
+export interface PublicPublishedWork {
+  id: string;
+  title: string;
+  work_type: string;
+  year_info: string;
+  short_description: string;
+  language: string;
+}
+
 export async function fetchPublicFigureBySlug(slug: string): Promise<{
   ok: boolean;
   figure?: FigureRecord;
   articles: LinkedFigureArticle[];
-  poems: LinkedFigurePoem[];
-  linkedPoet: { id: string; slug: string; full_name: string } | null;
+  publishedWorks: PublicPublishedWork[];
   error?: string;
 }> {
   const res = await fetch(`/api/figures/${encodeURIComponent(slug)}`);
@@ -120,16 +141,14 @@ export async function fetchPublicFigureBySlug(slug: string): Promise<{
     ok?: boolean;
     figure?: FigureRecord;
     articles?: LinkedFigureArticle[];
-    poems?: LinkedFigurePoem[];
-    linkedPoet?: { id: string; slug: string; full_name: string } | null;
+    publishedWorks?: PublicPublishedWork[];
     error?: string;
   }>(res);
   return {
     ok: Boolean(res.ok && data.ok && data.figure),
     figure: data.figure,
     articles: Array.isArray(data.articles) ? data.articles : [],
-    poems: Array.isArray(data.poems) ? data.poems : [],
-    linkedPoet: data.linkedPoet || null,
+    publishedWorks: Array.isArray(data.publishedWorks) ? data.publishedWorks : [],
     error: data.error,
   };
 }
@@ -492,32 +511,461 @@ export async function importPortraitCandidate(params: {
   };
 }
 
-export async function reconcileUnifiedProfiles(): Promise<{
+/* ==================== STRICTLY SEPARATED POETS / FIGURES / POEMS / WORKS ==================== */
+
+export async function fetchSourcesStatusApi(): Promise<{
   ok: boolean;
-  linked: number;
-  portraitsSynced: number;
-  conflictsSkipped: number;
-  pairs: Array<{ poetId: string; poetName: string; figureId: string; figureName: string }>;
+  connectors: SourceConnectorHealth[];
+  checkedAt?: string;
   error?: string;
 }> {
-  const res = await fetch('/api/encyclopedia/reconcile', {
-    method: 'POST',
-    headers: await getAuthHeaders(),
-  });
+  const res = await fetch('/api/encyclopedia/sources-status', { headers: await getAuthHeaders() });
   const data = await parseJson<{
     ok?: boolean;
-    linked?: number;
-    portraitsSynced?: number;
-    conflictsSkipped?: number;
-    pairs?: Array<{ poetId: string; poetName: string; figureId: string; figureName: string }>;
+    connectors?: SourceConnectorHealth[];
+    checkedAt?: string;
     error?: string;
   }>(res);
   return {
     ok: Boolean(res.ok && data.ok),
-    linked: data.linked ?? 0,
-    portraitsSynced: data.portraitsSynced ?? 0,
-    conflictsSkipped: data.conflictsSkipped ?? 0,
-    pairs: Array.isArray(data.pairs) ? data.pairs : [],
+    connectors: Array.isArray(data.connectors) ? data.connectors : [],
+    checkedAt: data.checkedAt,
     error: data.error,
   };
 }
+
+export async function fetchPoetsOnlyStats(): Promise<{ ok: boolean; stats?: PoetsOnlyStats; error?: string }> {
+  const res = await fetch('/api/poets/stats', { headers: await getAuthHeaders() });
+  const data = await parseJson<{ ok?: boolean; stats?: PoetsOnlyStats; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), stats: data.stats, error: data.error };
+}
+
+export async function fetchFiguresOnlyStats(): Promise<{ ok: boolean; stats?: FiguresOnlyStats; error?: string }> {
+  const res = await fetch('/api/figures/stats', { headers: await getAuthHeaders() });
+  const data = await parseJson<{ ok?: boolean; stats?: FiguresOnlyStats; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), stats: data.stats, error: data.error };
+}
+
+export interface SeparatedPoetCandidate {
+  fullName: string;
+  englishName: string;
+  normalizedName: string;
+  aliases: string[];
+  originScope: PoetOriginScope;
+  poetryStyle: 'fusha' | 'popular_iraqi' | 'global';
+  era: string;
+  country: string;
+  birthInfo: string;
+  deathInfo: string;
+  poeticSchool: string;
+  shortBio: string;
+  literaryBiography: string;
+  notableWorks: string[];
+  sourceId: string;
+  sourceName: string;
+  sourceUrl?: string;
+  sourceRef: string;
+  rightsStatus: RightsStatus;
+  rightsNote: string;
+}
+
+export async function discoverPoetsOnlyApi(params: {
+  originScope: PoetOriginScope;
+  period?: PoetPeriodFilter;
+  poetryStyle?: PoetStyleFilter;
+  query?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{
+  ok: boolean;
+  candidates: SeparatedPoetCandidate[];
+  skippedPublished: number;
+  skippedDuplicates: number;
+  connectors: SourceConnectorHealth[];
+  error?: string;
+}> {
+  const res = await fetch('/api/poets/discover', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(params),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    candidates?: SeparatedPoetCandidate[];
+    skippedPublished?: number;
+    skippedDuplicates?: number;
+    connectors?: SourceConnectorHealth[];
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    candidates: Array.isArray(data.candidates) ? data.candidates : [],
+    skippedPublished: data.skippedPublished ?? 0,
+    skippedDuplicates: data.skippedDuplicates ?? 0,
+    connectors: Array.isArray(data.connectors) ? data.connectors : [],
+    error: data.error,
+  };
+}
+
+export async function discoverPoemsApi(params: {
+  poetId?: string;
+  poetName: string;
+  englishName?: string;
+  poemTitle?: string;
+  poetryStyle?: 'all' | 'fusha' | 'popular_iraqi' | 'global';
+  allowPublicDomainFullText?: boolean;
+  limit?: number;
+}): Promise<{
+  ok: boolean;
+  poems: DiscoveredPoemCandidate[];
+  connectors: SourceConnectorHealth[];
+  error?: string;
+}> {
+  const res = await fetch('/api/poets/poems/discover', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(params),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    poems?: DiscoveredPoemCandidate[];
+    connectors?: SourceConnectorHealth[];
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    poems: Array.isArray(data.poems) ? data.poems : [],
+    connectors: Array.isArray(data.connectors) ? data.connectors : [],
+    error: data.error,
+  };
+}
+
+export async function importPoemCandidateApi(params: {
+  poetId: string;
+  poetName: string;
+  candidate: DiscoveredPoemCandidate;
+}): Promise<{
+  ok: boolean;
+  status?: 'draft' | 'in_review';
+  article?: { id: string; slug: string; title: string };
+  duplicate?: boolean;
+  error?: string;
+}> {
+  const res = await fetch('/api/poets/poems/import', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(params),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    status?: 'draft' | 'in_review';
+    article?: { id: string; slug: string; title: string };
+    duplicate?: boolean;
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    status: data.status,
+    article: data.article,
+    duplicate: data.duplicate,
+    error: data.error,
+  };
+}
+
+export interface SeparatedFigureCandidate {
+  fullName: string;
+  englishName: string;
+  normalizedName: string;
+  aliases: string[];
+  originScope: FigureOriginScope;
+  categories: FigureCategoryId[];
+  primaryRole: string;
+  nationality: string;
+  birthPlace: string;
+  birthInfo: string;
+  deathInfo: string;
+  shortBio: string;
+  biography: string;
+  sourceId: string;
+  sourceName: string;
+  sourceUrl?: string;
+  sourceRef: string;
+  rightsStatus: RightsStatus;
+  rightsNote: string;
+  confidenceScore: number;
+}
+
+export async function discoverFiguresOnlyApi(params: {
+  originScope: FigureOriginScope;
+  category?: FigureCategoryId | 'all';
+  query?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{
+  ok: boolean;
+  candidates: SeparatedFigureCandidate[];
+  skippedPublished: number;
+  skippedPoets: number;
+  skippedDuplicates: number;
+  connectors: SourceConnectorHealth[];
+  error?: string;
+}> {
+  const res = await fetch('/api/figures/discover', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(params),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    candidates?: SeparatedFigureCandidate[];
+    skippedPublished?: number;
+    skippedPoets?: number;
+    skippedDuplicates?: number;
+    connectors?: SourceConnectorHealth[];
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    candidates: Array.isArray(data.candidates) ? data.candidates : [],
+    skippedPublished: data.skippedPublished ?? 0,
+    skippedPoets: data.skippedPoets ?? 0,
+    skippedDuplicates: data.skippedDuplicates ?? 0,
+    connectors: Array.isArray(data.connectors) ? data.connectors : [],
+    error: data.error,
+  };
+}
+
+export async function searchFiguresOnlyApi(params: {
+  query: string;
+  originScope?: FigureOriginScope;
+  limit?: number;
+}): Promise<{
+  ok: boolean;
+  candidates: SeparatedFigureCandidate[];
+  skippedPublished: number;
+  skippedPoets: number;
+  skippedDuplicates: number;
+  connectors: SourceConnectorHealth[];
+  error?: string;
+}> {
+  const res = await fetch('/api/figures/search', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(params),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    candidates?: SeparatedFigureCandidate[];
+    skippedPublished?: number;
+    skippedPoets?: number;
+    skippedDuplicates?: number;
+    connectors?: SourceConnectorHealth[];
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    candidates: Array.isArray(data.candidates) ? data.candidates : [],
+    skippedPublished: data.skippedPublished ?? 0,
+    skippedPoets: data.skippedPoets ?? 0,
+    skippedDuplicates: data.skippedDuplicates ?? 0,
+    connectors: Array.isArray(data.connectors) ? data.connectors : [],
+    error: data.error,
+  };
+}
+
+export async function importFigureOneApi(params: {
+  candidate: SeparatedFigureCandidate;
+  fetchPortrait?: boolean;
+  publishIfVerified?: boolean;
+}): Promise<{ ok: boolean; figure?: FigureRecord; portraitStatus?: PortraitStatus; error?: string }> {
+  const res = await fetch('/api/figures/import-one', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(params),
+  });
+  const data = await parseJson<{ ok?: boolean; figure?: FigureRecord; portraitStatus?: PortraitStatus; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), figure: data.figure, portraitStatus: data.portraitStatus, error: data.error };
+}
+
+/* ==================== INDEPENDENT WORKS APIs ==================== */
+
+function worksBase(ownerType: WorkOwnerType): string {
+  return ownerType === 'poet' ? '/api/poets/works' : '/api/figures/works';
+}
+
+export async function fetchOwnerWorks(
+  ownerType: WorkOwnerType,
+  ownerId?: string
+): Promise<{ ok: boolean; works: EncyclopediaWorkRecord[]; migrationRequired?: boolean; error?: string }> {
+  const q = ownerId ? `?ownerId=${encodeURIComponent(ownerId)}` : '';
+  const res = await fetch(`${worksBase(ownerType)}${q}`, { headers: await getAuthHeaders() });
+  const data = await parseJson<{
+    ok?: boolean;
+    works?: EncyclopediaWorkRecord[];
+    migrationRequired?: boolean;
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    works: Array.isArray(data.works) ? data.works : [],
+    migrationRequired: data.migrationRequired,
+    error: data.error,
+  };
+}
+
+export async function createOwnerWork(
+  ownerType: WorkOwnerType,
+  payload: {
+    owner_id: string;
+    title: string;
+    work_type?: WorkType;
+    year_info?: string;
+    short_description?: string;
+    language?: string;
+    external_ref?: string | null;
+    source_name?: string | null;
+    source_url?: string | null;
+    rights_status?: RightsStatus;
+    rights_note?: string | null;
+    status?: PoetStatus;
+    verified?: boolean;
+  }
+): Promise<{ ok: boolean; work?: EncyclopediaWorkRecord; duplicate?: boolean; error?: string }> {
+  const res = await fetch(worksBase(ownerType), {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJson<{ ok?: boolean; work?: EncyclopediaWorkRecord; duplicate?: boolean; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), work: data.work, duplicate: data.duplicate, error: data.error };
+}
+
+export async function updateOwnerWork(
+  ownerType: WorkOwnerType,
+  id: string,
+  patch: Partial<{
+    title: string;
+    work_type: WorkType;
+    year_info: string;
+    short_description: string;
+    language: string;
+    status: PoetStatus;
+    verified: boolean;
+  }>
+): Promise<{ ok: boolean; work?: EncyclopediaWorkRecord; error?: string }> {
+  const res = await fetch(`${worksBase(ownerType)}/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(patch),
+  });
+  const data = await parseJson<{ ok?: boolean; work?: EncyclopediaWorkRecord; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), work: data.work, error: data.error };
+}
+
+export async function deleteOwnerWork(
+  ownerType: WorkOwnerType,
+  id: string
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(`${worksBase(ownerType)}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: await getAuthHeaders(),
+  });
+  const data = await parseJson<{ ok?: boolean; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), error: data.error };
+}
+
+export async function discoverOwnerWorks(
+  ownerType: WorkOwnerType,
+  params: { ownerId?: string; ownerName: string; englishName?: string; limit?: number }
+): Promise<{
+  ok: boolean;
+  works: DiscoveredWorkCandidate[];
+  connectors: SourceConnectorHealth[];
+  error?: string;
+}> {
+  const res = await fetch(`${worksBase(ownerType)}/discover`, {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(params),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    works?: DiscoveredWorkCandidate[];
+    connectors?: SourceConnectorHealth[];
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    works: Array.isArray(data.works) ? data.works : [],
+    connectors: Array.isArray(data.connectors) ? data.connectors : [],
+    error: data.error,
+  };
+}
+
+/* ==================== INDEPENDENT JOBS APIs ==================== */
+
+function jobsBase(domain: 'poets' | 'figures'): string {
+  return domain === 'poets' ? '/api/poets/jobs' : '/api/figures/jobs';
+}
+
+export async function fetchDomainJobs(domain: 'poets' | 'figures'): Promise<{
+  ok: boolean;
+  jobs: EncyclopediaImportJob[];
+  migrationRequired?: boolean;
+  error?: string;
+}> {
+  const res = await fetch(jobsBase(domain), { headers: await getAuthHeaders() });
+  const data = await parseJson<{
+    ok?: boolean;
+    jobs?: EncyclopediaImportJob[];
+    migrationRequired?: boolean;
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    jobs: Array.isArray(data.jobs) ? data.jobs : [],
+    migrationRequired: data.migrationRequired,
+    error: data.error,
+  };
+}
+
+export async function createDomainJob(
+  domain: 'poets' | 'figures',
+  params: {
+    jobType: 'discover_import' | 'portrait_backfill';
+    originScope: 'all' | FigureOriginScope;
+    categoryFilter?: string;
+    period?: PoetPeriodFilter;
+    poetryStyle?: PoetStyleFilter;
+    query?: string;
+    autoFetchPortraits?: boolean;
+    autoPublishVerified?: boolean;
+    batchSize?: number;
+    discoverLimit?: number;
+    items?: Array<Record<string, unknown>>;
+  }
+): Promise<{ ok: boolean; job?: EncyclopediaImportJob; error?: string }> {
+  const res = await fetch(jobsBase(domain), {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(params),
+  });
+  const data = await parseJson<{ ok?: boolean; job?: EncyclopediaImportJob; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), job: data.job, error: data.error };
+}
+
+export async function stepDomainJob(
+  domain: 'poets' | 'figures',
+  jobId: string,
+  action: 'step' | 'pause' | 'resume' | 'retry_failed',
+  stepSize?: number
+): Promise<{ ok: boolean; job?: EncyclopediaImportJob; error?: string }> {
+  const res = await fetch(`${jobsBase(domain)}/${encodeURIComponent(jobId)}/step`, {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ action, stepSize }),
+  });
+  const data = await parseJson<{ ok?: boolean; job?: EncyclopediaImportJob; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), job: data.job, error: data.error };
+}
+

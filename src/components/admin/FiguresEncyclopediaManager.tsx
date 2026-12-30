@@ -4,14 +4,9 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
-  Feather,
-  Link2,
   Loader2,
-  Pause,
-  Play,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -20,48 +15,45 @@ import {
 import { Link } from 'react-router-dom';
 import { useToast } from '../../contexts/ToastContext';
 import {
-  FIGURE_CATEGORIES,
+  FIGURE_NON_POET_CATEGORIES,
   FIGURE_ORIGIN_SCOPES,
   PORTRAIT_STATUS_META,
   getFigureCategoryLabel,
   getFigureScopeLabel,
-  type DiscoveredEncyclopediaCandidate,
-  type EncyclopediaImportJob,
-  type EncyclopediaStats,
   type FigureCategoryId,
   type FigureOriginScope,
   type FigureRecord,
   type PortraitStatus,
 } from '../../lib/figuresConfig';
+import type { FiguresOnlyStats, SourceConnectorHealth } from '../../lib/encyclopediaConfig';
 import { RIGHTS_STATUS_META, type PoetStatus, type RightsStatus } from '../../lib/poetsConfig';
 import {
-  createEncyclopediaJob,
+  createDomainJob,
   createStaffFigure,
   deleteStaffFigure,
-  discoverEncyclopedia,
-  fetchEncyclopediaJobs,
-  fetchEncyclopediaStats,
+  discoverFiguresOnlyApi,
+  fetchFiguresOnlyStats,
   fetchStaffFigures,
-  importOneCandidate,
-  reconcileUnifiedProfiles,
-  searchEncyclopedia,
-  stepEncyclopediaJob,
+  importFigureOneApi,
+  searchFiguresOnlyApi,
   updateStaffFigure,
   type EncyclopediaSchemaInfo,
   type SaveFigurePayload,
+  type SeparatedFigureCandidate,
 } from '../../services/encyclopediaService';
+import { DomainJobsPanel } from './DomainJobsPanel';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
+import { WorksManagerPanel } from './WorksManagerPanel';
 
-type SubTab = 'list' | 'discover' | 'search' | 'form' | 'portraits';
+type SubTab = 'list' | 'discover' | 'search' | 'works' | 'jobs' | 'portraits' | 'form';
 
 export function FiguresEncyclopediaManager() {
   const { toast } = useToast();
   const [subTab, setSubTab] = useState<SubTab>('list');
   const [loading, setLoading] = useState(true);
   const [figures, setFigures] = useState<FigureRecord[]>([]);
-  const [stats, setStats] = useState<EncyclopediaStats | null>(null);
+  const [stats, setStats] = useState<FiguresOnlyStats | null>(null);
   const [schema, setSchema] = useState<EncyclopediaSchemaInfo | null>(null);
-  const [jobs, setJobs] = useState<EncyclopediaImportJob[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Filters on list tab
@@ -69,28 +61,30 @@ export function FiguresEncyclopediaManager() {
   const [filterScope, setFilterScope] = useState<'all' | FigureOriginScope>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | PoetStatus>('all');
   const [filterCategory, setFilterCategory] = useState<'all' | FigureCategoryId>('all');
-  const [reconciling, setReconciling] = useState(false);
 
-  // Auto-discover tab
-  const [discEntityType, setDiscEntityType] = useState<'figure' | 'poet'>('figure');
+  // Auto-discover tab (Figures ONLY — poets hard-excluded)
   const [discScope, setDiscScope] = useState<FigureOriginScope>('iraqi');
   const [discCategory, setDiscCategory] = useState<'all' | FigureCategoryId>('all');
+  const [discQuery, setDiscQuery] = useState('');
   const [discLimit, setDiscLimit] = useState(20);
   const [discAutoPortraits, setDiscAutoPortraits] = useState(true);
   const [discAutoPublish, setDiscAutoPublish] = useState(false);
   const [discLoading, setDiscLoading] = useState(false);
-  const [discCandidates, setDiscCandidates] = useState<DiscoveredEncyclopediaCandidate[]>([]);
-  const [discSourceUsed, setDiscSourceUsed] = useState('');
-  const [discWarnings, setDiscWarnings] = useState<string[]>([]);
-  const [jobBusyId, setJobBusyId] = useState<string | null>(null);
-  const [scheduleEnabled, setScheduleEnabled] = useState(false);
-  const [intervalHours, setIntervalHours] = useState(24);
+  const [discCandidates, setDiscCandidates] = useState<SeparatedFigureCandidate[]>([]);
+  const [discConnectors, setDiscConnectors] = useState<SourceConnectorHealth[]>([]);
+  const [discSkippedPublished, setDiscSkippedPublished] = useState(0);
+  const [discSkippedPoets, setDiscSkippedPoets] = useState(0);
+  const [discSkippedDuplicates, setDiscSkippedDuplicates] = useState(0);
+  const [discJobBusy, setDiscJobBusy] = useState(false);
 
-  // Manual search tab
-  const [searchEntityType, setSearchEntityType] = useState<'figure' | 'poet'>('figure');
+  // Manual search tab (Figures ONLY)
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchScope, setSearchScope] = useState<FigureOriginScope>('iraqi');
   const [searchLoading, setSearchLoading] = useState(false);
-  const [searchCandidates, setSearchCandidates] = useState<DiscoveredEncyclopediaCandidate[]>([]);
+  const [searchCandidates, setSearchCandidates] = useState<SeparatedFigureCandidate[]>([]);
+  const [searchConnectors, setSearchConnectors] = useState<SourceConnectorHealth[]>([]);
+  const [searchSkippedPublished, setSearchSkippedPublished] = useState(0);
+  const [searchSkippedPoets, setSearchSkippedPoets] = useState(0);
   const [importingRef, setImportingRef] = useState<string | null>(null);
 
   // Create / Edit form
@@ -100,7 +94,7 @@ export function FiguresEncyclopediaManager() {
   const [formEnglishName, setFormEnglishName] = useState('');
   const [formAliases, setFormAliases] = useState('');
   const [formScope, setFormScope] = useState<FigureOriginScope>('iraqi');
-  const [formCategories, setFormCategories] = useState<FigureCategoryId[]>(['literature']);
+  const [formCategories, setFormCategories] = useState<FigureCategoryId[]>(['philosophy']);
   const [formRole, setFormRole] = useState('');
   const [formNationality, setFormNationality] = useState('العراق');
   const [formBirthPlace, setFormBirthPlace] = useState('');
@@ -129,19 +123,17 @@ export function FiguresEncyclopediaManager() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [statsRes, figsRes, jobsRes] = await Promise.all([
-        fetchEncyclopediaStats(),
+      const [statsRes, figsRes] = await Promise.all([
+        fetchFiguresOnlyStats(),
         fetchStaffFigures(),
-        fetchEncyclopediaJobs(),
       ]);
       if (statsRes.ok && statsRes.stats) setStats(statsRes.stats);
-      if (statsRes.schema) setSchema(statsRes.schema);
+      if (figsRes.schema) setSchema(figsRes.schema);
       if (figsRes.ok) {
         setFigures(figsRes.figures);
       } else if (figsRes.error) {
         setLoadError(figsRes.error);
       }
-      if (jobsRes.ok) setJobs(jobsRes.jobs);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'تعذّر تحميل بيانات موسوعة الشخصيات.');
     } finally {
@@ -158,7 +150,7 @@ export function FiguresEncyclopediaManager() {
     return figures.filter((f) => {
       if (filterScope !== 'all' && f.origin_scope !== filterScope) return false;
       if (filterStatus !== 'all' && f.status !== filterStatus) return false;
-      if (filterCategory !== 'all' && !f.categories.includes(filterCategory)) return false;
+      if (filterCategory !== 'all' && !(f.categories || []).includes(filterCategory)) return false;
       if (!q) return true;
       return (
         f.full_name.toLowerCase().includes(q) ||
@@ -169,13 +161,23 @@ export function FiguresEncyclopediaManager() {
     });
   }, [figures, filterQ, filterScope, filterStatus, filterCategory]);
 
+  const ownerOptions = useMemo(
+    () =>
+      figures.map((f) => ({
+        id: f.id,
+        full_name: f.full_name,
+        english_name: f.english_name,
+      })),
+    [figures]
+  );
+
   const resetForm = () => {
     setEditingId(null);
     setFormName('');
     setFormEnglishName('');
     setFormAliases('');
     setFormScope('iraqi');
-    setFormCategories(['literature']);
+    setFormCategories(['philosophy']);
     setFormRole('');
     setFormNationality('العراق');
     setFormBirthPlace('');
@@ -207,7 +209,8 @@ export function FiguresEncyclopediaManager() {
     setFormEnglishName(f.english_name || '');
     setFormAliases((f.aliases || []).join('، '));
     setFormScope(f.origin_scope);
-    setFormCategories(f.categories?.length ? f.categories : ['other']);
+    const cleanedCats = (f.categories || []).filter((c) => c !== 'poetry');
+    setFormCategories(cleanedCats.length ? cleanedCats : ['other']);
     setFormRole(f.primary_role || '');
     setFormNationality(f.nationality || '');
     setFormBirthPlace(f.birth_place || '');
@@ -240,14 +243,18 @@ export function FiguresEncyclopediaManager() {
       toast('الاسم الكامل للشخصية مطلوب.', 'error');
       return;
     }
+    const nonPoetCats = formCategories.filter((c) => c !== 'poetry');
     setSaving(true);
     try {
       const payload: SaveFigurePayload = {
         full_name: formName.trim(),
         english_name: formEnglishName.trim(),
-        aliases: formAliases.split(/[،,]/).map((s) => s.trim()).filter(Boolean),
+        aliases: formAliases
+          .split(/[،,]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
         origin_scope: formScope,
-        categories: formCategories.length ? formCategories : ['other'],
+        categories: nonPoetCats.length ? nonPoetCats : ['other'],
         primary_role: formRole.trim(),
         nationality: formNationality.trim(),
         birth_place: formBirthPlace.trim(),
@@ -257,10 +264,23 @@ export function FiguresEncyclopediaManager() {
         biography: formBiography.trim(),
         early_life: formEarlyLife.trim(),
         career: formCareer.trim(),
-        milestones: formMilestones.split('\n').map((s) => s.trim()).filter(Boolean),
-        achievements: formAchievements.split('\n').map((s) => s.trim()).filter(Boolean),
-        awards: formAwards.split('\n').map((s) => s.trim()).filter(Boolean),
-        works: formWorks.split('\n').map((s) => s.trim()).filter(Boolean).map((title) => ({ title })),
+        milestones: formMilestones
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        achievements: formAchievements
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        awards: formAwards
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        works: formWorks
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((title) => ({ title })),
         avatar_url: formAvatarUrl,
         portrait_status: formPortraitStatus,
         portrait_source_name: formPortraitSourceName,
@@ -282,14 +302,7 @@ export function FiguresEncyclopediaManager() {
         return;
       }
 
-      toast(
-        editingId
-          ? 'تم تحديث ملف الشخصية بنجاح.'
-          : 'linkedToExistingPoet' in res && res.linkedToExistingPoet
-          ? 'تمت إضافة الشخصية وربطها تلقائياً بملف الشاعر المطابق دون تكرار.'
-          : 'تمت إضافة الشخصية إلى الموسوعة بنجاح.',
-        'success'
-      );
+      toast(editingId ? 'تم تحديث ملف الشخصية بنجاح.' : 'تمت إضافة الشخصية إلى الموسوعة بنجاح.', 'success');
       resetForm();
       setSubTab('list');
       await loadAll();
@@ -318,42 +331,32 @@ export function FiguresEncyclopediaManager() {
     await loadAll();
   };
 
-  const handleReconcile = async () => {
-    setReconciling(true);
-    try {
-      const res = await reconcileUnifiedProfiles();
-      if (!res.ok) {
-        toast(res.error || 'تعذّرت المطابقة الموحّدة.', 'error');
-        return;
-      }
-      toast(
-        `تم ربط ${res.linked} ملفاً موحّداً ومزامنة ${res.portraitsSynced} صورة${res.conflictsSkipped ? ` (تُخطي ${res.conflictsSkipped} لتعارض التواريخ)` : ''}.`,
-        'success'
-      );
-      await loadAll();
-    } finally {
-      setReconciling(false);
-    }
-  };
-
   const handleRunDiscover = async () => {
     setDiscLoading(true);
-    setDiscWarnings([]);
     setDiscCandidates([]);
+    setDiscConnectors([]);
+    setDiscSkippedPublished(0);
+    setDiscSkippedPoets(0);
+    setDiscSkippedDuplicates(0);
     try {
-      const res = await discoverEncyclopedia({
-        entityType: discEntityType,
+      const res = await discoverFiguresOnlyApi({
         originScope: discScope,
-        category: discEntityType === 'poet' ? 'all' : discCategory,
+        category: discCategory,
+        query: discQuery.trim() || undefined,
         limit: discLimit,
       });
       setDiscCandidates(res.candidates);
-      setDiscSourceUsed(res.sourceUsed || '');
-      setDiscWarnings(res.warnings);
+      setDiscConnectors(res.connectors);
+      setDiscSkippedPublished(res.skippedPublished);
+      setDiscSkippedPoets(res.skippedPoets);
+      setDiscSkippedDuplicates(res.skippedDuplicates);
       if (!res.ok || res.candidates.length === 0) {
-        toast(res.error || 'لم يُعثر على نتائج جديدة في المصادر المفتوحة.', 'info');
+        toast(res.error || 'لم يُعثر على شخصيات جديدة غير منشورة.', 'info');
       } else {
-        toast(`تم اكتشاف ${res.candidates.length} اسماً جاهزاً للاستيراد الجماعي.`, 'success');
+        toast(
+          `تم اكتشاف ${res.candidates.length} شخصية (تُخطّي ${res.skippedPoets} شاعراً و${res.skippedPublished} منشوراً).`,
+          'success'
+        );
       }
     } finally {
       setDiscLoading(false);
@@ -362,95 +365,26 @@ export function FiguresEncyclopediaManager() {
 
   const handleCreateJobFromDiscovered = async () => {
     if (discCandidates.length === 0) return;
-    setJobBusyId('create');
+    setDiscJobBusy(true);
     try {
-      const res = await createEncyclopediaJob({
+      const res = await createDomainJob('figures', {
         jobType: 'discover_import',
-        entityType: discEntityType,
         originScope: discScope,
-        categoryFilter: discEntityType === 'poet' ? 'all' : discCategory,
-        query: `اكتشاف ${discEntityType === 'poet' ? 'شعراء' : 'شخصيات'} — ${getFigureScopeLabel(discScope)} (${discCandidates.length})`,
+        categoryFilter: discCategory,
+        query: `اكتشاف شخصيات — ${getFigureScopeLabel(discScope)} (${discCandidates.length})`,
         autoFetchPortraits: discAutoPortraits,
         autoPublishVerified: discAutoPublish,
         batchSize: 4,
         items: discCandidates as unknown as Array<Record<string, unknown>>,
-        scheduleEnabled,
-        intervalHours,
       });
       if (!res.ok || !res.job) {
-        toast(res.error || 'تعذّر إنشاء مهمة الاستيراد الجماعي.', 'error');
+        toast(res.error || 'تعذّر إنشاء مهمة الاستيراد.', 'error');
         return;
       }
-      toast('تم إنشاء مهمة الاستيراد الجماعي القابلة للاستئناف.', 'success');
-      await loadAll();
+      toast('تم إنشاء مهمة استيراد الشخصيات القابلة للاستئناف.', 'success');
+      setSubTab('jobs');
     } finally {
-      setJobBusyId(null);
-    }
-  };
-
-  const handleQuickAutoJob = async (
-    entityType: 'poet' | 'figure',
-    originScope: FigureOriginScope,
-    label: string
-  ) => {
-    setJobBusyId(label);
-    try {
-      const res = await createEncyclopediaJob({
-        jobType: 'discover_import',
-        entityType,
-        originScope,
-        query: label,
-        discoverLimit: 20,
-        autoFetchPortraits: discAutoPortraits,
-        autoPublishVerified: discAutoPublish,
-        batchSize: 4,
-      });
-      if (!res.ok) {
-        toast(res.error || 'تعذّر بدء المهمة.', 'error');
-        return;
-      }
-      toast(`تم إنشاء مهمة «${label}» — اضغط تشغيل/متابعة لتنفيذها تدريجياً.`, 'success');
-      await loadAll();
-    } finally {
-      setJobBusyId(null);
-    }
-  };
-
-  const handleStartPortraitBackfill = async (entityType: 'both' | 'figure' | 'poet') => {
-    setJobBusyId('portrait_backfill');
-    try {
-      const res = await createEncyclopediaJob({
-        jobType: 'portrait_backfill',
-        entityType,
-        originScope: 'all',
-        query: `فحص وإصلاح الصور القديمة (${entityType === 'both' ? 'الشعراء والشخصيات' : entityType === 'poet' ? 'الشعراء' : 'الشخصيات'})`,
-        autoFetchPortraits: true,
-        batchSize: 4,
-      });
-      if (!res.ok) {
-        toast(res.error || 'تعذّر إنشاء مهمة فحص الصور.', 'error');
-        return;
-      }
-      toast('تم إنشاء مهمة فحص وإصلاح الصور القديمة القابلة للاستئناف.', 'success');
-      setSubTab('discover');
-      await loadAll();
-    } finally {
-      setJobBusyId(null);
-    }
-  };
-
-  const handleJobAction = async (jobId: string, action: 'step' | 'pause' | 'resume' | 'retry_failed') => {
-    setJobBusyId(jobId);
-    try {
-      const res = await stepEncyclopediaJob(jobId, action, 4);
-      if (!res.ok) {
-        toast(res.error || 'تعذّر تحديث حالة المهمة.', 'error');
-        return;
-      }
-      if (action === 'retry_failed') toast('أُعيدت العناصر الفاشلة إلى قائمة الانتظار.', 'success');
-      await loadAll();
-    } finally {
-      setJobBusyId(null);
+      setDiscJobBusy(false);
     }
   };
 
@@ -459,38 +393,42 @@ export function FiguresEncyclopediaManager() {
     if (!searchQuery.trim()) return;
     setSearchLoading(true);
     setSearchCandidates([]);
+    setSearchConnectors([]);
+    setSearchSkippedPublished(0);
+    setSearchSkippedPoets(0);
     try {
-      const res = await searchEncyclopedia({
+      const res = await searchFiguresOnlyApi({
         query: searchQuery.trim(),
-        entityType: searchEntityType,
-        limit: 6,
-        withPortraits: true,
+        originScope: searchScope,
+        limit: 8,
       });
       setSearchCandidates(res.candidates);
+      setSearchConnectors(res.connectors);
+      setSearchSkippedPublished(res.skippedPublished);
+      setSearchSkippedPoets(res.skippedPoets);
       if (res.candidates.length === 0) {
-        toast(res.warnings[0] || 'لم يُعثر على نتائج مطابقة في المصادر المفتوحة.', 'info');
+        toast(res.error || 'لم يُعثر على شخصيات غير شاعرية مطابقة للبحث.', 'info');
       }
     } finally {
       setSearchLoading(false);
     }
   };
 
-  const handleImportOne = async (c: DiscoveredEncyclopediaCandidate) => {
+  const handleImportOne = async (c: SeparatedFigureCandidate) => {
     setImportingRef(c.sourceRef);
     try {
-      const res = await importOneCandidate({
+      const res = await importFigureOneApi({
         candidate: c,
         fetchPortrait: true,
         publishIfVerified: false,
       });
       if (!res.ok) {
-        toast(res.error || 'تعذّر استيراد الملف.', 'error');
+        toast(res.error || 'تعذّر استيراد الشخصية.', 'error');
         return;
       }
-      toast(
-        `تم استيراد «${c.fullName}» كمسودة.${res.portraitMessage ? ` ${res.portraitMessage}` : ''}`,
-        'success'
-      );
+      toast(`تم استيراد «${c.fullName}» كمسودة داخل موسوعة الشخصيات.`, 'success');
+      setDiscCandidates((prev) => prev.filter((x) => x.sourceRef !== c.sourceRef));
+      setSearchCandidates((prev) => prev.filter((x) => x.sourceRef !== c.sourceRef));
       await loadAll();
     } finally {
       setImportingRef(null);
@@ -498,6 +436,7 @@ export function FiguresEncyclopediaManager() {
   };
 
   const toggleFormCategory = (catId: FigureCategoryId) => {
+    if (catId === 'poetry') return;
     setFormCategories((prev) =>
       prev.includes(catId) ? prev.filter((c) => c !== catId) : [...prev, catId]
     );
@@ -508,22 +447,13 @@ export function FiguresEncyclopediaManager() {
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
         <div>
-          <h2 className="font-display text-2xl font-bold text-ink">موسوعة الشخصيات والمنظومة الموحّدة</h2>
+          <h2 className="font-display text-2xl font-bold text-ink">موسوعة الشخصيات المستقلة</h2>
           <p className="text-xs text-ink-muted mt-1 leading-relaxed">
-            إدارة الشخصيات العراقية والعربية والعالمية، الاكتشاف والاستيراد الجماعي التلقائي، الربط الموحّد مع موسوعة الشعراء، ومحرك الصور الحقيقية.
+            إدارة المفكرين والفلاسفة والعلماء والمؤرخين والفنانين والسياسيين فقط (مع استبعاد الشعراء بالكامل)، وإدارة أعمالهم ومهامهم وصورهم بشكل مستقل تماماً.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleReconcile()}
-            disabled={reconciling}
-            className="ios-tap h-9 px-3 bg-surface hairline text-xs font-semibold text-ink hover:border-accent inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            {reconciling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5 text-accent" />}
-            <span>مطابقة وربط الشعراء والشخصيات</span>
-          </button>
           <button
             type="button"
             onClick={() => void loadAll()}
@@ -537,7 +467,7 @@ export function FiguresEncyclopediaManager() {
             className="ios-tap h-9 px-3 bg-surface hairline text-xs font-semibold text-accent hover:border-accent inline-flex items-center gap-1.5"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            <span>عرض الموسوعة</span>
+            <span>عرض موسوعة الشخصيات</span>
           </Link>
         </div>
       </div>
@@ -549,35 +479,30 @@ export function FiguresEncyclopediaManager() {
           <div>
             <p className="font-bold">{schema.messageAr}</p>
             <p className="text-[11px] opacity-85 mt-0.5">
-              ملف الترحيل: <code dir="ltr">{schema.migrationFile}</code> — يمكن تجربة البحث والاكتشاف الحي مباشرة، ويتم الحفظ الدائم في قاعدة البيانات فور تهيئة الترحيل.
+              يمكن تجربة الاكتشاف والبحث الحي مباشرة؛ وللحفظ الدائم والأعمال المستقلة يرجى تطبيق ترحيلات قاعدة البيانات{' '}
+              <code dir="ltr">014</code> ثم <code dir="ltr">015</code> في Supabase SQL Editor.
             </p>
           </div>
         </div>
       )}
 
-      {/* Comprehensive Stats Panel */}
+      {/* Figures-ONLY Stats Panel */}
       {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
           {[
-            { label: 'الشعراء', value: stats.totalPoets },
-            { label: 'الشخصيات', value: stats.totalFigures },
-            { label: 'عراقية', value: stats.iraqiCount },
-            { label: 'عربية', value: stats.arabCount },
-            { label: 'عالمية', value: stats.globalCount },
-            { label: 'منشورة', value: stats.publishedCount },
-            { label: 'مسودات', value: stats.draftCount },
-            { label: 'بانتظار المراجعة', value: stats.pendingReviewCount },
-            { label: 'ملفات موحّدة مربوطة', value: stats.linkedUnifiedProfilesCount },
+            { label: 'إجمالي الشخصيات', value: stats.totalFigures },
+            { label: 'شخصيات عراقية', value: stats.iraqiFigures },
+            { label: 'شخصيات عربية', value: stats.arabFigures },
+            { label: 'شخصيات عالمية', value: stats.globalFigures },
+            { label: 'منشورة', value: stats.publishedFigures },
+            { label: 'مسودات ومراجعة', value: stats.draftFigures + stats.reviewFigures },
+            { label: 'أعمال ومؤلفات', value: stats.figureWorksTotal },
+            { label: 'بلا صورة', value: stats.missingImages },
+            { label: 'صور تحتاج مراجعة', value: stats.imagesNeedingReview },
             { label: 'تكرارات محتملة', value: stats.duplicatesDetected },
-            { label: 'بلا صورة', value: stats.missingImagesCount },
-            { label: 'صور تحتاج تحققاً', value: stats.imagesNeedingVerificationCount },
-            { label: 'القصائد المستوردة', value: stats.importedPoemsCount },
-            { label: 'الأعمال المسجّلة', value: stats.worksCount },
+            { label: 'مهام فاشلة', value: stats.failedJobs },
           ].map((s) => (
-            <div
-              key={s.label}
-              className="p-2.5 bg-surface hairline space-y-0.5"
-            >
+            <div key={s.label} className="p-2.5 bg-surface hairline space-y-0.5">
               <p className="text-[10px] text-ink-muted leading-tight">{s.label}</p>
               <p className="text-base font-bold text-ink tabular-nums">{s.value}</p>
             </div>
@@ -588,11 +513,13 @@ export function FiguresEncyclopediaManager() {
       {/* Sub-tabs */}
       <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border-hairline)]">
         {[
-          { id: 'list' as const, label: 'السجل' },
-          { id: 'discover' as const, label: 'الاكتشاف والاستيراد التلقائي' },
-          { id: 'search' as const, label: 'البحث اليدوي والاستيراد المباشر' },
+          { id: 'list' as const, label: 'إدارة الشخصيات' },
+          { id: 'discover' as const, label: 'اكتشاف واستيراد الشخصيات' },
+          { id: 'search' as const, label: 'بحث يدوي عن شخصية' },
+          { id: 'works' as const, label: 'أعمال ومؤلفات الشخصيات' },
+          { id: 'jobs' as const, label: 'سجل مهام الشخصيات' },
+          { id: 'portraits' as const, label: 'فحص وإصلاح صور الشخصيات' },
           { id: 'form' as const, label: editingId ? 'تعديل شخصية' : 'إضافة شخصية يدوياً' },
-          { id: 'portraits' as const, label: 'فحص وإصلاح الصور القديمة' },
         ].map((t) => (
           <button
             key={t.id}
@@ -642,7 +569,7 @@ export function FiguresEncyclopediaManager() {
               className="min-h-[38px] px-2.5 bg-surface hairline text-xs text-ink"
             >
               <option value="all">كل المجالات</option>
-              {FIGURE_CATEGORIES.map((c) => (
+              {FIGURE_NON_POET_CATEGORIES.map((c) => (
                 <option key={c.id} value={c.id}>{c.label}</option>
               ))}
             </select>
@@ -672,12 +599,17 @@ export function FiguresEncyclopediaManager() {
             <div className="py-12 text-center border border-[var(--border-hairline)] bg-surface space-y-2">
               <UserRound className="w-7 h-7 mx-auto text-ink-muted opacity-50" />
               <p className="text-sm font-bold text-ink">لا توجد شخصيات مسجّلة مطابقة للبحث</p>
-              <p className="text-xs text-ink-muted">استخدم «الاكتشاف والاستيراد التلقائي» أو «البحث اليدوي» أو «إضافة شخصية يدوياً».</p>
+              <p className="text-xs text-ink-muted">استخدم «اكتشاف واستيراد الشخصيات» أو «بحث يدوي عن شخصية» أو «إضافة شخصية يدوياً».</p>
             </div>
           ) : (
             <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
               {filteredFigures.map((f) => {
                 const pMeta = PORTRAIT_STATUS_META[f.portrait_status || (f.avatar_url ? 'existing' : 'not_found')];
+                const nonPoetLabels = (f.categories || [])
+                  .filter((c) => c !== 'poetry')
+                  .map(getFigureCategoryLabel)
+                  .slice(0, 2)
+                  .join('، ');
                 return (
                   <div key={f.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -702,19 +634,19 @@ export function FiguresEncyclopediaManager() {
                           <span className={`px-1.5 py-0.5 text-[10px] font-semibold ${pMeta.toneClass}`}>
                             {pMeta.label}
                           </span>
-                          {f.poet_id && (
-                            <span className="px-1.5 py-0.5 text-[10px] font-semibold text-accent inline-flex items-center gap-1">
-                              <Feather className="w-3 h-3" />
-                              <span>مربوط بشاعر</span>
-                            </span>
-                          )}
                         </div>
                         <p className="text-[11px] text-ink-muted truncate">
                           {[
                             f.primary_role,
                             f.nationality,
-                            (f.categories || []).map(getFigureCategoryLabel).slice(0, 2).join('، '),
-                            f.status === 'published' ? 'منشور' : f.status === 'in_review' ? 'قيد المراجعة' : f.status === 'archived' ? 'مؤرشف' : 'مسودة',
+                            nonPoetLabels,
+                            f.status === 'published'
+                              ? 'منشور'
+                              : f.status === 'in_review'
+                              ? 'قيد المراجعة'
+                              : f.status === 'archived'
+                              ? 'مؤرشف'
+                              : 'مسودة',
                           ]
                             .filter(Boolean)
                             .join(' · ')}
@@ -764,51 +696,21 @@ export function FiguresEncyclopediaManager() {
         </div>
       )}
 
-      {/* TAB 2: AUTOMATIC BULK DISCOVERY & RESUMABLE IMPORT */}
+      {/* TAB 2: FIGURES-ONLY DISCOVERY */}
       {subTab === 'discover' && (
-        <div className="space-y-6">
-          {/* One-click quick discovery launchers */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-            {[
-              { label: 'اكتشاف الشعراء العراقيين', entityType: 'poet' as const, scope: 'iraqi' as const },
-              { label: 'اكتشاف الشعراء العرب', entityType: 'poet' as const, scope: 'arab' as const },
-              { label: 'اكتشاف الشخصيات العراقية', entityType: 'figure' as const, scope: 'iraqi' as const },
-              { label: 'اكتشاف الشخصيات العربية', entityType: 'figure' as const, scope: 'arab' as const },
-              { label: 'اكتشاف الشخصيات العالمية', entityType: 'figure' as const, scope: 'global' as const },
-              { label: 'اكتشاف الشعراء العالميين', entityType: 'poet' as const, scope: 'global' as const },
-            ].map((q) => (
-              <button
-                key={q.label}
-                type="button"
-                disabled={jobBusyId === q.label}
-                onClick={() => void handleQuickAutoJob(q.entityType, q.scope, q.label)}
-                className="ios-tap p-3 bg-surface hairline hover:border-accent text-right space-y-1 cursor-pointer disabled:opacity-60"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-ink">{q.label}</span>
-                  {jobBusyId === q.label ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5 text-accent" />
-                  )}
-                </div>
-                <p className="text-[10px] text-ink-muted">إنشاء دفعة تلقائية قابلة للاستئناف (20 اسماً)</p>
-              </button>
-            ))}
-          </div>
-
-          {/* Custom discovery controls */}
+        <div className="space-y-5">
           <div className="p-4 bg-surface hairline space-y-4">
-            <h3 className="text-sm font-bold text-ink">أداة الاكتشاف المخصّصة ومعاينة النتائج قبل الاستيراد</h3>
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-accent" />
+                <span>محرك اكتشاف الشخصيات فقط (يستبعد الشعراء والمنشورين تلقائياً)</span>
+              </h3>
+              <p className="text-xs text-ink-muted">
+                يعرض الشخصيات العراقية أو العربية أو العالمية من مجالات الفكر والعلم والفلسفة والتاريخ والفن والسياسة والصحافة، ويستبعد كل من صفته الأساسية «شاعر» أو نُشر مسبقاً.
+              </p>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <select
-                value={discEntityType}
-                onChange={(e) => setDiscEntityType(e.target.value === 'poet' ? 'poet' : 'figure')}
-                className="min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
-              >
-                <option value="figure">الشخصيات</option>
-                <option value="poet">الشعراء</option>
-              </select>
               <select
                 value={discScope}
                 onChange={(e) => setDiscScope(e.target.value as FigureOriginScope)}
@@ -820,15 +722,21 @@ export function FiguresEncyclopediaManager() {
               </select>
               <select
                 value={discCategory}
-                disabled={discEntityType === 'poet'}
                 onChange={(e) => setDiscCategory(e.target.value as 'all' | FigureCategoryId)}
-                className="min-h-[38px] px-3 bg-canvas hairline text-xs text-ink disabled:opacity-50"
+                className="min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
               >
-                <option value="all">جميع المجالات</option>
-                {FIGURE_CATEGORIES.map((c) => (
+                <option value="all">جميع المجالات (دون الشعر)</option>
+                {FIGURE_NON_POET_CATEGORIES.map((c) => (
                   <option key={c.id} value={c.id}>{c.label}</option>
                 ))}
               </select>
+              <input
+                type="text"
+                value={discQuery}
+                onChange={(e) => setDiscQuery(e.target.value)}
+                placeholder="تصفية بالاسم أو المجال (اختياري)..."
+                className="min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              />
               <input
                 type="number"
                 min={5}
@@ -847,7 +755,7 @@ export function FiguresEncyclopediaManager() {
                   checked={discAutoPortraits}
                   onChange={(e) => setDiscAutoPortraits(e.target.checked)}
                 />
-                <span>جلب الصور الحقيقية تلقائياً (دون ذكاء اصطناعي)</span>
+                <span>جلب الصور الحقيقية تلقائياً عند الاستيراد</span>
               </label>
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
@@ -855,24 +763,7 @@ export function FiguresEncyclopediaManager() {
                   checked={discAutoPublish}
                   onChange={(e) => setDiscAutoPublish(e.target.checked)}
                 />
-                <span>نشر تلقائي فقط عند استيفاء شروط الثقة (≥85%) والحقوق المفتوحة</span>
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={scheduleEnabled}
-                  onChange={(e) => setScheduleEnabled(e.target.checked)}
-                />
-                <span>جدولة تحديث دوري كل</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={720}
-                  value={intervalHours}
-                  onChange={(e) => setIntervalHours(Number(e.target.value) || 24)}
-                  className="w-16 px-2 py-0.5 bg-canvas hairline text-xs"
-                />
-                <span>ساعة</span>
+                <span>نشر تلقائي للملفات الموثوقة فقط</span>
               </label>
             </div>
 
@@ -884,224 +775,80 @@ export function FiguresEncyclopediaManager() {
                 className="ios-tap h-9 px-4 bg-accent text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
                 {discLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                <span>اكتشاف الآن</span>
+                <span>اكتشاف شخصيات جديدة</span>
               </button>
               {discCandidates.length > 0 && (
                 <button
                   type="button"
                   onClick={() => void handleCreateJobFromDiscovered()}
-                  disabled={jobBusyId === 'create'}
+                  disabled={discJobBusy}
                   className="ios-tap h-9 px-4 bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
-                  <Download className="w-4 h-4" />
-                  <span>استيراد جميع النتائج المكتشفة ({discCandidates.length})</span>
+                  {discJobBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                  <span>إنشاء مهمة استيراد قابلة للاستئناف ({discCandidates.length})</span>
                 </button>
               )}
             </div>
 
-            {discWarnings.length > 0 && (
-              <p className="text-[11px] text-amber-800 dark:text-amber-200">{discWarnings.join(' · ')}</p>
+            {(discSkippedPublished > 0 || discSkippedPoets > 0 || discSkippedDuplicates > 0) && (
+              <p className="text-[11px] text-ink-muted tabular-nums">
+                التصفية التلقائية: استُبعد {discSkippedPoets} شاعراً · تخطّي {discSkippedPublished} منشوراً مسبقاً · تخطّي {discSkippedDuplicates} مكرراً.
+              </p>
             )}
 
-            {discCandidates.length > 0 && (
-              <div className="border-t border-[var(--border-hairline)] pt-3 space-y-2">
-                <p className="text-[11px] text-ink-muted">المصدر: {discSourceUsed}</p>
-                <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)]">
-                  {discCandidates.map((c) => (
-                    <div key={c.sourceRef} className="p-2.5 flex items-center justify-between gap-3 text-xs">
-                      <div className="min-w-0">
-                        <p className="font-bold text-ink truncate">
-                          {c.fullName} {c.englishName ? <span className="text-ink-muted font-mono text-[10px]" dir="ltr">({c.englishName})</span> : null}
-                        </p>
-                        <p className="text-[11px] text-ink-muted truncate">
-                          {[c.primaryRole, c.nationality, c.birthInfo && c.deathInfo ? `${c.birthInfo}–${c.deathInfo}` : ''].filter(Boolean).join(' · ')}
-                        </p>
-                      </div>
-                      <span className="text-[10px] shrink-0 text-ink-muted">
-                        {c.duplicateMatch ? `موجود مسبقاً (${c.duplicateMatch.entityType})` : `ثقة ${c.confidenceScore}%`}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+            {discConnectors.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 text-[10px]">
+                {discConnectors.map((c) => (
+                  <span
+                    key={c.id}
+                    className={`px-2 py-0.5 border ${
+                      c.status === 'available'
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                        : 'border-stone-400/30 bg-surface-subtle text-ink-muted'
+                    }`}
+                  >
+                    {c.name}: {c.status === 'available' ? `${c.count ?? 0}` : c.status}
+                  </span>
+                ))}
               </div>
             )}
           </div>
 
-          {/* Resumable Jobs Monitor */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-bold text-ink">سجل مهام الاستيراد والمزامنة القابلة للاستئناف</h3>
-            {jobs.length === 0 ? (
-              <p className="text-xs text-ink-muted p-4 bg-surface hairline">لا توجد مهام مسجّلة حتى الآن.</p>
-            ) : (
-              <div className="space-y-3">
-                {jobs.map((j) => {
-                  const pct = j.total > 0 ? Math.min(100, Math.round((j.processed / j.total) * 100)) : 0;
-                  const remaining = Math.max(0, j.total - j.processed);
-                  const busy = jobBusyId === j.id;
-                  return (
-                    <div key={j.id} className="p-4 bg-surface hairline space-y-3">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="space-y-1">
-                          <p className="text-sm font-bold text-ink">{j.query || j.job_type}</p>
-                          <p className="text-[11px] text-ink-muted tabular-nums">
-                            مكتشف: {j.discovered} · مستورد: {j.imported} · محدّث: {j.updated} · مكرر: {j.skipped_duplicates} · صور مجلوبة: {j.images_fetched} · صور فشلت: {j.images_failed} · متبقٍ: {remaining} · فشل: {j.failed}
-                          </p>
-                        </div>
-
-                        <div className="flex flex-wrap gap-1.5">
-                          {j.status !== 'completed' && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleJobAction(j.id, 'step')}
-                                className="h-8 px-3 bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              >
-                                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-                                <span>متابعة (4 عناصر)</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleJobAction(j.id, 'pause')}
-                                className="h-8 px-2.5 hairline bg-surface-subtle text-xs font-semibold text-ink inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Pause className="w-3.5 h-3.5" />
-                                <span>إيقاف</span>
-                              </button>
-                            </>
-                          )}
-                          {Array.isArray(j.error_items) && j.error_items.length > 0 && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleJobAction(j.id, 'retry_failed')}
-                              className="h-8 px-2.5 bg-amber-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              <span>إعادة الفاشلة ({j.error_items.length})</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="h-1.5 w-full bg-surface-subtle overflow-hidden">
-                        <div className="h-full bg-accent transition-all" style={{ width: `${pct}%` }} />
-                      </div>
-
-                      {Array.isArray(j.items_log) && j.items_log.length > 0 && (
-                        <div className="max-h-32 overflow-y-auto text-[11px] border-t border-[var(--border-hairline)] pt-2 space-y-1">
-                          {j.items_log.slice(0, 12).map((entry, idx) => (
-                            <p key={idx} className="text-ink-secondary">
-                              <span className="font-bold text-ink">{entry.name}</span> — {entry.reason}
-                            </p>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: MANUAL SEARCH & DIRECT IMPORT */}
-      {subTab === 'search' && (
-        <div className="space-y-4">
-          <form onSubmit={handleManualSearch} className="p-4 bg-surface hairline flex flex-col sm:flex-row gap-2.5">
-            <select
-              value={searchEntityType}
-              onChange={(e) => setSearchEntityType(e.target.value === 'poet' ? 'poet' : 'figure')}
-              className="min-h-[40px] px-3 bg-canvas hairline text-xs text-ink"
-            >
-              <option value="figure">شخصية</option>
-              <option value="poet">شاعر</option>
-            </select>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث بالاسم الكامل بالعربية أو الإنجليزية (مثال: علي الوردي، نزار قباني، Albert Einstein)..."
-              className="flex-1 min-h-[40px] px-3 bg-canvas hairline text-xs text-ink"
-            />
-            <button
-              type="submit"
-              disabled={searchLoading || !searchQuery.trim()}
-              className="ios-tap h-10 px-5 bg-accent text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              {searchLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-              <span>بحث ومعاينة</span>
-            </button>
-          </form>
-
-          {searchCandidates.length > 0 && (
+          {discCandidates.length > 0 && (
             <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
-              {searchCandidates.map((c) => {
-                const pMeta = PORTRAIT_STATUS_META[c.portraitStatus];
-                const rMeta = RIGHTS_STATUS_META[c.rightsStatus];
+              {discCandidates.map((c) => {
                 const isImporting = importingRef === c.sourceRef;
                 return (
-                  <div key={c.sourceRef} className="p-4 flex flex-col sm:flex-row items-start gap-4">
-                    <div className="shrink-0">
-                      {c.portraitCandidate?.thumbUrl || c.portraitCandidate?.url ? (
-                        <img
-                          src={c.portraitCandidate.thumbUrl || c.portraitCandidate.url}
-                          alt={c.fullName}
-                          referrerPolicy="no-referrer"
-                          className="w-20 h-20 rounded-full object-cover hairline bg-surface-subtle"
-                        />
-                      ) : (
-                        <div className="w-20 h-20 rounded-full bg-surface-subtle hairline flex items-center justify-center text-ink-muted">
-                          <UserRound className="w-8 h-8" />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <h3 className="text-base font-bold text-ink">{c.fullName}</h3>
-                          {c.englishName && (
-                            <p className="text-[11px] font-mono text-ink-muted" dir="ltr">{c.englishName}</p>
-                          )}
-                          <p className="text-[11px] text-ink-muted mt-0.5">
-                            {[getFigureScopeLabel(c.originScope), c.primaryRole, c.nationality, c.sourceLabel].filter(Boolean).join(' · ')}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={isImporting || Boolean(c.duplicateMatch?.exact)}
-                          onClick={() => void handleImportOne(c)}
-                          className="ios-tap h-8 px-3.5 bg-accent text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
-                        >
-                          {isImporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                          <span>{c.duplicateMatch?.exact ? 'مسجّل مسبقاً' : 'استيراد مع الصورة'}</span>
-                        </button>
-                      </div>
-
-                      <p className="text-xs text-ink-secondary leading-relaxed">{c.shortBio}</p>
-
-                      <div className="flex flex-wrap items-center gap-2 text-[10px]">
-                        <span className={`px-2 py-0.5 font-semibold ${pMeta.toneClass}`}>{pMeta.label}</span>
-                        <span className={`px-2 py-0.5 border ${rMeta.tone}`}>{rMeta.label}</span>
-                        <span className="px-2 py-0.5 bg-surface-subtle hairline text-ink-secondary">
-                          ثقة البيانات: {c.confidenceScore}%
-                        </span>
-                        {c.suggestedPoemsCount ? (
-                          <span className="px-2 py-0.5 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 border border-emerald-500/25">
-                            {c.suggestedPoemsCount} قصيدة تراثية متاحة في ويكي مصدر
-                          </span>
+                  <div key={c.sourceRef} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="text-sm font-bold text-ink">
+                        {c.fullName}{' '}
+                        {c.englishName ? (
+                          <span className="text-ink-muted font-mono text-[11px]" dir="ltr">({c.englishName})</span>
                         ) : null}
-                      </div>
-
-                      {c.portraitCandidate && (
-                        <p className="text-[10px] text-ink-muted">
-                          الصورة المقترحة: {c.portraitCandidate.sourceName} — {c.portraitCandidate.license}
-                        </p>
-                      )}
+                      </p>
+                      <p className="text-[11px] text-ink-muted">
+                        {[
+                          getFigureScopeLabel(c.originScope),
+                          c.primaryRole,
+                          c.nationality,
+                          c.birthInfo || c.deathInfo ? `${c.birthInfo || '؟'}–${c.deathInfo || '؟'}` : '',
+                          `المصدر الداخلي: ${c.sourceName}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                      {c.shortBio && <p className="text-xs text-ink-secondary line-clamp-2">{c.shortBio}</p>}
                     </div>
+                    <button
+                      type="button"
+                      disabled={isImporting}
+                      onClick={() => void handleImportOne(c)}
+                      className="h-8 px-3 bg-accent text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      {isImporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                      <span>استيراد كمسودة</span>
+                    </button>
                   </div>
                 );
               })}
@@ -1110,7 +857,112 @@ export function FiguresEncyclopediaManager() {
         </div>
       )}
 
-      {/* TAB 4: MANUAL CREATE / EDIT */}
+      {/* TAB 3: MANUAL SEARCH (FIGURES ONLY) */}
+      {subTab === 'search' && (
+        <div className="space-y-4">
+          <form onSubmit={handleManualSearch} className="p-4 bg-surface hairline flex flex-col sm:flex-row gap-2.5">
+            <select
+              value={searchScope}
+              onChange={(e) => setSearchScope(e.target.value as FigureOriginScope)}
+              className="min-h-[40px] px-3 bg-canvas hairline text-xs text-ink"
+            >
+              {FIGURE_ORIGIN_SCOPES.map((s) => (
+                <option key={s.id} value={s.id}>{s.label}</option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث عن شخصية غير شاعرية (مثال: علي الوردي، ابن خلدون، Albert Einstein)..."
+              className="flex-1 min-h-[40px] px-3 bg-canvas hairline text-xs text-ink"
+            />
+            <button
+              type="submit"
+              disabled={searchLoading || !searchQuery.trim()}
+              className="ios-tap h-10 px-5 bg-accent text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {searchLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+              <span>بحث</span>
+            </button>
+          </form>
+
+          {(searchSkippedPublished > 0 || searchSkippedPoets > 0) && (
+            <p className="text-[11px] text-ink-muted tabular-nums">
+              استُبعد {searchSkippedPoets} شاعراً · تخطّي {searchSkippedPublished} منشوراً مسبقاً.
+            </p>
+          )}
+
+          {searchConnectors.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 text-[10px]">
+              {searchConnectors.map((c) => (
+                <span key={c.id} className="px-2 py-0.5 border border-[var(--border-hairline)] bg-surface-subtle text-ink-muted">
+                  {c.name}: {c.status === 'available' ? `${c.count ?? 0}` : c.status}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {searchCandidates.length > 0 && (
+            <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
+              {searchCandidates.map((c) => {
+                const rMeta = RIGHTS_STATUS_META[c.rightsStatus];
+                const isImporting = importingRef === c.sourceRef;
+                return (
+                  <div key={c.sourceRef} className="p-4 flex flex-col sm:flex-row items-start justify-between gap-4">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <h3 className="text-base font-bold text-ink">
+                        {c.fullName}{' '}
+                        {c.englishName ? (
+                          <span className="text-[11px] font-mono text-ink-muted" dir="ltr">({c.englishName})</span>
+                        ) : null}
+                      </h3>
+                      <p className="text-[11px] text-ink-muted">
+                        {[getFigureScopeLabel(c.originScope), c.primaryRole, c.nationality, `المصدر الداخلي: ${c.sourceName}`]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                      <p className="text-xs text-ink-secondary leading-relaxed">{c.shortBio}</p>
+                      <div className="flex flex-wrap gap-2 text-[10px]">
+                        <span className={`px-2 py-0.5 border ${rMeta.tone}`}>{rMeta.label}</span>
+                        <span className="px-2 py-0.5 bg-surface-subtle hairline text-ink-secondary">
+                          ثقة البيانات: {c.confidenceScore}%
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isImporting}
+                      onClick={() => void handleImportOne(c)}
+                      className="ios-tap h-9 px-4 bg-accent text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
+                    >
+                      {isImporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                      <span>استيراد كمسودة</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: FIGURE WORKS */}
+      {subTab === 'works' && (
+        <WorksManagerPanel ownerType="figure" owners={ownerOptions} />
+      )}
+
+      {/* TAB 5: FIGURE JOBS */}
+      {subTab === 'jobs' && (
+        <DomainJobsPanel domain="figures" mode="jobs" />
+      )}
+
+      {/* TAB 6: FIGURE PORTRAITS SCAN & REPAIR */}
+      {subTab === 'portraits' && (
+        <DomainJobsPanel domain="figures" mode="portraits" />
+      )}
+
+      {/* TAB 7: MANUAL CREATE / EDIT */}
       {subTab === 'form' && (
         <form onSubmit={handleSaveForm} className="p-5 bg-surface hairline space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -1215,7 +1067,7 @@ export function FiguresEncyclopediaManager() {
               </select>
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink-muted">حالة الحقوق</label>
+              <label className="text-xs font-semibold text-ink-muted">حالة الحقوق (داخلية للإدارة)</label>
               <select
                 value={formRights}
                 onChange={(e) => setFormRights(e.target.value as RightsStatus)}
@@ -1227,7 +1079,7 @@ export function FiguresEncyclopediaManager() {
               </select>
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink-muted">رابط المصدر</label>
+              <label className="text-xs font-semibold text-ink-muted">رابط المصدر (داخلي — لا يظهر للزوار)</label>
               <input
                 type="url"
                 dir="ltr"
@@ -1236,13 +1088,22 @@ export function FiguresEncyclopediaManager() {
                 className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink text-left"
               />
             </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">اسم المصدر (داخلي — لا يظهر للزوار)</label>
+              <input
+                type="text"
+                value={formSourceName}
+                onChange={(e) => setFormSourceName(e.target.value)}
+                className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              />
+            </div>
           </div>
 
-          {/* Multi-categories */}
+          {/* Multi-categories (Poets excluded) */}
           <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-ink-muted">المجالات (يمكن اختيار أكثر من مجال)</p>
+            <p className="text-xs font-semibold text-ink-muted">المجالات (دون الشعر)</p>
             <div className="flex flex-wrap gap-1.5">
-              {FIGURE_CATEGORIES.map((c) => {
+              {FIGURE_NON_POET_CATEGORIES.map((c) => {
                 const active = formCategories.includes(c.id);
                 return (
                   <button
@@ -1318,7 +1179,7 @@ export function FiguresEncyclopediaManager() {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink-muted">الأعمال والمؤلفات (سطر لكل عمل)</label>
+              <label className="text-xs font-semibold text-ink-muted">الأعمال والمؤلفات المختصرة (سطر لكل عمل)</label>
               <textarea
                 rows={3}
                 value={formWorks}
@@ -1376,46 +1237,6 @@ export function FiguresEncyclopediaManager() {
             </button>
           </div>
         </form>
-      )}
-
-      {/* TAB 5: OLD PROFILES PORTRAIT SCAN & REPAIR */}
-      {subTab === 'portraits' && (
-        <div className="p-5 bg-surface hairline space-y-4">
-          <div className="space-y-1">
-            <h3 className="text-base font-bold text-ink">فحص وإصلاح صور الملفات القديمة (الشعراء والشخصيات)</h3>
-            <p className="text-xs text-ink-muted leading-relaxed">
-              يفحص هذا المسار جميع الملفات المسجّلة: يتجاوز الصور السليمة تلقائياً، ويرصد الصور المفقودة أو المعطّلة، ويبحث عن بديل حقيقي مرخّص من الأرشيفات المفتوحة ضمن مهمة قابلة للإيقاف والاستئناف (لا يستخدم صور الذكاء الاصطناعي مطلقاً).
-            </p>
-          </div>
-
-          <div className="flex flex-wrap gap-2.5">
-            <button
-              type="button"
-              disabled={jobBusyId === 'portrait_backfill'}
-              onClick={() => void handleStartPortraitBackfill('both')}
-              className="ios-tap h-10 px-4 bg-accent text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-            >
-              {jobBusyId === 'portrait_backfill' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-              <span>فحص وإصلاح الشعراء والشخصيات معاً</span>
-            </button>
-            <button
-              type="button"
-              disabled={jobBusyId === 'portrait_backfill'}
-              onClick={() => void handleStartPortraitBackfill('poet')}
-              className="ios-tap h-10 px-4 hairline bg-surface-subtle text-xs font-semibold text-ink hover:border-accent cursor-pointer"
-            >
-              الشعراء فقط
-            </button>
-            <button
-              type="button"
-              disabled={jobBusyId === 'portrait_backfill'}
-              onClick={() => void handleStartPortraitBackfill('figure')}
-              className="ios-tap h-10 px-4 hairline bg-surface-subtle text-xs font-semibold text-ink hover:border-accent cursor-pointer"
-            >
-              الشخصيات فقط
-            </button>
-          </div>
-        </div>
       )}
     </div>
   );

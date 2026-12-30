@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Feather, Loader2, Search, UserRound } from 'lucide-react';
+import { Loader2, Search, UserRound } from 'lucide-react';
 import { fetchPublicFigures } from '../services/encyclopediaService';
 import {
-  FIGURE_CATEGORIES,
+  FIGURE_NON_POET_CATEGORIES,
   FIGURE_ORIGIN_SCOPES,
   getFigureCategoryLabel,
   getFigureScopeLabel,
@@ -30,11 +30,11 @@ export function FiguresPage() {
     applyPageSeo({
       title: 'موسوعة الشخصيات | المساحة',
       description:
-        'موسوعة شاملة للشخصيات العراقية والعربية والعالمية في الأدب والشعر والفكر والفلسفة والعلوم والسياسة والتاريخ والفنون والإعلام.',
+        'موسوعة شاملة للشخصيات العراقية والعربية والعالمية في الأدب والفكر والفلسفة والعلوم والسياسة والتاريخ والفنون والإعلام.',
       path: '/figures',
       jsonLd: buildCollectionSchema(
         'موسوعة الشخصيات',
-        'موسوعة شاملة للشخصيات العراقية والعربية والعالمية عبر المجالات الأدبية والفكرية والعلمية والتاريخية والفنية.',
+        'موسوعة شاملة للشخصيات العراقية والعربية والعالمية عبر المجالات الفكرية والأدبية والعلمية والتاريخية والفنية.',
         '/figures'
       ),
     });
@@ -97,18 +97,9 @@ export function FiguresPage() {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter" dir="rtl">
       <EditorialPageHeader
-        kicker="الموسوعة الشاملة"
+        kicker="الموسوعة المعرفية"
         title="الشخصيات"
-        description="موسوعة معرفية جامعة لشخصيات عراقية وعربية وعالمية مؤثرة في الأدب والشعر والفكر والفلسفة والعلوم والسياسة والتاريخ والفنون والسينما والصحافة."
-        actions={
-          <Link
-            to="/poets"
-            className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-surface hairline text-xs sm:text-sm font-semibold text-ink hover:border-accent transition-colors whitespace-nowrap"
-          >
-            <Feather className="w-4 h-4 text-accent" />
-            <span>موسوعة الشعراء</span>
-          </Link>
-        }
+        description="موسوعة مستقلة للشخصيات العراقية والعربية والعالمية المؤثرة في الفكر والفلسفة والعلوم والسياسة والتاريخ والأدب والفنون والسينما والصحافة."
       />
 
       {/* Scope Tabs (Clean underline navigation — no pill clutter) */}
@@ -156,7 +147,7 @@ export function FiguresPage() {
           className="min-h-[42px] px-3 bg-surface hairline text-xs text-ink outline-none focus:border-accent"
         >
           <option value="all">جميع المجالات</option>
-          {FIGURE_CATEGORIES.map((c) => (
+          {FIGURE_NON_POET_CATEGORIES.map((c) => (
             <option key={c.id} value={c.id}>
               {c.label}
             </option>
@@ -210,8 +201,8 @@ export function FiguresPage() {
         <EmptyState
           title="تعذّر تحميل موسوعة الشخصيات حالياً"
           description={error}
-          actionLabel="تصفّح موسوعة الشعراء"
-          actionTo="/poets"
+          actionLabel="العودة إلى الرئيسية"
+          actionTo="/"
         />
       ) : filtered.length === 0 ? (
         <EmptyState
