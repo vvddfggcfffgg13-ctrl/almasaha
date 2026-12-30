@@ -18,6 +18,7 @@ import type {
   WorkType,
 } from '../../../src/lib/encyclopediaConfig.ts';
 import { normalizeEncyclopediaKey } from '../../../src/lib/encyclopediaConfig.ts';
+import { classifyPoemTheme } from '../../../src/lib/profileCompleteness.ts';
 
 const USER_AGENT = 'ALMASAHA-Encyclopedia/2.0 (cultural-magazine; editorial-research)';
 
@@ -789,10 +790,15 @@ export async function searchPoemsMultiSource(params: {
     wikisource_en: 2,
     internet_archive: 3,
   };
-  const ranked = Array.from(byTitle.values()).sort((a, b) => {
-    if (a.hasFullText !== b.hasFullText) return a.hasFullText ? -1 : 1;
-    return (sourceRank[a.sourceId] ?? 9) - (sourceRank[b.sourceId] ?? 9);
-  });
+  const ranked = Array.from(byTitle.values())
+    .map((p) => ({
+      ...p,
+      poemTheme: p.poemTheme || classifyPoemTheme(p.title, p.fullText || p.excerpt),
+    }))
+    .sort((a, b) => {
+      if (a.hasFullText !== b.hasFullText) return a.hasFullText ? -1 : 1;
+      return (sourceRank[a.sourceId] ?? 9) - (sourceRank[b.sourceId] ?? 9);
+    });
 
   return {
     poems: ranked.slice(0, limit),

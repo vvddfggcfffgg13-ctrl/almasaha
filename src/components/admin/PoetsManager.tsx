@@ -55,9 +55,12 @@ import type {
 } from '../../lib/encyclopediaConfig';
 import {
   discoverPoetsOnlyApi,
+  enrichPoetApi,
   fetchPoetsOnlyStats,
+  type EnrichModeClient,
   type SeparatedPoetCandidate,
 } from '../../services/encyclopediaService';
+import { computePoetCompleteness } from '../../lib/profileCompleteness';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
 import { WorksManagerPanel } from './WorksManagerPanel';
 import { PoemsDiscoveryPanel } from './PoemsDiscoveryPanel';
@@ -101,6 +104,7 @@ export const PoetsManager: React.FC = () => {
   const [listQuery, setListQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | PoetStatus>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [enrichBusyKey, setEnrichBusyKey] = useState<string | null>(null);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -677,12 +681,70 @@ export const PoetsManager: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-[11px] text-ink-muted">
-                      {[p.era, p.country, p.poetic_school, p.source_name ? `المصدر: ${p.source_name}` : '']
+                      {[p.era, p.country, p.poetic_school, p.source_name ? `المصدر الداخلي: ${p.source_name}` : '']
                         .filter(Boolean)
                         .join(' · ')}
                     </p>
+                    {(() => {
+                      const comp = computePoetCompleteness(
+                        p as unknown as Record<string, unknown>,
+                        (p.notable_works || []).length,
+                        p.published_poems_count || 0
+                      );
+                      const score = typeof p.completeness_score === 'number' && p.completeness_score > 0 ? p.completeness_score : comp.score;
+                      const missing = Array.isArray(p.missing_fields) && p.missing_fields.length > 0 ? p.missing_fields : comp.missingFields;
+                      return (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px]">
+                          <span
+                            className={`font-semibold tabular-nums ${
+                              score >= 75 ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            الاكتمال: {score}%
+                          </span>
+                          {missing.length > 0 && (
+                            <span className="text-ink-muted truncate max-w-xs" title={missing.join('، ')}>
+                              ناقص: {missing.slice(0, 3).join('، ')}{missing.length > 3 ? ` (+${missing.length - 3})` : ''}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {(['missing_only', 'works', 'poems'] as EnrichModeClient[]).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        disabled={Boolean(enrichBusyKey)}
+                        onClick={async () => {
+                          setEnrichBusyKey(`${p.id}:${mode}`);
+                          try {
+                            const r = await enrichPoetApi(p.id, mode, mode !== 'poems', mode !== 'works');
+                            if (!r.ok) {
+                              toast(r.error || 'تعذّر استكمال بيانات الشاعر.', 'error');
+                            } else {
+                              toast(
+                                `تم تحديث «${p.full_name}»${r.worksSaved ? ` (+${r.worksSaved} ديوان/عمل)` : ''}${r.poemsSaved ? ` (+${r.poemsSaved} قصيدة)` : ''}${r.completeness ? ` — الاكتمال: ${r.completeness.score}%` : ''}.`,
+                                'success'
+                              );
+                              await loadAll();
+                            }
+                          } finally {
+                            setEnrichBusyKey(null);
+                          }
+                        }}
+                        className="px-2 py-1 text-[10px] font-semibold border border-[var(--border-hairline)] text-accent hover:border-accent cursor-pointer disabled:opacity-50"
+                      >
+                        {enrichBusyKey === `${p.id}:${mode}`
+                          ? 'جارٍ...'
+                          : mode === 'missing_only'
+                          ? 'استكمال النواقص'
+                          : mode === 'works'
+                          ? 'الدواوين'
+                          : 'القصائد'}
+                      </button>
+                    ))}
                     {p.status !== 'published' && (
                       <button
                         type="button"

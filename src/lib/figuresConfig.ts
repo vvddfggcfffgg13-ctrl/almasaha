@@ -190,6 +190,22 @@ export interface FigureRecord {
   linked_poet_slug?: string | null;
   linked_articles_count?: number;
   linked_poems_count?: number;
+  // Migration 016 — Smart 11-category taxonomy, rich profile, & completeness
+  original_name?: string;
+  primary_category?: string;
+  subcategories?: string[];
+  classification_status?: 'verified' | 'needs_review' | 'misc_fallback';
+  classification_reason?: string;
+  identity_reviewed?: boolean;
+  death_place?: string;
+  education?: string;
+  positions?: Array<{ title: string; period?: string; organization?: string }>;
+  ideas_theories?: string[];
+  notable_events?: string[];
+  timeline?: Array<{ year: string; title: string; description?: string }>;
+  completeness_score?: number;
+  missing_fields?: string[];
+  last_enriched_at?: string | null;
 }
 
 export interface PortraitCandidate {

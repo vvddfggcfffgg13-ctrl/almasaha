@@ -173,6 +173,25 @@ export interface PoetRecord {
   updated_at: string;
   published_poems_count?: number;
   linked_figure_slug?: string | null;
+  // Migration 016 — Rich literary profile & completeness
+  literary_name?: string;
+  birth_place?: string;
+  death_place?: string;
+  early_life?: string;
+  education?: string;
+  social_literary_life?: string;
+  poetic_beginnings?: string;
+  development_stages?: string;
+  style_characteristics?: string;
+  themes_covered?: string[];
+  literary_status?: string;
+  era_context?: string;
+  milestones?: string[];
+  timeline?: Array<{ year: string; title: string; description?: string }>;
+  identity_reviewed?: boolean;
+  completeness_score?: number;
+  missing_fields?: string[];
+  last_enriched_at?: string | null;
 }
 
 export interface PoetImportBatchLogEntry {

@@ -969,3 +969,159 @@ export async function stepDomainJob(
   return { ok: Boolean(res.ok && data.ok), job: data.job, error: data.error };
 }
 
+/* ==================== SMART TAXONOMY, WORK DETAIL & ENRICHMENT ==================== */
+
+export interface TaxonomyCategorySummary {
+  id: string;
+  label: string;
+  shortLabel: string;
+  description: string;
+  profileLayout: string;
+  count: number;
+  subcategories: Array<{ id: string; label: string; count: number }>;
+}
+
+export async function fetchFiguresTaxonomy(): Promise<{
+  ok: boolean;
+  categories: TaxonomyCategorySummary[];
+  totalPublished: number;
+}> {
+  const res = await fetch('/api/figures/taxonomy');
+  const data = await parseJson<{
+    ok?: boolean;
+    categories?: TaxonomyCategorySummary[];
+    totalPublished?: number;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    categories: Array.isArray(data.categories) ? data.categories : [],
+    totalPublished: data.totalPublished ?? 0,
+  };
+}
+
+export async function fetchPublicWorkDetail(
+  ownerType: WorkOwnerType,
+  id: string
+): Promise<{
+  ok: boolean;
+  work?: PublicPublishedWork & { owner_type: WorkOwnerType; owner_id: string };
+  owner?: { id: string; slug: string; full_name: string; avatar_url: string | null } | null;
+  error?: string;
+}> {
+  const res = await fetch(`/api/works/${encodeURIComponent(ownerType)}/${encodeURIComponent(id)}`);
+  const data = await parseJson<{
+    ok?: boolean;
+    work?: PublicPublishedWork & { owner_type: WorkOwnerType; owner_id: string };
+    owner?: { id: string; slug: string; full_name: string; avatar_url: string | null } | null;
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok && data.work),
+    work: data.work,
+    owner: data.owner ?? null,
+    error: data.error,
+  };
+}
+
+export type EnrichModeClient = 'full' | 'missing_only' | 'bio' | 'works' | 'poems' | 'classification' | 'timeline';
+
+export async function enrichFigureApi(
+  figureId: string,
+  mode: EnrichModeClient = 'missing_only',
+  importWorks = true
+): Promise<{
+  ok: boolean;
+  figure?: FigureRecord;
+  worksSaved?: number;
+  completeness?: { score: number; filledCount: number; totalCount: number; missingFields: string[]; isComplete: boolean };
+  schema016Applied?: boolean;
+  rejectedAsPrimaryPoet?: boolean;
+  warnings?: string[];
+  error?: string;
+}> {
+  const res = await fetch(`/api/figures/${encodeURIComponent(figureId)}/enrich`, {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ mode, importWorks }),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    figure?: FigureRecord;
+    worksSaved?: number;
+    completeness?: { score: number; filledCount: number; totalCount: number; missingFields: string[]; isComplete: boolean };
+    schema016Applied?: boolean;
+    rejectedAsPrimaryPoet?: boolean;
+    warnings?: string[];
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    figure: data.figure,
+    worksSaved: data.worksSaved,
+    completeness: data.completeness,
+    schema016Applied: data.schema016Applied,
+    rejectedAsPrimaryPoet: data.rejectedAsPrimaryPoet,
+    warnings: data.warnings,
+    error: data.error,
+  };
+}
+
+export async function enrichPoetApi(
+  poetId: string,
+  mode: EnrichModeClient = 'missing_only',
+  importWorks = true,
+  importPoems = true
+): Promise<{
+  ok: boolean;
+  worksSaved?: number;
+  poemsSaved?: number;
+  completeness?: { score: number; filledCount: number; totalCount: number; missingFields: string[]; isComplete: boolean };
+  schema016Applied?: boolean;
+  warnings?: string[];
+  error?: string;
+}> {
+  const res = await fetch(`/api/poets/${encodeURIComponent(poetId)}/enrich`, {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ mode, importWorks, importPoems }),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    worksSaved?: number;
+    poemsSaved?: number;
+    completeness?: { score: number; filledCount: number; totalCount: number; missingFields: string[]; isComplete: boolean };
+    schema016Applied?: boolean;
+    warnings?: string[];
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    worksSaved: data.worksSaved,
+    poemsSaved: data.poemsSaved,
+    completeness: data.completeness,
+    schema016Applied: data.schema016Applied,
+    warnings: data.warnings,
+    error: data.error,
+  };
+}
+
+export async function reviewFigureApi(
+  figureId: string,
+  payload: {
+    primary_category?: string;
+    subcategories?: string[];
+    classification_status?: 'verified' | 'needs_review' | 'misc_fallback';
+    identity_reviewed?: boolean;
+    approvePublish?: boolean;
+  }
+): Promise<{ ok: boolean; figure?: FigureRecord; error?: string }> {
+  const res = await fetch(`/api/figures/${encodeURIComponent(figureId)}/review`, {
+    method: 'PATCH',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJson<{ ok?: boolean; figure?: FigureRecord; error?: string }>(res);
+  return { ok: Boolean(res.ok && data.ok), figure: data.figure, error: data.error };
+}
+
+

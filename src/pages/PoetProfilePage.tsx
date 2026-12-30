@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Feather, Loader2 } from 'lucide-react';
+import { ArrowRight, Calendar, Feather, Loader2 } from 'lucide-react';
 import { fetchPublicPoetDetail, type PublishedPoemItem } from '../services/poetsService';
 import type { PoetRecord } from '../lib/poetsConfig';
 import { getWorkTypeLabel } from '../lib/encyclopediaConfig';
@@ -17,11 +17,15 @@ interface PublicWorkSummary {
   language: string;
 }
 
+type PoetTab = 'overview' | 'bio' | 'works' | 'poems' | 'timeline';
+
 export function PoetProfilePage() {
   const { slug } = useParams();
   const [poet, setPoet] = useState<PoetRecord | null>(null);
   const [poems, setPoems] = useState<PublishedPoemItem[]>([]);
   const [publishedWorks, setPublishedWorks] = useState<PublicWorkSummary[]>([]);
+  const [activeTab, setActiveTab] = useState<PoetTab>('overview');
+  const [poemQuery, setPoemQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,6 +34,7 @@ export function PoetProfilePage() {
     let active = true;
     setLoading(true);
     setError(null);
+    setActiveTab('overview');
     fetchPublicPoetDetail(slug)
       .then((res) => {
         if (!active) return;
@@ -38,14 +43,13 @@ export function PoetProfilePage() {
         setPublishedWorks(res.publishedWorks || []);
         applyPageSeo({
           title: `${res.poet.full_name} — موسوعة الشعراء | المساحة`,
-          description: res.poet.short_bio || `السيرة الأدبية والقصائد المنشورة للشاعر ${res.poet.full_name}.`,
+          description: res.poet.short_bio || `السيرة الأدبية والدواوين والقصائد للشاعر ${res.poet.full_name}.`,
           path: `/poet/${res.poet.slug}`,
           image: res.poet.avatar_url,
         });
       })
       .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'تعذّر تحميل صفحة الشاعر.');
+        if (active) setError(err instanceof Error ? err.message : 'تعذّر تحميل صفحة الشاعر.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -54,6 +58,39 @@ export function PoetProfilePage() {
       active = false;
     };
   }, [slug]);
+
+  const hasBio = Boolean(
+    poet?.literary_biography ||
+      poet?.early_life ||
+      poet?.education ||
+      poet?.social_literary_life ||
+      poet?.poetic_beginnings ||
+      poet?.development_stages ||
+      poet?.style_characteristics ||
+      poet?.era_context
+  );
+  const hasWorks = publishedWorks.length > 0 || Boolean(poet?.notable_works?.length);
+  const hasTimeline = Boolean(poet?.timeline?.length || poet?.milestones?.length);
+
+  const filteredPoems = useMemo(() => {
+    const q = poemQuery.trim().toLowerCase();
+    if (!q) return poems;
+    return poems.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        (p.excerpt || '').toLowerCase().includes(q) ||
+        (p.poetry_type || '').toLowerCase().includes(q)
+    );
+  }, [poems, poemQuery]);
+
+  const tabs = useMemo<Array<{ id: PoetTab; label: string }>>(() => {
+    const list: Array<{ id: PoetTab; label: string }> = [{ id: 'overview', label: 'نظرة عامة' }];
+    if (hasBio) list.push({ id: 'bio', label: 'السيرة والمسيرة الشعرية' });
+    if (hasWorks) list.push({ id: 'works', label: 'الدواوين والمؤلفات' });
+    list.push({ id: 'poems', label: `القصائد (${poems.length})` });
+    if (hasTimeline) list.push({ id: 'timeline', label: 'التسلسل الزمني' });
+    return list;
+  }, [hasBio, hasWorks, hasTimeline, poems.length]);
 
   if (loading) {
     return (
@@ -78,29 +115,18 @@ export function PoetProfilePage() {
   }
 
   const facts: Array<{ label: string; value: string }> = [
+    { label: 'الاسم الأدبي', value: poet.literary_name || '' },
     { label: 'العصر', value: poet.era && poet.era !== 'غير محدد' ? poet.era : '' },
     { label: 'البلد', value: poet.country && poet.country !== 'غير محدد' ? poet.country : '' },
-    { label: 'الميلاد', value: poet.birth_info || '' },
-    { label: 'الوفاة', value: poet.death_info || '' },
-    { label: 'المدرسة الشعرية', value: poet.poetic_school || '' },
+    { label: 'الميلاد', value: [poet.birth_info, poet.birth_place].filter(Boolean).join(' — ') },
+    { label: 'الوفاة', value: [poet.death_info, poet.death_place].filter(Boolean).join(' — ') },
+    { label: 'المدرسة الشعرية', value: poet.poetic_school && poet.poetic_school !== 'غير محدد' ? poet.poetic_school : '' },
+    { label: 'التعليم', value: poet.education || '' },
+    { label: 'الألقاب', value: (poet.aliases || []).slice(0, 5).join('، ') },
   ].filter((f) => Boolean(f.value.trim()));
 
-  const hiddenExtraKeys = new Set([
-    'license',
-    'source',
-    'sourceUrl',
-    'source_url',
-    'wikidataId',
-    'normalizedName',
-    'portraitStatus',
-    'portrait_source_name',
-  ]);
-  const extraEntries = Object.entries(poet.extra_info || {}).filter(
-    ([k, v]) => !hiddenExtraKeys.has(k) && typeof v === 'string' && v.trim()
-  );
-
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-10 animate-soft-enter" dir="rtl">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-8 animate-soft-enter" dir="rtl">
       <div>
         <Link
           to="/poets"
@@ -111,138 +137,230 @@ export function PoetProfilePage() {
         </Link>
       </div>
 
-      {/* Editorial Header */}
-      <header className="border-b border-[var(--border-hairline)] pb-8 flex flex-col sm:flex-row items-start gap-6">
-        <div className="shrink-0 space-y-1.5">
+      {/* Header */}
+      <header className="border-b border-[var(--border-hairline)] pb-7 flex flex-col sm:flex-row items-start gap-6">
+        <div className="shrink-0">
           {poet.avatar_url ? (
             <img
               src={poet.avatar_url}
               alt={poet.full_name}
               referrerPolicy="no-referrer"
-              className="w-24 h-24 rounded-full object-cover hairline bg-surface-subtle"
+              className="w-24 h-24 sm:w-28 sm:h-28 rounded-full object-cover hairline bg-surface-subtle"
             />
           ) : (
-            <div className="w-24 h-24 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-3xl text-ink">
+            <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-3xl text-ink">
               {poet.full_name.slice(0, 1)}
             </div>
           )}
         </div>
-        <div className="space-y-3 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] font-semibold tracking-wider text-accent">موسوعة الشعراء</p>
-          </div>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">
-            {poet.full_name}
-          </h1>
+        <div className="space-y-2.5 min-w-0 flex-1">
+          <p className="text-[11px] font-semibold tracking-wider text-accent">موسوعة الشعراء</p>
+          <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">{poet.full_name}</h1>
           {(poet.english_name || poet.extra_info?.englishName) && (
             <p className="text-xs text-ink-muted font-mono" dir="ltr">
               {poet.english_name || poet.extra_info?.englishName}
             </p>
           )}
-          {poet.short_bio && (
-            <p className="text-base text-ink-secondary leading-relaxed">{poet.short_bio}</p>
-          )}
-          {facts.length > 0 && (
-            <p className="text-xs text-ink-muted">
-              {facts.map((f) => `${f.label}: ${f.value}`).join(' · ')}
-            </p>
+          {poet.short_bio && <p className="text-base text-ink-secondary leading-relaxed">{poet.short_bio}</p>}
+          {poet.themes_covered && poet.themes_covered.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {poet.themes_covered.slice(0, 6).map((t) => (
+                <span key={t} className="px-2 py-0.5 text-[11px] bg-surface-subtle hairline text-ink-secondary">
+                  {t}
+                </span>
+              ))}
+            </div>
           )}
         </div>
       </header>
 
-      {/* Literary Biography */}
-      {poet.literary_biography && (
-        <section className="space-y-3">
-          <h2 className="font-display text-xl font-bold text-ink">السيرة الأدبية</h2>
-          <div className="reading-prose text-ink-secondary whitespace-pre-line leading-loose">
-            {poet.literary_biography}
-          </div>
-        </section>
+      {/* Tabs */}
+      <nav className="flex flex-wrap items-center gap-1 border-b border-[var(--border-hairline)]" aria-label="أقسام ملف الشاعر">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActiveTab(t.id)}
+            className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === t.id ? 'border-accent text-accent' : 'border-transparent text-ink-secondary hover:text-ink'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      {/* OVERVIEW */}
+      {activeTab === 'overview' && (
+        <div className="space-y-8">
+          {facts.length > 0 && (
+            <section className="grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-3 text-sm">
+              {facts.map((fact) => (
+                <div key={fact.label} className="border-b border-[var(--border-hairline)] pb-2.5 flex justify-between gap-4">
+                  <span className="text-ink-muted font-medium shrink-0">{fact.label}</span>
+                  <span className="text-ink text-left">{fact.value}</span>
+                </div>
+              ))}
+            </section>
+          )}
+          {poet.literary_biography && (
+            <section className="space-y-2.5">
+              <h2 className="font-display text-xl font-bold text-ink">السيرة الأدبية</h2>
+              <p className="reading-prose text-ink-secondary whitespace-pre-line leading-loose">
+                {poet.literary_biography.slice(0, 1200)}
+              </p>
+            </section>
+          )}
+        </div>
       )}
 
-      {/* Published Independent Works & Diwans */}
-      {(publishedWorks.length > 0 || (Array.isArray(poet.notable_works) && poet.notable_works.length > 0)) && (
-        <section className="border-t border-[var(--border-hairline)] pt-7 space-y-4">
+      {/* BIO & POETIC CAREER */}
+      {activeTab === 'bio' && (
+        <div className="space-y-7">
+          {poet.literary_biography && (
+            <section className="space-y-2.5">
+              <h2 className="font-display text-xl font-bold text-ink">السيرة الأدبية المفصّلة</h2>
+              <div className="reading-prose text-ink-secondary whitespace-pre-line leading-loose">{poet.literary_biography}</div>
+            </section>
+          )}
+          {poet.early_life && (
+            <section className="border-t border-[var(--border-hairline)] pt-6 space-y-2.5">
+              <h2 className="font-display text-xl font-bold text-ink">النشأة والطفولة</h2>
+              <div className="reading-prose text-ink-secondary whitespace-pre-line leading-loose">{poet.early_life}</div>
+            </section>
+          )}
+          {poet.poetic_beginnings && (
+            <section className="border-t border-[var(--border-hairline)] pt-6 space-y-2.5">
+              <h2 className="font-display text-xl font-bold text-ink">بداية التجربة الشعرية</h2>
+              <div className="reading-prose text-ink-secondary whitespace-pre-line leading-loose">{poet.poetic_beginnings}</div>
+            </section>
+          )}
+          {poet.style_characteristics && (
+            <section className="border-t border-[var(--border-hairline)] pt-6 space-y-2.5">
+              <h2 className="font-display text-xl font-bold text-ink">الأسلوب والخصائص الشعرية</h2>
+              <div className="reading-prose text-ink-secondary whitespace-pre-line leading-loose">{poet.style_characteristics}</div>
+            </section>
+          )}
+          {poet.development_stages && (
+            <section className="border-t border-[var(--border-hairline)] pt-6 space-y-2.5">
+              <h2 className="font-display text-xl font-bold text-ink">مراحل التطور الأدبي</h2>
+              <div className="reading-prose text-ink-secondary whitespace-pre-line leading-loose">{poet.development_stages}</div>
+            </section>
+          )}
+          {poet.era_context && (
+            <section className="border-t border-[var(--border-hairline)] pt-6 space-y-2.5">
+              <h2 className="font-display text-xl font-bold text-ink">مكانته وعلاقته بالحركة الأدبية</h2>
+              <div className="reading-prose text-ink-secondary whitespace-pre-line leading-loose">{poet.era_context}</div>
+            </section>
+          )}
+          {poet.awards && poet.awards.length > 0 && (
+            <section className="border-t border-[var(--border-hairline)] pt-6 space-y-2.5">
+              <h2 className="font-display text-xl font-bold text-ink">الجوائز والتكريمات</h2>
+              <ul className="space-y-1.5 text-sm text-ink-secondary list-disc pr-5">
+                {poet.awards.map((a, i) => <li key={i}>{a}</li>)}
+              </ul>
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* DIWANS & WORKS */}
+      {activeTab === 'works' && hasWorks && (
+        <section className="space-y-4">
           <h2 className="font-display text-xl font-bold text-ink">الدواوين والأعمال الأدبية</h2>
           {publishedWorks.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {publishedWorks.map((w) => (
-                <article key={w.id} className="border border-[var(--border-hairline)] bg-surface p-4 space-y-1">
+                <Link
+                  key={w.id}
+                  to={`/poets/work/${encodeURIComponent(w.id)}`}
+                  className="block border border-[var(--border-hairline)] bg-surface p-4 hover:border-accent transition-colors space-y-1"
+                >
                   <div className="flex items-baseline justify-between gap-2">
                     <h3 className="font-display text-base font-bold text-ink">{w.title}</h3>
                     {w.year_info && <span className="text-xs text-ink-muted tabular-nums">{w.year_info}</span>}
                   </div>
                   <p className="text-[11px] font-medium text-accent">{getWorkTypeLabel(w.work_type)}</p>
-                  {w.short_description && (
-                    <p className="text-xs text-ink-secondary leading-relaxed">{w.short_description}</p>
-                  )}
-                </article>
+                  {w.short_description && <p className="text-xs text-ink-secondary line-clamp-2">{w.short_description}</p>}
+                </Link>
               ))}
             </div>
           ) : (
             <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm text-ink-secondary list-disc pr-5">
-              {poet.notable_works.map((work, i) => (
-                <li key={i}>{work}</li>
-              ))}
+              {poet.notable_works.map((work, i) => <li key={i}>{work}</li>)}
             </ul>
           )}
         </section>
       )}
 
-      {/* Additional Relevant Information */}
-      {extraEntries.length > 0 && (
-        <section className="border-t border-[var(--border-hairline)] pt-7 space-y-3">
-          <h2 className="font-display text-xl font-bold text-ink">معلومات إضافية</h2>
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3 text-xs">
-            {extraEntries.map(([key, val]) => (
-              <div key={key} className="border-b border-[var(--border-hairline)] pb-2 flex justify-between gap-4">
-                <dt className="text-ink-muted font-semibold">{key}</dt>
-                <dd className="text-ink">{val}</dd>
-              </div>
-            ))}
-          </dl>
+      {/* POEMS */}
+      {activeTab === 'poems' && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2">
+              <Feather className="w-5 h-5 text-accent" />
+              <span>القصائد المنشورة</span>
+            </h2>
+            {poems.length > 2 && (
+              <input
+                type="search"
+                value={poemQuery}
+                onChange={(e) => setPoemQuery(e.target.value)}
+                placeholder="ابحث داخل قصائد الشاعر..."
+                className="min-h-[36px] px-3 bg-surface hairline text-xs text-ink outline-none focus:border-accent"
+              />
+            )}
+          </div>
+          {filteredPoems.length === 0 ? (
+            <p className="text-xs text-ink-muted py-4">لا توجد قصائد منشورة مرتبطة بهذا الشاعر حتى الآن.</p>
+          ) : (
+            <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
+              {filteredPoems.map((poem) => (
+                <Link
+                  key={poem.id}
+                  to={`/article/${encodeURIComponent(poem.slug)}`}
+                  className="block p-5 hover:bg-surface-subtle transition-colors space-y-2"
+                >
+                  <h3 className="font-display text-lg font-bold text-ink">{poem.title}</h3>
+                  {poem.excerpt && (
+                    <p className="font-display text-sm text-ink-secondary leading-loose line-clamp-3">{poem.excerpt}</p>
+                  )}
+                  <p className="text-[11px] text-ink-muted">
+                    {[poem.poetry_type || 'قصيدة', poem.published_at ? formatArabicDate(poem.published_at) : '']
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </Link>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
-      {/* Linked Published Poems ONLY */}
-      <section className="border-t border-[var(--border-hairline)] pt-7 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+      {/* TIMELINE */}
+      {activeTab === 'timeline' && hasTimeline && (
+        <section className="space-y-4">
           <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2">
-            <Feather className="w-5 h-5 text-accent" />
-            <span>القصائد المنشورة</span>
+            <Calendar className="w-5 h-5 text-accent" />
+            <span>التسلسل الزمني الأدبي</span>
           </h2>
-          <span className="text-xs text-ink-muted tabular-nums">{poems.length}</span>
-        </div>
-
-        {poems.length === 0 ? (
-          <p className="text-xs text-ink-muted py-4">
-            لا توجد قصائد منشورة مرتبطة بهذا الشاعر حتى الآن.
-          </p>
-        ) : (
-          <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
-            {poems.map((poem) => (
-              <Link
-                key={poem.id}
-                to={`/article/${encodeURIComponent(poem.slug)}`}
-                className="block p-4 hover:bg-surface-subtle transition-colors space-y-1"
-              >
-                <h3 className="font-display text-base font-bold text-ink">{poem.title}</h3>
-                {poem.excerpt && (
-                  <p className="text-xs text-ink-secondary line-clamp-2">{poem.excerpt}</p>
-                )}
-                <p className="text-[11px] text-ink-muted">
-                  {[
-                    poem.poetry_type || 'قصيدة',
-                    poem.published_at ? formatArabicDate(poem.published_at) : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
-              </Link>
-            ))}
-          </div>
-        )}
-      </section>
+          {poet.timeline && poet.timeline.length > 0 ? (
+            <ol className="relative border-r border-[var(--border-hairline)] pr-6 space-y-5">
+              {poet.timeline.map((item, idx) => (
+                <li key={idx} className="space-y-0.5">
+                  <span className="text-xs font-bold text-accent tabular-nums">{item.year}</span>
+                  <h3 className="text-sm font-bold text-ink">{item.title}</h3>
+                  {item.description && <p className="text-xs text-ink-secondary">{item.description}</p>}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <ul className="space-y-2 text-sm text-ink-secondary list-disc pr-5">
+              {(poet.milestones || []).map((m, i) => <li key={i}>{m}</li>)}
+            </ul>
+          )}
+        </section>
+      )}
     </div>
   );
 }

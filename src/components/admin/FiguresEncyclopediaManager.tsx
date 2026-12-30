@@ -32,15 +32,20 @@ import {
   createStaffFigure,
   deleteStaffFigure,
   discoverFiguresOnlyApi,
+  enrichFigureApi,
   fetchFiguresOnlyStats,
   fetchStaffFigures,
   importFigureOneApi,
+  reviewFigureApi,
   searchFiguresOnlyApi,
   updateStaffFigure,
+  type EnrichModeClient,
   type EncyclopediaSchemaInfo,
   type SaveFigurePayload,
   type SeparatedFigureCandidate,
 } from '../../services/encyclopediaService';
+import { getMainCategoryLabel } from '../../lib/figuresTaxonomy';
+import { computeFigureCompleteness } from '../../lib/profileCompleteness';
 import { DomainJobsPanel } from './DomainJobsPanel';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
 import { WorksManagerPanel } from './WorksManagerPanel';
@@ -61,6 +66,8 @@ export function FiguresEncyclopediaManager() {
   const [filterScope, setFilterScope] = useState<'all' | FigureOriginScope>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | PoetStatus>('all');
   const [filterCategory, setFilterCategory] = useState<'all' | FigureCategoryId>('all');
+  const [filterQuality, setFilterQuality] = useState<'all' | 'complete' | 'incomplete' | 'needs_review'>('all');
+  const [enrichBusyKey, setEnrichBusyKey] = useState<string | null>(null);
 
   // Auto-discover tab (Figures ONLY — poets hard-excluded)
   const [discScope, setDiscScope] = useState<FigureOriginScope>('iraqi');
@@ -151,6 +158,14 @@ export function FiguresEncyclopediaManager() {
       if (filterScope !== 'all' && f.origin_scope !== filterScope) return false;
       if (filterStatus !== 'all' && f.status !== filterStatus) return false;
       if (filterCategory !== 'all' && !(f.categories || []).includes(filterCategory)) return false;
+      if (filterQuality !== 'all') {
+        const score = typeof f.completeness_score === 'number' && f.completeness_score > 0
+          ? f.completeness_score
+          : computeFigureCompleteness(f as unknown as Record<string, unknown>, (f.works || []).length).score;
+        if (filterQuality === 'complete' && score < 75) return false;
+        if (filterQuality === 'incomplete' && score >= 75) return false;
+        if (filterQuality === 'needs_review' && f.classification_status !== 'needs_review' && f.classification_status !== 'misc_fallback' && f.primary_category !== 'misc') return false;
+      }
       if (!q) return true;
       return (
         f.full_name.toLowerCase().includes(q) ||
@@ -159,7 +174,7 @@ export function FiguresEncyclopediaManager() {
         (f.nationality || '').toLowerCase().includes(q)
       );
     });
-  }, [figures, filterQ, filterScope, filterStatus, filterCategory]);
+  }, [figures, filterQ, filterScope, filterStatus, filterCategory, filterQuality]);
 
   const ownerOptions = useMemo(
     () =>
@@ -329,6 +344,43 @@ export function FiguresEncyclopediaManager() {
     }
     toast(`تم حذف ملف «${f.full_name}».`, 'info');
     await loadAll();
+  };
+
+  const handleEnrichFigure = async (f: FigureRecord, mode: EnrichModeClient) => {
+    setEnrichBusyKey(`${f.id}:${mode}`);
+    try {
+      const res = await enrichFigureApi(f.id, mode, mode === 'full' || mode === 'missing_only' || mode === 'works');
+      if (!res.ok) {
+        toast(res.error || 'تعذّر استكمال بيانات الشخصية.', 'error');
+        return;
+      }
+      const modeLabel = mode === 'works' ? 'الأعمال' : mode === 'classification' ? 'التصنيف' : 'البيانات الناقصة';
+      toast(
+        `تم تحديث ${modeLabel} لـ «${f.full_name}»${res.worksSaved ? ` (+${res.worksSaved} عمل جديد)` : ''}${res.completeness ? ` — الاكتمال: ${res.completeness.score}%` : ''}.`,
+        'success'
+      );
+      await loadAll();
+    } finally {
+      setEnrichBusyKey(null);
+    }
+  };
+
+  const handleApproveReview = async (f: FigureRecord) => {
+    setEnrichBusyKey(`${f.id}:review`);
+    try {
+      const res = await reviewFigureApi(f.id, {
+        classification_status: 'verified',
+        identity_reviewed: true,
+      });
+      if (!res.ok) {
+        toast(res.error || 'تعذّر اعتماد المراجعة.', 'error');
+        return;
+      }
+      toast(`تم اعتماد الهوية والتصنيف لـ «${f.full_name}».`, 'success');
+      await loadAll();
+    } finally {
+      setEnrichBusyKey(null);
+    }
   };
 
   const handleRunDiscover = async () => {
@@ -584,6 +636,16 @@ export function FiguresEncyclopediaManager() {
               <option value="published">منشور</option>
               <option value="archived">مؤرشف</option>
             </select>
+            <select
+              value={filterQuality}
+              onChange={(e) => setFilterQuality(e.target.value as 'all' | 'complete' | 'incomplete' | 'needs_review')}
+              className="min-h-[38px] px-2.5 bg-surface hairline text-xs text-ink sm:col-span-2 lg:col-span-5"
+            >
+              <option value="all">كل مستويات الاكتمال والمراجعة</option>
+              <option value="complete">ملفات مكتملة (75% فأكثر)</option>
+              <option value="incomplete">ملفات ناقصة تحتاج استكمالاً</option>
+              <option value="needs_review">تحتاج مراجعة التصنيف أو في القسم الاحتياطي</option>
+            </select>
           </div>
 
           {loading ? (
@@ -637,9 +699,9 @@ export function FiguresEncyclopediaManager() {
                         </div>
                         <p className="text-[11px] text-ink-muted truncate">
                           {[
+                            f.primary_category ? getMainCategoryLabel(f.primary_category) : nonPoetLabels,
                             f.primary_role,
                             f.nationality,
-                            nonPoetLabels,
                             f.status === 'published'
                               ? 'منشور'
                               : f.status === 'in_review'
@@ -651,10 +713,58 @@ export function FiguresEncyclopediaManager() {
                             .filter(Boolean)
                             .join(' · ')}
                         </p>
+                        {(() => {
+                          const comp = computeFigureCompleteness(f as unknown as Record<string, unknown>, (f.works || []).length);
+                          const score = typeof f.completeness_score === 'number' && f.completeness_score > 0 ? f.completeness_score : comp.score;
+                          const missing = Array.isArray(f.missing_fields) && f.missing_fields.length > 0 ? f.missing_fields : comp.missingFields;
+                          return (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px]">
+                              <span
+                                className={`font-semibold tabular-nums ${
+                                  score >= 75 ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'
+                                }`}
+                              >
+                                الاكتمال: {score}%
+                              </span>
+                              {missing.length > 0 && (
+                                <span className="text-ink-muted truncate max-w-xs" title={missing.join('، ')}>
+                                  ناقص: {missing.slice(0, 3).join('، ')}{missing.length > 3 ? ` (+${missing.length - 3})` : ''}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={Boolean(enrichBusyKey)}
+                        onClick={() => void handleEnrichFigure(f, 'missing_only')}
+                        className="h-8 px-2.5 text-[11px] font-semibold hairline bg-surface text-accent hover:border-accent cursor-pointer disabled:opacity-50"
+                        title="استكمال المعلومات والأعمال الناقصة دون حذف الموجود"
+                      >
+                        {enrichBusyKey === `${f.id}:missing_only` ? 'جارٍ...' : 'استكمال النواقص'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(enrichBusyKey)}
+                        onClick={() => void handleEnrichFigure(f, 'works')}
+                        className="h-8 px-2.5 text-[11px] font-semibold hairline bg-surface text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+                      >
+                        {enrichBusyKey === `${f.id}:works` ? 'جارٍ...' : 'الأعمال'}
+                      </button>
+                      {(f.classification_status === 'needs_review' || f.classification_status === 'misc_fallback' || f.primary_category === 'misc') && (
+                        <button
+                          type="button"
+                          disabled={Boolean(enrichBusyKey)}
+                          onClick={() => void handleApproveReview(f)}
+                          className="h-8 px-2.5 text-[11px] font-semibold hairline bg-amber-500/10 text-amber-800 dark:text-amber-200 border-amber-500/35 cursor-pointer disabled:opacity-50"
+                        >
+                          اعتماد التصنيف
+                        </button>
+                      )}
                       {f.status !== 'published' ? (
                         <button
                           type="button"

@@ -117,6 +117,8 @@ export interface DiscoveredPoemCandidate {
   rightsStatus: RightsStatus;
   rightsNote: string;
   suggestedStatus: 'draft' | 'in_review';
+  poemTheme?: string;
+  diwanTitle?: string;
   duplicate?: boolean;
   duplicateReason?: string;
 }
@@ -258,6 +260,9 @@ export function stripPublicPoetFields<T extends Record<string, unknown>>(poet: T
   delete copy.figure_id;
   delete copy.linked_figure_slug;
   delete copy.references_list;
+  delete copy.missing_fields;
+  delete copy.completeness_score;
+  delete copy.identity_reviewed;
   if (copy.extra_info && typeof copy.extra_info === 'object' && !Array.isArray(copy.extra_info)) {
     const cleanExtra: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(copy.extra_info as Record<string, unknown>)) {
@@ -286,6 +291,11 @@ export function stripPublicFigureFields<T extends Record<string, unknown>>(figur
   delete copy.linked_poet_slug;
   delete copy.references_list;
   delete copy.linked_poems_count;
+  delete copy.classification_reason;
+  delete copy.classification_status;
+  delete copy.missing_fields;
+  delete copy.completeness_score;
+  delete copy.identity_reviewed;
   return copy;
 }
 

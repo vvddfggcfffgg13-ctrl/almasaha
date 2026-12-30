@@ -144,6 +144,13 @@ import {
   handleSourcesStatusRequest,
 } from './functions/_shared/encyclopedia/separatedHandlers.ts';
 import {
+  handleEnrichFigureRequest,
+  handleEnrichPoetRequest,
+  handleFiguresTaxonomyRequest,
+  handlePublicWorkDetailRequest,
+  handleReviewFigureRequest,
+} from './functions/_shared/encyclopedia/enrichmentHandlers.ts';
+import {
   handleEditorialStudioBatchesRequest,
   handleEditorialStudioBatchItemActionRequest,
   handleEditorialStudioBatchRunRequest,
@@ -1532,6 +1539,56 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر تحديث أو حذف ملف الشخصية.' });
+    }
+  });
+
+  app.get('/api/figures/taxonomy', async (req, res) => {
+    try {
+      const webRes = await handleFiguresTaxonomyRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل تصنيفات موسوعة الشخصيات.' });
+    }
+  });
+
+  app.post('/api/figures/:id/enrich', async (req, res) => {
+    try {
+      const webRes = await handleEnrichFigureRequest(toWebRequest(req), buildRuntimeEnv(), req.params.id);
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر استكمال بيانات الشخصية.' });
+    }
+  });
+
+  app.patch('/api/figures/:id/review', async (req, res) => {
+    try {
+      const webRes = await handleReviewFigureRequest(toWebRequest(req), buildRuntimeEnv(), req.params.id);
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث مراجعة الشخصية.' });
+    }
+  });
+
+  app.post('/api/poets/:id/enrich', async (req, res) => {
+    try {
+      const webRes = await handleEnrichPoetRequest(toWebRequest(req), buildRuntimeEnv(), req.params.id);
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر استكمال بيانات الشاعر.' });
+    }
+  });
+
+  app.get('/api/works/:ownerType/:id', async (req, res) => {
+    try {
+      const webRes = await handlePublicWorkDetailRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.ownerType,
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل ملف العمل.' });
     }
   });
 

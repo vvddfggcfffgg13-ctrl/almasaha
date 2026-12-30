@@ -189,6 +189,7 @@ export function PoemsDiscoveryPanel({ poets }: PoemsDiscoveryPanelProps) {
                       {[
                         p.poetName,
                         p.poemType,
+                        p.poemTheme && p.poemTheme !== 'غير مصنفة' ? `التصنيف: ${p.poemTheme}` : '',
                         p.hasFullText ? 'يتوفر نص كامل مفتوح' : 'دون نص كامل (ستُسجّل للمراجعة)',
                         `المصدر الداخلي: ${p.sourceName}`,
                       ]

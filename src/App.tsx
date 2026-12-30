@@ -20,6 +20,7 @@ import { PoetsPage } from './pages/PoetsPage';
 import { PoetProfilePage } from './pages/PoetProfilePage';
 import { FiguresPage } from './pages/FiguresPage';
 import { FigureProfilePage } from './pages/FigureProfilePage';
+import { WorkDetailPage } from './pages/WorkDetailPage';
 import { SubmitPoemPage } from './pages/SubmitPoemPage';
 import { AuthorsPage } from './pages/AuthorsPage';
 import { AuthorProfilePage } from './pages/AuthorProfilePage';
@@ -122,6 +123,14 @@ export default function App() {
                           }
                         />
                         <Route
+                          path="/poets/work/:id"
+                          element={
+                            <SectionGuard controlId="poets" sectionName="موسوعة الشعراء">
+                              <WorkDetailPage ownerType="poet" />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
                           path="/poet/:slug"
                           element={
                             <SectionGuard controlId="poets" sectionName="موسوعة الشعراء">
@@ -134,6 +143,30 @@ export default function App() {
                           element={
                             <SectionGuard controlId="figures" sectionName="موسوعة الشخصيات">
                               <FiguresPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/figures/category/:mainId"
+                          element={
+                            <SectionGuard controlId="figures" sectionName="موسوعة الشخصيات">
+                              <FiguresPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/figures/category/:mainId/:subId"
+                          element={
+                            <SectionGuard controlId="figures" sectionName="موسوعة الشخصيات">
+                              <FiguresPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/figures/work/:id"
+                          element={
+                            <SectionGuard controlId="figures" sectionName="موسوعة الشخصيات">
+                              <WorkDetailPage ownerType="figure" />
                             </SectionGuard>
                           }
                         />
