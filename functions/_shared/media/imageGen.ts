@@ -1,22 +1,34 @@
 /**
  * ALMASAHA AI Image Generation & Editing Service (Founder-only via API handlers).
  *
- * Uses the modern `@google/genai` SDK via Interactions API (`ai.interactions.create`):
- *   - Default model: `gemini-3.1-flash-lite-image`
- *   - High-quality model: `gemini-nano-banana-3` (1K / 2K / 4K)
+ * Supports BOTH:
+ *   1. Cloudflare Workers AI — `@cf/black-forest-labs/flux-1-schnell` (server-only env vars)
+ *   2. Google Gemini — `gemini-3.1-flash-lite-image` & `gemini-nano-banana-3`
  *
  * STRICT CLEAN-IMAGE GUARANTEE:
  *   Every generated image is explicitly instructed to be a clean standalone photograph
- *   or artwork — NO text inside image, NO headlines, NO news cards, NO logos,
+ *   or artwork — NO text inside image, NO Arabic headlines, NO news cards, NO logos,
  *   NO frames, NO borders, NO watermarks, NO poster templates.
+ *   Arabic headlines are always overlaid programmatically via Cover Studio.
  *
- * HONESTY GUARANTEE:
- *   Never returns simulated, stock, or fake placeholder images when API key is missing
- *   or upstream generation fails.
+ * HONESTY & SEPARATION GUARANTEE:
+ *   - Never routes image generation requests to text models.
+ *   - Never returns simulated, stock, or fake placeholder images when credentials are missing.
+ *   - Always marks generated images with `rightsCategory: 'ai_generated'` and disclosureLabel.
  */
 
 import { GoogleGenAI } from '@google/genai';
 import { resolveCredentialChain, type VaultAuthContext } from '../ai/vault.ts';
+import {
+  CLOUDFLARE_DEFAULT_IMAGE_MODEL,
+  CLOUDFLARE_IMAGE_MODEL_META,
+  CloudflareAiError,
+  getCloudflareAiConfig,
+  readAiRoutingPrefs,
+  recordProviderOutcome,
+  runCloudflareImageGeneration,
+  sanitizeCloudflareError,
+} from '../ai/cloudflare.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import type {
   AiGeneratedImageResult,
@@ -28,11 +40,19 @@ import type {
   AiImageType,
 } from '../../../src/lib/mediaStudioTypes.ts';
 
+const DISCLOSURE_LABEL =
+  'صورة مولّدة بالذكاء الاصطناعي (ليست توثيقاً فوتوغرافياً لحدث واقعي)';
+
 const IMAGE_MODELS: AiImageConfigStatus['supportedModels'] = [
   {
+    ...CLOUDFLARE_IMAGE_MODEL_META,
+    provider: 'cloudflare',
+  },
+  {
     id: 'gemini-3.1-flash-lite-image',
-    label: 'Gemini 3.1 Flash Lite Image (افتراضي)',
+    label: 'Gemini 3.1 Flash Lite Image',
     description: 'سريع ومتوازن لتوليد وتحرير الصور التحريرية النظيفة بجودة عالية.',
+    provider: 'gemini',
     paidKeyRequired: true,
     supportsSizes: ['1K'],
   },
@@ -40,6 +60,7 @@ const IMAGE_MODELS: AiImageConfigStatus['supportedModels'] = [
     id: 'gemini-nano-banana-3',
     label: 'Gemini Nano Banana 3 (فائق الدقة)',
     description: 'جودة احترافية أعلى مع دعم دقة 1K و2K و4K ومشاهد فوتوغرافية معقّدة.',
+    provider: 'gemini',
     paidKeyRequired: true,
     supportsSizes: ['1K', '2K', '4K'],
   },
@@ -83,7 +104,7 @@ export async function resolveImageGenCredential(
     const geminiCred = chain.find((c) => c.provider === 'gemini' && c.apiKey?.trim());
     if (geminiCred?.apiKey) return { apiKey: geminiCred.apiKey.trim(), source: 'vault' };
   } catch {
-    // Vault may be empty or unreachable; fall through to honest missing-key response
+    // Vault may be empty or unreachable
   }
 
   return { apiKey: null, source: 'none' };
@@ -93,16 +114,53 @@ export async function getAiImageConfigStatus(
   env: AiRuntimeEnv & { NEWS_GEMINI_API_KEY?: string },
   vaultAuth?: VaultAuthContext
 ): Promise<AiImageConfigStatus> {
-  const cred = await resolveImageGenCredential(env, vaultAuth);
+  const cfCfg = getCloudflareAiConfig(env);
+  const geminiCred = await resolveImageGenCredential(env, vaultAuth);
+  const routing = await readAiRoutingPrefs(env).catch(() => null);
+  const preferred = routing?.imageProvider === 'gemini' ? 'gemini' : 'cloudflare';
+
+  let activeProvider: 'cloudflare' | 'gemini' | 'none' = 'none';
+  let source: AiImageConfigStatus['source'] = 'none';
+  let defaultModel: AiImageModelId = CLOUDFLARE_DEFAULT_IMAGE_MODEL;
+
+  if (preferred === 'cloudflare' && cfCfg.configured) {
+    activeProvider = 'cloudflare';
+    source = 'env_cloudflare';
+    defaultModel = CLOUDFLARE_DEFAULT_IMAGE_MODEL;
+  } else if (preferred === 'gemini' && geminiCred.apiKey) {
+    activeProvider = 'gemini';
+    source = geminiCred.source;
+    defaultModel = 'gemini-3.1-flash-lite-image';
+  } else if (cfCfg.configured) {
+    activeProvider = 'cloudflare';
+    source = 'env_cloudflare';
+    defaultModel = CLOUDFLARE_DEFAULT_IMAGE_MODEL;
+  } else if (geminiCred.apiKey) {
+    activeProvider = 'gemini';
+    source = geminiCred.source;
+    defaultModel = 'gemini-3.1-flash-lite-image';
+  }
+
+  const configured = cfCfg.configured || Boolean(geminiCred.apiKey);
+  const note =
+    activeProvider === 'cloudflare' && geminiCred.apiKey
+      ? 'Cloudflare Workers AI (FLUX.1 Schnell) وGoogle Gemini متصلان لتوليد الصور النظيفة مع تبديل تلقائي بين نماذج الصور فقط.'
+      : activeProvider === 'cloudflare'
+      ? 'Cloudflare Workers AI (FLUX.1 Schnell) متصل على الخادم لتوليد الصور النظيفة. لتفعيل تعديل الصور بالذكاء الاصطناعي أضف GEMINI_API_KEY.'
+      : activeProvider === 'gemini'
+      ? 'مفتاح Gemini متصل على الخادم لتوليد الصور. يمكنك أيضاً إضافة CLOUDFLARE_ACCOUNT_ID وCLOUDFLARE_API_TOKEN لتفعيل FLUX.1 Schnell.'
+      : 'لا يوجد مزوّد توليد صور مفعّل على الخادم حالياً. أضف CLOUDFLARE_ACCOUNT_ID وCLOUDFLARE_API_TOKEN (لـ FLUX.1 Schnell) أو GEMINI_API_KEY (يفضّل خطة مدفوعة).';
+
   return {
-    configured: Boolean(cred.apiKey),
-    source: cred.source,
-    defaultModel: 'gemini-3.1-flash-lite-image',
+    configured,
+    source,
+    defaultModel,
+    activeProvider,
+    cloudflareConfigured: cfCfg.configured,
+    geminiConfigured: Boolean(geminiCred.apiKey),
     supportedModels: IMAGE_MODELS,
-    envVarName: 'GEMINI_API_KEY',
-    note: cred.apiKey
-      ? 'مفتاح Gemini متصل على الخادم. ملاحظة: نماذج توليد الصور تتطلب مفتاحاً مفعّلاً بالفوترة (Paid Tier) في Google AI Studio.'
-      : 'مفتاح Gemini غير مضاف حالياً على الخادم. أضف GEMINI_API_KEY في متغيرات البيئة/Secrets (يفضّل خطة مدفوعة) لتفعيل توليد الصور الحقيقي.',
+    envVarName: 'CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN / GEMINI_API_KEY',
+    note,
   };
 }
 
@@ -138,17 +196,21 @@ export function buildCleanImagePrompt(req: AiImageGenerationRequest): string {
     parts.push('Realism: tasteful fine-art stylized editorial interpretation.');
   }
 
+  if (req.aspectRatio && SUPPORTED_ASPECTS.has(req.aspectRatio)) {
+    parts.push(`Composition framing hint: ${req.aspectRatio} aspect ratio.`);
+  }
+
   parts.push(CLEAN_IMAGE_SUFFIX);
   return parts.join('\n');
 }
 
-function sanitizeKeyError(msg: string, secret: string): string {
+function sanitizeKeyError(msg: string, secret: string, env?: AiRuntimeEnv): string {
   let clean = msg || 'فشل توليد الصورة.';
   if (secret && secret.length > 6) {
     clean = clean.split(secret).join('[REDACTED]');
   }
   clean = clean.replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]');
-  return clean.slice(0, 420);
+  return sanitizeCloudflareError(clean, env).slice(0, 420);
 }
 
 function parseDataUrl(dataUrl: string): { mimeType: string; base64: string } | null {
@@ -158,82 +220,129 @@ function parseDataUrl(dataUrl: string): { mimeType: string; base64: string } | n
   return { mimeType, base64: m[2] };
 }
 
-export async function generateOrEditAiImages(
-  req: AiImageGenerationRequest,
-  env: AiRuntimeEnv & { NEWS_GEMINI_API_KEY?: string },
-  vaultAuth?: VaultAuthContext
-): Promise<AiImageGenerationResponse> {
-  const model: AiImageModelId =
-    req.model === 'gemini-nano-banana-3' ? 'gemini-nano-banana-3' : 'gemini-3.1-flash-lite-image';
-  const aspectRatio: AiImageAspectRatio =
-    req.aspectRatio && SUPPORTED_ASPECTS.has(req.aspectRatio) ? req.aspectRatio : '16:9';
-  const imageType: AiImageType = req.imageType || 'photorealistic';
-  const count = Math.max(1, Math.min(4, Number(req.count || 1)));
-  const promptUsed = buildCleanImagePrompt(req);
+function isCloudflareImageModel(model?: string): boolean {
+  return model === CLOUDFLARE_DEFAULT_IMAGE_MODEL;
+}
 
-  if (!req.prompt?.trim() && !req.contentContext?.title?.trim()) {
+async function generateWithCloudflareFlux(params: {
+  env: AiRuntimeEnv;
+  promptUsed: string;
+  count: number;
+  aspectRatio: AiImageAspectRatio;
+  imageType: AiImageType;
+  steps?: number;
+  seed?: number;
+}): Promise<AiImageGenerationResponse> {
+  const settled = await Promise.allSettled(
+    Array.from({ length: params.count }, async (_, idx): Promise<AiGeneratedImageResult> => {
+      const variationPrompt =
+        params.count > 1
+          ? `${params.promptUsed}\nVariation #${idx + 1}: distinct photographic framing and subtle lighting nuance.`
+          : params.promptUsed;
+      const res = await runCloudflareImageGeneration({
+        env: params.env,
+        prompt: variationPrompt,
+        model: CLOUDFLARE_DEFAULT_IMAGE_MODEL,
+        steps: params.steps,
+        seed: typeof params.seed === 'number' ? params.seed + idx : undefined,
+      });
+      return {
+        id: `cfimg_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
+        dataUrl: res.dataUrl,
+        mimeType: res.mimeType,
+        model: CLOUDFLARE_DEFAULT_IMAGE_MODEL,
+        promptUsed: params.promptUsed,
+        aspectRatio: params.aspectRatio,
+        imageType: params.imageType,
+        createdAt: new Date().toISOString(),
+        rightsCategory: 'ai_generated',
+        disclosureLabel: DISCLOSURE_LABEL,
+      };
+    })
+  );
+
+  const images: AiGeneratedImageResult[] = [];
+  const errors: string[] = [];
+  for (const s of settled) {
+    if (s.status === 'fulfilled') images.push(s.value);
+    else {
+      const msg =
+        s.reason instanceof CloudflareAiError
+          ? s.reason.message
+          : sanitizeCloudflareError(
+              s.reason instanceof Error ? s.reason.message : String(s.reason),
+              params.env
+            );
+      errors.push(msg);
+    }
+  }
+
+  if (images.length === 0) {
     return {
       ok: false,
       images: [],
-      promptUsed,
-      modelUsed: model,
-      error: 'يرجى إدخال وصف الصورة أو توفير عنوان/محتوى المادة لتوليد الصورة.',
+      promptUsed: params.promptUsed,
+      modelUsed: CLOUDFLARE_DEFAULT_IMAGE_MODEL,
+      providerUsed: 'cloudflare',
+      error: errors[0] || 'تعذّر توليد الصورة عبر Cloudflare Workers AI.',
     };
   }
 
-  const cred = await resolveImageGenCredential(env, vaultAuth);
-  if (!cred.apiKey) {
-    return {
-      ok: false,
-      images: [],
-      promptUsed,
-      modelUsed: model,
-      missingKey: true,
-      requiresPaidKey: true,
-      error:
-        'مفتاح Gemini لتوليد الصور غير مضاف على الخادم بعد. أضف GEMINI_API_KEY (مفتاح مفعّل بالفوترة في Google AI Studio) عبر متغيرات البيئة/Secrets لتفعيل التوليد الفعلي.',
-    };
-  }
+  return {
+    ok: true,
+    images,
+    promptUsed: params.promptUsed,
+    modelUsed: CLOUDFLARE_DEFAULT_IMAGE_MODEL,
+    providerUsed: 'cloudflare',
+    ...(errors.length > 0
+      ? { error: `تم توليد ${images.length} من ${params.count} صورة. فشل الباقي: ${errors[0]}` }
+      : {}),
+  };
+}
 
+async function generateWithGeminiImage(params: {
+  apiKey: string;
+  env: AiRuntimeEnv;
+  model: 'gemini-3.1-flash-lite-image' | 'gemini-nano-banana-3';
+  req: AiImageGenerationRequest;
+  promptUsed: string;
+  aspectRatio: AiImageAspectRatio;
+  imageType: AiImageType;
+  count: number;
+  parsedSource: { mimeType: string; base64: string } | null;
+}): Promise<AiImageGenerationResponse> {
   const ai = new GoogleGenAI({
-    apiKey: cred.apiKey,
+    apiKey: params.apiKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 
-  const parsedSource = req.mode === 'edit' && req.sourceImageDataUrl ? parseDataUrl(req.sourceImageDataUrl) : null;
-  if (req.mode === 'edit' && !parsedSource) {
-    return {
-      ok: false,
-      images: [],
-      promptUsed,
-      modelUsed: model,
-      error: 'صورة المصدر غير صالحة لوضع التعديل (يُشترط PNG/JPEG/WebP بصيغة data URL).',
-    };
-  }
-
   const responseFormat: Record<string, unknown> = {
     type: 'image',
-    aspect_ratio: aspectRatio,
+    aspect_ratio: params.aspectRatio,
   };
-  if (model === 'gemini-nano-banana-3' && req.imageSize && ['1K', '2K', '4K'].includes(req.imageSize)) {
-    responseFormat.image_size = req.imageSize;
+  if (
+    params.model === 'gemini-nano-banana-3' &&
+    params.req.imageSize &&
+    ['1K', '2K', '4K'].includes(params.req.imageSize)
+  ) {
+    responseFormat.image_size = params.req.imageSize;
   }
 
   const generateSingle = async (idx: number): Promise<AiGeneratedImageResult> => {
-    const inputPayload = parsedSource
+    const inputPayload = params.parsedSource
       ? [
-          { type: 'image' as const, data: parsedSource.base64, mime_type: parsedSource.mimeType },
+          { type: 'image' as const, data: params.parsedSource.base64, mime_type: params.parsedSource.mimeType },
           {
             type: 'text' as const,
-            text: `Edit this image carefully according to this instruction while preserving other elements as much as possible: ${req.prompt.trim()}\n${CLEAN_IMAGE_SUFFIX}`,
+            text: `Edit this image carefully according to this instruction while preserving other elements as much as possible: ${params.req.prompt.trim()}\n${CLEAN_IMAGE_SUFFIX}`,
           },
         ]
-      : count > 1
-      ? `${promptUsed}\nVariation #${idx + 1}: distinct photographic framing and subtle lighting nuance.`
-      : promptUsed;
+      : params.count > 1
+      ? `${params.promptUsed}\nVariation #${idx + 1}: distinct photographic framing and subtle lighting nuance.`
+      : params.promptUsed;
 
     const interaction = await ai.interactions.create({
-      model,
+      model: params.model,
       input: inputPayload,
       response_format: responseFormat as never,
       store: false,
@@ -266,25 +375,25 @@ export async function generateOrEditAiImages(
       id: `aigen_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
       dataUrl: `data:${mime};base64,${b64}`,
       mimeType: mime,
-      model,
-      promptUsed,
-      aspectRatio,
-      imageType,
+      model: params.model,
+      promptUsed: params.promptUsed,
+      aspectRatio: params.aspectRatio,
+      imageType: params.imageType,
       createdAt: new Date().toISOString(),
       rightsCategory: 'ai_generated',
-      disclosureLabel: 'صورة مولّدة بالذكاء الاصطناعي (ليست توثيقاً فوتوغرافياً لحدث واقعي)',
+      disclosureLabel: DISCLOSURE_LABEL,
     };
   };
 
   try {
     const settled = await Promise.allSettled(
-      Array.from({ length: count }, (_, idx) => generateSingle(idx))
+      Array.from({ length: params.count }, (_, idx) => generateSingle(idx))
     );
     const images: AiGeneratedImageResult[] = [];
     const errors: string[] = [];
     for (const s of settled) {
       if (s.status === 'fulfilled') images.push(s.value);
-      else errors.push(sanitizeKeyError(s.reason instanceof Error ? s.reason.message : String(s.reason), cred.apiKey));
+      else errors.push(sanitizeKeyError(s.reason instanceof Error ? s.reason.message : String(s.reason), params.apiKey, params.env));
     }
 
     if (images.length === 0) {
@@ -293,11 +402,12 @@ export async function generateOrEditAiImages(
       return {
         ok: false,
         images: [],
-        promptUsed,
-        modelUsed: model,
+        promptUsed: params.promptUsed,
+        modelUsed: params.model,
+        providerUsed: 'gemini',
         requiresPaidKey: isQuotaOrBilling,
         error: isQuotaOrBilling
-          ? `رفضت خدمة Gemini توليد الصورة (${combinedErr}). تأكد أن المفتاح مفعّل بالفوترة (Paid Tier) وله صلاحية الوصول إلى ${model}.`
+          ? `رفضت خدمة Gemini توليد الصورة (${combinedErr}). تأكد أن المفتاح مفعّل بالفوترة (Paid Tier) وله صلاحية الوصول إلى ${params.model}.`
           : combinedErr,
       };
     }
@@ -305,17 +415,198 @@ export async function generateOrEditAiImages(
     return {
       ok: true,
       images,
-      promptUsed,
-      modelUsed: model,
-      ...(errors.length > 0 ? { error: `تم توليد ${images.length} من ${count} صورة. فشل الباقي: ${errors[0]}` } : {}),
+      promptUsed: params.promptUsed,
+      modelUsed: params.model,
+      providerUsed: 'gemini',
+      ...(errors.length > 0
+        ? { error: `تم توليد ${images.length} من ${params.count} صورة. فشل الباقي: ${errors[0]}` }
+        : {}),
     };
   } catch (err) {
     return {
       ok: false,
       images: [],
-      promptUsed,
-      modelUsed: model,
-      error: sanitizeKeyError(err instanceof Error ? err.message : String(err), cred.apiKey),
+      promptUsed: params.promptUsed,
+      modelUsed: params.model,
+      providerUsed: 'gemini',
+      error: sanitizeKeyError(err instanceof Error ? err.message : String(err), params.apiKey, params.env),
     };
   }
+}
+
+export async function generateOrEditAiImages(
+  req: AiImageGenerationRequest,
+  env: AiRuntimeEnv & { NEWS_GEMINI_API_KEY?: string },
+  vaultAuth?: VaultAuthContext
+): Promise<AiImageGenerationResponse> {
+  const aspectRatio: AiImageAspectRatio =
+    req.aspectRatio && SUPPORTED_ASPECTS.has(req.aspectRatio) ? req.aspectRatio : '16:9';
+  const imageType: AiImageType = req.imageType || 'photorealistic';
+  const count = Math.max(1, Math.min(4, Number(req.count || 1)));
+  const promptUsed = buildCleanImagePrompt(req);
+
+  const cfCfg = getCloudflareAiConfig(env);
+  const geminiCred = await resolveImageGenCredential(env, vaultAuth);
+  const routing = await readAiRoutingPrefs(env).catch(() => null);
+  const allowFallback = routing?.autoFallback !== false;
+
+  const explicitModel = req.model;
+  const geminiModel: 'gemini-3.1-flash-lite-image' | 'gemini-nano-banana-3' =
+    explicitModel === 'gemini-nano-banana-3' ? 'gemini-nano-banana-3' : 'gemini-3.1-flash-lite-image';
+
+  // Determine strict image-model execution order (NEVER route image tasks to text models!)
+  let primaryProvider: 'cloudflare' | 'gemini';
+  if (req.mode === 'edit') {
+    // FLUX.1 Schnell is text-to-image; image editing uses Gemini image models exclusively
+    primaryProvider = 'gemini';
+  } else if (isCloudflareImageModel(explicitModel)) {
+    primaryProvider = 'cloudflare';
+  } else if (explicitModel === 'gemini-3.1-flash-lite-image' || explicitModel === 'gemini-nano-banana-3') {
+    primaryProvider = 'gemini';
+  } else {
+    primaryProvider = routing?.imageProvider === 'gemini' ? 'gemini' : 'cloudflare';
+  }
+
+  const defaultReportedModel: AiImageModelId =
+    primaryProvider === 'cloudflare' ? CLOUDFLARE_DEFAULT_IMAGE_MODEL : geminiModel;
+
+  if (!req.prompt?.trim() && !req.contentContext?.title?.trim()) {
+    return {
+      ok: false,
+      images: [],
+      promptUsed,
+      modelUsed: defaultReportedModel,
+      providerUsed: primaryProvider,
+      error: 'يرجى إدخال وصف الصورة أو توفير عنوان/محتوى المادة لتوليد الصورة.',
+    };
+  }
+
+  const parsedSource = req.mode === 'edit' && req.sourceImageDataUrl ? parseDataUrl(req.sourceImageDataUrl) : null;
+  if (req.mode === 'edit' && !parsedSource) {
+    return {
+      ok: false,
+      images: [],
+      promptUsed,
+      modelUsed: geminiModel,
+      providerUsed: 'gemini',
+      error: 'صورة المصدر غير صالحة لوضع التعديل (يُشترط PNG/JPEG/WebP بصيغة data URL).',
+    };
+  }
+
+  if (req.mode === 'edit' && !geminiCred.apiKey) {
+    return {
+      ok: false,
+      images: [],
+      promptUsed,
+      modelUsed: geminiModel,
+      providerUsed: 'gemini',
+      missingKey: true,
+      requiresPaidKey: true,
+      error:
+        'تعديل صورة موجودة يتطلب GEMINI_API_KEY مفعّلاً على الخادم (نموذج FLUX.1 Schnell مخصّص لتوليد الصور الجديدة من النص).',
+    };
+  }
+
+  if (!cfCfg.configured && !geminiCred.apiKey) {
+    return {
+      ok: false,
+      images: [],
+      promptUsed,
+      modelUsed: defaultReportedModel,
+      providerUsed: primaryProvider,
+      missingKey: true,
+      requiresPaidKey: true,
+      error:
+        'لا يوجد مزوّد توليد صور مفعّل على الخادم بعد. أضف CLOUDFLARE_ACCOUNT_ID وCLOUDFLARE_API_TOKEN (لـ FLUX.1 Schnell) أو GEMINI_API_KEY (يفضّل خطة مدفوعة) في متغيرات البيئة.',
+    };
+  }
+
+  const startMs = Date.now();
+  const tryCloudflare = () =>
+    generateWithCloudflareFlux({
+      env,
+      promptUsed,
+      count,
+      aspectRatio,
+      imageType,
+      steps: req.steps,
+      seed: req.seed,
+    });
+  const tryGemini = () =>
+    generateWithGeminiImage({
+      apiKey: geminiCred.apiKey!,
+      env,
+      model: geminiModel,
+      req,
+      promptUsed,
+      aspectRatio,
+      imageType,
+      count,
+      parsedSource,
+    });
+
+  let finalRes: AiImageGenerationResponse;
+  if (primaryProvider === 'cloudflare') {
+    if (cfCfg.configured) {
+      finalRes = await tryCloudflare();
+      if (!finalRes.ok && allowFallback && geminiCred.apiKey && req.mode !== 'edit') {
+        const fbRes = await tryGemini();
+        if (fbRes.ok) {
+          finalRes = { ...fbRes, fallbackUsed: true };
+        }
+      }
+    } else if (allowFallback && geminiCred.apiKey) {
+      finalRes = { ...(await tryGemini()), fallbackUsed: true };
+    } else {
+      finalRes = {
+        ok: false,
+        images: [],
+        promptUsed,
+        modelUsed: CLOUDFLARE_DEFAULT_IMAGE_MODEL,
+        providerUsed: 'cloudflare',
+        missingKey: true,
+        error: cfCfg.warningAr || 'متغيرات Cloudflare Workers AI غير مضبوطة على الخادم.',
+      };
+    }
+  } else {
+    if (geminiCred.apiKey) {
+      finalRes = await tryGemini();
+      if (!finalRes.ok && allowFallback && cfCfg.configured && req.mode !== 'edit') {
+        const fbRes = await tryCloudflare();
+        if (fbRes.ok) {
+          finalRes = { ...fbRes, fallbackUsed: true };
+        }
+      }
+    } else if (allowFallback && cfCfg.configured && req.mode !== 'edit') {
+      finalRes = { ...(await tryCloudflare()), fallbackUsed: true };
+    } else {
+      finalRes = {
+        ok: false,
+        images: [],
+        promptUsed,
+        modelUsed: geminiModel,
+        providerUsed: 'gemini',
+        missingKey: true,
+        requiresPaidKey: true,
+        error: 'مفتاح Gemini لتوليد الصور غير مضاف على الخادم بعد.',
+      };
+    }
+  }
+
+  await recordProviderOutcome(
+    env,
+    'image',
+    {
+      ok: finalRes.ok,
+      at: new Date().toISOString(),
+      provider: finalRes.providerUsed || primaryProvider,
+      model: finalRes.modelUsed,
+      latencyMs: Date.now() - startMs,
+      error: finalRes.ok ? null : finalRes.error || null,
+      fallbackUsed: Boolean(finalRes.fallbackUsed),
+    },
+    vaultAuth
+  ).catch(() => {});
+
+  return finalRes;
 }

@@ -28,6 +28,11 @@ import {
   type StoredAiKeyRecord,
 } from './types.ts';
 import { sanitizeProviderErrorText } from './providers.ts';
+import {
+  CLOUDFLARE_DEFAULT_IMAGE_MODEL,
+  getCloudflareAiConfig,
+  readAiRoutingPrefs,
+} from './cloudflare.ts';
 
 const KV_VAULT_KEY = 'almasaha:ai_vault:v1';
 const KV_PUBLIC_FLAGS_KEY = 'almasaha:ai_public_flags:v1';
@@ -653,12 +658,19 @@ function toPublicKey(
 }
 
 function getEnvFallbacks(env: AiRuntimeEnv): EnvFallbackStatus[] {
+  const cf = getCloudflareAiConfig(env);
   return [
     {
       provider: 'gemini',
       model: getDefaultModel('gemini'),
       envVar: 'GEMINI_API_KEY',
       configured: Boolean((env.GEMINI_API_KEY ?? '').trim()),
+    },
+    {
+      provider: 'cloudflare',
+      model: getDefaultModel('cloudflare'),
+      envVar: 'CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN',
+      configured: cf.configured,
     },
     {
       provider: 'openrouter',
@@ -743,12 +755,22 @@ export async function getPublicAiConfig(
     );
   }
 
+  const cfCfg = getCloudflareAiConfig(env);
+  const routing = await readAiRoutingPrefs(env).catch(() => null);
+
   const hasGeminiVaultKey = vault.keys.some((k) => k.provider === 'gemini');
   const hasGeminiEnvKey = envFallbacks.some((f) => f.provider === 'gemini' && f.configured);
-  if (!hasGeminiVaultKey && !hasGeminiEnvKey) {
+  if (!hasGeminiVaultKey && !hasGeminiEnvKey && !cfCfg.configured) {
     warnings.push(
-      'مفتاح Google Gemini (GEMINI_API_KEY) غير مضبوط حالياً. أضف المفتاح من النموذج أدناه أو اضبط المتغير GEMINI_API_KEY يدوياً في بيئة الخادم.'
+      'مفتاح Google Gemini (GEMINI_API_KEY) ومتغيرات Cloudflare Workers AI غير مضبوطة حالياً. أضف مفتاح Gemini أدناه أو اضبط CLOUDFLARE_ACCOUNT_ID و CLOUDFLARE_API_TOKEN في بيئة الخادم.'
     );
+  } else if (!hasGeminiVaultKey && !hasGeminiEnvKey) {
+    warnings.push(
+      'مفتاح Google Gemini (GEMINI_API_KEY) غير مضبوط حالياً. يعمل Cloudflare Workers AI حالياً؛ أضف مفتاح Gemini للتبديل التلقائي والنسخ الاحتياطي.'
+    );
+  }
+  if (!cfCfg.configured && cfCfg.warningAr) {
+    warnings.push(cfCfg.warningAr);
   }
 
   const visibleKeys = sortKeysByPriority(vault.keys.filter((k) => isValidProvider(k.provider)));
@@ -804,6 +826,14 @@ export async function getPublicAiConfig(
     envFallbacks,
     providers: AI_PROVIDER_CATALOG,
     warnings,
+    cloudflareStatus: {
+      configured: cfCfg.configured,
+      missingVars: cfCfg.missingVars,
+      defaultTextModel: routing?.cloudflareTextModel || getDefaultModel('cloudflare'),
+      defaultImageModel: CLOUDFLARE_DEFAULT_IMAGE_MODEL,
+      warningAr: cfCfg.warningAr,
+    },
+    routing: routing ?? undefined,
   };
 }
 
@@ -945,12 +975,33 @@ export async function resolveCredentialChain(
     }
   }
 
-  const envMap: Array<{ provider: AiProviderId; key: string; label: string }> = [
+  const cfCfg = getCloudflareAiConfig(env);
+  const routing = await readAiRoutingPrefs(env).catch(() => null);
+  const cfTextModel = routing?.cloudflareTextModel || getDefaultModel('cloudflare');
+
+  const envMap: Array<{
+    provider: AiProviderId;
+    key: string;
+    label: string;
+    model?: string;
+    cloudflareAccountId?: string;
+  }> = [
     {
       provider: 'gemini',
       key: (env.GEMINI_API_KEY ?? '').trim(),
       label: 'مفتاح الخادم الافتراضي (Gemini)',
     },
+    ...(cfCfg.configured
+      ? [
+          {
+            provider: 'cloudflare' as AiProviderId,
+            key: cfCfg.apiToken,
+            label: 'Cloudflare Workers AI (متغيرات الخادم)',
+            model: cfTextModel,
+            cloudflareAccountId: cfCfg.accountId,
+          },
+        ]
+      : []),
     {
       provider: 'openrouter',
       key: (env.OPENROUTER_API_KEY ?? '').trim(),
@@ -969,12 +1020,35 @@ export async function resolveCredentialChain(
       keyId: null,
       label: item.label,
       provider: item.provider,
-      model: getDefaultModel(item.provider),
+      model: item.model || getDefaultModel(item.provider),
       apiKey: item.key,
+      ...(item.cloudflareAccountId ? { cloudflareAccountId: item.cloudflareAccountId } : {}),
     });
   }
 
-  return { chain, policy, decryptionFailures };
+  // Respect founder's unified text provider preference (without deleting any Gemini/OpenRouter keys!)
+  const preferredText =
+    routing?.textProvider === 'cloudflare'
+      ? 'cloudflare'
+      : routing?.textProvider === 'gemini'
+      ? 'gemini'
+      : routing?.defaultProvider === 'cloudflare'
+      ? 'cloudflare'
+      : null;
+
+  let finalChain = chain;
+  if (preferredText) {
+    const preferredItems = chain.filter((c) => c.provider === preferredText);
+    const restItems = chain.filter((c) => c.provider !== preferredText);
+    if (preferredItems.length > 0) {
+      finalChain =
+        routing?.autoFallback === false ? preferredItems : [...preferredItems, ...restItems];
+    }
+  } else if (routing?.autoFallback === false && chain.length > 1) {
+    finalChain = [chain[0]];
+  }
+
+  return { chain: finalChain, policy, decryptionFailures };
 }
 
 export async function resolveActiveCredential(

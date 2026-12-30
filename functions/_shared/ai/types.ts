@@ -1,4 +1,4 @@
-export type AiProviderId = 'gemini' | 'openrouter';
+export type AiProviderId = 'gemini' | 'openrouter' | 'cloudflare';
 
 export type AiContentTaskType =
   | 'article'
@@ -169,6 +169,37 @@ export const AI_PROVIDER_CATALOG: AiProviderCatalogEntry[] = [
       },
     ],
   },
+  {
+    id: 'cloudflare',
+    label: 'Cloudflare Workers AI',
+    shortLabel: 'Cloudflare AI',
+    description: 'نماذج سحابية سريعة للنصوص العربية والتحليل والصور عبر Cloudflare (تُضبط بيانات الاتصال على الخادم فقط).',
+    envKeyName: 'CLOUDFLARE_API_TOKEN',
+    docsUrl: 'https://developers.cloudflare.com/workers-ai/',
+    models: [
+      {
+        id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+        label: 'Llama 3.3 70B Instruct FP8 (موصى به للعربية)',
+        freeTierNote: 'الأقوى للتحرير العربي والمقالات الطويلة والتحليل واستخراج JSON عبر Cloudflare Workers AI.',
+        recommended: true,
+      },
+      {
+        id: '@cf/qwen/qwen2.5-72b-instruct',
+        label: 'Qwen 2.5 72B Instruct (متعدد اللغات)',
+        freeTierNote: 'أداء متميز في اللغة العربية والتلخيص والتدقيق اللغوي والترجمة.',
+      },
+      {
+        id: '@cf/meta/llama-3.1-8b-instruct-fast',
+        label: 'Llama 3.1 8B Instruct Fast (سريع)',
+        freeTierNote: 'سريع واقتصادي للمهام القصيرة والفحص الاحتياطي السريع.',
+      },
+      {
+        id: '@cf/meta/llama-4-scout-17b-16e-instruct',
+        label: 'Llama 4 Scout 17B Instruct',
+        freeTierNote: 'نموذج حديث متوازن السرعة والجودة للمهام التحريرية.',
+      },
+    ],
+  },
 ];
 
 export function getProviderEntry(provider: AiProviderId): AiProviderCatalogEntry | undefined {
@@ -176,7 +207,7 @@ export function getProviderEntry(provider: AiProviderId): AiProviderCatalogEntry
 }
 
 export function isValidProvider(value: unknown): value is AiProviderId {
-  return value === 'gemini' || value === 'openrouter';
+  return value === 'gemini' || value === 'openrouter' || value === 'cloudflare';
 }
 
 export function getDefaultModel(provider: AiProviderId): string {
@@ -202,6 +233,9 @@ export function isAllowedModelForProvider(provider: AiProviderId, modelId: strin
       'gemini-2.0-flash-thinking',
     ]);
     return !deprecated.has(clean.toLowerCase()) && clean.startsWith('gemini-');
+  }
+  if (provider === 'cloudflare') {
+    return /^@cf\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(clean);
   }
   return true;
 }
@@ -312,6 +346,64 @@ export interface AiConfigResponse {
   envFallbacks: EnvFallbackStatus[];
   providers: AiProviderCatalogEntry[];
   warnings: string[];
+  cloudflareStatus?: {
+    configured: boolean;
+    missingVars: string[];
+    defaultTextModel: string;
+    defaultImageModel: string;
+    warningAr: string | null;
+  };
+  routing?: {
+    defaultProvider: 'gemini' | 'cloudflare';
+    textProvider: 'gemini' | 'cloudflare' | 'auto';
+    imageProvider: 'gemini' | 'cloudflare';
+    cloudflareTextModel: string;
+    cloudflareImageModel: '@cf/black-forest-labs/flux-1-schnell';
+    autoFallback: boolean;
+    lastTextOutcome?: {
+      ok: boolean;
+      at: string;
+      provider: AiProviderId;
+      model: string;
+      latencyMs?: number;
+      httpStatus?: number | null;
+      errorCode?: AiErrorCode | null;
+      error?: string | null;
+      fallbackUsed?: boolean;
+    } | null;
+    lastImageOutcome?: {
+      ok: boolean;
+      at: string;
+      provider: AiProviderId;
+      model: string;
+      latencyMs?: number;
+      httpStatus?: number | null;
+      errorCode?: AiErrorCode | null;
+      error?: string | null;
+      fallbackUsed?: boolean;
+    } | null;
+    lastCloudflareTest?: {
+      ok: boolean;
+      at: string;
+      provider: AiProviderId;
+      model: string;
+      latencyMs?: number;
+      httpStatus?: number | null;
+      errorCode?: AiErrorCode | null;
+      error?: string | null;
+    } | null;
+    lastGeminiTest?: {
+      ok: boolean;
+      at: string;
+      provider: AiProviderId;
+      model: string;
+      latencyMs?: number;
+      httpStatus?: number | null;
+      errorCode?: AiErrorCode | null;
+      error?: string | null;
+    } | null;
+    updatedAt: string;
+  };
 }
 
 export interface AiProviderTestAllItem {
@@ -345,6 +437,7 @@ export interface ResolvedActiveCredential {
   provider: AiProviderId;
   model: string;
   apiKey: string;
+  cloudflareAccountId?: string;
 }
 
 export interface AiKvNamespace {
@@ -362,6 +455,8 @@ export interface AiRuntimeEnv {
   VITE_SITE_URL?: string;
   GEMINI_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CLOUDFLARE_API_TOKEN?: string;
   AI_KEY_ENCRYPTION_SECRET?: string;
   AI_CONFIG_KV?: AiKvNamespace;
 }

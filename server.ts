@@ -9,8 +9,10 @@ import {
   handleAiConfigTestAllRequest,
   handleAiConfigTestRequest,
   handleAiModelsVerifyRequest,
+  handleAiRoutingRequest,
   handleAiStatusRequest,
   handleAskAlmasahaRequest,
+  handleCloudflareAiTestRequest,
   handleEditorJobCancelRequest,
   handleEditorJobCreateRequest,
   handleEditorJobGetRequest,
@@ -127,6 +129,8 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     PINTEREST_ACCESS_TOKEN: process.env.PINTEREST_ACCESS_TOKEN,
     YOUTUBE_API_KEY: process.env.YOUTUBE_API_KEY,
     OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+    CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
     AI_KEY_ENCRYPTION_SECRET: process.env.AI_KEY_ENCRYPTION_SECRET,
     NEWS_CRON_SECRET: process.env.NEWS_CRON_SECRET,
   };
@@ -426,6 +430,26 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ error: 'تعذّر التحقق من النماذج المتاحة حالياً.' });
+    }
+  });
+
+  // Founder-only unified AI routing preferences (Cloudflare Workers AI + Gemini)
+  app.all('/api/ai/routing', async (req, res) => {
+    try {
+      const webRes = await handleAiRoutingRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر قراءة أو تحديث تفضيلات توجيه الذكاء الاصطناعي.' });
+    }
+  });
+
+  // Founder-only Cloudflare Workers AI live connection test
+  app.post('/api/ai/cloudflare/test', async (req, res) => {
+    try {
+      const webRes = await handleCloudflareAiTestRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر إتمام اختبار Cloudflare Workers AI.' });
     }
   });
 

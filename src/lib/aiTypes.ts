@@ -1,4 +1,4 @@
-export type AiProviderId = 'gemini' | 'openrouter';
+export type AiProviderId = 'gemini' | 'openrouter' | 'cloudflare';
 
 export type AiContentTaskType =
   | 'article'
@@ -159,6 +159,40 @@ export interface AiConfigResponse {
   envFallbacks: EnvFallbackStatus[];
   providers: AiProviderCatalogEntry[];
   warnings: string[];
+  cloudflareStatus?: {
+    configured: boolean;
+    missingVars: string[];
+    defaultTextModel: string;
+    defaultImageModel: string;
+    warningAr: string | null;
+  };
+  routing?: AiRoutingPrefs;
+}
+
+export interface AiRoutingOutcome {
+  ok: boolean;
+  at: string;
+  provider: AiProviderId;
+  model: string;
+  latencyMs?: number;
+  httpStatus?: number | null;
+  errorCode?: AiErrorCode | null;
+  error?: string | null;
+  fallbackUsed?: boolean;
+}
+
+export interface AiRoutingPrefs {
+  defaultProvider: 'gemini' | 'cloudflare';
+  textProvider: 'gemini' | 'cloudflare' | 'auto';
+  imageProvider: 'gemini' | 'cloudflare';
+  cloudflareTextModel: string;
+  cloudflareImageModel: '@cf/black-forest-labs/flux-1-schnell';
+  autoFallback: boolean;
+  lastTextOutcome?: AiRoutingOutcome | null;
+  lastImageOutcome?: AiRoutingOutcome | null;
+  lastCloudflareTest?: AiRoutingOutcome | null;
+  lastGeminiTest?: AiRoutingOutcome | null;
+  updatedAt: string;
 }
 
 export interface AiKeyTestResponse {
@@ -620,6 +654,37 @@ export const DEFAULT_AI_PROVIDER_CATALOG: AiProviderCatalogEntry[] = [
         label: 'NVIDIA Nemotron 3.5 Lightning (مجاني محدود)',
         freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة.',
         isFree: true,
+      },
+    ],
+  },
+  {
+    id: 'cloudflare',
+    label: 'Cloudflare Workers AI',
+    shortLabel: 'Cloudflare AI',
+    description: 'نماذج سحابية سريعة للنصوص العربية والتحليل والصور عبر Cloudflare (بيانات الاتصال على الخادم فقط).',
+    envKeyName: 'CLOUDFLARE_API_TOKEN',
+    docsUrl: 'https://developers.cloudflare.com/workers-ai/',
+    models: [
+      {
+        id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+        label: 'Llama 3.3 70B Instruct FP8 (موصى به للعربية)',
+        freeTierNote: 'الأقوى للتحرير العربي والمقالات الطويلة والتحليل واستخراج JSON عبر Cloudflare Workers AI.',
+        recommended: true,
+      },
+      {
+        id: '@cf/qwen/qwen2.5-72b-instruct',
+        label: 'Qwen 2.5 72B Instruct (متعدد اللغات)',
+        freeTierNote: 'أداء متميز في اللغة العربية والتلخيص والتدقيق اللغوي والترجمة.',
+      },
+      {
+        id: '@cf/meta/llama-3.1-8b-instruct-fast',
+        label: 'Llama 3.1 8B Instruct Fast (سريع)',
+        freeTierNote: 'سريع واقتصادي للمهام القصيرة والفحص الاحتياطي السريع.',
+      },
+      {
+        id: '@cf/meta/llama-4-scout-17b-16e-instruct',
+        label: 'Llama 4 Scout 17B Instruct',
+        freeTierNote: 'نموذج حديث متوازن السرعة والجودة للمهام التحريرية.',
       },
     ],
   },

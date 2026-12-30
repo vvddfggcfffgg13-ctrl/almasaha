@@ -11,6 +11,7 @@ import type {
   AiModelsVerificationResponse,
   AiProviderId,
   AiProviderTestAllResponse,
+  AiRoutingPrefs,
   AskAlmasahaResponse,
   PublicAiStatusResponse,
   SmartEditorGeneratedDraft,
@@ -421,6 +422,69 @@ export async function verifyAvailableModels(input: {
     throw await buildErrorFromResponse(res, 'تعذّر التحقق من قائمة النماذج المتاحة.');
   }
   return (await res.json()) as AiModelsVerificationResponse;
+}
+
+export async function updateAiRouting(
+  patch: Partial<
+    Pick<
+      AiRoutingPrefs,
+      'defaultProvider' | 'textProvider' | 'imageProvider' | 'cloudflareTextModel' | 'autoFallback'
+    >
+  >
+): Promise<{
+  ok: boolean;
+  routing: AiRoutingPrefs;
+  cloudflareStatus: { configured: boolean; missingVars: string[]; warningAr: string | null };
+  config?: AiConfigResponse;
+}> {
+  const res = await founderFetch('/api/ai/routing', {
+    method: 'PATCH',
+    body: patch,
+    timeoutMs: 15_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر حفظ إعدادات توجيه مزودي الذكاء الاصطناعي.');
+  }
+  return (await res.json()) as {
+    ok: boolean;
+    routing: AiRoutingPrefs;
+    cloudflareStatus: { configured: boolean; missingVars: string[]; warningAr: string | null };
+    config?: AiConfigResponse;
+  };
+}
+
+export async function testCloudflareAiConnection(model?: string): Promise<{
+  ok: boolean;
+  configured: boolean;
+  missingVars: string[];
+  model: string;
+  latencyMs: number;
+  sample?: string;
+  httpStatus?: number | null;
+  errorCode?: string | null;
+  error?: string;
+  config?: AiConfigResponse;
+}> {
+  const res = await founderFetch('/api/ai/cloudflare/test', {
+    method: 'POST',
+    body: model ? { model } : {},
+    timeoutMs: 25_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر اختبار الاتصال مع Cloudflare Workers AI.');
+  }
+  return (await res.json()) as {
+    ok: boolean;
+    configured: boolean;
+    missingVars: string[];
+    model: string;
+    latencyMs: number;
+    sample?: string;
+    httpStatus?: number | null;
+    errorCode?: string | null;
+    error?: string;
+    config?: AiConfigResponse;
+  };
 }
 
 /* ============================================================================

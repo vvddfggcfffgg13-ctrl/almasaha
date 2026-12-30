@@ -599,6 +599,7 @@ async function refineQueriesWithActiveAi(params: {
       provider: cred.provider,
       model: cred.model,
       apiKey: cred.apiKey,
+      cloudflareAccountId: cred.cloudflareAccountId,
       systemInstruction:
         'أنت باحث صور صحفي لمجلة المساحة. أعد فقط 3 عبارات بحث فوتوغرافية دقيقة بالإنجليزية لصور حقيقية (بدون شعارات أو رسومات) مطابقة تماماً للعنوان، كل عبارة في سطر مستقل بدون ترقيم أو شرح.',
       prompt: `العنوان: ${params.title}\nملخص المحتوى: ${(params.contentSnippet || '').slice(0, 350)}`,

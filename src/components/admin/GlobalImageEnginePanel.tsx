@@ -253,7 +253,7 @@ export function GlobalImageEnginePanel({
   const [aiMode, setAiMode] = useState<'freeform' | 'from_content' | 'edit'>(
     initialTitle || initialContent ? 'from_content' : 'freeform'
   );
-  const [aiModel, setAiModel] = useState<AiImageModelId>('gemini-3.1-flash-lite-image');
+  const [aiModel, setAiModel] = useState<AiImageModelId>('@cf/black-forest-labs/flux-1-schnell');
   const [aiPrompt, setAiPrompt] = useState(
     initialTitle ? `صورة تحريرية بصرية صافية ومعبّرة عن: ${initialTitle}` : ''
   );
@@ -545,7 +545,7 @@ export function GlobalImageEnginePanel({
       });
 
       if (!res.ok) {
-        setAiError(res.error || 'تعذّر توليد الصور عبر خدمة Gemini.');
+        setAiError(res.error || 'تعذّر توليد الصور عبر Cloudflare Workers AI أو Gemini.');
         setAiMissingKey(Boolean(res.missingKey));
         setAiRequiresPaidKey(Boolean(res.requiresPaidKey));
         toast(res.error || 'تعذّر توليد الصور.', 'error');
@@ -1568,7 +1568,8 @@ export function GlobalImageEnginePanel({
                   onChange={(e) => setAiModel(e.target.value as AiImageModelId)}
                   className="w-full min-h-[38px] px-2.5 rounded-xl bg-canvas hairline text-xs text-ink"
                 >
-                  <option value="gemini-3.1-flash-lite-image">Gemini 3.1 Flash Lite Image (افتراضي سريع)</option>
+                  <option value="@cf/black-forest-labs/flux-1-schnell">Cloudflare FLUX.1 Schnell (Workers AI — موصى به)</option>
+                  <option value="gemini-3.1-flash-lite-image">Gemini 3.1 Flash Lite Image (سريع / تعديل الصور)</option>
                   <option value="gemini-nano-banana-3">Gemini Nano Banana 3 (دقة عالية 1K/2K/4K)</option>
                 </select>
               </label>

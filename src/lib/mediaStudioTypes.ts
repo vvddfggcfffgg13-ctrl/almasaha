@@ -270,7 +270,10 @@ export interface GlobalImageProviderTestResponse {
 /* AI Image Generation Studio (Clean images only — zero text/cards/logos)     */
 /* -------------------------------------------------------------------------- */
 
-export type AiImageModelId = 'gemini-3.1-flash-lite-image' | 'gemini-nano-banana-3';
+export type AiImageModelId =
+  | '@cf/black-forest-labs/flux-1-schnell'
+  | 'gemini-3.1-flash-lite-image'
+  | 'gemini-nano-banana-3';
 
 export type AiImageType =
   | 'photorealistic'
@@ -308,6 +311,8 @@ export interface AiImageGenerationRequest {
   aspectRatio?: AiImageAspectRatio;
   realismLevel?: 'high' | 'balanced' | 'stylized';
   imageSize?: '1K' | '2K' | '4K';
+  steps?: number; // Cloudflare FLUX.1 Schnell 1..8
+  seed?: number;
   count?: number; // 1..4
 }
 
@@ -329,6 +334,8 @@ export interface AiImageGenerationResponse {
   images: AiGeneratedImageResult[];
   promptUsed: string;
   modelUsed: AiImageModelId;
+  providerUsed?: 'cloudflare' | 'gemini';
+  fallbackUsed?: boolean;
   error?: string;
   missingKey?: boolean;
   requiresPaidKey?: boolean;
@@ -336,12 +343,16 @@ export interface AiImageGenerationResponse {
 
 export interface AiImageConfigStatus {
   configured: boolean;
-  source: 'env_gemini' | 'env_news' | 'vault' | 'none';
+  source: 'env_cloudflare' | 'env_gemini' | 'env_news' | 'vault' | 'none';
   defaultModel: AiImageModelId;
+  activeProvider?: 'cloudflare' | 'gemini' | 'none';
+  cloudflareConfigured?: boolean;
+  geminiConfigured?: boolean;
   supportedModels: Array<{
     id: AiImageModelId;
     label: string;
     description: string;
+    provider?: 'cloudflare' | 'gemini';
     paidKeyRequired: boolean;
     supportsSizes: string[];
   }>;

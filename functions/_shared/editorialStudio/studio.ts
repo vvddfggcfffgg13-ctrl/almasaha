@@ -23,6 +23,7 @@ import {
   redactSecretsForLog,
 } from '../../../src/lib/safeJson.ts';
 import { runAiCompletion } from '../ai/providers.ts';
+import { recordProviderOutcome } from '../ai/cloudflare.ts';
 import { resolveCredentialChain, type VaultAuthContext } from '../ai/vault.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import { runGlobalImageSearch, type GlobalMediaRuntimeEnv } from '../media/globalSearch.ts';
@@ -257,24 +258,71 @@ async function callStudioAiJsonWithRetry(opts: {
         });
       } else {
         const { chain } = await resolveCredentialChain(opts.env, opts.vaultAuth);
-        const cred = chain.find((c) => c.apiKey?.trim());
-        if (!cred) {
+        const usable = chain.filter((c) => c.apiKey?.trim());
+        if (usable.length === 0) {
           return {
             ok: false,
-            error: 'لا يوجد مفتاح Gemini/OpenRouter مفعّل على الخادم لتوليد المحتوى. أضف المفتاح في إعدادات الذكاء الاصطناعي.',
+            error:
+              'لا يوجد مزوّد ذكاء اصطناعي مفعّل على الخادم (Gemini أو Cloudflare Workers AI أو OpenRouter). أضف مفتاحاً أو اضبط متغيرات الخادم في إعدادات الذكاء الاصطناعي.',
           };
         }
-        rawText = await runAiCompletion({
-          provider: cred.provider,
-          model: cred.model,
-          apiKey: cred.apiKey,
-          systemInstruction: opts.systemInstruction,
-          prompt: opts.prompt,
-          jsonSchema: opts.jsonSchema,
-          expectJson: true,
-          taskMode: opts.taskMode,
-          timeoutMsOverride: opts.timeoutMs,
-        });
+        let providerError: unknown = null;
+        let succeededCred: (typeof usable)[number] | null = null;
+        let usedFallback = false;
+        const callStart = Date.now();
+        for (let idx = 0; idx < usable.length; idx += 1) {
+          const cred = usable[idx];
+          try {
+            rawText = await runAiCompletion({
+              provider: cred.provider,
+              model: cred.model,
+              apiKey: cred.apiKey,
+              cloudflareAccountId: cred.cloudflareAccountId,
+              systemInstruction: opts.systemInstruction,
+              prompt: opts.prompt,
+              jsonSchema: opts.jsonSchema,
+              expectJson: true,
+              taskMode: opts.taskMode,
+              timeoutMsOverride: opts.timeoutMs,
+            });
+            succeededCred = cred;
+            usedFallback = idx > 0;
+            providerError = null;
+            break;
+          } catch (err) {
+            providerError = err;
+            await recordProviderOutcome(
+              opts.env,
+              'text',
+              {
+                ok: false,
+                at: new Date().toISOString(),
+                provider: cred.provider,
+                model: cred.model,
+                latencyMs: Date.now() - callStart,
+                error: err instanceof Error ? err.message : String(err),
+                fallbackUsed: idx > 0,
+              },
+              opts.vaultAuth
+            ).catch(() => {});
+          }
+        }
+        if (providerError || !succeededCred) {
+          throw providerError || new Error('فشلت جميع مزودات الذكاء الاصطناعي المتاحة.');
+        }
+        await recordProviderOutcome(
+          opts.env,
+          'text',
+          {
+            ok: true,
+            at: new Date().toISOString(),
+            provider: succeededCred.provider,
+            model: succeededCred.model,
+            latencyMs: Date.now() - callStart,
+            fallbackUsed: usedFallback,
+          },
+          opts.vaultAuth
+        ).catch(() => {});
       }
 
       const extracted = extractStructuredJsonObject(rawText);

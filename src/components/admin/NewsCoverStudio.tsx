@@ -7,6 +7,7 @@ import {
   Loader2,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ import {
   type NewsMediaCandidate,
   type ScannedOldCoverItem,
 } from '../../services/newsService';
+import { generateAiImages } from '../../services/mediaStudioService';
 
 const COVER_W = 1200;
 const COVER_H = 675;
@@ -159,6 +161,7 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
   const [mediaSearching, setMediaSearching] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [providerNotes, setProviderNotes] = useState<string[]>([]);
+  const [generatingBg, setGeneratingBg] = useState(false);
 
   const [savedTemplates, setSavedTemplates] = useState<SavedCoverTemplate[]>([]);
   const [templateName, setTemplateName] = useState('');
@@ -714,6 +717,51 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
     }
   };
 
+  const handleGenerateAiBackground = async () => {
+    const promptBase = mediaQuery.trim() || settings.headline.trim();
+    if (!promptBase) {
+      showToast('err', 'أدخل وصفاً أو عنواناً للخبر لتوليد خلفية توضيحية نظيفة.');
+      return;
+    }
+    setGeneratingBg(true);
+    setMediaError(null);
+    try {
+      const res = await generateAiImages({
+        prompt: promptBase,
+        mode: 'from_content',
+        contentContext: {
+          title: settings.headline.trim() || promptBase,
+          body: settings.subtitle.trim(),
+          contentType: 'news',
+        },
+        imageType: 'journalistic_editorial',
+        aspectRatio: '16:9',
+        count: 1,
+      });
+      if (!res.ok || !res.images[0]?.dataUrl) {
+        const msg = res.error || 'تعذّر توليد خلفية بالذكاء الاصطناعي. تحقق من إعدادات Cloudflare Workers AI أو Gemini.';
+        setMediaError(msg);
+        showToast('err', msg);
+        return;
+      }
+      setSettings((prev) => ({
+        ...prev,
+        imageUrl: res.images[0].dataUrl,
+        imageIsIllustrative: true,
+      }));
+      showToast(
+        'ok',
+        `تم توليد خلفية توضيحية صافية (${res.modelUsed}) دون نص داخلها — العنوان العربي يُضاف برمجياً فوق الغلاف.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذّر توليد الخلفية بالذكاء الاصطناعي.';
+      setMediaError(msg);
+      showToast('err', msg);
+    } finally {
+      setGeneratingBg(false);
+    }
+  };
+
   const handleLocalUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -991,12 +1039,27 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
                 بحث
               </button>
             </div>
-            <input
-              value={settings.imageUrl.startsWith('data:') ? '' : settings.imageUrl}
-              onChange={(e) => setSettings((p) => ({ ...p, imageUrl: e.target.value }))}
-              placeholder="أو الصق رابط صورة مباشر (https://...)"
-              className="w-full rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-950 px-3 py-1.5 text-xs"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={settings.imageUrl.startsWith('data:') ? '' : settings.imageUrl}
+                onChange={(e) => setSettings((p) => ({ ...p, imageUrl: e.target.value }))}
+                placeholder="أو الصق رابط صورة مباشر (https://...)"
+                className="flex-1 min-w-[180px] rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-950 px-3 py-1.5 text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => void handleGenerateAiBackground()}
+                disabled={generatingBg}
+                title="يولّد صورة خلفية نظيفة فقط (تُوسم كصورة توضيحية) ثم يضع العنوان العربي برمجياً فوقها"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 px-3 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 disabled:opacity-50"
+              >
+                {generatingBg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                توليد خلفية توضيحية بالذكاء الاصطناعي
+              </button>
+            </div>
+            <p className="text-[10px] text-stone-500 dark:text-stone-400">
+              ملاحظة: الصور المولّدة (Cloudflare FLUX.1 Schnell / Gemini) تُنتج صافية بدون نصوص عربية داخلها وتُوسم تلقائياً كصورة توضيحية غير فوتوغرافية، ويُرسم العنوان العربي برمجياً فوق الغلاف.
+            </p>
             {mediaError && <p className="text-xs text-rose-600 dark:text-rose-400">{mediaError}</p>}
             {providerNotes.length > 0 && (
               <p className="text-[11px] text-stone-500 dark:text-stone-400">{providerNotes.join(' · ')}</p>

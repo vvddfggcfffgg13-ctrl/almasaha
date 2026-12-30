@@ -10,6 +10,10 @@ import {
   type GeminiServerCaller,
   type LiveVerifiedModel,
 } from './types.ts';
+import {
+  CloudflareAiError,
+  runCloudflareTextGeneration,
+} from './cloudflare.ts';
 
 export class AiProviderError extends Error {
   public readonly status: number;
@@ -45,6 +49,8 @@ export interface UnifiedAiCallParams {
   /** Optional explicit per-call timeout override (used by async job engine). */
   timeoutMsOverride?: number;
   geminiCaller?: GeminiServerCaller;
+  /** Server-only Cloudflare Account ID when provider === 'cloudflare'. */
+  cloudflareAccountId?: string;
 }
 
 const DEPRECATED_GEMINI_MODELS = new Set([
@@ -127,9 +133,10 @@ export function sanitizeProviderErrorText(raw: string, apiKey?: string): string 
   }
   out = out
     .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/accounts\/[a-f0-9]{16,40}\//gi, 'accounts/[REDACTED_ACCOUNT]/')
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
     .replace(/sk-[A-Za-z0-9._-]{16,}/g, '[REDACTED_KEY]')
-    .replace(/(["']?(?:api[_-]?key|x-goog-api-key|authorization|token|secret)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED]');
+    .replace(/(["']?(?:api[_-]?key|x-goog-api-key|authorization|token|secret|account[_-]?id)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED]');
   return out.replace(/\s+/g, ' ').trim().slice(0, 260);
 }
 
@@ -785,6 +792,49 @@ export async function runAiCompletion(params: UnifiedAiCallParams): Promise<stri
 
   if (params.provider === 'openrouter') {
     return callOpenRouter(params);
+  }
+
+  if (params.provider === 'cloudflare') {
+    const { timeoutMs } = resolveTaskSettings(
+      'cloudflare',
+      params.model,
+      params.taskMode,
+      params.timeoutMsOverride
+    );
+    try {
+      const res = await runCloudflareTextGeneration({
+        env: {
+          CLOUDFLARE_ACCOUNT_ID: params.cloudflareAccountId,
+          CLOUDFLARE_API_TOKEN: params.apiKey,
+        },
+        model: params.model,
+        systemInstruction: params.systemInstruction,
+        prompt: params.prompt,
+        history: params.history,
+        jsonSchema: params.expectJson ? params.jsonSchema : undefined,
+        expectJson: params.expectJson,
+        timeoutMs,
+        maxRetries: params.taskMode === 'test' ? 0 : 1,
+      });
+      return res.text;
+    } catch (err) {
+      if (err instanceof CloudflareAiError) {
+        throw new AiProviderError(
+          err.message,
+          err.status,
+          err.code,
+          {
+            httpStatus: err.httpStatus,
+            suggestedModel: suggestAlternativeModel('cloudflare', params.model),
+          }
+        );
+      }
+      const msg = sanitizeProviderErrorText(
+        err instanceof Error ? err.message : String(err),
+        params.apiKey
+      );
+      throw new AiProviderError(msg, 502, 'upstream_error', { httpStatus: 502 });
+    }
   }
 
   throw new AiProviderError('مزود الذكاء الاصطناعي غير مدعوم.', 400, 'invalid_request');

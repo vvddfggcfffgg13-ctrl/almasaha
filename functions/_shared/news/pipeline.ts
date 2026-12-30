@@ -50,6 +50,7 @@ import {
 } from '../../../src/lib/newsTypes.ts';
 import { sanitizeNewsTextAndExtractMedia } from '../../../src/lib/newsMediaSanitizer.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
+import { getCloudflareAiConfig, readAiRoutingPrefs, recordProviderOutcome } from '../ai/cloudflare.ts';
 import { enrichNewsItemFromSource } from './articleEnricher.ts';
 import { prepareNewsItemCover } from './autoCover.ts';
 import {
@@ -1035,6 +1036,14 @@ export async function runNewsPipeline(opts: {
       const chain = config.ai.enabled
         ? await resolveNewsGeminiCredentialChain(env, authCtx, { nowMs }).catch(() => null)
         : null;
+      const cfCfg = getCloudflareAiConfig(env);
+      const routing = await readAiRoutingPrefs(env).catch(() => null);
+      const preferCloudflare =
+        routing?.textProvider === 'cloudflare' ||
+        (routing?.textProvider === 'auto' && routing?.defaultProvider === 'cloudflare');
+      const allowCrossFallback = routing?.autoFallback !== false;
+      const hasAnyGeminiKey = Boolean(chain && chain.enabled && chain.keys.length > 0);
+      const hasAnyAiProvider = hasAnyGeminiKey || cfCfg.configured;
 
       const pendingCandidatesRaw = queueItems.filter((i) => {
         if (i.status !== 'pending_ai') return false;
@@ -1054,11 +1063,11 @@ export async function runNewsPipeline(opts: {
         logs = appendNewsLog(logs, {
           level: 'warning',
           stage: 'ai',
-          message: 'محرك Gemini متوقف من الإعدادات. بقيت الأخبار المؤهلة محفوظة بأمان داخل قائمة الانتظار.',
+          message: 'محرك الذكاء الاصطناعي متوقف من الإعدادات. بقيت الأخبار المؤهلة محفوظة بأمان داخل قائمة الانتظار.',
         });
-      } else if (!chain || !chain.enabled || chain.keys.length === 0) {
+      } else if (!hasAnyAiProvider) {
         const msg =
-          'لا يوجد أي مفتاح Gemini متاح حالياً (قد تكون المفاتيح غير مضافة أو في فترة تهدئة مؤقتة). بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار.';
+          'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو Cloudflare Workers AI). بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار.';
         logs = appendNewsLog(logs, { level: 'warning', stage: 'ai', message: msg });
         for (const item of pendingCandidates) {
           if (!item.lastError) {
@@ -1075,10 +1084,17 @@ export async function runNewsPipeline(opts: {
           try {
             const draft = await processNewsItemWithGemini(
               {
-                keys: chain.keys,
-                autoFailover: chain.autoFailoverEnabled,
-                model: chain.model,
-                fallbackModels: chain.fallbackModels,
+                keys: chain?.keys ?? [],
+                autoFailover: chain?.autoFailoverEnabled ?? true,
+                model: chain?.model || 'gemini-helium',
+                fallbackModels: chain?.fallbackModels,
+                cloudflareEnv: {
+                  CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID,
+                  CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_API_TOKEN,
+                },
+                cloudflareTextModel: routing?.cloudflareTextModel,
+                preferCloudflare,
+                autoFallbackProvider: allowCrossFallback,
                 sourceName: item.sourceName,
                 sourceUrl: item.sourceUrl,
                 originalTitle: item.originalTitle,
@@ -1094,6 +1110,19 @@ export async function runNewsPipeline(opts: {
               },
               geminiCaller
             );
+
+            await recordProviderOutcome(
+              env,
+              'text',
+              {
+                ok: true,
+                at: new Date().toISOString(),
+                provider: draft.usedKeyId === 'env_cloudflare' ? 'cloudflare' : 'gemini',
+                model: draft.usedModel,
+                fallbackUsed: draft.fallbackUsed,
+              },
+              authCtx
+            ).catch(() => undefined);
 
             processed += 1;
 

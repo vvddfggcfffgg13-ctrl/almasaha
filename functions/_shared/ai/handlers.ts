@@ -25,6 +25,13 @@ import {
   verifyGeminiModels,
   verifyOpenRouterModels,
 } from './providers.ts';
+import {
+  getCloudflareAiConfig,
+  readAiRoutingPrefs,
+  recordProviderOutcome,
+  testCloudflareAiConnection,
+  writeAiRoutingPrefs,
+} from './cloudflare.ts';
 import { checkRateLimit } from './rateLimit.ts';
 import {
   advanceEditorJobStep,
@@ -630,6 +637,7 @@ export async function handleAskAlmasahaRequest(
           provider: cred.provider,
           model: cred.model,
           apiKey: cred.apiKey,
+          cloudflareAccountId: cred.cloudflareAccountId,
           systemInstruction: buildAskAlmasahaSystemInstruction(),
           prompt: buildAskAlmasahaUserPrompt(question, matched, searchRes.catalogAvailable),
           history,
@@ -944,7 +952,7 @@ export async function handleAiConfigTestRequest(
         ok: false,
         status: 'missing_key',
         error:
-          'لا يوجد مفتاح مفعّل للاختبار حالياً. أضف مفتاح Google Gemini (GEMINI_API_KEY) أو OpenRouter وفعّله أولاً.',
+          'لا يوجد مزوّد مفعّل للاختبار حالياً. أضف مفتاح Google Gemini (GEMINI_API_KEY) أو اضبط Cloudflare Workers AI (CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN) أو OpenRouter وفعّله أولاً.',
         config,
       },
       200
@@ -957,6 +965,7 @@ export async function handleAiConfigTestRequest(
       provider: credential.provider,
       model: credential.model,
       apiKey: credential.apiKey,
+      cloudflareAccountId: credential.cloudflareAccountId,
       systemInstruction: 'أجب بكلمة واحدة فقط: متصل',
       prompt: 'اختبار اتصال لمجلة المساحة',
       taskMode: 'test',
@@ -1102,6 +1111,7 @@ export async function handleAiConfigTestAllRequest(
         provider: cred.provider,
         model: cred.model,
         apiKey: cred.apiKey,
+        cloudflareAccountId: cred.cloudflareAccountId,
         systemInstruction: 'أجب بكلمة واحدة فقط: متصل',
         prompt: 'اختبار اتصال لمجلة المساحة',
         taskMode: 'test',
@@ -1402,6 +1412,7 @@ export async function handleSmartEditorRequest(
           provider: cred.provider,
           model: cred.model,
           apiKey: cred.apiKey,
+          cloudflareAccountId: cred.cloudflareAccountId,
           systemInstruction,
           prompt: userPrompt,
           history,
@@ -1958,5 +1969,133 @@ export async function handleEditorMediaSearchRequest(
     );
   }
 }
+
+/* ============================================================================
+ * 6. FOUNDER-ONLY UNIFIED AI ROUTING PREFERENCES: GET/PATCH /api/ai/routing
+ *    Persists default/text/image provider & Cloudflare model prefs in site_settings
+ *    (ZERO Supabase schema changes, ZERO secrets exposed).
+ * ============================================================================ */
+export async function handleAiRoutingRequest(
+  request: Request,
+  env: AiRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ error: auth.error }, auth.status);
+  }
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+  const method = request.method.toUpperCase();
+  const cfCfg = getCloudflareAiConfig(env);
+
+  if (method === 'GET') {
+    const routing = await readAiRoutingPrefs(env);
+    return jsonResponse(
+      {
+        ok: true,
+        routing,
+        cloudflareStatus: {
+          configured: cfCfg.configured,
+          missingVars: cfCfg.missingVars,
+          warningAr: cfCfg.warningAr,
+        },
+      },
+      200
+    );
+  }
+
+  if (method === 'PATCH' || method === 'POST') {
+    const body = await readJsonBody(request);
+    if (!body) return jsonResponse({ error: 'صيغة الطلب غير صالحة.' }, 400);
+
+    const patch: Record<string, unknown> = {};
+    if (body.defaultProvider === 'gemini' || body.defaultProvider === 'cloudflare') {
+      patch.defaultProvider = body.defaultProvider;
+    }
+    if (
+      body.textProvider === 'gemini' ||
+      body.textProvider === 'cloudflare' ||
+      body.textProvider === 'auto'
+    ) {
+      patch.textProvider = body.textProvider;
+    }
+    if (body.imageProvider === 'gemini' || body.imageProvider === 'cloudflare') {
+      patch.imageProvider = body.imageProvider;
+    }
+    if (typeof body.cloudflareTextModel === 'string' && body.cloudflareTextModel.trim()) {
+      patch.cloudflareTextModel = body.cloudflareTextModel.trim();
+    }
+    if (typeof body.autoFallback === 'boolean') {
+      patch.autoFallback = body.autoFallback;
+    }
+
+    const routing = await writeAiRoutingPrefs(env, patch, vaultAuth);
+    const config = await getPublicAiConfig(env, vaultAuth).catch(() => undefined);
+    return jsonResponse(
+      {
+        ok: true,
+        routing,
+        cloudflareStatus: {
+          configured: cfCfg.configured,
+          missingVars: cfCfg.missingVars,
+          warningAr: cfCfg.warningAr,
+        },
+        config,
+      },
+      200
+    );
+  }
+
+  return jsonResponse({ error: 'الطريقة غير مدعومة.' }, 405);
+}
+
+/* ============================================================================
+ * 7. FOUNDER-ONLY CLOUDFLARE WORKERS AI LIVE TEST: POST /api/ai/cloudflare/test
+ * ============================================================================ */
+export async function handleCloudflareAiTestRequest(
+  request: Request,
+  env: AiRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ error: auth.error }, auth.status);
+  }
+  const rl = checkRateLimit(request, `cf-ai-test:${auth.session.userId}`, 10, 60_000);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: `يرجى الانتظار ${rl.retryAfterSec} ثانية قبل إعادة الاختبار.` },
+      429
+    );
+  }
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+  const body = await readJsonBody(request);
+  const model = typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
+
+  const result = await testCloudflareAiConnection(env, { model });
+  await recordProviderOutcome(
+    env,
+    'cf_test',
+    {
+      ok: result.ok,
+      at: new Date().toISOString(),
+      provider: 'cloudflare',
+      model: result.model,
+      latencyMs: result.latencyMs,
+      httpStatus: result.httpStatus ?? null,
+      errorCode: result.errorCode ?? null,
+      error: result.error ?? null,
+    },
+    vaultAuth
+  ).catch(() => {});
+
+  const config = await getPublicAiConfig(env, vaultAuth).catch(() => undefined);
+  return jsonResponse({ ...result, config }, 200);
+}
+
 
 

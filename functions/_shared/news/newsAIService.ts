@@ -23,6 +23,12 @@ import {
   type NewsFactAttribution,
   type NewsGeoScope,
 } from '../../../src/lib/newsTypes.ts';
+import {
+  CLOUDFLARE_DEFAULT_TEXT_MODEL,
+  CloudflareAiError,
+  getCloudflareAiConfig,
+  runCloudflareTextGeneration,
+} from '../ai/cloudflare.ts';
 
 export interface NewsGeminiCallArgs {
   apiKey: string;
@@ -634,6 +640,14 @@ export async function processNewsItemWithGemini(
     maxRetriesPerModel?: number;
     baseBackoffMs?: number;
     onKeyOutcome?: NewsKeyOutcomeCallback;
+    /** Optional server-only Cloudflare Workers AI credentials for primary or fallback processing. */
+    cloudflareEnv?: {
+      CLOUDFLARE_ACCOUNT_ID?: string;
+      CLOUDFLARE_API_TOKEN?: string;
+    };
+    cloudflareTextModel?: string;
+    preferCloudflare?: boolean;
+    autoFallbackProvider?: boolean;
   },
   caller?: NewsGeminiCaller
 ): Promise<ProcessedNewsDraft> {
@@ -673,27 +687,107 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
 
 أعد النتيجة بصيغة JSON مطابقة للمخطط المطلوب فقط.`;
 
-  const result = await callGeminiWithKeyFailover({
-    caller: run,
-    keys: keyChain,
-    autoFailover: args.autoFailover ?? true,
-    primaryModel: args.model,
-    fallbackModels: args.fallbackModels,
-    systemInstruction,
-    input,
-    jsonSchema: NEWS_PROCESS_SCHEMA,
-    timeoutMs: 28_000,
-    maxRetriesPerModel: args.maxRetriesPerModel ?? 1,
-    baseBackoffMs: args.baseBackoffMs ?? 600,
-    onKeyOutcome: args.onKeyOutcome,
-  });
+  const cfCfg = args.cloudflareEnv ? getCloudflareAiConfig(args.cloudflareEnv) : null;
+  const cfConfigured = Boolean(cfCfg?.configured);
+  const hasGeminiKeys = keyChain.length > 0;
+  const allowCrossFallback = args.autoFallbackProvider !== false;
+  const runCloudflareFirst = Boolean(args.preferCloudflare && cfConfigured) || (!hasGeminiKeys && cfConfigured);
+
+  let result: {
+    text: string;
+    usedModel: string;
+    usedKey: NewsFailoverKey;
+    fallbackUsed: boolean;
+    keyFailoverUsed: boolean;
+    attempts: number;
+  };
+
+  const runCloudflareNewsAttempt = async (isFallback: boolean) => {
+    const cfRes = await runCloudflareTextGeneration({
+      env: args.cloudflareEnv!,
+      model: args.cloudflareTextModel || CLOUDFLARE_DEFAULT_TEXT_MODEL,
+      systemInstruction,
+      prompt: input,
+      jsonSchema: NEWS_PROCESS_SCHEMA,
+      expectJson: true,
+      maxTokens: 4096,
+      temperature: 0.25,
+      timeoutMs: 42_000,
+      maxRetries: 1,
+    });
+    return {
+      text: cfRes.text,
+      usedModel: cfRes.model,
+      usedKey: {
+        id: 'env_cloudflare',
+        label: 'Cloudflare Workers AI',
+        apiKey: '',
+        maskedKey: 'CF-ENV',
+        keySource: 'env' as NewsAiKeySource,
+      },
+      fallbackUsed: isFallback,
+      keyFailoverUsed: isFallback,
+      attempts: cfRes.attempts,
+    };
+  };
+
+  const runGeminiNewsAttempt = async () => {
+    return callGeminiWithKeyFailover({
+      caller: run,
+      keys: keyChain,
+      autoFailover: args.autoFailover ?? true,
+      primaryModel: args.model,
+      fallbackModels: args.fallbackModels,
+      systemInstruction,
+      input,
+      jsonSchema: NEWS_PROCESS_SCHEMA,
+      timeoutMs: 28_000,
+      maxRetriesPerModel: args.maxRetriesPerModel ?? 1,
+      baseBackoffMs: args.baseBackoffMs ?? 600,
+      onKeyOutcome: args.onKeyOutcome,
+    });
+  };
+
+  if (runCloudflareFirst) {
+    try {
+      result = await runCloudflareNewsAttempt(false);
+    } catch (cfErr) {
+      if (allowCrossFallback && hasGeminiKeys) {
+        result = await runGeminiNewsAttempt();
+        result.fallbackUsed = true;
+        result.keyFailoverUsed = true;
+      } else if (cfErr instanceof CloudflareAiError) {
+        throw new NewsGeminiError(cfErr.message, {
+          httpStatus: cfErr.httpStatus,
+          retryable: cfErr.retryable,
+          model: args.cloudflareTextModel || CLOUDFLARE_DEFAULT_TEXT_MODEL,
+        });
+      } else {
+        throw cfErr;
+      }
+    }
+  } else {
+    try {
+      result = await runGeminiNewsAttempt();
+    } catch (geminiErr) {
+      if (allowCrossFallback && cfConfigured) {
+        try {
+          result = await runCloudflareNewsAttempt(true);
+        } catch {
+          throw geminiErr;
+        }
+      } else {
+        throw geminiErr;
+      }
+    }
+  }
 
   let parsed: Partial<ProcessedNewsDraft>;
   try {
     const cleaned = result.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
     parsed = JSON.parse(cleaned) as Partial<ProcessedNewsDraft>;
   } catch {
-    throw new NewsGeminiError('أعاد Google Gemini نصاً غير قابل للقراءة بصيغة JSON.', {
+    throw new NewsGeminiError('أعاد مزوّد الذكاء الاصطناعي نصاً غير قابل للقراءة بصيغة JSON.', {
       httpStatus: 502,
       retryable: true,
       model: result.usedModel,

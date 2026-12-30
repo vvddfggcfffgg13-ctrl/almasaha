@@ -38,6 +38,7 @@ import {
   updateAiKey,
   verifyAvailableModels,
 } from '../../services/aiService';
+import { CloudflareRoutingSection } from './CloudflareRoutingSection';
 import {
   DEFAULT_AI_PROVIDER_CATALOG,
   type AiConfigResponse,
@@ -760,6 +761,14 @@ export function AiSettingsPanel() {
             </div>
           </div>
         </section>
+      )}
+
+      {config && (
+        <CloudflareRoutingSection
+          config={config}
+          onConfigUpdate={(next) => setConfig(next)}
+          onNotify={(msg, type) => toast(msg, type)}
+        />
       )}
 
       {/* Header summary */}
