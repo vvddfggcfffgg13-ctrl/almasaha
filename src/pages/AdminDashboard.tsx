@@ -170,6 +170,9 @@ import {
 } from '../components/admin/ui/AdminUI';
 import { PoemListItem } from '../components/admin/PoemListItem';
 import { BatchEnrichmentPanel } from '../components/admin/BatchEnrichmentPanel';
+import { BulkActionBar } from '../components/admin/BulkActionBar';
+import { BulkPublishModal } from '../components/admin/BulkPublishModal';
+import { evaluateArticleEligibility } from '../lib/publishEligibility';
 import { fetchStaffPoets } from '../services/poetsService';
 import type { PoetRecord } from '../lib/poetsConfig';
 
@@ -499,6 +502,17 @@ export function AdminDashboard() {
   );
   const [reviewKindTab, setReviewKindTab] = useState<'articles' | 'poems' | 'enrich'>('articles');
   const [encyclopediaPoets, setEncyclopediaPoets] = useState<PoetRecord[]>([]);
+  const [selectedContentIds, setSelectedContentIds] = useState<Set<string>>(new Set());
+  const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
+
+  const toggleSelectedContent = (id: string) => {
+    setSelectedContentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const [draftKindTab, setDraftKindTab] = useState<'articles' | 'poems'>('articles');
   const [draftSourceTab, setDraftSourceTab] = useState<
     'all' | 'smart_editor' | 'manual' | 'imported'
@@ -1771,6 +1785,9 @@ export function AdminDashboard() {
           busy={busy}
           isBusyRow={busyArticleId === art.id}
           showReviewHints={effectiveTab === 'reviews' || effectiveTab === 'drafts'}
+          selectable={effectiveTab === 'articles' || effectiveTab === 'poems' || effectiveTab === 'drafts'}
+          selected={selectedContentIds.has(art.id)}
+          onToggleSelect={toggleSelectedContent}
           onEdit={openEditorFor}
           onStatusChange={(poem, nextStatus, successMsg, errorFallback, toastType) => {
             void handleQuickStatusChange(poem, nextStatus, successMsg, errorFallback, toastType);
@@ -1804,12 +1821,26 @@ export function AdminDashboard() {
       if (wordCount < 80) reviewMissingHints.push('نص قصير جداً');
     }
 
+    const isSelectedRow = selectedContentIds.has(art.id);
+    const showRowCheckbox = effectiveTab === 'articles' || effectiveTab === 'poems' || effectiveTab === 'drafts';
+
     return (
       <div
         key={art.id}
-        className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 transition-colors hover:bg-[var(--admin-glass-hover)]/60"
+        className={`p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 transition-colors ${
+          isSelectedRow ? 'bg-[var(--brand-accent-soft)]/45' : 'hover:bg-[var(--admin-glass-hover)]/60'
+        }`}
       >
         <div className="flex items-start gap-3.5 min-w-0 flex-1">
+          {showRowCheckbox && (
+            <input
+              type="checkbox"
+              checked={isSelectedRow}
+              onChange={() => toggleSelectedContent(art.id)}
+              className="mt-4 w-4 h-4 accent-[var(--brand-accent)] shrink-0 cursor-pointer"
+              aria-label={`تحديد ${art.title}`}
+            />
+          )}
           {art.cover_image_url ? (
             <img
               src={art.cover_image_url}
@@ -2690,9 +2721,26 @@ export function AdminDashboard() {
                   }
                 />
               ) : (
-                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                  {filteredArticles.map(renderContentRow)}
-                </div>
+                <>
+                  {isEditorOrHigher(role) && (
+                    <BulkActionBar
+                      selectedCount={filteredArticles.filter((a) => selectedContentIds.has(a.id)).length}
+                      visibleCount={filteredArticles.length}
+                      draftsCount={filteredArticles.filter((a) => a.status === 'draft').length}
+                      onSelectAll={() => setSelectedContentIds(new Set(filteredArticles.map((a) => a.id)))}
+                      onSelectDrafts={() =>
+                        setSelectedContentIds(
+                          new Set(filteredArticles.filter((a) => a.status === 'draft').map((a) => a.id))
+                        )
+                      }
+                      onClearSelection={() => setSelectedContentIds(new Set())}
+                      onBulkPublish={() => setBulkPublishOpen(true)}
+                    />
+                  )}
+                  <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                    {filteredArticles.map(renderContentRow)}
+                  </div>
+                </>
               )}
             </div>
           ) : effectiveTab === 'poems' ? (
@@ -2828,9 +2876,26 @@ export function AdminDashboard() {
                   }
                 />
               ) : (
-                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                  {filteredPoems.map(renderContentRow)}
-                </div>
+                <>
+                  {isEditorOrHigher(role) && (
+                    <BulkActionBar
+                      selectedCount={filteredPoems.filter((p) => selectedContentIds.has(p.id)).length}
+                      visibleCount={filteredPoems.length}
+                      draftsCount={filteredPoems.filter((p) => p.status === 'draft').length}
+                      onSelectAll={() => setSelectedContentIds(new Set(filteredPoems.map((p) => p.id)))}
+                      onSelectDrafts={() =>
+                        setSelectedContentIds(
+                          new Set(filteredPoems.filter((p) => p.status === 'draft').map((p) => p.id))
+                        )
+                      }
+                      onClearSelection={() => setSelectedContentIds(new Set())}
+                      onBulkPublish={() => setBulkPublishOpen(true)}
+                    />
+                  )}
+                  <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                    {filteredPoems.map(renderContentRow)}
+                  </div>
+                </>
               )}
                 </>
               )}
@@ -3370,9 +3435,26 @@ export function AdminDashboard() {
                   }
                 />
               ) : (
-                <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
-                  {filteredDrafts.map(renderContentRow)}
-                </AdminSurface>
+                <>
+                  {isEditorOrHigher(role) && (
+                    <BulkActionBar
+                      selectedCount={filteredDrafts.filter((d) => selectedContentIds.has(d.id)).length}
+                      visibleCount={filteredDrafts.length}
+                      draftsCount={filteredDrafts.filter((d) => d.status === 'draft').length}
+                      onSelectAll={() => setSelectedContentIds(new Set(filteredDrafts.map((d) => d.id)))}
+                      onSelectDrafts={() =>
+                        setSelectedContentIds(
+                          new Set(filteredDrafts.filter((d) => d.status === 'draft').map((d) => d.id))
+                        )
+                      }
+                      onClearSelection={() => setSelectedContentIds(new Set())}
+                      onBulkPublish={() => setBulkPublishOpen(true)}
+                    />
+                  )}
+                  <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
+                    {filteredDrafts.map(renderContentRow)}
+                  </AdminSurface>
+                </>
               )}
             </div>
           ) : effectiveTab === 'archive' ? (
@@ -4603,6 +4685,47 @@ export function AdminDashboard() {
             : 'هل ترغب في المتابعة وتنفيذ هذا الإجراء الآن؟'}
         </p>
       </AdminModal>
+
+      <BulkPublishModal
+        open={bulkPublishOpen}
+        onClose={() => setBulkPublishOpen(false)}
+        sectionTitle={
+          effectiveTab === 'poems'
+            ? 'القصائد'
+            : effectiveTab === 'drafts'
+            ? draftKindTab === 'poems'
+              ? 'مسودات القصائد'
+              : 'مسودات المقالات'
+            : 'المقالات'
+        }
+        results={articles
+          .filter((a) => selectedContentIds.has(a.id))
+          .map((a) => evaluateArticleEligibility(a, articles))}
+        onConfirmPublish={async (eligibleIds, onProgress) => {
+          let published = 0;
+          let failed = 0;
+          const errors: string[] = [];
+          for (let i = 0; i < eligibleIds.length; i++) {
+            const id = eligibleIds[i];
+            const art = articles.find((a) => a.id === id);
+            if (!art) {
+              onProgress(i + 1, eligibleIds.length);
+              continue;
+            }
+            try {
+              await updateArticleStatus(art, 'published', user.id);
+              published++;
+            } catch (err) {
+              failed++;
+              errors.push(err instanceof Error ? err.message : 'تعذّر نشر العنصر.');
+            }
+            onProgress(i + 1, eligibleIds.length);
+          }
+          setSelectedContentIds(new Set());
+          await loadData();
+          return { published, failed, errors };
+        }}
+      />
       </div>
     </div>
   );

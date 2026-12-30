@@ -61,6 +61,9 @@ import {
   type SeparatedPoetCandidate,
 } from '../../services/encyclopediaService';
 import { computePoetCompleteness } from '../../lib/profileCompleteness';
+import { evaluatePoetEligibility } from '../../lib/publishEligibility';
+import { BulkActionBar } from './BulkActionBar';
+import { BulkPublishModal } from './BulkPublishModal';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
 import { WorksManagerPanel } from './WorksManagerPanel';
 import { PoemsDiscoveryPanel } from './PoemsDiscoveryPanel';
@@ -118,6 +121,8 @@ export const PoetsManager: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | PoetStatus>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [enrichBusyKey, setEnrichBusyKey] = useState<string | null>(null);
+  const [selectedPoetIds, setSelectedPoetIds] = useState<Set<string>>(new Set());
+  const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -650,6 +655,20 @@ export const PoetsManager: React.FC = () => {
             </AdminButton>
           </AdminSurface>
 
+          {filteredPoets.length > 0 && (
+            <BulkActionBar
+              selectedCount={selectedPoetIds.size}
+              visibleCount={filteredPoets.length}
+              draftsCount={filteredPoets.filter((p) => p.status === 'draft').length}
+              onSelectAll={() => setSelectedPoetIds(new Set(filteredPoets.map((p) => p.id)))}
+              onSelectDrafts={() =>
+                setSelectedPoetIds(new Set(filteredPoets.filter((p) => p.status === 'draft').map((p) => p.id)))
+              }
+              onClearSelection={() => setSelectedPoetIds(new Set())}
+              onBulkPublish={() => setBulkPublishOpen(true)}
+            />
+          )}
+
           {filteredPoets.length === 0 ? (
             <AdminSurface padding="lg" className="text-center space-y-2">
               <Feather className="w-7 h-7 mx-auto text-ink-muted opacity-50" />
@@ -661,6 +680,7 @@ export const PoetsManager: React.FC = () => {
           ) : (
             <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
               {filteredPoets.map((p) => {
+                const isSelected = selectedPoetIds.has(p.id);
                 const comp = computePoetCompleteness(
                   p as unknown as Record<string, unknown>,
                   (p.notable_works || []).length,
@@ -671,9 +691,25 @@ export const PoetsManager: React.FC = () => {
                 return (
                   <div
                     key={p.id}
-                    className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[var(--admin-glass-hover)] transition-colors"
+                    className={`p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+                      isSelected ? 'bg-[var(--brand-accent-soft)]/45' : 'hover:bg-[var(--admin-glass-hover)]'
+                    }`}
                   >
                     <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() =>
+                          setSelectedPoetIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(p.id)) next.delete(p.id);
+                            else next.add(p.id);
+                            return next;
+                          })
+                        }
+                        className="mt-2.5 w-4 h-4 accent-[var(--brand-accent)] shrink-0 cursor-pointer"
+                        aria-label={`تحديد الشاعر ${p.full_name}`}
+                      />
                       <AdminAvatar src={p.avatar_url} name={p.full_name} size="lg" shape="circle" />
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -1486,6 +1522,34 @@ export const PoetsManager: React.FC = () => {
 
       {/* TAB: POETS PORTRAITS SCAN & REPAIR */}
       {subTab === 'portraits' && <DomainJobsPanel domain="poets" mode="portraits" />}
+
+      <BulkPublishModal
+        open={bulkPublishOpen}
+        onClose={() => setBulkPublishOpen(false)}
+        sectionTitle="موسوعة الشعراء"
+        results={poets
+          .filter((p) => selectedPoetIds.has(p.id))
+          .map((p) => evaluatePoetEligibility(p, poets))}
+        onConfirmPublish={async (eligibleIds, onProgress) => {
+          let published = 0;
+          let failed = 0;
+          const errors: string[] = [];
+          for (let i = 0; i < eligibleIds.length; i++) {
+            const id = eligibleIds[i];
+            try {
+              await updatePoet(id, { status: 'published', verified: true });
+              published++;
+            } catch (err) {
+              failed++;
+              errors.push(err instanceof Error ? err.message : 'تعذّر النشر.');
+            }
+            onProgress(i + 1, eligibleIds.length);
+          }
+          setSelectedPoetIds(new Set());
+          await loadAll();
+          return { published, failed, errors };
+        }}
+      />
     </div>
   );
 };

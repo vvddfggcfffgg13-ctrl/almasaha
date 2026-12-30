@@ -17,6 +17,9 @@ import {
   fetchOwnerWorks,
   updateOwnerWork,
 } from '../../services/encyclopediaService';
+import { evaluateWorkEligibility } from '../../lib/publishEligibility';
+import { BulkActionBar } from './BulkActionBar';
+import { BulkPublishModal } from './BulkPublishModal';
 import {
   AdminButton,
   AdminIconButton,
@@ -63,6 +66,10 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
   const [discovered, setDiscovered] = useState<DiscoveredWorkCandidate[]>([]);
   const [connectors, setConnectors] = useState<SourceConnectorHealth[]>([]);
   const [importingTitle, setImportingTitle] = useState<string | null>(null);
+
+  // Bulk selection & manual publish modal
+  const [selectedWorkIds, setSelectedWorkIds] = useState<Set<string>>(new Set());
+  const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
 
   const selectedOwner = owners.find((o) => o.id === selectedOwnerId) || null;
 
@@ -360,6 +367,21 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
         </AdminSurface>
       )}
 
+      {/* Bulk Selection Bar */}
+      {works.length > 0 && (
+        <BulkActionBar
+          selectedCount={selectedWorkIds.size}
+          visibleCount={works.length}
+          draftsCount={works.filter((w) => w.status === 'draft').length}
+          onSelectAll={() => setSelectedWorkIds(new Set(works.map((w) => w.id)))}
+          onSelectDrafts={() =>
+            setSelectedWorkIds(new Set(works.filter((w) => w.status === 'draft').map((w) => w.id)))
+          }
+          onClearSelection={() => setSelectedWorkIds(new Set())}
+          onBulkPublish={() => setBulkPublishOpen(true)}
+        />
+      )}
+
       {/* Existing Saved Works */}
       <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
         <div className="px-4 py-3 bg-[var(--admin-subtle-bg)] text-xs font-bold text-ink">
@@ -370,41 +392,92 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
         ) : works.length === 0 ? (
           <div className="p-8 text-center text-xs text-ink-muted">لا توجد أعمال مسجّلة ضمن هذا النطاق بعد.</div>
         ) : (
-          works.map((w) => (
-            <div key={w.id} className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--admin-glass-hover)] transition-colors">
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm font-bold text-ink">{w.title}</p>
-                  <AdminStatusLabel
-                    label={w.status === 'published' ? 'منشور' : w.status === 'in_review' ? 'للمراجعة' : 'مسودة'}
-                    tone={articleStatusTone(w.status)}
+          works.map((w) => {
+            const isSelected = selectedWorkIds.has(w.id);
+            return (
+              <div
+                key={w.id}
+                className={`p-4 flex flex-wrap items-center justify-between gap-3 transition-colors ${
+                  isSelected ? 'bg-[var(--brand-accent-soft)]/45' : 'hover:bg-[var(--admin-glass-hover)]'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() =>
+                      setSelectedWorkIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(w.id)) next.delete(w.id);
+                        else next.add(w.id);
+                        return next;
+                      })
+                    }
+                    className="w-4 h-4 accent-[var(--brand-accent)] shrink-0 cursor-pointer"
+                    aria-label={`تحديد ${w.title}`}
                   />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-ink">{w.title}</p>
+                      <AdminStatusLabel
+                        label={w.status === 'published' ? 'منشور' : w.status === 'in_review' ? 'للمراجعة' : 'مسودة'}
+                        tone={articleStatusTone(w.status)}
+                      />
+                    </div>
+                    <p className="text-[11px] text-ink-muted">
+                      {[getWorkTypeLabel(w.work_type), w.year_info].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-[11px] text-ink-muted">
-                  {[getWorkTypeLabel(w.work_type), w.year_info].filter(Boolean).join(' · ')}
-                </p>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <AdminButton
+                    variant={w.status === 'published' ? 'warning' : 'success'}
+                    size="xs"
+                    onClick={() => void togglePublish(w)}
+                  >
+                    {w.status === 'published' ? 'إرجاع لمسودة' : 'نشر'}
+                  </AdminButton>
+                  <AdminIconButton
+                    label="حذف العمل"
+                    variant="danger"
+                    size="sm"
+                    onClick={() => void handleDelete(w.id)}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </AdminIconButton>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <AdminButton
-                  variant={w.status === 'published' ? 'warning' : 'success'}
-                  size="xs"
-                  onClick={() => void togglePublish(w)}
-                >
-                  {w.status === 'published' ? 'إرجاع لمسودة' : 'نشر'}
-                </AdminButton>
-                <AdminIconButton
-                  label="حذف العمل"
-                  variant="danger"
-                  size="sm"
-                  onClick={() => void handleDelete(w.id)}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </AdminIconButton>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </AdminSurface>
+
+      <BulkPublishModal
+        open={bulkPublishOpen}
+        onClose={() => setBulkPublishOpen(false)}
+        sectionTitle={ownerType === 'poet' ? 'دواوين وأعمال الشعراء' : 'أعمال ومؤلفات الشخصيات'}
+        results={works
+          .filter((w) => selectedWorkIds.has(w.id))
+          .map((w) => evaluateWorkEligibility(w, works))}
+        onConfirmPublish={async (eligibleIds, onProgress) => {
+          let published = 0;
+          let failed = 0;
+          const errors: string[] = [];
+          for (let i = 0; i < eligibleIds.length; i++) {
+            const id = eligibleIds[i];
+            const res = await updateOwnerWork(ownerType, id, { status: 'published', verified: true });
+            if (res.ok) published++;
+            else {
+              failed++;
+              if (res.error) errors.push(res.error);
+            }
+            onProgress(i + 1, eligibleIds.length);
+          }
+          setSelectedWorkIds(new Set());
+          await loadWorks(selectedOwnerId || undefined);
+          return { published, failed, errors };
+        }}
+      />
     </div>
   );
 }

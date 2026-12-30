@@ -46,6 +46,9 @@ import {
 } from '../../services/encyclopediaService';
 import { getMainCategoryLabel } from '../../lib/figuresTaxonomy';
 import { computeFigureCompleteness } from '../../lib/profileCompleteness';
+import { evaluateFigureEligibility } from '../../lib/publishEligibility';
+import { BulkActionBar } from './BulkActionBar';
+import { BulkPublishModal } from './BulkPublishModal';
 import { DomainJobsPanel } from './DomainJobsPanel';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
 import { WorksManagerPanel } from './WorksManagerPanel';
@@ -81,6 +84,8 @@ export function FiguresEncyclopediaManager() {
   const [filterCategory, setFilterCategory] = useState<'all' | FigureCategoryId>('all');
   const [filterQuality, setFilterQuality] = useState<'all' | 'complete' | 'incomplete' | 'needs_review'>('all');
   const [enrichBusyKey, setEnrichBusyKey] = useState<string | null>(null);
+  const [selectedFigureIds, setSelectedFigureIds] = useState<Set<string>>(new Set());
+  const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
 
   // Auto-discover tab (Figures ONLY — poets hard-excluded)
   const [discScope, setDiscScope] = useState<FigureOriginScope>('iraqi');
@@ -638,6 +643,20 @@ export function FiguresEncyclopediaManager() {
             </select>
           </AdminSurface>
 
+          {!loading && !loadError && filteredFigures.length > 0 && (
+            <BulkActionBar
+              selectedCount={selectedFigureIds.size}
+              visibleCount={filteredFigures.length}
+              draftsCount={filteredFigures.filter((f) => f.status === 'draft').length}
+              onSelectAll={() => setSelectedFigureIds(new Set(filteredFigures.map((f) => f.id)))}
+              onSelectDrafts={() =>
+                setSelectedFigureIds(new Set(filteredFigures.filter((f) => f.status === 'draft').map((f) => f.id)))
+              }
+              onClearSelection={() => setSelectedFigureIds(new Set())}
+              onBulkPublish={() => setBulkPublishOpen(true)}
+            />
+          )}
+
           {loading ? (
             <AdminSurface padding="lg" className="flex items-center justify-center gap-2 text-xs text-ink-muted">
               <Loader2 className="w-4 h-4 animate-spin text-accent" />
@@ -654,6 +673,7 @@ export function FiguresEncyclopediaManager() {
           ) : (
             <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
               {filteredFigures.map((f) => {
+                const isSelected = selectedFigureIds.has(f.id);
                 const pMeta = PORTRAIT_STATUS_META[f.portrait_status || (f.avatar_url ? 'existing' : 'not_found')];
                 const nonPoetLabels = (f.categories || [])
                   .filter((c) => c !== 'poetry')
@@ -674,9 +694,25 @@ export function FiguresEncyclopediaManager() {
                 return (
                   <div
                     key={f.id}
-                    className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[var(--admin-glass-hover)] transition-colors"
+                    className={`p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+                      isSelected ? 'bg-[var(--brand-accent-soft)]/45' : 'hover:bg-[var(--admin-glass-hover)]'
+                    }`}
                   >
                     <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() =>
+                          setSelectedFigureIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(f.id)) next.delete(f.id);
+                            else next.add(f.id);
+                            return next;
+                          })
+                        }
+                        className="mt-2.5 w-4 h-4 accent-[var(--brand-accent)] shrink-0 cursor-pointer"
+                        aria-label={`تحديد الشخصية ${f.full_name}`}
+                      />
                       <AdminAvatar src={f.avatar_url} name={f.full_name} size="lg" shape="circle" />
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -1318,6 +1354,33 @@ export function FiguresEncyclopediaManager() {
           </div>
         </form>
       )}
+
+      <BulkPublishModal
+        open={bulkPublishOpen}
+        onClose={() => setBulkPublishOpen(false)}
+        sectionTitle="موسوعة الشخصيات"
+        results={figures
+          .filter((f) => selectedFigureIds.has(f.id))
+          .map((f) => evaluateFigureEligibility(f, figures))}
+        onConfirmPublish={async (eligibleIds, onProgress) => {
+          let published = 0;
+          let failed = 0;
+          const errors: string[] = [];
+          for (let i = 0; i < eligibleIds.length; i++) {
+            const id = eligibleIds[i];
+            const res = await updateStaffFigure(id, { status: 'published', verified: true });
+            if (res.ok) published++;
+            else {
+              failed++;
+              if (res.error) errors.push(res.error);
+            }
+            onProgress(i + 1, eligibleIds.length);
+          }
+          setSelectedFigureIds(new Set());
+          await loadAll();
+          return { published, failed, errors };
+        }}
+      />
     </div>
   );
 }

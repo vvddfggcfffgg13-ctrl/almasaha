@@ -18,6 +18,7 @@ import type {
   WorkType,
 } from '../../../src/lib/encyclopediaConfig.ts';
 import { normalizeEncyclopediaKey } from '../../../src/lib/encyclopediaConfig.ts';
+import { authorNamesMatch, verifyPoemAttribution } from '../../../src/lib/poemVerification.ts';
 import { classifyPoemTheme } from '../../../src/lib/profileCompleteness.ts';
 
 const USER_AGENT = 'ALMASAHA-Encyclopedia/2.0 (cultural-magazine; editorial-research)';
@@ -262,18 +263,11 @@ export async function searchWorksMultiSource(params: {
       let count = 0;
       for (const d of docs) {
         if (!d.title) continue;
-        // Strict author match to prevent false attribution
+        // Strict author match to prevent false attribution or homonym confusion
         const authorsStr = (d.author_name || []).join(' ');
-        const normAuthors = normalizeEncyclopediaKey(authorsStr);
-        const normTargetAr = normalizeEncyclopediaKey(queryName);
-        const normTargetEn = normalizeEncyclopediaKey(queryEn);
-        const lastTokenEn = normTargetEn.split(' ').pop() || '';
-        const lastTokenAr = normTargetAr.split(' ').pop() || '';
         const matchesOwner =
-          (normTargetEn && normAuthors.includes(normTargetEn)) ||
-          (normTargetAr && normAuthors.includes(normTargetAr)) ||
-          (lastTokenEn.length >= 4 && normAuthors.includes(lastTokenEn)) ||
-          (lastTokenAr.length >= 4 && normAuthors.includes(lastTokenAr));
+          (queryName && authorNamesMatch(queryName, authorsStr, queryEn ? [queryEn] : [])) ||
+          (queryEn && authorNamesMatch(queryEn, authorsStr, queryName ? [queryName] : []));
         if (!matchesOwner) continue;
         count += 1;
         pushWork({
@@ -290,6 +284,8 @@ export async function searchWorksMultiSource(params: {
           sourceUrl: d.key ? `https://openlibrary.org${d.key}` : undefined,
           rightsStatus: 'open_licensed',
           rightsNote: 'بيانات ببليوغرافية مفتوحة.',
+          authorVerified: true,
+          availabilityNote: 'بيانات ببليوغرافية فقط',
         });
       }
       connectors.push({ id: 'openlibrary', name: 'Open Library', domains: ['works'], languages: ['multi'], status: 'available', latencyMs: r.latencyMs, count });
@@ -625,25 +621,44 @@ export async function searchPoemsMultiSource(params: {
           }
           fetchedCount += 1;
           const isPopular = style === 'popular_iraqi' || /شعبي|ابوذية|دارمي|حسجة|موال|زهيري/.test(`${h.title} ${h.snippet || ''}`);
+          const cleanTitle = h.title.replace(/\s*\([^)]*\)\s*$/, '').trim();
+          const excerptText = fullText ? fullText.slice(0, 180) : stripTags(h.snippet || '').slice(0, 180);
+          const rightsStatus = fullText ? 'public_domain' : 'needs_review';
+          const attr = verifyPoemAttribution({
+            title: cleanTitle,
+            poetName: poetName || 'غير محدد',
+            englishName,
+            sourceTitle: h.title,
+            sourceSnippet: stripTags(h.snippet || ''),
+            fullText,
+            hasFullText: Boolean(fullText),
+            rightsStatus,
+          });
           rawPoems.push({
-            title: h.title.replace(/\s*\([^)]*\)\s*$/, '').trim(),
-            normalizedTitle: normalizeEncyclopediaKey(h.title.replace(/\s*\([^)]*\)\s*$/, '')),
+            title: cleanTitle,
+            normalizedTitle: normalizeEncyclopediaKey(cleanTitle),
             poetName: poetName || 'غير محدد',
             poemType: isPopular ? 'شعر شعبي عراقي' : 'قصيدة عمودية',
             poetryStyle: isPopular ? 'popular_iraqi' : 'fusha',
             language: 'ar',
             fullText,
-            excerpt: fullText ? fullText.slice(0, 180) : stripTags(h.snippet || '').slice(0, 180),
+            excerpt: excerptText,
             hasFullText: Boolean(fullText),
             sourceId: 'wikisource_ar',
             sourceName: 'ويكي مصدر العربية',
             sourceUrl: `https://ar.wikisource.org/wiki/${encodeURIComponent(h.title.replace(/\s+/g, '_'))}`,
             externalRef: `ws-ar:${h.pageid}`,
-            rightsStatus: fullText ? 'public_domain' : 'needs_review',
+            rightsStatus,
             rightsNote: fullText
-              ? 'نص تراثي من ويكي مصدر العربية (ملكية عامة — يُراجع تحريرياً قبل النشر).'
+              ? attr.verified
+                ? 'نص تراثي من ويكي مصدر العربية (ملكية عامة — النسبة متطابقة، يُراجع تحريرياً قبل النشر).'
+                : 'نص من ويكي مصدر العربية — يرجى التحقق من نسبة القصيدة للشاعر قبل النشر.'
               : 'تعذّر استرجاع النص الكامل قانونياً؛ سُجّلت كعنصر للمراجعة دون اختلاق أي أبيات.',
-            suggestedStatus: fullText ? 'draft' : 'in_review',
+            suggestedStatus: attr.suggestedStatus,
+            attributionConfidence: attr.confidence,
+            attributionVerified: attr.verified,
+            attributionMismatch: attr.attributionMismatch,
+            verificationReasons: attr.reasons,
           });
         })
       );
@@ -671,6 +686,15 @@ export async function searchPoemsMultiSource(params: {
       for (const p of list) {
         if (!p.title || !Array.isArray(p.lines) || p.lines.length === 0) continue;
         const fullText = p.lines.join('\n').trim();
+        const attr = verifyPoemAttribution({
+          title: p.title.trim(),
+          poetName: targetAuthor || poetName,
+          englishName,
+          sourceAuthor: p.author,
+          fullText: fetchFull ? fullText : null,
+          hasFullText: fetchFull && fullText.length > 0,
+          rightsStatus: 'public_domain',
+        });
         rawPoems.push({
           title: p.title.trim(),
           normalizedTitle: normalizeEncyclopediaKey(p.title),
@@ -686,7 +710,11 @@ export async function searchPoemsMultiSource(params: {
           externalRef: `poetrydb:${normalizeEncyclopediaKey(p.author)}::${normalizeEncyclopediaKey(p.title)}`,
           rightsStatus: 'public_domain',
           rightsNote: 'نص شعري عالمي ضمن الملكية العامة.',
-          suggestedStatus: 'draft',
+          suggestedStatus: attr.suggestedStatus,
+          attributionConfidence: attr.confidence,
+          attributionVerified: attr.verified,
+          attributionMismatch: attr.attributionMismatch,
+          verificationReasons: attr.reasons,
         });
       }
       connectors.push({ id: 'poetrydb', name: 'PoetryDB', domains: ['poems'], languages: ['en'], status: 'available', latencyMs: r.latencyMs, count: list.length });
@@ -751,15 +779,26 @@ export async function searchPoemsMultiSource(params: {
       for (const d of docs) {
         const title = Array.isArray(d.title) ? d.title[0] : d.title;
         if (!title) continue;
+        const cleanTitle = title.trim();
+        const snippet = stripTags(Array.isArray(d.description) ? d.description[0] : String(d.description || '')).slice(0, 180);
+        const attr = verifyPoemAttribution({
+          title: cleanTitle,
+          poetName: poetName || englishName || 'غير محدد',
+          englishName,
+          sourceTitle: cleanTitle,
+          sourceSnippet: snippet,
+          hasFullText: false,
+          rightsStatus: 'needs_review',
+        });
         rawPoems.push({
-          title: title.trim(),
-          normalizedTitle: normalizeEncyclopediaKey(title),
+          title: cleanTitle,
+          normalizedTitle: normalizeEncyclopediaKey(cleanTitle),
           poetName: poetName || englishName || 'غير محدد',
           poemType: 'غير محدد',
-          poetryStyle: /[\u0600-\u06FF]/.test(title) ? 'fusha' : 'global',
-          language: /[\u0600-\u06FF]/.test(title) ? 'ar' : 'en',
+          poetryStyle: /[\u0600-\u06FF]/.test(cleanTitle) ? 'fusha' : 'global',
+          language: /[\u0600-\u06FF]/.test(cleanTitle) ? 'ar' : 'en',
           fullText: null,
-          excerpt: stripTags(Array.isArray(d.description) ? d.description[0] : String(d.description || '')).slice(0, 180),
+          excerpt: snippet,
           hasFullText: false,
           sourceId: 'internet_archive',
           sourceName: 'Internet Archive',
@@ -768,6 +807,10 @@ export async function searchPoemsMultiSource(params: {
           rightsStatus: 'needs_review',
           rightsNote: 'لم يُجلب نص كامل مباشر — سُجلت للمراجعة دون اختلاق أبيات.',
           suggestedStatus: 'in_review',
+          attributionConfidence: attr.confidence,
+          attributionVerified: false,
+          attributionMismatch: attr.attributionMismatch,
+          verificationReasons: attr.reasons,
         });
       }
       connectors.push({ id: 'internet_archive', name: 'Internet Archive', domains: ['poems'], languages: ['multi'], status: 'available', latencyMs: r.latencyMs, count: docs.length });

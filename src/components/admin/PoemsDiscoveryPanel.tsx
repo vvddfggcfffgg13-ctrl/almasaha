@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { CheckCircle2, Feather, Loader2, Search } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Feather, ShieldAlert, Search } from 'lucide-react';
 import type { DiscoveredPoemCandidate, SourceConnectorHealth } from '../../lib/encyclopediaConfig';
+import { findVerifiedPoetMatch } from '../../lib/poemVerification';
 import { discoverPoemsApi, importPoemCandidateApi } from '../../services/encyclopediaService';
 import {
   AdminButton,
@@ -180,22 +181,55 @@ export function PoemsDiscoveryPanel({ poets }: PoemsDiscoveryPanelProps) {
         <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
           {poems.map((p) => {
             const key = p.externalRef || p.normalizedTitle;
+            const poetMatch = !selectedPoet ? findVerifiedPoetMatch(p.poetName, poets) : { match: selectedPoet, ambiguous: [], score: 1 };
+            const isVerifiedAttr = p.attributionVerified === true && !p.attributionMismatch;
+            const isMismatch = p.attributionMismatch === true;
             return (
               <div key={key} className="p-4 space-y-2 hover:bg-[var(--admin-glass-hover)] transition-colors">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <h4 className="font-display text-base font-bold text-ink">{p.title}</h4>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="font-display text-base font-bold text-ink">{p.title}</h4>
+                      <AdminStatusLabel
+                        tone={isMismatch ? 'danger' : isVerifiedAttr ? 'success' : 'warning'}
+                        label={
+                          isMismatch
+                            ? 'تعارض في النسبة'
+                            : isVerifiedAttr
+                            ? 'نسبة موثّقة'
+                            : p.attributionConfidence === 'medium'
+                            ? 'نسبة متوسطة — للمراجعة'
+                            : 'تحتاج تحققاً'
+                        }
+                      />
+                    </div>
                     <p className="text-[11px] text-ink-muted">
                       {[
                         p.poetName,
                         p.poemType,
+                        p.diwanTitle ? `الديوان: ${p.diwanTitle}` : '',
                         p.poemTheme && p.poemTheme !== 'غير مصنفة' ? `التصنيف: ${p.poemTheme}` : '',
-                        p.hasFullText ? 'يتوفر نص كامل مفتوح' : 'دون نص كامل (ستُسجّل للمراجعة)',
+                        p.hasFullText ? 'يتوفر نص كامل مفتوح (مع حفظ تنسيق الأبيات)' : 'دون نص كامل (ستُسجّل للمراجعة)',
                         `المصدر الداخلي: ${p.sourceName}`,
                       ]
                         .filter(Boolean)
                         .join(' · ')}
                     </p>
+                    {Array.isArray(p.verificationReasons) && p.verificationReasons.length > 0 && (
+                      <div className="flex items-start gap-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                        {isMismatch ? (
+                          <ShieldAlert className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        )}
+                        <span>{p.verificationReasons.join(' · ')}</span>
+                      </div>
+                    )}
+                    {!selectedPoet && !poetMatch.match && p.poetName && p.poetName !== 'غير محدد' && (
+                      <p className="text-[11px] text-sky-700 dark:text-sky-300 font-medium">
+                        تنبيه: الشاعر «{p.poetName}» غير مرتبط بملف محدد — اختر ملفه أو أنشئ له ملفاً في موسوعة الشعراء قبل الاستيراد.
+                      </p>
+                    )}
                   </div>
                   {p.duplicate ? (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
@@ -204,13 +238,13 @@ export function PoemsDiscoveryPanel({ poets }: PoemsDiscoveryPanelProps) {
                     </span>
                   ) : (
                     <AdminButton
-                      variant={p.hasFullText ? 'primary' : 'warning'}
+                      variant={p.hasFullText && !isMismatch && isVerifiedAttr ? 'primary' : 'warning'}
                       size="xs"
                       loading={importingRef === key}
                       disabled={!selectedPoet}
                       onClick={() => void handleImport(p)}
                     >
-                      {p.hasFullText ? 'استيراد كمسودة' : 'إضافة للمراجعة'}
+                      {p.hasFullText && !isMismatch && isVerifiedAttr ? 'استيراد كمسودة' : 'إضافة لقائمة التحقق'}
                     </AdminButton>
                   )}
                 </div>

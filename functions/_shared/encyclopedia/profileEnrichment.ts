@@ -135,10 +135,17 @@ async function findWikidataEntity(nameAr: string, nameEn?: string, knownQid?: st
       const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(item.q)}&language=${item.lang}&uselang=ar&type=item&limit=5&format=json&origin=*`;
       const r = await fetchJson<{ search?: Array<{ id: string; description?: string; label?: string }> }>(url, 7000);
       if (r.ok && Array.isArray(r.data.search) && r.data.search.length > 0) {
-        // Avoid disambiguation/book items when possible
-        const human = r.data.search.find((s) => !/disambiguation|صفحة توضيح|فيلم|رواية|كتاب|ألبوم/i.test(s.description || ''));
-        qid = (human || r.data.search[0]).id;
-        break;
+        // Prefer exact/non-disambiguation human entities to avoid homonym pollution
+        const normTarget = item.q.trim().toLowerCase();
+        const filtered = r.data.search.filter(
+          (s) => !/disambiguation|صفحة توضيح|فيلم|رواية|كتاب|ألبوم|مسرحية|مسلسل|film|novel|album|song/i.test(s.description || '')
+        );
+        const exactLabel = filtered.find((s) => (s.label || '').trim().toLowerCase() === normTarget);
+        const chosen = exactLabel || filtered[0] || r.data.search[0];
+        if (chosen) {
+          qid = chosen.id;
+          break;
+        }
       }
     }
   }
@@ -160,6 +167,8 @@ interface ParsedWikiSections {
   achievements: string;
   ideas: string;
   style: string;
+  poeticBeginnings: string;
+  developmentStages: string;
   awardsText: string[];
   worksHints: string[];
   milestones: string[];
@@ -176,6 +185,8 @@ function splitWikiSections(rawExtract: string): ParsedWikiSections {
     achievements: '',
     ideas: '',
     style: '',
+    poeticBeginnings: '',
+    developmentStages: '',
     awardsText: [],
     worksHints: [],
     milestones: [],
@@ -208,6 +219,10 @@ function splitWikiSections(rawExtract: string): ParsedWikiSections {
       result.achievements = [result.achievements, body.slice(0, 1500)].filter(Boolean).join('\n\n');
     } else if (/فكر|فلسف|نظرية|آراء|منهج|مذهب|أفكار|ideas|philosophy|theories|views|thought/.test(heading)) {
       result.ideas = [result.ideas, body.slice(0, 1400)].filter(Boolean).join('\n\n');
+    } else if (/بداي|انطلاق|مطلع تجربت|أول قصائد|beginnings/.test(heading)) {
+      result.poeticBeginnings = [result.poeticBeginnings, body.slice(0, 1200)].filter(Boolean).join('\n\n');
+    } else if (/مراحل|تطور|تحول|تجربته الشعري|stages|evolution/.test(heading)) {
+      result.developmentStages = [result.developmentStages, body.slice(0, 1200)].filter(Boolean).join('\n\n');
     } else if (/أسلوب|خصائص|سمات|شعره|تجربته|مدرسة|style|themes|poetics/.test(heading)) {
       result.style = [result.style, body.slice(0, 1400)].filter(Boolean).join('\n\n');
     } else if (/جوائز|تكريم|أوسمة|awards|honors|honours|prizes/.test(heading)) {
@@ -765,8 +780,8 @@ export async function enrichPoetProfile(params: {
     earlyLife: wikiAr?.earlyLife || '',
     education,
     socialLiteraryLife: wikiAr?.career || '',
-    poeticBeginnings: '',
-    developmentStages: wikiAr?.career ? wikiAr.career.slice(0, 700) : '',
+    poeticBeginnings: wikiAr?.poeticBeginnings || '',
+    developmentStages: wikiAr?.developmentStages || (wikiAr?.career ? wikiAr.career.slice(0, 700) : ''),
     styleCharacteristics: wikiAr?.style || '',
     themesCovered,
     literaryStatus: '',

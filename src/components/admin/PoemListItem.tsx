@@ -32,6 +32,9 @@ interface PoemListItemProps {
     toastType?: 'success' | 'info'
   ) => void;
   onDelete: (poem: Article) => void;
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (id: string) => void;
 }
 
 function extractVersePreview(poem: Article): { lines: Array<{ right: string; left?: string }>; totalLines: number } {
@@ -85,6 +88,9 @@ export function PoemListItem({
   onEdit,
   onStatusChange,
   onDelete,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
 }: PoemListItemProps) {
   const isIraqi = isIraqiPopularPoem(poem);
   const meta = parsePoemMetaSubtitle(poem.subtitle);
@@ -104,8 +110,23 @@ export function PoemListItem({
   const wordCount = (poem.body_text || '').trim().split(/\s+/).filter(Boolean).length;
 
   return (
-    <article className="p-4 sm:p-5 transition-colors hover:bg-[var(--admin-glass-hover)]/60">
+    <article
+      className={`p-4 sm:p-5 transition-colors ${
+        selected ? 'bg-[var(--brand-accent-soft)]/45' : 'hover:bg-[var(--admin-glass-hover)]/60'
+      }`}
+    >
       <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+        {selectable && (
+          <div className="pt-1 shrink-0">
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={() => onToggleSelect?.(poem.id)}
+              className="w-4 h-4 accent-[var(--brand-accent)] cursor-pointer"
+              aria-label={`تحديد قصيدة ${poem.title}`}
+            />
+          </div>
+        )}
         {/* Main Literary Info */}
         <div className="min-w-0 flex-1 space-y-2.5">
           {/* Top metadata line — clean unboxed typography */}

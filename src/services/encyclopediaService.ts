@@ -1037,6 +1037,10 @@ export async function enrichFigureApi(
   schema016Applied?: boolean;
   rejectedAsPrimaryPoet?: boolean;
   warnings?: string[];
+  fieldDiffs?: Array<{ field: string; label: string; oldValue: string; newValue: string; status: 'added' | 'unchanged' | 'conflict' }>;
+  updatedFieldsCount?: number;
+  unchangedFieldsCount?: number;
+  conflictsCount?: number;
   error?: string;
 }> {
   const res = await fetch(`/api/figures/${encodeURIComponent(figureId)}/enrich`, {
@@ -1052,6 +1056,10 @@ export async function enrichFigureApi(
     schema016Applied?: boolean;
     rejectedAsPrimaryPoet?: boolean;
     warnings?: string[];
+    fieldDiffs?: Array<{ field: string; label: string; oldValue: string; newValue: string; status: 'added' | 'unchanged' | 'conflict' }>;
+    updatedFieldsCount?: number;
+    unchangedFieldsCount?: number;
+    conflictsCount?: number;
     error?: string;
   }>(res);
   return {
@@ -1062,6 +1070,10 @@ export async function enrichFigureApi(
     schema016Applied: data.schema016Applied,
     rejectedAsPrimaryPoet: data.rejectedAsPrimaryPoet,
     warnings: data.warnings,
+    fieldDiffs: data.fieldDiffs,
+    updatedFieldsCount: data.updatedFieldsCount,
+    unchangedFieldsCount: data.unchangedFieldsCount,
+    conflictsCount: data.conflictsCount,
     error: data.error,
   };
 }
@@ -1078,6 +1090,10 @@ export async function enrichPoetApi(
   completeness?: { score: number; filledCount: number; totalCount: number; missingFields: string[]; isComplete: boolean };
   schema016Applied?: boolean;
   warnings?: string[];
+  fieldDiffs?: Array<{ field: string; label: string; oldValue: string; newValue: string; status: 'added' | 'unchanged' | 'conflict' }>;
+  updatedFieldsCount?: number;
+  unchangedFieldsCount?: number;
+  conflictsCount?: number;
   error?: string;
 }> {
   const res = await fetch(`/api/poets/${encodeURIComponent(poetId)}/enrich`, {
@@ -1092,6 +1108,10 @@ export async function enrichPoetApi(
     completeness?: { score: number; filledCount: number; totalCount: number; missingFields: string[]; isComplete: boolean };
     schema016Applied?: boolean;
     warnings?: string[];
+    fieldDiffs?: Array<{ field: string; label: string; oldValue: string; newValue: string; status: 'added' | 'unchanged' | 'conflict' }>;
+    updatedFieldsCount?: number;
+    unchangedFieldsCount?: number;
+    conflictsCount?: number;
     error?: string;
   }>(res);
   return {
@@ -1101,6 +1121,10 @@ export async function enrichPoetApi(
     completeness: data.completeness,
     schema016Applied: data.schema016Applied,
     warnings: data.warnings,
+    fieldDiffs: data.fieldDiffs,
+    updatedFieldsCount: data.updatedFieldsCount,
+    unchangedFieldsCount: data.unchangedFieldsCount,
+    conflictsCount: data.conflictsCount,
     error: data.error,
   };
 }

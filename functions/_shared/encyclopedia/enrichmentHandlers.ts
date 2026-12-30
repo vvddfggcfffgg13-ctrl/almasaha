@@ -24,6 +24,7 @@ import {
 import {
   stripPublicWorkFields,
   type EncyclopediaWorkRecord,
+  type FieldDiffItem,
   type WorkOwnerType,
 } from '../../../src/lib/encyclopediaConfig.ts';
 import type { MultiSourceEnv } from './multiSource.ts';
@@ -54,6 +55,73 @@ async function readJson<T>(request: Request): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Compares existing record values with newly discovered real source values.
+ * Existing non-empty curated values that meaningfully differ are flagged as `conflict`
+ * for editorial review instead of being silently overwritten.
+ */
+function computeFieldDiffs(
+  existing: Record<string, unknown>,
+  incomingMap: Array<{ field: string; label: string; incoming: unknown; minConflictLen?: number }>
+): {
+  fieldDiffs: FieldDiffItem[];
+  updatedFieldsCount: number;
+  unchangedFieldsCount: number;
+  conflictsCount: number;
+} {
+  const fieldDiffs: FieldDiffItem[] = [];
+  let updatedFieldsCount = 0;
+  let unchangedFieldsCount = 0;
+  let conflictsCount = 0;
+
+  for (const entry of incomingMap) {
+    const oldVal = typeof existing[entry.field] === 'string' ? (existing[entry.field] as string).trim() : '';
+    const newVal = typeof entry.incoming === 'string' ? entry.incoming.trim() : '';
+    if (!newVal) continue;
+    if (!oldVal) {
+      fieldDiffs.push({
+        field: entry.field,
+        label: entry.label,
+        oldValue: '',
+        newValue: newVal.slice(0, 600),
+        status: 'added',
+      });
+      updatedFieldsCount += 1;
+      continue;
+    }
+    const normOld = oldVal.toLowerCase().replace(/\s+/g, ' ');
+    const normNew = newVal.toLowerCase().replace(/\s+/g, ' ');
+    if (normOld === normNew || normOld.includes(normNew)) {
+      unchangedFieldsCount += 1;
+      continue;
+    }
+    if (oldVal.length < 50 && newVal.length >= oldVal.length + 40) {
+      fieldDiffs.push({
+        field: entry.field,
+        label: entry.label,
+        oldValue: oldVal.slice(0, 600),
+        newValue: newVal.slice(0, 600),
+        status: 'added',
+      });
+      updatedFieldsCount += 1;
+      continue;
+    }
+    const minLen = entry.minConflictLen ?? 4;
+    if (newVal.length >= minLen) {
+      fieldDiffs.push({
+        field: entry.field,
+        label: entry.label,
+        oldValue: oldVal.slice(0, 600),
+        newValue: newVal.slice(0, 600),
+        status: 'conflict',
+      });
+      conflictsCount += 1;
+    }
+  }
+
+  return { fieldDiffs, updatedFieldsCount, unchangedFieldsCount, conflictsCount };
 }
 
 /* ==================== 1. PUBLIC TAXONOMY + COUNTS ==================== */
@@ -308,6 +376,21 @@ export async function handleEnrichFigureRequest(
     return json({ ok: false, error: upd.error }, upd.status);
   }
 
+  const diffs = computeFieldDiffs(existingRec, [
+    { field: 'english_name', label: 'الاسم الإنجليزي', incoming: enriched.englishName },
+    { field: 'birth_info', label: 'تاريخ الميلاد', incoming: enriched.birthInfo, minConflictLen: 3 },
+    { field: 'birth_place', label: 'مكان الميلاد', incoming: enriched.birthPlace },
+    { field: 'death_info', label: 'تاريخ الوفاة', incoming: enriched.deathInfo, minConflictLen: 3 },
+    { field: 'death_place', label: 'مكان الوفاة', incoming: enriched.deathPlace },
+    { field: 'nationality', label: 'الجنسية', incoming: enriched.nationality },
+    { field: 'primary_role', label: 'التخصص والمهنة', incoming: enriched.primaryRole },
+    { field: 'short_bio', label: 'النبذة التعريفية', incoming: enriched.shortBio, minConflictLen: 20 },
+    { field: 'biography', label: 'السيرة الموسوعية', incoming: enriched.biography, minConflictLen: 40 },
+    { field: 'early_life', label: 'النشأة والطفولة', incoming: enriched.earlyLife, minConflictLen: 30 },
+    { field: 'education', label: 'التعليم والدراسة', incoming: enriched.education, minConflictLen: 10 },
+    { field: 'career', label: 'المسيرة المهنية', incoming: enriched.career, minConflictLen: 30 },
+  ]);
+
   return json({
     ok: true,
     figure: upd.figure,
@@ -317,6 +400,7 @@ export async function handleEnrichFigureRequest(
     connectors: enriched.connectors,
     schema016Applied,
     warnings: enriched.warnings,
+    ...diffs,
   });
 }
 
@@ -408,6 +492,7 @@ export async function handleEnrichPoetRequest(
     early_life: mergeTextField(existingRec.early_life, enriched.earlyLife, 30),
     education: mergeTextField(existingRec.education, enriched.education, 5),
     social_literary_life: mergeTextField(existingRec.social_literary_life, enriched.socialLiteraryLife, 30),
+    poetic_beginnings: mergeTextField(existingRec.poetic_beginnings, enriched.poeticBeginnings, 30),
     development_stages: mergeTextField(existingRec.development_stages, enriched.developmentStages, 30),
     style_characteristics: mergeTextField(existingRec.style_characteristics, enriched.styleCharacteristics, 30),
     themes_covered: mergeUniqueStringArray(existingRec.themes_covered, enriched.themesCovered, 16),
@@ -434,6 +519,20 @@ export async function handleEnrichPoetRequest(
 
   if (!upd.ok) return json({ ok: false, error: upd.error }, upd.status);
 
+  const diffs = computeFieldDiffs(existingRec, [
+    { field: 'country', label: 'البلد / الجنسية', incoming: enriched.country },
+    { field: 'birth_info', label: 'تاريخ الميلاد', incoming: enriched.birthInfo, minConflictLen: 3 },
+    { field: 'birth_place', label: 'مكان الميلاد', incoming: enriched.birthPlace },
+    { field: 'death_info', label: 'تاريخ الوفاة', incoming: enriched.deathInfo, minConflictLen: 3 },
+    { field: 'death_place', label: 'مكان الوفاة', incoming: enriched.deathPlace },
+    { field: 'short_bio', label: 'النبذة التعريفية', incoming: enriched.shortBio, minConflictLen: 20 },
+    { field: 'literary_biography', label: 'السيرة الأدبية', incoming: enriched.literaryBiography, minConflictLen: 40 },
+    { field: 'early_life', label: 'النشأة والطفولة', incoming: enriched.earlyLife, minConflictLen: 30 },
+    { field: 'education', label: 'التعليم والدراسة', incoming: enriched.education, minConflictLen: 10 },
+    { field: 'poetic_beginnings', label: 'بداية التجربة الشعرية', incoming: enriched.poeticBeginnings, minConflictLen: 25 },
+    { field: 'style_characteristics', label: 'الأسلوب والخصائص', incoming: enriched.styleCharacteristics, minConflictLen: 30 },
+  ]);
+
   return json({
     ok: true,
     poet: upd.poet,
@@ -443,6 +542,7 @@ export async function handleEnrichPoetRequest(
     connectors: enriched.connectors,
     schema016Applied,
     warnings: enriched.warnings,
+    ...diffs,
   });
 }
 

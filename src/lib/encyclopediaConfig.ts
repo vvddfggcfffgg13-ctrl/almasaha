@@ -96,6 +96,9 @@ export interface DiscoveredWorkCandidate {
   rightsNote: string;
   duplicate?: boolean;
   duplicateReason?: string;
+  authorVerified?: boolean;
+  publisher?: string;
+  availabilityNote?: string;
 }
 
 export interface DiscoveredPoemCandidate {
@@ -121,6 +124,20 @@ export interface DiscoveredPoemCandidate {
   diwanTitle?: string;
   duplicate?: boolean;
   duplicateReason?: string;
+  attributionConfidence?: 'high' | 'medium' | 'low';
+  attributionVerified?: boolean;
+  attributionMismatch?: boolean;
+  verificationReasons?: string[];
+}
+
+export type FieldDiffStatus = 'added' | 'unchanged' | 'conflict';
+
+export interface FieldDiffItem {
+  field: string;
+  label: string;
+  oldValue: string;
+  newValue: string;
+  status: FieldDiffStatus;
 }
 
 export type DiscoveryDomain = 'poets' | 'figures' | 'poems' | 'works';

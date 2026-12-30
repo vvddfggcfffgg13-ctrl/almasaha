@@ -28,6 +28,7 @@ import {
   type WorkType,
 } from '../../../src/lib/encyclopediaConfig.ts';
 import { inferOriginScope, type FigureRecord } from '../../../src/lib/figuresConfig.ts';
+import { arePoemTextsDuplicate } from '../../../src/lib/poemVerification.ts';
 import { slugifyPoetName, type PoetRecord, type PoetStatus, type RightsStatus } from '../../../src/lib/poetsConfig.ts';
 import { listStaffPoets } from '../poets/store.ts';
 import { listStaffFigures } from './store.ts';
@@ -408,24 +409,34 @@ export async function importDiscoveredPoemToArticles(
   const normalizedTitle = normalizeEncyclopediaKey(title);
   const headers = buildHeaders(env, vaultAuth);
 
-  // Strict DB duplicate check against existing poems linked to this poet
+  // Strict DB duplicate check against existing poems (title, source_ref, AND normalized verse body)
   try {
     const checkRes = await fetch(
-      `${cfg.url}/rest/v1/articles?kind=eq.poem&poet_id=eq.${encodeURIComponent(poetId)}&select=id,title,source_ref&limit=300`,
+      `${cfg.url}/rest/v1/articles?kind=eq.poem&poet_id=eq.${encodeURIComponent(poetId)}&select=id,title,source_ref,body_text&limit=300`,
       { method: 'GET', headers }
     );
     if (checkRes.ok) {
-      const existing = (await checkRes.json()) as Array<{ id: string; title: string; source_ref?: string | null }>;
+      const existing = (await checkRes.json()) as Array<{
+        id: string;
+        title: string;
+        source_ref?: string | null;
+        body_text?: string | null;
+      }>;
       for (const ex of Array.isArray(existing) ? existing : []) {
-        if (
-          normalizeEncyclopediaKey(ex.title) === normalizedTitle ||
-          (c.externalRef && ex.source_ref && ex.source_ref === c.externalRef)
-        ) {
+        const sameTitle = normalizeEncyclopediaKey(ex.title) === normalizedTitle;
+        const sameRef = Boolean(c.externalRef && ex.source_ref && ex.source_ref === c.externalRef);
+        const sameVerses = Boolean(
+          c.fullText && ex.body_text && arePoemTextsDuplicate(c.fullText, ex.body_text)
+        );
+        if (sameTitle || sameRef || sameVerses) {
+          const reason = sameVerses
+            ? `نص الأبيات مكرر مع القصيدة المسجّلة «${ex.title}» (حتى وإن اختلف العنوان).`
+            : `القصيدة «${ex.title}» مسجّلة مسبقاً في ملف هذا الشاعر (منع تكرار).`;
           return {
             ok: false,
             statusCode: 409,
             duplicate: true,
-            error: `القصيدة «${ex.title}» مسجّلة مسبقاً في ملف هذا الشاعر (منع تكرار).`,
+            error: reason,
           };
         }
       }
@@ -434,15 +445,23 @@ export async function importDiscoveredPoemToArticles(
     // Proceed to insert with source_ref check
   }
 
-  // Never fabricate verses: if no real legal full text was retrieved, mark `in_review`
+  // Never fabricate verses or auto-trust uncertain attribution
   const hasRealFullText = Boolean(c.hasFullText && c.fullText && c.fullText.trim().length >= 30);
-  const targetStatus: 'draft' | 'in_review' = hasRealFullText ? 'draft' : 'in_review';
-  const bodyText = hasRealFullText
-    ? c.fullText!.trim()
-    : '';
+  const uncertainAttribution = Boolean(
+    c.attributionMismatch || c.attributionConfidence === 'low' || c.suggestedStatus === 'in_review'
+  );
+  const targetStatus: 'draft' | 'in_review' =
+    hasRealFullText && !uncertainAttribution ? 'draft' : 'in_review';
+  // Preserve exact line breaks and hemistich formatting
+  const bodyText = hasRealFullText ? c.fullText!.replace(/\r\n/g, '\n').trim() : '';
   const excerpt = hasRealFullText
     ? bodyText.split('\n').slice(0, 2).join(' / ').slice(0, 240)
     : (c.excerpt || '').slice(0, 240);
+
+  const verificationNote =
+    Array.isArray(c.verificationReasons) && c.verificationReasons.length > 0
+      ? ` أسباب المراجعة: ${c.verificationReasons.join(' · ')}`
+      : '';
 
   const slug = `${slugifyPoetName(title)}-${Date.now().toString(36).slice(-5)}`;
   const payload: Record<string, unknown> = {
@@ -458,8 +477,13 @@ export async function importDiscoveredPoemToArticles(
     poetry_type: c.poemType && c.poemType !== 'غير محدد' ? c.poemType : null,
     poet_id: poetId,
     source_ref: c.externalRef || null,
-    rights_status: hasRealFullText ? c.rightsStatus : 'needs_review',
-    rights_note: c.rightsNote || (hasRealFullText ? 'نص مفتوح — يُراجع قبل النشر.' : 'تعذّر جلب النص الكامل قانونياً؛ سُجلت للمراجعة دون اختلاق أبيات.'),
+    rights_status: hasRealFullText && !c.attributionMismatch ? c.rightsStatus : 'needs_review',
+    rights_note: (
+      c.rightsNote ||
+      (hasRealFullText
+        ? 'نص مفتوح — يُراجع تحريرياً قبل النشر.'
+        : 'تعذّر جلب النص الكامل قانونياً؛ سُجلت للمراجعة دون اختلاق أبيات.')
+    ) + verificationNote,
     internal_source_url: c.sourceUrl || null,
     created_by: vaultAuth.userId,
   };
