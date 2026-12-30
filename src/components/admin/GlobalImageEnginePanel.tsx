@@ -38,8 +38,10 @@ import { NonDestructiveImageEditor } from './NonDestructiveImageEditor';
 import { RealMediaImportCard } from './RealMediaImportCard';
 import {
   MEDIA_FIVE_STATE_META,
+  MEDIA_RIGHTS_FIVE_STATE_META,
   resolveCandidateFiveState,
   resolveLibraryItemFiveState,
+  resolveRightsFiveState,
   type AiGeneratedImageResult,
   type AiImageAspectRatio,
   type AiImageConfigStatus,
@@ -2010,6 +2012,7 @@ export function GlobalImageEnginePanel({
               {filteredLibrary.map((item) => {
                 const badge = RIGHTS_LABEL_MAP[item.rightsCategory];
                 const fiveState = MEDIA_FIVE_STATE_META[resolveLibraryItemFiveState(item)];
+                const rightsFive = MEDIA_RIGHTS_FIVE_STATE_META[resolveRightsFiveState(item)];
                 const showHistory = historyItemId === item.id;
                 return (
                   <div key={item.id} className="ios-card overflow-hidden flex flex-col justify-between">
@@ -2039,6 +2042,9 @@ export function GlobalImageEnginePanel({
                         <div className="flex flex-wrap gap-1">
                           <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${fiveState.toneClass}`}>
                             {fiveState.label}
+                          </span>
+                          <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${rightsFive.toneClass}`}>
+                            {rightsFive.label}
                           </span>
                           <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${badge.tone}`}>
                             {badge.label}

@@ -14,6 +14,7 @@ import type { AiRuntimeEnv } from '../ai/types.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
 import {
   normalizePoetName,
+  scorePoetNameMatch,
   slugifyPoetName,
   type ExistingPoemRef,
   type PoemImportBatch,
@@ -600,7 +601,7 @@ export async function listExistingPoemsForDedup(
   if (!cfg) return [];
   try {
     const res = await fetch(
-      `${cfg.url}/rest/v1/articles?kind=eq.poem&select=id,title,slug,content_markdown,poet_name&order=created_at.desc&limit=400`,
+      `${cfg.url}/rest/v1/articles?kind=eq.poem&select=id,title,slug,body_text,subtitle&order=created_at.desc&limit=400`,
       { method: 'GET', headers: buildHeaders(env, vaultAuth) }
     );
     if (!res.ok) return [];
@@ -608,15 +609,15 @@ export async function listExistingPoemsForDedup(
       id: string;
       title: string;
       slug?: string;
-      content_markdown?: string | null;
-      poet_name?: string | null;
+      body_text?: string | null;
+      subtitle?: string | null;
     }>;
     return (Array.isArray(rows) ? rows : []).map((r) => ({
       id: r.id,
       title: r.title,
       slug: r.slug,
-      poet_name: r.poet_name ?? null,
-      body_text: r.content_markdown ?? null,
+      poet_name: r.subtitle?.split('—')[0]?.trim() || null,
+      body_text: r.body_text ?? null,
     }));
   } catch {
     return [];
@@ -761,21 +762,23 @@ export async function savePoemDraftToArticles(
   if (!cfg) return { ok: false, status: 503, error: 'إعدادات Supabase غير متوفرة.' };
 
   const slug = `${slugifyPoetName(poem.title)}-${Date.now().toString(36).slice(-5)}`;
-  const metaSubtitle = [poem.poetName, poem.era && poem.era !== 'غير محدد' ? poem.era : '', poem.theme && poem.theme !== 'غير محدد' ? poem.theme : '']
-    .filter(Boolean)
-    .join(' — ');
+  const metaParts = [
+    poem.poetName.trim(),
+    poem.era && poem.era !== 'غير محدد' ? poem.era : '',
+    poem.theme && poem.theme !== 'غير محدد' ? poem.theme : '',
+    poem.meter?.trim() ? `بحر ${poem.meter.trim()}` : '',
+  ].filter(Boolean);
+  const metaSubtitle = metaParts.join(' — ');
   const payload: Record<string, unknown> = {
     title: poem.title.trim(),
     slug,
     subtitle: metaSubtitle || poem.poetName,
     excerpt: (poem.bodyText || '').split('\n').slice(0, 2).join(' / ').slice(0, 240),
-    content_markdown: poem.bodyText,
+    body_text: poem.bodyText,
     kind: 'poem',
     status: 'draft',
     is_visible: false,
     poetry_type: poem.poemType && poem.poemType !== 'غير محدد' ? poem.poemType : null,
-    poetry_meter: poem.meter?.trim() || null,
-    poet_name: poem.poetName.trim() || null,
     poet_id: poem.poetId || null,
     source_ref: poem.sourceRef || null,
     rights_status: poem.rightsStatus,
@@ -794,7 +797,7 @@ export async function savePoemDraftToArticles(
       const txt = await res.text().catch(() => '');
       // Graceful fallback when optional migration 013 columns aren't applied yet on public.articles
       if (isMissingColumnError(res.status, txt)) {
-        for (const col of ['poet_id', 'source_ref', 'rights_status', 'rights_note', 'internal_source_url', 'poet_name', 'poetry_meter', 'poetry_type']) {
+        for (const col of ['poet_id', 'source_ref', 'rights_status', 'rights_note', 'internal_source_url', 'poetry_type']) {
           if (txt.includes(col)) delete payload[col];
         }
         res = await fetch(`${cfg.url}/rest/v1/articles`, {
@@ -814,5 +817,120 @@ export async function savePoemDraftToArticles(
     return { ok: true, article: rows[0] };
   } catch {
     return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
+  }
+}
+
+export async function relinkUnlinkedPoemsToPoets(
+  env: AiRuntimeEnv,
+  vaultAuth: VaultAuthContext
+): Promise<
+  | {
+      ok: true;
+      scanned: number;
+      linked: number;
+      ambiguous: number;
+      unmatched: number;
+      links: Array<{ articleId: string; title: string; poetId: string; poetName: string }>;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const cfg = getDbConfig(env);
+  if (!cfg) return { ok: false, status: 503, error: 'إعدادات Supabase غير متوفرة.' };
+  const headers = buildHeaders(env, vaultAuth);
+
+  try {
+    const [poetsRes, poemsRes] = await Promise.all([
+      fetch(`${cfg.url}/rest/v1/poets?select=id,full_name,normalized_name,extra_info&limit=1000`, {
+        method: 'GET',
+        headers,
+      }),
+      fetch(
+        `${cfg.url}/rest/v1/articles?kind=eq.poem&poet_id=is.null&select=id,title,subtitle,poet_id&limit=500`,
+        { method: 'GET', headers }
+      ),
+    ]);
+
+    if (!poetsRes.ok) {
+      const txt = await poetsRes.text().catch(() => '');
+      return {
+        ok: false,
+        status: poetsRes.status,
+        error: isMissingTableError(poetsRes.status, txt)
+          ? 'جدول موسوعة الشعراء غير مهيّأ بعد (Migration 013).'
+          : `تعذّر قراءة قائمة الشعراء (${poetsRes.status}).`,
+      };
+    }
+    if (!poemsRes.ok) {
+      const txt = await poemsRes.text().catch(() => '');
+      return {
+        ok: false,
+        status: poemsRes.status,
+        error: isMissingColumnError(poemsRes.status, txt)
+          ? 'عمود public.articles.poet_id غير مهيّأ بعد (شغّل Migration 013).'
+          : `تعذّر قراءة القصائد غير المرتبطة (${poemsRes.status}).`,
+      };
+    }
+
+    const poets = (await poetsRes.json()) as Array<{
+      id: string;
+      full_name: string;
+      normalized_name?: string;
+      extra_info?: Record<string, unknown> | null;
+    }>;
+    const poems = (await poemsRes.json()) as Array<{
+      id: string;
+      title: string;
+      subtitle?: string | null;
+    }>;
+
+    let linked = 0;
+    let ambiguous = 0;
+    let unmatched = 0;
+    const links: Array<{ articleId: string; title: string; poetId: string; poetName: string }> = [];
+
+    for (const poem of poems) {
+      const rawSub = (poem.subtitle || '').trim();
+      const extractedPoet = rawSub.split(/[—–|·]/)[0]?.replace(/^(?:الشاعر|للشاعر|كلمات)\s*:\s*/i, '').trim() || '';
+      if (!extractedPoet || extractedPoet.length < 3) {
+        unmatched += 1;
+        continue;
+      }
+
+      // Strict exact/variant matching — never link on weak single-token similarity
+      const matches = poets.filter((p) => {
+        if (scorePoetNameMatch(extractedPoet, p.full_name).accepted) return true;
+        const aliases = p.extra_info?.aliases;
+        if (Array.isArray(aliases)) {
+          return aliases.some((a) => typeof a === 'string' && scorePoetNameMatch(extractedPoet, a).accepted);
+        }
+        return false;
+      });
+
+      if (matches.length === 1) {
+        const target = matches[0];
+        const patchRes = await fetch(
+          `${cfg.url}/rest/v1/articles?id=eq.${encodeURIComponent(poem.id)}`,
+          {
+            method: 'PATCH',
+            headers: { ...headers, Prefer: 'return=minimal' },
+            body: JSON.stringify({ poet_id: target.id }),
+          }
+        );
+        if (patchRes.ok) {
+          linked += 1;
+          links.push({ articleId: poem.id, title: poem.title, poetId: target.id, poetName: target.full_name });
+        } else {
+          unmatched += 1;
+        }
+      } else if (matches.length > 1) {
+        ambiguous += 1;
+      } else {
+        unmatched += 1;
+      }
+    }
+
+    return { ok: true, scanned: poems.length, linked, ambiguous, unmatched, links: links.slice(0, 50) };
+  } catch {
+    return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات أثناء فحص الربط.' };
   }
 }

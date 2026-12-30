@@ -516,6 +516,76 @@ export function resolveLibraryItemFiveState(item: FounderMediaLibraryItem): Medi
   return 'needs_rights_review';
 }
 
+export type MediaRightsFiveState =
+  | 'licensed'
+  | 'public_domain'
+  | 'direct_permission'
+  | 'unverified'
+  | 'prohibited';
+
+export const MEDIA_RIGHTS_FIVE_STATE_META: Record<
+  MediaRightsFiveState,
+  { label: string; toneClass: string; allowPublish: boolean }
+> = {
+  licensed: {
+    label: 'مرخصة',
+    toneClass: 'bg-sky-500/15 text-sky-900 dark:text-sky-200 border border-sky-500/30',
+    allowPublish: true,
+  },
+  public_domain: {
+    label: 'ملكية عامة',
+    toneClass: 'bg-emerald-500/15 text-emerald-900 dark:text-emerald-200 border border-emerald-500/30',
+    allowPublish: true,
+  },
+  direct_permission: {
+    label: 'إذن مباشر',
+    toneClass: 'bg-indigo-500/15 text-indigo-900 dark:text-indigo-200 border border-indigo-500/30',
+    allowPublish: true,
+  },
+  unverified: {
+    label: 'غير متحقق منها',
+    toneClass: 'bg-amber-500/15 text-amber-900 dark:text-amber-200 border border-amber-500/30',
+    allowPublish: false,
+  },
+  prohibited: {
+    label: 'ممنوعة من النشر',
+    toneClass: 'bg-rose-500/15 text-rose-900 dark:text-rose-200 border border-rose-500/30',
+    allowPublish: false,
+  },
+};
+
+export function resolveRightsFiveState(input: {
+  rightsCategory?: MediaRightsCategory;
+  license?: string;
+  provider?: string;
+}): MediaRightsFiveState {
+  const lic = (input.license || '').toLowerCase();
+  if (lic.includes('ممنوع') || lic.includes('prohibited') || lic.includes('all rights reserved')) {
+    return 'prohibited';
+  }
+  if (input.rightsCategory === 'user_uploaded' || lic.includes('إذن مباشر') || lic.includes('direct permission')) {
+    return 'direct_permission';
+  }
+  if (
+    lic.includes('public domain') ||
+    lic.includes('cc0') ||
+    lic.includes('ملكية عامة') ||
+    lic.includes('no known copyright')
+  ) {
+    return 'public_domain';
+  }
+  if (
+    input.rightsCategory === 'external_licensed' ||
+    input.rightsCategory === 'reusable_open' ||
+    lic.includes('cc by') ||
+    lic.includes('open access') ||
+    lic.includes('مرخص')
+  ) {
+    return 'licensed';
+  }
+  return 'unverified';
+}
+
 /* -------------------------------------------------------------------------- */
 /* ALMASAHA AI Editorial Production Studio (Founder-only)                     */
 /* -------------------------------------------------------------------------- */

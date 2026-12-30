@@ -636,7 +636,10 @@ export async function handleNewsAdminOverviewRequest(
         geminiActiveKeys,
         geminiCooldownKeys,
         newsPrimaryProvider: 'cloudflare',
-        cloudflareConfigured: Boolean(env.CLOUDFLARE_ACCOUNT_ID?.trim() && env.CLOUDFLARE_API_TOKEN?.trim()),
+        cloudflareConfigured: Boolean(
+          (env.AI && typeof env.AI.run === 'function') ||
+            (env.CLOUDFLARE_ACCOUNT_ID?.trim() && env.CLOUDFLARE_API_TOKEN?.trim())
+        ),
         cloudflareProcessedTotal: safeAllRunHistory.reduce((acc, r) => acc + (r.cloudflareProcessed ?? 0), 0),
         geminiProcessedTotal: safeAllRunHistory.reduce((acc, r) => acc + (r.geminiProcessed ?? 0), 0),
         cloudflareLastSuccessAt:
@@ -1418,7 +1421,10 @@ export async function handleNewsItemActionRequest(
     if (qIdx >= 0) queueItems.splice(qIdx, 1);
   } else if (action === 'retry_ai' || action === 'reprocess') {
     const chain = await resolveNewsGeminiCredentialChain(env, vaultAuth, { includeCooldown: true });
-    const cfConfigured = Boolean(env.CLOUDFLARE_ACCOUNT_ID?.trim() && env.CLOUDFLARE_API_TOKEN?.trim());
+    const cfConfigured = Boolean(
+      (env.AI && typeof env.AI.run === 'function') ||
+        (env.CLOUDFLARE_ACCOUNT_ID?.trim() && env.CLOUDFLARE_API_TOKEN?.trim())
+    );
     if (!cfConfigured && !chain.keys.length) {
       return json(
         {
@@ -1438,6 +1444,7 @@ export async function handleNewsItemActionRequest(
           cloudflareEnv: {
             CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID,
             CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_API_TOKEN,
+            AI: env.AI,
           },
           preferCloudflare: true,
           providerLane: cfConfigured ? 'cloudflare' : 'gemini',

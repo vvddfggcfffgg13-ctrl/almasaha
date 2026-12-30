@@ -18,7 +18,6 @@ import {
   resolvePoemPoetName,
 } from '../lib/poetryConfig';
 import { EmptyState } from '../components/ui/EmptyState';
-import { PoemCover } from '../components/articles/PoemCover';
 import { EditorialAuthorCard, EditorialPageHeader } from '../components/editorial/EditorialCard';
 import type { Article, Author } from '../types/database';
 
@@ -173,48 +172,45 @@ export function PoetryPage() {
           description={q ? 'لم تُعثر على قصائد مطابقة لبحثك.' : 'ستظهر القصائد الفصيحة المنشورة هنا فور إضافتها من لوحة التحرير.'}
         />
       ) : (
-        <div className="grid md:grid-cols-2 gap-5">
+        <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)] bg-surface">
           {filteredPoems.map((poem) => {
             const previewLines = parsePoemLines(poem.body_text || poem.excerpt || '')
               .filter((l) => l.type !== 'blank')
-              .slice(0, 4)
-              .map((l) => (l.type === 'hemistich' ? `${l.sadr}  …  ${l.ajuz}` : l.text));
+              .slice(0, 2)
+              .map((l) => (l.type === 'hemistich' ? `${l.sadr}   ···   ${l.ajuz}` : l.text));
             const poetName = resolvePoemPoetName(poem);
+            const formLabel = poem.poetry_type
+              ? normalizeClassicalPoetryForm(poem.poetry_type)
+              : 'قصيدة';
             return (
               <Link
                 key={poem.id}
                 to={`/article/${poem.slug}`}
-                className="ios-tap editorial-card-hover ios-card-lg group overflow-hidden flex flex-col"
+                className="block py-5 px-3 sm:px-5 hover:bg-surface-subtle transition-colors group space-y-2.5"
               >
-                <PoemCover
-                  title={poem.title}
-                  poetName={poetName}
-                  excerpt={poem.excerpt}
-                  coverUrl={poem.cover_image_url}
-                  poetryType={poem.poetry_type}
-                  categorySlug={poem.category?.slug}
-                  isIraqi={false}
-                  variant="card"
-                  showExcerpt={false}
-                />
-                <div className="p-6 sm:p-7 space-y-3 flex-1 flex flex-col">
-                  <div className="poem-verse text-lg sm:text-xl text-ink-secondary space-y-1.5 flex-1">
+                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1.5">
+                  <div className="space-y-0.5 min-w-0">
+                    <h2 className="font-display text-lg sm:text-xl font-bold text-ink group-hover:text-accent transition-colors leading-snug">
+                      {poem.title}
+                    </h2>
+                    <p className="text-xs text-ink-muted">
+                      {[poetName, formLabel].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-accent shrink-0">
+                    <span>قراءة القصيدة</span>
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+                {previewLines.length > 0 && (
+                  <div className="poem-verse text-base sm:text-lg text-ink-secondary space-y-1 pr-3 border-r-2 border-[var(--border-hairline)] group-hover:border-accent/60 transition-colors">
                     {previewLines.map((line, i) => (
                       <p key={i} className="m-0 whitespace-pre-wrap leading-[2]">
                         {line}
                       </p>
                     ))}
                   </div>
-                  <div className="pt-2.5 hairline-t flex items-center justify-between text-xs text-ink-muted">
-                    <span className="font-medium text-accent">
-                      {poem.poetry_type ? normalizeClassicalPoetryForm(poem.poetry_type) : 'قصيدة'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-accent font-medium">
-                      <span>قراءة القصيدة</span>
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                    </span>
-                  </div>
-                </div>
+                )}
               </Link>
             );
           })}

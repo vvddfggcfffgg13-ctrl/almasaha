@@ -470,6 +470,7 @@ export interface AiRuntimeEnv {
   GEMINI_API_KEY?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_API_TOKEN?: string;
+  AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> };
   AI_KEY_ENCRYPTION_SECRET?: string;
   AI_CONFIG_KV?: AiKvNamespace;
 }

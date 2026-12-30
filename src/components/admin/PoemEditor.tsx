@@ -1666,6 +1666,14 @@ export function PoemEditor({
                     </option>
                   ))}
                 </select>
+                {!poetId && poetName.trim() && (
+                  <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                    الشاعر «{poetName.trim()}» غير مرتبط بملف في موسوعة الشعراء بعد. اختره من القائمة أعلاه أو{' '}
+                    <a href="/admin?tab=poets" target="_blank" rel="noreferrer" className="underline font-semibold">
+                      أضفه / استورده من موسوعة الشعراء
+                    </a>.
+                  </p>
+                )}
                 {rightsStatus && (
                   <p className="text-[10px] text-ink-muted">
                     حالة الحقوق المسجّلة داخلياً: {rightsStatus}

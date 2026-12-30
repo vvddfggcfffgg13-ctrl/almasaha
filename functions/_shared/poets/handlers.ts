@@ -37,6 +37,7 @@ import {
   listPoetBatches,
   listPublicPoets,
   listStaffPoets,
+  relinkUnlinkedPoemsToPoets,
   savePoemDraftToArticles,
   updatePoemBatch,
   updatePoetRecord,
@@ -673,4 +674,17 @@ export async function handlePoemBatchStepRequest(
   });
   if (!updated.ok) return json({ ok: false, error: updated.error }, updated.status);
   return json({ ok: true, batch: updated.batch });
+}
+
+export async function handleRelinkPoemsRequest(
+  request: Request,
+  env: AiRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyStaffRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
+
+  const res = await relinkUnlinkedPoemsToPoets(env, vaultAuth);
+  if (!res.ok) return json({ ok: false, error: res.error }, res.status);
+  return json(res);
 }

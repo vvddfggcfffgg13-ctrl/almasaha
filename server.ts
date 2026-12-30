@@ -105,6 +105,7 @@ import {
   handlePoetsSourceStatusRequest,
   handlePublicPoetDetailRequest,
   handlePublicPoetsListRequest,
+  handleRelinkPoemsRequest,
 } from './functions/_shared/poets/handlers.ts';
 import {
   handleEditorialStudioBatchesRequest,
@@ -1357,6 +1358,15 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّرت متابعة دفعة استيراد القصائد.' });
+    }
+  });
+
+  app.post('/api/poets/relink-poems', async (req, res) => {
+    try {
+      const webRes = await handleRelinkPoemsRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Server error' });
     }
   });
 

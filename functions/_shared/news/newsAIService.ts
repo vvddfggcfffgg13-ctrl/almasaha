@@ -722,6 +722,7 @@ export async function processNewsItemWithGemini(
     cloudflareEnv?: {
       CLOUDFLARE_ACCOUNT_ID?: string;
       CLOUDFLARE_API_TOKEN?: string;
+      AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> };
     };
     cloudflareTextModel?: string;
     preferCloudflare?: boolean;
@@ -894,6 +895,7 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
       throw new NewsGeminiError(lastErr.message, {
         httpStatus: lastErr.httpStatus,
         retryable: lastErr.retryable,
+        retryAfterMs: lastErr.retryAfterMs,
         model: args.cloudflareTextModel || CLOUDFLARE_DEFAULT_TEXT_MODEL,
         errorKind: mappedKind,
       });
@@ -904,7 +906,10 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
 
   let parsed: Partial<ProcessedNewsDraft>;
   try {
-    const cleaned = result.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+    const rawClean = result.text.trim().replace(/```(?:json)?\s*([\s\S]*?)\s*```/i, '$1').trim();
+    const firstBrace = rawClean.indexOf('{');
+    const lastBrace = rawClean.lastIndexOf('}');
+    const cleaned = firstBrace !== -1 && lastBrace > firstBrace ? rawClean.slice(firstBrace, lastBrace + 1) : rawClean;
     parsed = JSON.parse(cleaned) as Partial<ProcessedNewsDraft>;
   } catch {
     throw new NewsGeminiError('أعاد مزوّد الذكاء الاصطناعي نصاً غير قابل للقراءة بصيغة JSON.', {

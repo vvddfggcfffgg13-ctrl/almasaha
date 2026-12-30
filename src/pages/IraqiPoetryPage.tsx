@@ -17,7 +17,6 @@ import {
   resolvePoemPoetName,
 } from '../lib/poetryConfig';
 import { EmptyState } from '../components/ui/EmptyState';
-import { PoemCover } from '../components/articles/PoemCover';
 import { EditorialAuthorCard } from '../components/editorial/EditorialCard';
 import type { Article, Author } from '../types/database';
 
@@ -267,49 +266,50 @@ export function IraqiPoetryPage() {
           actionTo="/submit-poem?track=iraqi"
         />
       ) : (
-        <div className="grid md:grid-cols-2 gap-5">
+        <div className="bg-surface hairline divide-y divide-[var(--border-hairline)]">
           {filteredPoems.map((poem) => {
-            const previewLines = getExcerptLines(poem.body_text || poem.excerpt || '', 4);
+            const previewLines = getExcerptLines(poem.body_text || poem.excerpt || '', 2);
             const poetName = resolvePoemPoetName(poem);
             return (
               <Link
                 key={poem.id}
                 to={`/article/${poem.slug}`}
-                className="ios-tap editorial-card-hover ios-card-lg group overflow-hidden flex flex-col"
+                className="group block px-5 sm:px-7 py-5 sm:py-6 hover:bg-surface-subtle/60 transition-colors"
               >
-                <PoemCover
-                  title={poem.title}
-                  poetName={poetName}
-                  excerpt={poem.excerpt}
-                  coverUrl={poem.cover_image_url}
-                  poetryType={poem.poetry_type}
-                  categorySlug={poem.category?.slug}
-                  isIraqi
-                  variant="card"
-                  showExcerpt={false}
-                />
-                <div className="p-6 sm:p-7 space-y-4 flex-1 flex flex-col justify-between">
-                  <div
-                    dir="rtl"
-                    lang="ar-IQ"
-                    className="poem-verse text-lg sm:text-xl text-ink-secondary space-y-1.5"
-                  >
-                    {previewLines.map((line, i) => (
-                      <p key={i} className="m-0 whitespace-pre-wrap leading-[2]">
-                        {line}
-                      </p>
-                    ))}
+                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0">
+                    <h3 className="text-lg sm:text-xl font-bold text-ink group-hover:text-accent transition-colors">
+                      {poem.title}
+                    </h3>
+                    {poetName && (
+                      <span className="text-xs sm:text-sm font-medium text-ink-secondary">
+                        {poetName}
+                      </span>
+                    )}
                   </div>
-                  <div className="pt-3 hairline-t flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-3 shrink-0 text-xs">
                     <span className="text-amber-800 dark:text-amber-300 font-semibold">
                       {poem.poetry_type || 'شعر شعبي عراقي'}
                     </span>
-                    <span className="font-medium text-accent inline-flex items-center gap-1">
-                      <span>قراءة القصيدة كاملة</span>
+                    <span className="font-medium text-accent inline-flex items-center gap-1 opacity-80 group-hover:opacity-100">
+                      <span>قراءة</span>
                       <ArrowLeft className="w-3.5 h-3.5" />
                     </span>
                   </div>
                 </div>
+                {previewLines.length > 0 && (
+                  <div
+                    dir="rtl"
+                    lang="ar-IQ"
+                    className="poem-verse text-base sm:text-lg text-ink-secondary mt-3 space-y-1"
+                  >
+                    {previewLines.map((line, i) => (
+                      <p key={i} className="m-0 whitespace-pre-wrap leading-[1.95]">
+                        {line}
+                      </p>
+                    ))}
+                  </div>
+                )}
               </Link>
             );
           })}

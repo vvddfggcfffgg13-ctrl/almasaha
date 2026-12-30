@@ -1264,6 +1264,7 @@ export async function runNewsPipeline(opts: {
       const cfEffectiveEnv = {
         CLOUDFLARE_ACCOUNT_ID: unifiedCfCred?.cloudflareAccountId || env.CLOUDFLARE_ACCOUNT_ID,
         CLOUDFLARE_API_TOKEN: unifiedCfCred?.apiKey || env.CLOUDFLARE_API_TOKEN,
+        AI: (env as { AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> } }).AI,
       };
       const cfCfg = getCloudflareAiConfig(cfEffectiveEnv);
       const routing = await readAiRoutingPrefs(env).catch(() => null);
@@ -1528,8 +1529,8 @@ export async function runNewsPipeline(opts: {
               const allowInlineFallback = dualLanesActive ? false : allowCrossFallback && !isLanePaused(otherLane);
               const remainingBudgetMs = getRemainingMs();
               const dynamicTimeoutMs = Number.isFinite(remainingBudgetMs)
-                ? Math.max(8_000, Math.min(16_000, Math.floor(remainingBudgetMs - 3_000)))
-                : 15_000;
+                ? Math.max(8_000, Math.min(18_000, Math.floor(remainingBudgetMs - 3_000)))
+                : 18_000;
               const draft = await processNewsItemWithGemini(
                 {
                   keys: lane === 'gemini' ? availableGeminiKeys : mergedGeminiKeys,
@@ -2013,7 +2014,11 @@ export async function runNewsPipeline(opts: {
         // When preferCloudflare (default for Newsroom), Cloudflare Workers AI runs FIRST and drains
         // the queue independently; Gemini ONLY acts as fallback when Cloudflare is unavailable,
         // paused, or hands off failed items (so Gemini cooldowns/429s NEVER stall Cloudflare).
-        const cfConcurrency = activeCfLane ? Math.min(2, Math.max(1, workBatch.length)) : 0;
+        const cfConcurrency = activeCfLane
+          ? getRemainingMs() < 24_000
+            ? 1
+            : Math.min(2, Math.max(1, workBatch.length))
+          : 0;
         const geminiConcurrency = activeGeminiLane
           ? Math.min(2, Math.max(1, availableGeminiKeys.length))
           : 0;

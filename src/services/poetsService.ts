@@ -299,3 +299,18 @@ export async function stepPoemBatch(
   const data = await parseJson<{ ok: boolean; batch: PoemImportBatch }>(res, 'تعذّر متابعة دفعة القصائد.');
   return data.batch;
 }
+
+export async function relinkPoemsToPoets(): Promise<{
+  ok: boolean;
+  scanned: number;
+  linked: number;
+  ambiguous: number;
+  unmatched: number;
+  links: Array<{ articleId: string; title: string; poetId: string; poetName: string }>;
+}> {
+  const res = await fetch('/api/poets/relink-poems', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+  });
+  return parseJson(res, 'تعذّر فحص وربط القصائد بالشعراء.');
+}

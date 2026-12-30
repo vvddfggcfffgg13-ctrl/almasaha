@@ -8,7 +8,12 @@ import {
   Upload,
 } from 'lucide-react';
 import { importMediaImage, type MediaImportResponse } from '../../services/mediaStudioService';
-import type { FounderMediaLibraryItem } from '../../lib/mediaStudioTypes';
+import {
+  MEDIA_RIGHTS_FIVE_STATE_META,
+  type FounderMediaLibraryItem,
+  type MediaRightsCategory,
+  type MediaRightsFiveState,
+} from '../../lib/mediaStudioTypes';
 
 interface RealMediaImportCardProps {
   onImported: (item: FounderMediaLibraryItem) => void;
@@ -21,6 +26,7 @@ export const RealMediaImportCard: React.FC<RealMediaImportCardProps> = ({ onImpo
   const [urlInput, setUrlInput] = useState('');
   const [titleInput, setTitleInput] = useState('');
   const [attributionInput, setAttributionInput] = useState('');
+  const [rightsState, setRightsState] = useState<MediaRightsFiveState>('unverified');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<MediaImportResponse | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -32,12 +38,23 @@ export const RealMediaImportCard: React.FC<RealMediaImportCardProps> = ({ onImpo
     setBusy(true);
     setResult(null);
     try {
+      const mappedRightsCategory: MediaRightsCategory =
+        rightsState === 'public_domain'
+          ? 'reusable_open'
+          : rightsState === 'licensed'
+          ? 'external_licensed'
+          : rightsState === 'direct_permission'
+          ? 'user_uploaded'
+          : 'rights_unclear';
+      const rightsLabel = MEDIA_RIGHTS_FIVE_STATE_META[rightsState].label;
       const res = await importMediaImage({
         mode,
         pinUrl: mode === 'pinterest_pin' ? trimmed : undefined,
         url: mode === 'direct_url' ? trimmed : undefined,
         title: titleInput.trim() || undefined,
         attributionText: attributionInput.trim() || undefined,
+        license: rightsLabel,
+        rightsCategory: mappedRightsCategory,
       });
       setResult(res);
       if (res.ok && res.item) {
@@ -109,10 +126,10 @@ export const RealMediaImportCard: React.FC<RealMediaImportCardProps> = ({ onImpo
         <div className="space-y-0.5">
           <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
             <Link2 className="w-4 h-4 text-accent" />
-            <span>استيراد فعلي إلى تخزين المجلة (Supabase Storage)</span>
+            <span>استيراد من Pinterest ومصادر الصور (إلى مكتبة المساحة)</span>
           </h3>
           <p className="text-[11px] text-ink-muted leading-relaxed">
-            يجلب الخادم بايتات الصورة الحقيقية، يفحص التوقيع الثنائي (JPEG/PNG/WebP/GIF بحد 8MB)، يرفعها إلى حاوية{' '}
+            يجلب الخادم بايتات الصورة الحقيقية، يفحص التوقيع الثنائي (JPEG/PNG/WebP/GIF بحد 8MB)، يزيل التكرار عبر SHA-256، ويرفعها إلى حاوية{' '}
             <code className="font-mono text-[10px]">article-images</code> ويتحقق من قراءتها فعلياً قبل إعلان النجاح.
           </p>
         </div>
@@ -144,17 +161,20 @@ export const RealMediaImportCard: React.FC<RealMediaImportCardProps> = ({ onImpo
       </div>
 
       {mode === 'pinterest_pin' && (
-        <p className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50/70 dark:bg-amber-950/25 border border-amber-300/70 dark:border-amber-800 px-3 py-2 flex items-start gap-2">
+        <div className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50/70 dark:bg-amber-950/25 border border-amber-300/70 dark:border-amber-800 px-3 py-2 flex items-start gap-2">
           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>
-            يستخدم الخادم Pinterest API v5 الرسمي عبر{' '}
-            <code className="font-mono text-[10px]">PINTEREST_ACCESS_TOKEN</code> دون تجاوز أي قيود. إذا رفض حساب
-            Trial/Sandbox الوصول إلى الـ Pin فسيُعرض الخطأ بوضوح مع خيار الرفع اليدوي القانوني.
-          </span>
-        </p>
+          <div className="space-y-0.5">
+            <p className="font-bold">التمييز بين صلاحيات Pinterest الرسمية:</p>
+            <p className="leading-relaxed">
+              • <strong>Trial Access</strong>: يتيح دبابيس الحساب المصرّح به فقط (لا يوفر بحثاً عاماً في Pinterest).<br />
+              • <strong>Standard Access</strong>: يتطلب موافقة Pinterest الرسمية للوصول الأوسع.<br />
+              • <strong>استيراد رابط Pin مباشر</strong>: يجرب الخادم جلبه عبر <code className="font-mono text-[10px]">PINTEREST_ACCESS_TOKEN</code> دون تجاوز أي حماية؛ وإذا تعذّر الوصول يعرض السبب بوضوح مع خيار الرفع اليدوي.
+            </p>
+          </div>
+        </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <input
           type="text"
           value={titleInput}
@@ -169,6 +189,18 @@ export const RealMediaImportCard: React.FC<RealMediaImportCardProps> = ({ onImpo
           placeholder="الإسناد أو ملاحظة الحقوق (داخلياً)"
           className="min-h-[38px] px-3 bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
         />
+        <select
+          value={rightsState}
+          onChange={(e) => setRightsState(e.target.value as MediaRightsFiveState)}
+          aria-label="حالة حقوق الصورة"
+          className="min-h-[38px] px-2.5 bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+        >
+          {(Object.keys(MEDIA_RIGHTS_FIVE_STATE_META) as MediaRightsFiveState[]).map((key) => (
+            <option key={key} value={key}>
+              الحقوق: {MEDIA_RIGHTS_FIVE_STATE_META[key].label}
+            </option>
+          ))}
+        </select>
       </div>
 
       {mode === 'manual_upload' ? (

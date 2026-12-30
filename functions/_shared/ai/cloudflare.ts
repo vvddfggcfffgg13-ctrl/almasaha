@@ -109,15 +109,21 @@ export interface AiRoutingPrefs {
 
 export interface CloudflareAiEnvConfig {
   configured: boolean;
+  mode: 'binding' | 'rest' | 'none';
   accountId: string;
   apiToken: string;
   missingVars: string[];
   warningAr: string | null;
 }
 
+export interface CloudflareAiBindingLike {
+  run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
+}
+
 export interface CloudflareEnvSlice {
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_API_TOKEN?: string;
+  AI?: CloudflareAiBindingLike;
 }
 
 let memoryRoutingPrefs: AiRoutingPrefs | null = null;
@@ -143,20 +149,24 @@ export function createDefaultRoutingPrefs(): AiRoutingPrefs {
 }
 
 export function getCloudflareAiConfig(env: CloudflareEnvSlice | AiRuntimeEnv): CloudflareAiEnvConfig {
+  const aiBinding = (env as CloudflareEnvSlice).AI;
+  const hasBinding = Boolean(aiBinding && typeof aiBinding.run === 'function');
   const accountId = String(env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
   const apiToken = String(env.CLOUDFLARE_API_TOKEN ?? '').trim();
   const missingVars: string[] = [];
   if (!accountId) missingVars.push('CLOUDFLARE_ACCOUNT_ID');
   if (!apiToken) missingVars.push('CLOUDFLARE_API_TOKEN');
-  const configured = missingVars.length === 0;
+  const hasRest = missingVars.length === 0;
+  const configured = hasBinding || hasRest;
   return {
     configured,
+    mode: hasBinding ? 'binding' : hasRest ? 'rest' : 'none',
     accountId,
     apiToken,
-    missingVars,
+    missingVars: configured ? [] : missingVars,
     warningAr: configured
       ? null
-      : `متغيرات Cloudflare Workers AI غير مضبوطة على الخادم (${missingVars.join('، ')}). أضفها في متغيرات البيئة (Cloudflare Pages / Secrets) لتفعيل المحرك.`,
+      : `متغيرات Cloudflare Workers AI غير مضبوطة على الخادم (${missingVars.join('، ')} أو ربط AI Binding). أضفها في إعدادات Cloudflare Pages/Workers لتفعيل المحرك.`,
   };
 }
 
@@ -182,12 +192,14 @@ export class CloudflareAiError extends Error {
   public readonly httpStatus: number;
   public readonly code: AiErrorCode;
   public readonly retryable: boolean;
+  public readonly retryAfterMs: number | null;
 
   constructor(
     message: string,
     status: number,
     code: AiErrorCode,
-    retryable = false
+    retryable = false,
+    retryAfterMs: number | null = null
   ) {
     super(message);
     this.name = 'CloudflareAiError';
@@ -195,6 +207,7 @@ export class CloudflareAiError extends Error {
     this.httpStatus = status;
     this.code = code;
     this.retryable = retryable;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -293,10 +306,27 @@ function isValidCloudflareModelId(model: string): boolean {
   return /^@cf\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(m);
 }
 
+function parseRetryAfterMs(headerVal: string | null): number | null {
+  if (!headerVal) return null;
+  const trimmed = headerVal.trim();
+  const asSec = Number(trimmed);
+  if (Number.isFinite(asSec) && asSec > 0) return Math.min(30 * 60_000, Math.round(asSec * 1000));
+  const asDate = Date.parse(trimmed);
+  if (Number.isFinite(asDate) && asDate > Date.now()) {
+    return Math.min(30 * 60_000, asDate - Date.now());
+  }
+  return null;
+}
+
 function stripJsonCodeFences(raw: string): string {
   const trimmed = raw.trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fenced && fenced[1]) return fenced[1].trim();
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1).trim();
+  }
   return trimmed;
 }
 
@@ -328,19 +358,24 @@ export async function runCloudflareTextGeneration(
     );
   }
 
-  const model =
+  const primaryModel =
     params.model && isValidCloudflareModelId(params.model)
       ? params.model.trim()
       : CLOUDFLARE_DEFAULT_TEXT_MODEL;
+  const candidateModels =
+    params.expectJson && primaryModel !== CLOUDFLARE_FAST_TEXT_MODEL
+      ? [primaryModel, CLOUDFLARE_FAST_TEXT_MODEL]
+      : [primaryModel];
 
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [];
   let sys = (params.systemInstruction || '').trim();
   if (params.expectJson) {
     const jsonRule =
-      'أعد استجابة JSON صالحة فقط دون أي مقدمات أو شروحات أو علامات markdown.';
+      'أعد استجابة JSON صالحة فقط تبدأ بـ { وتنتهي بـ } دون أي مقدمات أو شروحات أو علامات markdown.';
     sys = sys ? `${sys}\n${jsonRule}` : jsonRule;
     if (params.jsonSchema) {
-      sys += `\nالتزم بدقة بالبنية التالية (JSON Schema): ${JSON.stringify(params.jsonSchema).slice(0, 2000)}`;
+      // Never truncate JSON schema mid-object (previous .slice(0, 2000) corrupted NEWS_PROCESS_SCHEMA!)
+      sys += `\nالتزم بدقة بالبنية التالية (JSON Schema): ${JSON.stringify(params.jsonSchema)}`;
     }
   }
   if (sys) {
@@ -355,137 +390,233 @@ export async function runCloudflareTextGeneration(
   }
   messages.push({ role: 'user', content: params.prompt });
 
-  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfg.accountId)}/ai/run/${model}`;
   const timeoutMs = Math.max(8_000, Math.min(120_000, params.timeoutMs ?? 45_000));
   const maxRetries = Math.max(0, Math.min(2, params.maxRetries ?? 1));
   const startMs = Date.now();
   let lastErr: CloudflareAiError | null = null;
+  let totalAttempts = 0;
 
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const bodyPayload: Record<string, unknown> = {
-        messages,
-        max_tokens: params.maxTokens ?? (params.expectJson ? 4096 : 2048),
-        temperature: typeof params.temperature === 'number' ? params.temperature : params.expectJson ? 0.35 : 0.65,
-      };
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${cfg.apiToken}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(bodyPayload),
-        signal: controller.signal,
-      });
+  for (let mIdx = 0; mIdx < candidateModels.length; mIdx += 1) {
+    const model = candidateModels[mIdx];
+    const isModelFallback = mIdx > 0;
+    const bodyPayload: Record<string, unknown> = {
+      messages,
+      max_tokens: params.maxTokens ?? (params.expectJson ? 4096 : 2048),
+      temperature: typeof params.temperature === 'number' ? params.temperature : params.expectJson ? 0.25 : 0.65,
+    };
 
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
-        const err = classifyCloudflareHttpError(res.status, errBody, params.env, model);
-        lastErr = err;
-        if (attempt < maxRetries && err.retryable) {
-          await sleep(600 * Math.pow(2, attempt) + Math.floor(Math.random() * 250));
-          continue;
-        }
-        throw err;
-      }
-
-      const rawText = await res.text();
-      let parsed: {
-        success?: boolean;
-        errors?: Array<{ message?: string }>;
-        result?: {
+    // Native Workers AI Binding (when attached on Cloudflare Pages/Worker runtime)
+    if (cfg.mode === 'binding' && (params.env as CloudflareEnvSlice).AI) {
+      totalAttempts += 1;
+      try {
+        const aiResult = (await (params.env as CloudflareEnvSlice).AI!.run(model, bodyPayload)) as {
           response?: string | Record<string, unknown>;
           choices?: Array<{ message?: { content?: string } }>;
-          usage?: {
-            prompt_tokens?: number;
-            completion_tokens?: number;
-            total_tokens?: number;
+          usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+        };
+        const rawResp = aiResult?.response;
+        let text = '';
+        if (typeof rawResp === 'string') text = rawResp.trim();
+        else if (rawResp && typeof rawResp === 'object') text = JSON.stringify(rawResp);
+        else if (typeof aiResult?.choices?.[0]?.message?.content === 'string') {
+          text = aiResult.choices[0].message.content.trim();
+        }
+        if (!text) {
+          throw new CloudflareAiError('أعاد Cloudflare Workers AI (Binding) استجابة فارغة.', 502, 'empty_response', true);
+        }
+        if (params.expectJson) {
+          text = stripJsonCodeFences(text);
+          JSON.parse(text); // Validate JSON before accepting so model fallback can trigger
+        }
+        if (params.onUsage && aiResult?.usage) {
+          params.onUsage({
+            inputTokens: typeof aiResult.usage.prompt_tokens === 'number' ? aiResult.usage.prompt_tokens : null,
+            outputTokens: typeof aiResult.usage.completion_tokens === 'number' ? aiResult.usage.completion_tokens : null,
+            totalTokens: typeof aiResult.usage.total_tokens === 'number' ? aiResult.usage.total_tokens : null,
+          });
+        }
+        return { text, model, latencyMs: Date.now() - startMs, attempts: totalAttempts };
+      } catch (err) {
+        const cfErr =
+          err instanceof CloudflareAiError
+            ? err
+            : new CloudflareAiError(
+                sanitizeCloudflareError(err instanceof Error ? err.message : String(err), params.env),
+                502,
+                'upstream_error',
+                true
+              );
+        lastErr = cfErr;
+        if (!isModelFallback && mIdx < candidateModels.length - 1 && (cfErr.code === 'model_not_found' || cfErr.code === 'timeout' || cfErr.code === 'empty_response' || cfErr.code === 'upstream_error')) {
+          continue;
+        }
+        // If binding fails on a model and REST creds exist, don't return early — let REST try only when appropriate
+        if (cfg.apiToken && cfg.accountId) {
+          // fall through to REST API below
+        } else {
+          throw cfErr;
+        }
+      }
+    }
+
+    if (!cfg.accountId || !cfg.apiToken) {
+      if (lastErr) throw lastErr;
+      throw new CloudflareAiError('بيانات اعتماد Cloudflare REST API غير مكتملة.', 503, 'invalid_key', false);
+    }
+
+    const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfg.accountId)}/ai/run/${model}`;
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      totalAttempts += 1;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfg.apiToken}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(bodyPayload),
+          signal: controller.signal,
+        });
+
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => '');
+          const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
+          const baseErr = classifyCloudflareHttpError(res.status, errBody, params.env, model);
+          const err = new CloudflareAiError(
+            baseErr.message,
+            baseErr.status,
+            baseErr.code,
+            baseErr.retryable,
+            retryAfterMs
+          );
+          lastErr = err;
+          if (attempt < maxRetries && err.retryable) {
+            const waitMs = retryAfterMs
+              ? Math.min(4_000, retryAfterMs)
+              : 600 * Math.pow(2, attempt) + Math.floor(Math.random() * 250);
+            await sleep(waitMs);
+            continue;
+          }
+          if (!isModelFallback && mIdx < candidateModels.length - 1 && (err.code === 'model_not_found' || err.code === 'timeout')) {
+            break;
+          }
+          throw err;
+        }
+
+        const rawText = await res.text();
+        let parsed: {
+          success?: boolean;
+          errors?: Array<{ message?: string }>;
+          result?: {
+            response?: string | Record<string, unknown>;
+            choices?: Array<{ message?: { content?: string } }>;
+            usage?: {
+              prompt_tokens?: number;
+              completion_tokens?: number;
+              total_tokens?: number;
+            };
           };
         };
-      };
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        throw new CloudflareAiError(
-          'أعاد Cloudflare Workers AI استجابة غير صالحة (ليست JSON).',
-          502,
-          'upstream_error',
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          throw new CloudflareAiError(
+            'أعاد Cloudflare Workers AI استجابة غير صالحة (ليست JSON).',
+            502,
+            'upstream_error',
+            true
+          );
+        }
+
+        if (parsed.success === false) {
+          const msg = parsed.errors?.[0]?.message || 'رفض Cloudflare Workers AI تنفيذ الطلب.';
+          throw classifyCloudflareHttpError(502, JSON.stringify({ errors: [{ message: msg }] }), params.env, model);
+        }
+
+        const rawResp = parsed.result?.response;
+        let text = '';
+        if (typeof rawResp === 'string') {
+          text = rawResp.trim();
+        } else if (rawResp && typeof rawResp === 'object') {
+          text = JSON.stringify(rawResp);
+        } else if (typeof parsed.result?.choices?.[0]?.message?.content === 'string') {
+          text = parsed.result.choices[0].message.content.trim();
+        }
+
+        if (!text) {
+          throw new CloudflareAiError(
+            'أعاد Cloudflare Workers AI استجابة نصية فارغة.',
+            502,
+            'empty_response',
+            true
+          );
+        }
+
+        if (params.expectJson) {
+          text = stripJsonCodeFences(text);
+          try {
+            JSON.parse(text);
+          } catch {
+            throw new CloudflareAiError(
+              'أعاد نموذج Cloudflare نصاً غير قابل للتحليل كـ JSON.',
+              502,
+              'upstream_error',
+              true
+            );
+          }
+        }
+
+        if (params.onUsage && parsed.result?.usage) {
+          const u = parsed.result.usage;
+          params.onUsage({
+            inputTokens: typeof u.prompt_tokens === 'number' ? u.prompt_tokens : null,
+            outputTokens: typeof u.completion_tokens === 'number' ? u.completion_tokens : null,
+            totalTokens: typeof u.total_tokens === 'number' ? u.total_tokens : null,
+          });
+        }
+
+        return {
+          text,
+          model,
+          latencyMs: Date.now() - startMs,
+          attempts: totalAttempts,
+        };
+      } catch (err) {
+        if (err instanceof CloudflareAiError) {
+          lastErr = err;
+          if (attempt < maxRetries && err.retryable && err.code !== 'quota_exceeded') {
+            await sleep(600 * Math.pow(2, attempt) + Math.floor(Math.random() * 250));
+            continue;
+          }
+          if (!isModelFallback && mIdx < candidateModels.length - 1 && (err.code === 'model_not_found' || err.code === 'timeout' || err.code === 'empty_response' || err.code === 'upstream_error')) {
+            break;
+          }
+          throw err;
+        }
+        const isTimeout = (err as { name?: string })?.name === 'AbortError' || /timeout|aborted/i.test(String(err));
+        const cfErr = new CloudflareAiError(
+          isTimeout
+            ? `انتهت مهلة انتظار استجابة Cloudflare Workers AI (${Math.round(timeoutMs / 1000)} ثانية).`
+            : 'تعذّر الاتصال بخادم Cloudflare Workers AI بسبب مشكلة في الشبكة.',
+          isTimeout ? 504 : 503,
+          isTimeout ? 'timeout' : 'network_error',
           true
         );
-      }
-
-      if (parsed.success === false) {
-        const msg = parsed.errors?.[0]?.message || 'رفض Cloudflare Workers AI تنفيذ الطلب.';
-        throw classifyCloudflareHttpError(502, JSON.stringify({ errors: [{ message: msg }] }), params.env, model);
-      }
-
-      const rawResp = parsed.result?.response;
-      let text = '';
-      if (typeof rawResp === 'string') {
-        text = rawResp.trim();
-      } else if (rawResp && typeof rawResp === 'object') {
-        text = JSON.stringify(rawResp);
-      } else if (typeof parsed.result?.choices?.[0]?.message?.content === 'string') {
-        text = parsed.result.choices[0].message.content.trim();
-      }
-
-      if (!text) {
-        throw new CloudflareAiError(
-          'أعاد Cloudflare Workers AI استجابة نصية فارغة.',
-          502,
-          'empty_response',
-          true
-        );
-      }
-
-      if (params.expectJson) {
-        text = stripJsonCodeFences(text);
-      }
-
-      if (params.onUsage && parsed.result?.usage) {
-        const u = parsed.result.usage;
-        params.onUsage({
-          inputTokens: typeof u.prompt_tokens === 'number' ? u.prompt_tokens : null,
-          outputTokens: typeof u.completion_tokens === 'number' ? u.completion_tokens : null,
-          totalTokens: typeof u.total_tokens === 'number' ? u.total_tokens : null,
-        });
-      }
-
-      return {
-        text,
-        model,
-        latencyMs: Date.now() - startMs,
-        attempts: attempt + 1,
-      };
-    } catch (err) {
-      if (err instanceof CloudflareAiError) {
-        lastErr = err;
-        if (attempt < maxRetries && err.retryable) {
+        lastErr = cfErr;
+        if (attempt < maxRetries) {
           await sleep(600 * Math.pow(2, attempt) + Math.floor(Math.random() * 250));
           continue;
         }
-        throw err;
+        if (!isModelFallback && mIdx < candidateModels.length - 1 && isTimeout) {
+          break;
+        }
+        throw cfErr;
+      } finally {
+        clearTimeout(timer);
       }
-      const isTimeout = (err as { name?: string })?.name === 'AbortError' || /timeout|aborted/i.test(String(err));
-      const cfErr = new CloudflareAiError(
-        isTimeout
-          ? `انتهت مهلة انتظار استجابة Cloudflare Workers AI (${Math.round(timeoutMs / 1000)} ثانية).`
-          : 'تعذّر الاتصال بخادم Cloudflare Workers AI بسبب مشكلة في الشبكة.',
-        isTimeout ? 504 : 503,
-        isTimeout ? 'timeout' : 'network_error',
-        true
-      );
-      lastErr = cfErr;
-      if (attempt < maxRetries) {
-        await sleep(600 * Math.pow(2, attempt) + Math.floor(Math.random() * 250));
-        continue;
-      }
-      throw cfErr;
-    } finally {
-      clearTimeout(timer);
     }
   }
 

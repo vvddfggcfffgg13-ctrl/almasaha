@@ -108,6 +108,11 @@ export function PoetProfilePage() {
           <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">
             {poet.full_name}
           </h1>
+          {(poet.english_name || poet.extra_info?.englishName) && (
+            <p className="text-xs text-ink-muted font-mono" dir="ltr">
+              {poet.english_name || poet.extra_info?.englishName}
+            </p>
+          )}
           {poet.short_bio && (
             <p className="text-base text-ink-secondary leading-relaxed">{poet.short_bio}</p>
           )}
