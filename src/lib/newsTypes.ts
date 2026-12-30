@@ -474,6 +474,8 @@ export interface NewsLastRunMetrics {
   finishedAt?: string;
   trigger: 'manual' | 'cron' | 'retry_queue' | 'process_ai' | 'ingest_only' | 'publish_ready';
   sourcesChecked: number;
+  sourcesSucceeded?: number;
+  sourcesFailed?: number;
   discovered: number;
   timeAccepted: number;
   rejectedOld: number;
@@ -513,6 +515,8 @@ export interface NewsRunHistoryEntry {
   ok: boolean;
   skippedLocked?: boolean;
   sourcesChecked: number;
+  sourcesSucceeded?: number;
+  sourcesFailed?: number;
   discovered: number;
   timeAccepted: number;
   rejectedOld: number;
@@ -934,6 +938,12 @@ export interface NewsAdminOverview {
     rejectedPoliticalCount?: number;
     consecutiveFailures?: number;
     schedulerAlert?: string | null;
+    schedulerStalled?: boolean;
+    schedulerStallMinutes?: number;
+    lastSuccessAt?: string | null;
+    lastRunErrorsCount?: number;
+    lastRunSourcesFailed?: number;
+    lastRunSourcesSucceeded?: number;
     lastFetchAt?: string | null;
     lastPublishAt?: string | null;
     pipelineLocked: boolean;
@@ -1074,7 +1084,7 @@ export function createDefaultNewsConfig(): NewsConfig {
     autoPublish: {
       enabled: true,
       serverSchedulerEnabled: true,
-      intervalMinutes: 15,
+      intervalMinutes: 5,
       maxItemsPerRun: 12,
       dailyPublishCap: 0,
       iraqPriority: true,
@@ -1225,7 +1235,7 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
       intervalMinutes:
         typeof auto.intervalMinutes === 'number' && auto.intervalMinutes >= 5 && auto.intervalMinutes <= 180
           ? Math.round(auto.intervalMinutes)
-          : 15,
+          : 5,
       maxItemsPerRun:
         typeof auto.maxItemsPerRun === 'number' && auto.maxItemsPerRun >= 1 && auto.maxItemsPerRun <= 50
           ? Math.round(auto.maxItemsPerRun)

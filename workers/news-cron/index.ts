@@ -2,7 +2,7 @@
  * Cloudflare Cron Trigger Worker for ALMASAHA NEWS.
  * Autonomous 24/7 dispatcher that runs independently of any browser or admin panel.
  *
- * Schedule in wrangler.toml: every 15 minutes (`* /15 * * * *`).
+ * Schedule in wrangler.toml: every 5 minutes (`* /5 * * * *`).
  * Each tick dispatches decoupled phases sequentially so every Pages Function call
  * stays safely within Cloudflare execution limits and checkpoints its own progress:
  *   1. `ingest_only`   -> Fetches active RSS feeds, enforces strict 24h Baghdad freshness, saves queue.
@@ -31,8 +31,8 @@ type CronMode =
 
 function backoffWithJitter(attempt: number): number {
   const base = 1500 * Math.pow(2, attempt);
-  const jitter = Math.floor(Math.random() * 600);
-  return Math.min(8000, base + jitter);
+  const jitter = Math.floor(Math.random() * 500);
+  return Math.min(6000, base + jitter);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -40,10 +40,11 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function dispatchMode(baseUrl: string, secret: string, mode: CronMode): Promise<boolean> {
-  const maxAttempts = 3;
+  const maxAttempts = 2;
+  const startedMs = Date.now();
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45_000);
+    const timer = setTimeout(() => controller.abort(), 35_000);
     try {
       const res = await fetch(`${baseUrl}/api/news/admin/pipeline/cron`, {
         method: 'POST',
@@ -55,7 +56,11 @@ async function dispatchMode(baseUrl: string, secret: string, mode: CronMode): Pr
         signal: controller.signal,
       });
       const snippet = (await res.text().catch(() => '')).slice(0, 400);
-      console.log(`ALMASAHA News Cron [${mode}] status:`, res.status, snippet);
+      const elapsedMs = Date.now() - startedMs;
+      console.log(
+        `ALMASAHA News Cron [${mode}] status=${res.status} elapsed=${elapsedMs}ms attempt=${attempt + 1}:`,
+        snippet
+      );
 
       if (res.ok) {
         return true;
@@ -67,7 +72,10 @@ async function dispatchMode(baseUrl: string, secret: string, mode: CronMode): Pr
         await sleep(backoffWithJitter(attempt));
       }
     } catch (err) {
-      console.error(`ALMASAHA News Cron [${mode}] attempt ${attempt + 1} error:`, err);
+      console.error(
+        `ALMASAHA News Cron [${mode}] attempt=${attempt + 1} elapsed=${Date.now() - startedMs}ms error:`,
+        err
+      );
       if (attempt < maxAttempts - 1) {
         await sleep(backoffWithJitter(attempt));
       }
@@ -98,18 +106,24 @@ export default {
 
     const modes: CronMode[] = ['ingest_only', 'process_ai', 'publish_ready'];
 
-    if (minute % 30 < 15) {
+    if (minute % 30 < 5) {
       modes.push('archive_restore');
     }
-    if (hour % 6 === 0 && minute < 15) {
+    if (hour % 6 === 0 && minute < 5) {
       modes.push('image_health');
     }
 
     ctx.waitUntil(
       (async () => {
+        const tickStart = Date.now();
+        console.log(`ALMASAHA News Cron tick start=${new Date(tickStart).toISOString()} modes=${modes.join(',')}`);
+        const results: Record<string, boolean> = {};
         for (const mode of modes) {
-          await dispatchMode(baseUrl, secret, mode);
+          results[mode] = await dispatchMode(baseUrl, secret, mode);
         }
+        console.log(
+          `ALMASAHA News Cron tick done elapsed=${Date.now() - tickStart}ms results=${JSON.stringify(results)}`
+        );
       })()
     );
   },

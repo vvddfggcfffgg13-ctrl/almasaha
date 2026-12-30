@@ -145,7 +145,7 @@ export function NewsroomPanel() {
 
   // Editable config draft for Settings tab
   const [savingSettings, setSavingSettings] = useState(false);
-  const [intervalMinutes, setIntervalMinutes] = useState(15);
+  const [intervalMinutes, setIntervalMinutes] = useState(5);
   const [maxItemsPerRun, setMaxItemsPerRun] = useState(12);
   const [dailyPublishCap, setDailyPublishCap] = useState(0);
   const [requireReviewForSensitive, setRequireReviewForSensitive] = useState(false);
@@ -168,7 +168,7 @@ export function NewsroomPanel() {
     setEngineEnabledDraft(data.config.engineEnabled);
     setSchedulerEnabledDraft(Boolean(data.config.autoPublish.serverSchedulerEnabled));
     setAutoPublishDraft(data.config.autoPublish.autoPublishNormal);
-    setIntervalMinutes(Math.max(5, Math.min(180, data.config.autoPublish.intervalMinutes || 15)));
+    setIntervalMinutes(Math.max(5, Math.min(180, data.config.autoPublish.intervalMinutes || 5)));
     setMaxItemsPerRun(Math.max(1, data.config.autoPublish.maxItemsPerRun || 12));
     setDailyPublishCap(Math.max(0, data.config.autoPublish.dailyPublishCap || 0));
     setRequireReviewForSensitive(Boolean(data.config.autoPublish.requireReviewForSensitive));
@@ -309,9 +309,19 @@ export function NewsroomPanel() {
       } else if (!res.ok) {
         toast(res.errorMessages?.[0] || res.message || 'تعذّر إتمام الدورة.', 'error');
       } else {
+        const failedSrc = res.sourcesFailed ?? 0;
+        const okSrc = res.sourcesSucceeded ?? Math.max(0, res.sourcesChecked - failedSrc);
+        const nothingSucceeded = res.sourcesChecked > 0 && okSrc === 0 && res.discovered === 0;
+        const summaryToast = `اكتملت الدورة — مصادر (نجح ${okSrc}/تعذّر ${failedSrc}) · مكتشف: ${res.discovered} · مقبول: ${res.timeAccepted} · مرفوض قديم: ${res.rejectedOld} · معالج: ${res.processed} · منشور: ${res.published}${res.pendingAi > 0 ? ` · بانتظار المعالجة: ${res.pendingAi}` : ''}${res.errors > 0 ? ` · أخطاء: ${res.errors}` : ''}`;
         toast(
-          `اكتملت الدورة — جديدة: ${res.queuedForAi ?? res.timeAccepted} · معالجة: ${res.processed} · منشورة: ${res.published} · مرفوضة قديمة: ${res.rejectedOld}${res.errors > 0 ? ` · أخطاء: ${res.errors}` : ''}`,
-          res.errors > 0 && res.published === 0 ? 'error' : 'success'
+          nothingSucceeded
+            ? res.errorMessages?.[0] || `تعذّر الاتصال بجميع المصادر (${failedSrc}).`
+            : summaryToast,
+          nothingSucceeded || (res.errors > 0 && res.published === 0 && res.processed === 0)
+            ? 'error'
+            : res.errors > 0 || failedSrc > 0
+            ? 'info'
+            : 'success'
         );
       }
       await loadOverview(true);
@@ -949,7 +959,17 @@ export function NewsroomPanel() {
               { label: 'المنشورة تلقائياً', value: s.autoPublishedCount ?? 0 },
               { label: 'المنشورة يدوياً', value: s.manualPublishedCount ?? 0 },
               { label: 'إجمالي المنشور', value: s.published },
-              { label: 'المهام الفاشلة', value: s.failedCount ?? 0, warn: (s.failedCount ?? 0) > 0 },
+              {
+                label:
+                  (s.lastRunErrorsCount ?? 0) > 0 || (s.lastRunSourcesFailed ?? 0) > 0
+                    ? `المهام الفاشلة (أخطاء آخر دورة: ${s.lastRunErrorsCount ?? 0})`
+                    : 'المهام الفاشلة',
+                value: s.failedCount ?? 0,
+                warn:
+                  (s.failedCount ?? 0) > 0 ||
+                  (s.lastRunErrorsCount ?? 0) > 0 ||
+                  (s.lastRunSourcesFailed ?? 0) > 0,
+              },
             ].map((stat, idx) => (
               <div
                 key={idx}
@@ -966,6 +986,69 @@ export function NewsroomPanel() {
               </div>
             ))}
           </section>
+
+          {/* Last Cycle Telemetry Report */}
+          {overview.config.lastRunMetrics && (
+            <section className="border border-[var(--border-hairline)] bg-surface p-4 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold text-ink">تقرير آخر دورة تشغيل فعلية (بتوقيت بغداد UTC+3)</p>
+                <span className="text-[11px] text-ink-muted tabular-nums">
+                  {overview.config.lastRunMetrics.at ? formatIraqDisplay(overview.config.lastRunMetrics.at) : '—'}
+                  {overview.config.lastRunMetrics.finishedAt
+                    ? ` ← ${formatIraqDisplay(overview.config.lastRunMetrics.finishedAt)}`
+                    : ''}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-[11px]">
+                <div className="p-2 bg-bg border border-[var(--border-hairline)]">
+                  <span className="text-ink-muted block">المصادر</span>
+                  <span className="font-bold text-ink tabular-nums">
+                    {overview.config.lastRunMetrics.sourcesChecked} (نجح {overview.config.lastRunMetrics.sourcesSucceeded ?? Math.max(0, overview.config.lastRunMetrics.sourcesChecked - (overview.config.lastRunMetrics.sourcesFailed ?? 0))} / تعثّر {overview.config.lastRunMetrics.sourcesFailed ?? 0})
+                  </span>
+                </div>
+                <div className="p-2 bg-bg border border-[var(--border-hairline)]">
+                  <span className="text-ink-muted block">مكتشف / حديث</span>
+                  <span className="font-bold text-ink tabular-nums">
+                    {overview.config.lastRunMetrics.discovered} / {overview.config.lastRunMetrics.timeAccepted}
+                  </span>
+                </div>
+                <div className="p-2 bg-bg border border-[var(--border-hairline)]">
+                  <span className="text-ink-muted block">مرفوض قديم / مكرر</span>
+                  <span className="font-bold text-ink tabular-nums">
+                    {overview.config.lastRunMetrics.rejectedOld} / {overview.config.lastRunMetrics.duplicates}
+                  </span>
+                </div>
+                <div className="p-2 bg-bg border border-[var(--border-hairline)]">
+                  <span className="text-ink-muted block">أُضيف للمعالجة / عولج</span>
+                  <span className="font-bold text-ink tabular-nums">
+                    {overview.config.lastRunMetrics.queuedForAi} / {overview.config.lastRunMetrics.processed}
+                  </span>
+                </div>
+                <div className="p-2 bg-bg border border-[var(--border-hairline)]">
+                  <span className="text-ink-muted block">نُشر / للمراجعة</span>
+                  <span className="font-bold text-ink tabular-nums">
+                    {overview.config.lastRunMetrics.published} / {overview.config.lastRunMetrics.sentToReview}
+                  </span>
+                </div>
+                <div className="p-2 bg-bg border border-[var(--border-hairline)]">
+                  <span className="text-ink-muted block">آخر نجاح حقيقي</span>
+                  <span className="font-bold text-ink tabular-nums">
+                    {s.lastSuccessAt ? formatIraqDisplay(s.lastSuccessAt) : '—'}
+                  </span>
+                </div>
+              </div>
+              {overview.config.lastRunMetrics.errorMessages && overview.config.lastRunMetrics.errorMessages.length > 0 && (
+                <div className="p-2.5 border border-rose-300 dark:border-rose-800 bg-rose-50/60 dark:bg-rose-950/20 text-[11px] text-rose-800 dark:text-rose-200 space-y-1">
+                  <p className="font-bold">أسباب الفشل في آخر دورة ({overview.config.lastRunMetrics.errors}):</p>
+                  <ul className="list-disc pr-4 space-y-0.5">
+                    {overview.config.lastRunMetrics.errorMessages.slice(0, 5).map((errMsg, idx) => (
+                      <li key={idx}>{errMsg}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Quick Operational Controls */}
           <div className="flex flex-wrap items-center gap-2.5">
@@ -1045,7 +1128,7 @@ export function NewsroomPanel() {
                 المصادر النشطة: {s.activeSources} / {s.totalSources} (سليمة: {s.okSources} · أخطاء: {s.errorSources})
               </p>
               <p className="text-ink-muted">
-                يعمل الجلب التلقائي كل {s.schedulerIntervalMinutes || 15} دقيقة بشكل مستقل عن لوحة الإدارة، ولا يتوقف عند فشل مصدر واحد.
+                يعمل الجلب التلقائي كل {s.schedulerIntervalMinutes || 5} دقيقة بشكل مستقل عن لوحة الإدارة، ولا يتوقف عند فشل مصدر واحد.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1565,7 +1648,7 @@ export function NewsroomPanel() {
                   min={5}
                   max={180}
                   value={intervalMinutes}
-                  onChange={(e) => setIntervalMinutes(Number(e.target.value) || 15)}
+                  onChange={(e) => setIntervalMinutes(Number(e.target.value) || 5)}
                   className="w-full px-3 py-2 bg-bg border border-[var(--border-hairline)] text-ink"
                 />
               </div>

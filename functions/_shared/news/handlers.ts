@@ -12,6 +12,7 @@ import {
 import { persistRegularDraftToSupabase } from '../draftHandoff.ts';
 import type { SavedCoverTemplate } from '../../../src/lib/newsCoverConfig.ts';
 import {
+  formatIraqDisplay,
   getIraqDateKey,
   getIraqNowInfo,
   NEWS_CATEGORIES,
@@ -462,6 +463,39 @@ export async function handleNewsAdminOverviewRequest(
   }).length;
   const manualPublishedCount = Math.max(0, publishedItems.length - autoPublishedCount);
 
+  const intervalMinOverview = Math.max(5, Math.min(180, config.autoPublish.intervalMinutes || 5));
+  const stallThresholdMinutes = Math.max(15, intervalMinOverview * 3);
+  const persistedLastSuccessAt =
+    schedulers.tasks.fetch?.lastSuccessAt ??
+    (queue.runHistory ?? []).find((r) => r.ok && !r.skippedLocked)?.finishedAt ??
+    config.lastRunAt ??
+    m?.at ??
+    null;
+  const lastReferenceIso = config.lastRunAt ?? m?.at ?? schedulers.tasks.fetch?.lastRunAt ?? null;
+  const lastReferenceMs = lastReferenceIso ? Date.parse(lastReferenceIso) : NaN;
+  const schedulerStallMinutes =
+    Number.isFinite(lastReferenceMs) && nowMs > lastReferenceMs
+      ? Math.floor((nowMs - lastReferenceMs) / 60_000)
+      : 0;
+  const schedulerStalled = Boolean(
+    config.engineEnabled &&
+      config.autoPublish.serverSchedulerEnabled &&
+      (!Number.isFinite(lastReferenceMs) || schedulerStallMinutes >= stallThresholdMinutes)
+  );
+  const computedConsecutiveFailures = Math.max(
+    runtimeMeta?.consecutiveFailures ?? 0,
+    schedulers.tasks.fetch?.consecutiveFailures ?? 0
+  );
+  const computedSchedulerAlert =
+    runtimeMeta?.schedulerAlert ??
+    (schedulerStalled
+      ? Number.isFinite(lastReferenceMs)
+        ? `توقّف المجدول التلقائي منذ ${schedulerStallMinutes >= 60 ? `${Math.floor(schedulerStallMinutes / 60)} ساعة و${schedulerStallMinutes % 60} دقيقة` : `${schedulerStallMinutes} دقيقة`} (آخر دورة: ${formatIraqDisplay(lastReferenceMs)} بتوقيت العراق). تحقق من نشر عامل Cloudflare Cron (almasaha-news-cron) ومطابقة سر NEWS_CRON_SECRET.`
+        : 'لم تُسجَّل أي دورة جلب مجدولة بعد. تأكد من نشر عامل Cloudflare Cron (almasaha-news-cron) وتفعيل متغير NEWS_CRON_SECRET.'
+      : schedulers.tasks.fetch?.lastError
+      ? schedulers.tasks.fetch.lastError
+      : null);
+
   const overview: NewsAdminOverview = {
     config,
     stats: {
@@ -501,7 +535,7 @@ export async function handleNewsAdminOverviewRequest(
       arabCount: publishedItems.filter((i) => i.region === 'arab').length,
       globalCount: publishedItems.filter((i) => i.region === 'global').length,
       schedulerRunning: Boolean(runtimeMeta?.schedulerRunning && config.autoPublish.serverSchedulerEnabled && config.engineEnabled),
-      schedulerIntervalMinutes: Math.max(5, Math.min(180, config.autoPublish.intervalMinutes || 15)),
+      schedulerIntervalMinutes: intervalMinOverview,
       lastAutoRunAt: runtimeMeta?.lastAutoRunAt ?? (m?.trigger === 'cron' ? m.at : config.lastRunAt),
       nextScheduledRunAt: runtimeMeta?.nextScheduledRunAt ?? schedulers.tasks.fetch.nextDueAt ?? null,
       coversPreparedLastRun: m?.coversPrepared ?? 0,
@@ -518,8 +552,14 @@ export async function handleNewsAdminOverviewRequest(
       mediaCompletedCount,
       mediaUnmatchedCount,
       rejectedPoliticalCount,
-      consecutiveFailures: runtimeMeta?.consecutiveFailures ?? 0,
-      schedulerAlert: runtimeMeta?.schedulerAlert ?? null,
+      consecutiveFailures: computedConsecutiveFailures,
+      schedulerAlert: computedSchedulerAlert,
+      schedulerStalled,
+      schedulerStallMinutes,
+      lastSuccessAt: persistedLastSuccessAt,
+      lastRunErrorsCount: m?.errors ?? 0,
+      lastRunSourcesFailed: m?.sourcesFailed ?? 0,
+      lastRunSourcesSucceeded: m?.sourcesSucceeded ?? 0,
       lastFetchAt: config.lastRunAt ?? m?.at ?? null,
       lastPublishAt,
       pipelineLocked: Boolean(isNewsPipelineLocked() || lockMeta),
@@ -806,14 +846,47 @@ export async function handleNewsPipelineRunRequest(
       : 'full';
   const trigger = mode === 'retry_queue' ? 'retry_queue' : mode === 'process_ai' ? 'process_ai' : mode === 'publish_ready' ? 'publish_ready' : 'manual';
 
+  const vaultAuth = toVaultAuth(auth.session);
   const summary = await runNewsPipeline({
     env,
     trigger,
     mode,
     forceRetryAll: Boolean(body.forceRetryAll),
+    timeBudgetMs: mode === 'publish_ready' ? undefined : 32_000,
     geminiCaller,
-    authCtx: toVaultAuth(auth.session),
+    authCtx: vaultAuth,
   });
+
+  if (!summary.skippedLocked && (mode === 'full' || mode === 'ingest_only')) {
+    try {
+      const [cfg, schedulers] = await Promise.all([
+        readNewsConfig(env),
+        readNewsSchedulerState(env, vaultAuth),
+      ]);
+      const intervalMin = Math.max(5, Math.min(180, cfg.autoPublish.intervalMinutes || 5));
+      const nowIso = new Date().toISOString();
+      const fetchTask = schedulers.tasks.fetch;
+      if (fetchTask) {
+        fetchTask.intervalMinutes = intervalMin;
+        fetchTask.lastRunAt = nowIso;
+        fetchTask.nextDueAt = new Date(Date.now() + intervalMin * 60_000).toISOString();
+        if (summary.ok) {
+          fetchTask.lastSuccessAt = nowIso;
+          fetchTask.lastError = summary.errors > 0 ? summary.errorMessages?.[0] || null : null;
+          fetchTask.consecutiveFailures = 0;
+          fetchTask.lastAutoAction = `دورة يدوية مكتملة (منشور ${summary.published} / معالج ${summary.processed})`;
+        } else {
+          fetchTask.consecutiveFailures = (fetchTask.consecutiveFailures ?? 0) + 1;
+          fetchTask.lastError = summary.errorMessages?.[0] || summary.message;
+          fetchTask.lastAutoAction = 'فشلت الدورة اليدوية — راجع سجل الأخطاء';
+        }
+        await writeNewsSchedulerState(env, schedulers, vaultAuth);
+      }
+    } catch (e) {
+      console.error('[news-pipeline-run] scheduler state update failed:', e);
+    }
+  }
+
   return json(summary);
 }
 
@@ -876,10 +949,38 @@ export async function handleNewsPipelineCronRequest(
     env,
     trigger: 'cron',
     mode,
-    timeBudgetMs: 32_000,
+    timeBudgetMs: 30_000,
     backfillLimit: mode === 'ingest_only' || mode === 'publish_ready' ? 0 : 2,
     geminiCaller,
   });
+
+  if (!summary.skippedLocked && (mode === 'full' || mode === 'ingest_only' || mode === 'process_ai')) {
+    try {
+      const schedulers = await readNewsSchedulerState(env);
+      const intervalMin = Math.max(5, Math.min(180, config.autoPublish.intervalMinutes || 5));
+      const nowIso = new Date().toISOString();
+      const fetchTask = schedulers.tasks.fetch;
+      if (fetchTask) {
+        fetchTask.intervalMinutes = intervalMin;
+        fetchTask.lastRunAt = nowIso;
+        fetchTask.nextDueAt = new Date(Date.now() + intervalMin * 60_000).toISOString();
+        if (summary.ok) {
+          fetchTask.lastSuccessAt = nowIso;
+          fetchTask.lastError = summary.errors > 0 ? summary.errorMessages?.[0] || null : null;
+          fetchTask.consecutiveFailures = 0;
+          fetchTask.lastAutoAction = `دورة مجدولة (${mode}): مكتشف ${summary.discovered} · معالج ${summary.processed} · منشور ${summary.published}`;
+        } else {
+          fetchTask.consecutiveFailures = (fetchTask.consecutiveFailures ?? 0) + 1;
+          fetchTask.lastError = summary.errorMessages?.[0] || summary.message;
+          fetchTask.lastAutoAction = 'إعادة محاولة تلقائية في الدورة القادمة (5 دقائق)';
+        }
+        await writeNewsSchedulerState(env, schedulers);
+      }
+    } catch (e) {
+      console.error('[news-cron] scheduler state update failed:', e);
+    }
+  }
+
   return json(summary);
 }
 

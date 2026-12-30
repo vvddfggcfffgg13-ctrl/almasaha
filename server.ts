@@ -1249,7 +1249,7 @@ async function startServer() {
         return;
       }
 
-      const intervalMin = Math.max(5, Math.min(180, cfg.autoPublish.intervalMinutes || 15));
+      const intervalMin = Math.max(5, Math.min(180, cfg.autoPublish.intervalMinutes || 5));
       const intervalMs = intervalMin * 60_000;
       const now = Date.now();
       const nowIso = new Date(now).toISOString();

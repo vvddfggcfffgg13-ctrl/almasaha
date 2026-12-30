@@ -1709,7 +1709,7 @@ export async function runNewsPipeline(opts: {
 
     const pendingAiTotal = queueItems.filter((i) => i.status === 'pending_ai').length;
     const finishedAtIso = new Date().toISOString();
-    const summaryMsg = `فحص ${sourcesChecked} مصدر · مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · بلا تاريخ ${rejectedNoDate} · مكرر ${duplicatesSkipped} · نصوص كاملة ${fullTextFetched} · فيديوهات ${videosFound} · عولج ${processed} · أغلفة مجهّزة ${coversPrepared} · نُشر ${published} · للمراجعة ${sentToReview} · استكمال وسائط (صور ${backfilledImages} / فيديو ${backfilledVideos}) · في الانتظار ${pendingAiTotal}${errors > 0 ? ` · أخطاء ${errors}` : ''}.`;
+    const summaryMsg = `فحص ${sourcesChecked} مصدر (نجح ${sourcesSucceeded} / تعثّر ${sourcesFailed}) · مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · بلا تاريخ ${rejectedNoDate} · مكرر ${duplicatesSkipped} · نصوص كاملة ${fullTextFetched} · فيديوهات ${videosFound} · عولج ${processed} · أغلفة مجهّزة ${coversPrepared} · نُشر ${published} · للمراجعة ${sentToReview} · استكمال وسائط (صور ${backfilledImages} / فيديو ${backfilledVideos}) · في الانتظار ${pendingAiTotal}${errors > 0 ? ` · أخطاء ${errors}` : ''}.`;
 
     logs = appendNewsLog(logs, {
       level: errors > 0 ? 'warning' : 'info',
@@ -1722,6 +1722,8 @@ export async function runNewsPipeline(opts: {
       finishedAt: finishedAtIso,
       trigger,
       sourcesChecked,
+      sourcesSucceeded,
+      sourcesFailed,
       discovered,
       timeAccepted,
       rejectedOld,
@@ -1768,6 +1770,8 @@ export async function runNewsPipeline(opts: {
       trigger,
       ok: !allSourcesFailed,
       sourcesChecked,
+      sourcesSucceeded,
+      sourcesFailed,
       discovered,
       timeAccepted,
       rejectedOld,
