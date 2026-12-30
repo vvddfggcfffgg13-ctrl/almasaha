@@ -21,6 +21,11 @@ import {
   sanitizeProviderErrorText,
 } from './providers.ts';
 import {
+  mapContentTaskToOperationKind,
+  recordAiOperation,
+  type AiReturnedUsage,
+} from './usageMonitor.ts';
+import {
   getProviderEntry,
   type AiChatMessage,
   type AiContentTaskType,
@@ -1725,6 +1730,7 @@ export async function advanceEditorJobStep(params: {
         archiveItems,
       });
 
+      let outlineUsage: AiReturnedUsage | null = null;
       const rawOutline = await runAiCompletion({
         provider: cred.provider,
         model: cred.model,
@@ -1738,7 +1744,24 @@ export async function advanceEditorJobStep(params: {
         taskMode: 'editor_short',
         timeoutMsOverride: timeoutOverride,
         geminiCaller: params.geminiCaller,
+        onUsage: (u) => {
+          outlineUsage = u;
+        },
       });
+      await recordAiOperation(
+        params.env,
+        {
+          provider: cred.provider,
+          model: cred.model,
+          taskType: mapContentTaskToOperationKind(workingJob.request.taskType),
+          surface: 'editor_job_outline',
+          ok: true,
+          latencyMs: Date.now() - startedAt,
+          usage: outlineUsage,
+          fallbackUsed: workingJob.failoverUsed,
+        },
+        params.vaultAuth
+      ).catch(() => {});
       const parsedOutline = extractJsonFromText(rawOutline);
       if (!parsedOutline) {
         throw new AiProviderError(
@@ -1819,6 +1842,7 @@ export async function advanceEditorJobStep(params: {
       workingJob.request.taskType === 'investigation' ||
       workingJob.request.taskType === 'revision';
 
+    let draftUsage: AiReturnedUsage | null = null;
     const rawDraft = await runAiCompletion({
       provider: cred.provider,
       model: cred.model,
@@ -1832,7 +1856,24 @@ export async function advanceEditorJobStep(params: {
       taskMode: isLongTask ? 'editor_long' : 'editor_short',
       timeoutMsOverride: timeoutOverride,
       geminiCaller: params.geminiCaller,
+      onUsage: (u) => {
+        draftUsage = u;
+      },
     });
+    await recordAiOperation(
+      params.env,
+      {
+        provider: cred.provider,
+        model: cred.model,
+        taskType: mapContentTaskToOperationKind(workingJob.request.taskType),
+        surface: 'editor_job_draft',
+        ok: true,
+        latencyMs: Date.now() - startedAt,
+        usage: draftUsage,
+        fallbackUsed: workingJob.failoverUsed,
+      },
+      params.vaultAuth
+    ).catch(() => {});
 
     const parsedDraft = extractJsonFromText(rawDraft);
     if (!parsedDraft) {

@@ -29,6 +29,7 @@ import {
   runCloudflareImageGeneration,
   sanitizeCloudflareError,
 } from '../ai/cloudflare.ts';
+import { recordAiOperation } from '../ai/usageMonitor.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import type {
   AiGeneratedImageResult,
@@ -464,7 +465,12 @@ export async function generateOrEditAiImages(
   } else if (explicitModel === 'gemini-3.1-flash-lite-image' || explicitModel === 'gemini-nano-banana-3') {
     primaryProvider = 'gemini';
   } else {
-    primaryProvider = routing?.imageProvider === 'gemini' ? 'gemini' : 'cloudflare';
+    const imgRoute = routing?.taskRoutes?.image?.provider;
+    if (imgRoute === 'gemini' || imgRoute === 'cloudflare') {
+      primaryProvider = imgRoute;
+    } else {
+      primaryProvider = routing?.imageProvider === 'gemini' ? 'gemini' : 'cloudflare';
+    }
   }
 
   const defaultReportedModel: AiImageModelId =
@@ -593,6 +599,23 @@ export async function generateOrEditAiImages(
     }
   }
 
+  const imageLatencyMs = Date.now() - startMs;
+  await recordAiOperation(
+    env,
+    {
+      provider: finalRes.providerUsed || primaryProvider,
+      model: finalRes.modelUsed,
+      taskType: 'image_generate',
+      surface: 'image_studio',
+      ok: finalRes.ok,
+      latencyMs: imageLatencyMs,
+      requestCount: Math.max(1, count),
+      fallbackUsed: Boolean(finalRes.fallbackUsed),
+      error: finalRes.ok ? null : finalRes.error || null,
+    },
+    vaultAuth
+  ).catch(() => {});
+
   await recordProviderOutcome(
     env,
     'image',
@@ -601,7 +624,7 @@ export async function generateOrEditAiImages(
       at: new Date().toISOString(),
       provider: finalRes.providerUsed || primaryProvider,
       model: finalRes.modelUsed,
-      latencyMs: Date.now() - startMs,
+      latencyMs: imageLatencyMs,
       error: finalRes.ok ? null : finalRes.error || null,
       fallbackUsed: Boolean(finalRes.fallbackUsed),
     },

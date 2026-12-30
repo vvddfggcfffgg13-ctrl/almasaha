@@ -9,8 +9,10 @@ import type {
   AiFailoverPolicy,
   AiKeyTestResponse,
   AiModelsVerificationResponse,
+  AiMonitorSnapshot,
   AiProviderId,
   AiProviderTestAllResponse,
+  AiQuotaThreshold,
   AiRoutingPrefs,
   AskAlmasahaResponse,
   PublicAiStatusResponse,
@@ -428,7 +430,7 @@ export async function updateAiRouting(
   patch: Partial<
     Pick<
       AiRoutingPrefs,
-      'defaultProvider' | 'textProvider' | 'imageProvider' | 'cloudflareTextModel' | 'autoFallback'
+      'defaultProvider' | 'textProvider' | 'imageProvider' | 'cloudflareTextModel' | 'autoFallback' | 'taskRoutes'
     >
   >
 ): Promise<{
@@ -485,6 +487,48 @@ export async function testCloudflareAiConnection(model?: string): Promise<{
     error?: string;
     config?: AiConfigResponse;
   };
+}
+
+export async function fetchAiMonitor(refreshOfficial = false): Promise<AiMonitorSnapshot> {
+  const query = refreshOfficial ? '?refresh=1' : '';
+  const res = await founderFetch(`/api/ai/monitor${query}`, {
+    method: 'GET',
+    timeoutMs: 20_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر تحميل بيانات مراقبة الاستهلاك والحصص.');
+  }
+  const data = (await res.json()) as { ok: boolean; snapshot: AiMonitorSnapshot };
+  return data.snapshot;
+}
+
+export async function updateAiAlertConfig(patch: {
+  enabled?: boolean;
+  thresholds?: AiQuotaThreshold[];
+  providers?: { gemini?: boolean; openrouter?: boolean; cloudflare?: boolean };
+}): Promise<AiMonitorSnapshot> {
+  const res = await founderFetch('/api/ai/monitor', {
+    method: 'PATCH',
+    body: patch,
+    timeoutMs: 15_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر حفظ إعدادات التنبيهات.');
+  }
+  const data = (await res.json()) as { ok: boolean; snapshot: AiMonitorSnapshot };
+  return data.snapshot;
+}
+
+export async function clearAiOperationLogs(): Promise<AiMonitorSnapshot> {
+  const res = await founderFetch('/api/ai/monitor', {
+    method: 'DELETE',
+    timeoutMs: 15_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر مسح سجل العمليات الداخلي.');
+  }
+  const data = (await res.json()) as { ok: boolean; snapshot: AiMonitorSnapshot };
+  return data.snapshot;
 }
 
 /* ============================================================================

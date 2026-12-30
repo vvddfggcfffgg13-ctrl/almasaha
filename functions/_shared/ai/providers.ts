@@ -51,6 +51,14 @@ export interface UnifiedAiCallParams {
   geminiCaller?: GeminiServerCaller;
   /** Server-only Cloudflare Account ID when provider === 'cloudflare'. */
   cloudflareAccountId?: string;
+  /** Optional usage callback invoked when the provider returns authoritative token/neuron/cost metrics. */
+  onUsage?: (usage: {
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+    totalTokens?: number | null;
+    neurons?: number | null;
+    costUsd?: number | null;
+  }) => void;
 }
 
 const DEPRECATED_GEMINI_MODELS = new Set([
@@ -674,6 +682,12 @@ async function callOpenRouter(params: UnifiedAiCallParams): Promise<string> {
         finish_reason?: string;
         message?: { content?: string | null; reasoning?: string | null };
       }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+        cost?: number;
+      };
     };
     try {
       parsed = JSON.parse(rawText);
@@ -692,6 +706,15 @@ async function callOpenRouter(params: UnifiedAiCallParams): Promise<string> {
         params.model,
         params.apiKey
       );
+    }
+
+    if (parsed.usage && typeof parsed.usage === 'object') {
+      params.onUsage?.({
+        inputTokens: typeof parsed.usage.prompt_tokens === 'number' ? parsed.usage.prompt_tokens : null,
+        outputTokens: typeof parsed.usage.completion_tokens === 'number' ? parsed.usage.completion_tokens : null,
+        totalTokens: typeof parsed.usage.total_tokens === 'number' ? parsed.usage.total_tokens : null,
+        costUsd: typeof parsed.usage.cost === 'number' && Number.isFinite(parsed.usage.cost) ? parsed.usage.cost : null,
+      });
     }
 
     const text = (parsed.choices?.[0]?.message?.content ?? '').trim();
@@ -815,6 +838,7 @@ export async function runAiCompletion(params: UnifiedAiCallParams): Promise<stri
         expectJson: params.expectJson,
         timeoutMs,
         maxRetries: params.taskMode === 'test' ? 0 : 1,
+        onUsage: params.onUsage,
       });
       return res.text;
     } catch (err) {

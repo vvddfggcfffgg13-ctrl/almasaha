@@ -51,6 +51,7 @@ import {
 import { sanitizeNewsTextAndExtractMedia } from '../../../src/lib/newsMediaSanitizer.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
 import { getCloudflareAiConfig, readAiRoutingPrefs, recordProviderOutcome } from '../ai/cloudflare.ts';
+import { recordAiOperation } from '../ai/usageMonitor.ts';
 import { enrichNewsItemFromSource } from './articleEnricher.ts';
 import { prepareNewsItemCover } from './autoCover.ts';
 import {
@@ -1038,9 +1039,14 @@ export async function runNewsPipeline(opts: {
         : null;
       const cfCfg = getCloudflareAiConfig(env);
       const routing = await readAiRoutingPrefs(env).catch(() => null);
+      const newsRouteProvider = routing?.taskRoutes?.news?.provider;
       const preferCloudflare =
-        routing?.textProvider === 'cloudflare' ||
-        (routing?.textProvider === 'auto' && routing?.defaultProvider === 'cloudflare');
+        newsRouteProvider === 'cloudflare'
+          ? true
+          : newsRouteProvider === 'gemini' || newsRouteProvider === 'openrouter'
+          ? false
+          : routing?.textProvider === 'cloudflare' ||
+            (routing?.textProvider === 'auto' && routing?.defaultProvider === 'cloudflare');
       const allowCrossFallback = routing?.autoFallback !== false;
       const hasAnyGeminiKey = Boolean(chain && chain.enabled && chain.keys.length > 0);
       const hasAnyAiProvider = hasAnyGeminiKey || cfCfg.configured;
@@ -1111,13 +1117,26 @@ export async function runNewsPipeline(opts: {
               geminiCaller
             );
 
+            const newsAiProvider = draft.usedKeyId === 'env_cloudflare' ? 'cloudflare' : 'gemini';
+            await recordAiOperation(
+              env,
+              {
+                provider: newsAiProvider,
+                model: draft.usedModel,
+                taskType: 'news',
+                surface: 'newsroom',
+                ok: true,
+                fallbackUsed: draft.fallbackUsed,
+              },
+              authCtx
+            ).catch(() => undefined);
             await recordProviderOutcome(
               env,
               'text',
               {
                 ok: true,
                 at: new Date().toISOString(),
-                provider: draft.usedKeyId === 'env_cloudflare' ? 'cloudflare' : 'gemini',
+                provider: newsAiProvider,
                 model: draft.usedModel,
                 fallbackUsed: draft.fallbackUsed,
               },
@@ -1330,6 +1349,21 @@ export async function runNewsPipeline(opts: {
             const httpStatus = err instanceof NewsGeminiError ? err.httpStatus : null;
             const retryable = err instanceof NewsGeminiError ? err.retryable : true;
             const errMsg = err instanceof Error ? err.message : 'فشلت معالجة الخبر عبر Gemini.';
+            await recordAiOperation(
+              env,
+              {
+                provider: preferCloudflare ? 'cloudflare' : 'gemini',
+                model: preferCloudflare
+                  ? routing?.cloudflareTextModel || '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+                  : chain?.model || 'gemini-helium',
+                taskType: 'news',
+                surface: 'newsroom',
+                ok: false,
+                httpStatus,
+                error: errMsg,
+              },
+              authCtx
+            ).catch(() => undefined);
             pushErr(`Gemini «${item.originalTitle.slice(0, 32)}»: ${errMsg}`);
             item.aiAttempts += 1;
             item.lastHttpStatus = httpStatus;

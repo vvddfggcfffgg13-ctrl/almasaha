@@ -181,18 +181,246 @@ export interface AiRoutingOutcome {
   fallbackUsed?: boolean;
 }
 
+export interface AiTaskRoutingTarget {
+  provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare';
+  model?: string;
+}
+
 export interface AiRoutingPrefs {
-  defaultProvider: 'gemini' | 'cloudflare';
-  textProvider: 'gemini' | 'cloudflare' | 'auto';
+  defaultProvider: 'gemini' | 'openrouter' | 'cloudflare';
+  textProvider: 'gemini' | 'openrouter' | 'cloudflare' | 'auto';
   imageProvider: 'gemini' | 'cloudflare';
   cloudflareTextModel: string;
   cloudflareImageModel: '@cf/black-forest-labs/flux-1-schnell';
   autoFallback: boolean;
+  taskModels?: {
+    article?: string;
+    news?: string;
+    editor?: string;
+    proofread?: string;
+    poem?: string;
+    ask?: string;
+    text?: string;
+    image?: string;
+  };
+  taskRoutes?: {
+    article?: AiTaskRoutingTarget;
+    news?: AiTaskRoutingTarget;
+    poem?: AiTaskRoutingTarget;
+    edit_text?: AiTaskRoutingTarget;
+    proofread?: AiTaskRoutingTarget;
+    ask?: AiTaskRoutingTarget;
+    text?: AiTaskRoutingTarget;
+    image?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
+  };
   lastTextOutcome?: AiRoutingOutcome | null;
   lastImageOutcome?: AiRoutingOutcome | null;
   lastCloudflareTest?: AiRoutingOutcome | null;
   lastGeminiTest?: AiRoutingOutcome | null;
   updatedAt: string;
+}
+
+export type AiOperationTaskKind =
+  | 'article'
+  | 'news'
+  | 'poem'
+  | 'edit_text'
+  | 'proofread'
+  | 'rewrite'
+  | 'summarize'
+  | 'image_generate'
+  | 'cover_generate'
+  | 'ask'
+  | 'media_query'
+  | 'test'
+  | 'other';
+
+export type AiQuotaThreshold = 50 | 70 | 85 | 95 | 100;
+
+export interface AiOperationLogEntry {
+  id: string;
+  at: string;
+  dateKeyBaghdad: string;
+  provider: AiProviderId;
+  model: string;
+  taskType: AiOperationTaskKind;
+  surface: string;
+  ok: boolean;
+  latencyMs: number | null;
+  requestCount: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  neurons: number | null;
+  costUsd: number | null;
+  fallbackUsed: boolean;
+  httpStatus: number | null;
+  errorCode: AiErrorCode | null;
+  errorSummary: string | null;
+}
+
+export interface AiProviderCounterBucket {
+  requests: number;
+  successCount: number;
+  errorCount: number;
+  fallbackCount: number;
+  reportedInputTokens: number;
+  reportedOutputTokens: number;
+  reportedTotalTokens: number;
+  reportedNeurons: number;
+  reportedCostUsd: number;
+  tokensReportedRequests: number;
+  neuronsReportedRequests: number;
+  costReportedRequests: number;
+  lastAt: string | null;
+  lastSuccessAt: string | null;
+  lastErrorAt: string | null;
+  lastErrorSummary: string | null;
+}
+
+export interface AiOfficialOpenRouterQuota {
+  available: boolean;
+  source: 'official';
+  checkedAt: string;
+  reasonAr: string | null;
+  keyLabel?: string | null;
+  usageUsd?: number | null;
+  usageDailyUsd?: number | null;
+  usageWeeklyUsd?: number | null;
+  usageMonthlyUsd?: number | null;
+  limitUsd?: number | null;
+  limitRemainingUsd?: number | null;
+  limitReset?: string | null;
+  percentUsed?: number | null;
+  disabled?: boolean | null;
+  expiresAt?: string | null;
+  accountTotalCreditsUsd?: number | null;
+  accountTotalUsageUsd?: number | null;
+  accountRemainingUsd?: number | null;
+  billingWarningAr: string;
+}
+
+export interface AiOfficialCloudflareQuota {
+  available: boolean;
+  source: 'official';
+  checkedAt: string;
+  reasonAr: string | null;
+  neuronsUsed?: number | null;
+  neuronsLimit: number;
+  neuronsRemaining?: number | null;
+  percentUsed?: number | null;
+  requests?: number | null;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  byModel?: Array<{
+    modelId: string;
+    requests: number;
+    neurons: number;
+    inputTokens: number;
+    outputTokens: number;
+  }>;
+  resetUtcIso: string;
+  resetBaghdadLabel: string;
+  resetCountdownLabel: string;
+  minutesUntilReset: number;
+  propagationNoteAr: string;
+}
+
+export interface AiOfficialGeminiQuota {
+  available: boolean;
+  source: 'official';
+  checkedAt: string;
+  reasonAr: string;
+  modelsReachable?: boolean | null;
+  availableModelsCount?: number | null;
+  lastRateLimitAt?: string | null;
+}
+
+export interface AiUsageAlertConfig {
+  enabled: boolean;
+  thresholds: AiQuotaThreshold[];
+  providers: {
+    gemini: boolean;
+    openrouter: boolean;
+    cloudflare: boolean;
+  };
+  updatedAt: string;
+}
+
+export interface AiActiveAlert {
+  id: string;
+  provider: AiProviderId;
+  providerLabel: string;
+  threshold: AiQuotaThreshold;
+  percentUsed: number;
+  severity: 'info' | 'warning' | 'critical';
+  source: 'official';
+  messageAr: string;
+  checkedAt: string;
+}
+
+export interface AiMonitorSnapshot {
+  generatedAt: string;
+  baghdadTodayKey: string;
+  baghdadNowLabel: string;
+  storageBackend: 'site_settings' | 'cloudflare_kv' | 'server_memory';
+  persistent: boolean;
+  internalTotals: {
+    allRequests: number;
+    todayRequests: number;
+    successCount: number;
+    errorCount: number;
+    fallbackCount: number;
+    reportedCostUsd: number;
+    costReportedRequests: number;
+    reportedNeurons: number;
+    neuronsReportedRequests: number;
+    reportedTokens: number;
+    tokensReportedRequests: number;
+  };
+  internalByProvider: Record<AiProviderId, AiProviderCounterBucket>;
+  todayByProvider: Record<AiProviderId, { requests: number; errors: number; tokens: number; neurons: number; costUsd: number }>;
+  dailyHistory: Array<{
+    dateKey: string;
+    gemini: number;
+    openrouter: number;
+    cloudflare: number;
+    total: number;
+    errors: number;
+  }>;
+  byModel: Array<{
+    provider: AiProviderId;
+    model: string;
+    requests: number;
+    errors: number;
+    reportedTokens: number;
+    reportedNeurons: number;
+    reportedCostUsd: number;
+    lastAt: string;
+  }>;
+  byTask: Array<{
+    taskType: AiOperationTaskKind;
+    requests: number;
+    errors: number;
+    lastAt: string;
+  }>;
+  official: {
+    gemini: AiOfficialGeminiQuota;
+    openrouter: AiOfficialOpenRouterQuota;
+    cloudflare: AiOfficialCloudflareQuota;
+  };
+  resetInfo: {
+    cloudflare: {
+      resetUtcIso: string;
+      resetBaghdadLabel: string;
+      resetCountdownLabel: string;
+      minutesUntilReset: number;
+    };
+  };
+  alertsConfig: AiUsageAlertConfig;
+  activeAlerts: AiActiveAlert[];
+  logs: AiOperationLogEntry[];
+  optimizationNotes: string[];
 }
 
 export interface AiKeyTestResponse {

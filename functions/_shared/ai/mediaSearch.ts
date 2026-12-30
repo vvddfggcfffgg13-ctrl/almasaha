@@ -6,6 +6,7 @@ import type {
   SmartMediaCandidate,
   SmartMediaSearchResponse,
 } from './types.ts';
+import { recordAiOperation, type AiReturnedUsage } from './usageMonitor.ts';
 import { resolveCredentialChain, type VaultAuthContext } from './vault.ts';
 
 const WIKIMEDIA_API_URL = 'https://commons.wikimedia.org/w/api.php';
@@ -595,6 +596,8 @@ async function refineQueriesWithActiveAi(params: {
     const { chain } = await resolveCredentialChain(params.env, params.vaultAuth);
     if (chain.length === 0) return [];
     const cred = chain[0];
+    const startedAt = Date.now();
+    let capturedUsage: AiReturnedUsage | null = null;
     const reply = await runAiCompletion({
       provider: cred.provider,
       model: cred.model,
@@ -606,7 +609,23 @@ async function refineQueriesWithActiveAi(params: {
       taskMode: 'test',
       timeoutMsOverride: 7_500,
       geminiCaller: params.geminiCaller,
+      onUsage: (u) => {
+        capturedUsage = u;
+      },
     });
+    await recordAiOperation(
+      params.env,
+      {
+        provider: cred.provider,
+        model: cred.model,
+        taskType: 'media_query',
+        surface: 'media_search',
+        ok: true,
+        latencyMs: Date.now() - startedAt,
+        usage: capturedUsage,
+      },
+      params.vaultAuth
+    ).catch(() => {});
     return reply
       .split(/\n+/)
       .map((line) => line.replace(/^[\d\-*•.\s]+/, '').trim())

@@ -917,9 +917,12 @@ export async function updatePublicAiFlags(
  *   2. Remaining enabled vault keys sorted by priority ascending
  *   3. Configured server env fallbacks (GEMINI_API_KEY, OPENROUTER_API_KEY) not duplicating a vault key
  */
+export type AiRoutingTaskKey = 'article' | 'news' | 'poem' | 'edit_text' | 'proofread' | 'ask' | 'text';
+
 export async function resolveCredentialChain(
   env: AiRuntimeEnv,
-  authCtx?: VaultAuthContext
+  authCtx?: VaultAuthContext,
+  opts?: { taskKey?: AiRoutingTaskKey }
 ): Promise<{ chain: ResolvedActiveCredential[]; policy: AiFailoverPolicy; decryptionFailures: Array<{ keyId: string; label: string; provider: AiProviderId; model: string }> }> {
   let vault: AiVaultState | null = null;
   try {
@@ -1026,19 +1029,33 @@ export async function resolveCredentialChain(
     });
   }
 
-  // Respect founder's unified text provider preference (without deleting any Gemini/OpenRouter keys!)
-  const preferredText =
-    routing?.textProvider === 'cloudflare'
+  // Respect task-level route first, then unified global text/default provider (without deleting any keys!)
+  const taskRoute = opts?.taskKey ? routing?.taskRoutes?.[opts.taskKey] : undefined;
+  const preferredText: AiProviderId | null =
+    taskRoute?.provider && taskRoute.provider !== 'auto'
+      ? taskRoute.provider
+      : routing?.textProvider === 'cloudflare'
       ? 'cloudflare'
       : routing?.textProvider === 'gemini'
       ? 'gemini'
+      : routing?.textProvider === 'openrouter'
+      ? 'openrouter'
       : routing?.defaultProvider === 'cloudflare'
       ? 'cloudflare'
+      : routing?.defaultProvider === 'openrouter'
+      ? 'openrouter'
+      : null;
+
+  const taskModelOverride =
+    taskRoute?.model && preferredText && isAllowedModelForProvider(preferredText, taskRoute.model)
+      ? taskRoute.model.trim()
       : null;
 
   let finalChain = chain;
   if (preferredText) {
-    const preferredItems = chain.filter((c) => c.provider === preferredText);
+    const preferredItems = chain
+      .filter((c) => c.provider === preferredText)
+      .map((c) => (taskModelOverride ? { ...c, model: taskModelOverride } : c));
     const restItems = chain.filter((c) => c.provider !== preferredText);
     if (preferredItems.length > 0) {
       finalChain =

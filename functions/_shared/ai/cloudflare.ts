@@ -66,9 +66,14 @@ export interface CloudflareAiOutcome {
   fallbackUsed?: boolean;
 }
 
+export interface AiTaskRoutingTarget {
+  provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare';
+  model?: string;
+}
+
 export interface AiRoutingPrefs {
-  defaultProvider: 'gemini' | 'cloudflare';
-  textProvider: 'gemini' | 'cloudflare' | 'auto';
+  defaultProvider: 'gemini' | 'openrouter' | 'cloudflare';
+  textProvider: 'gemini' | 'openrouter' | 'cloudflare' | 'auto';
   imageProvider: 'gemini' | 'cloudflare';
   cloudflareTextModel: string;
   cloudflareImageModel: '@cf/black-forest-labs/flux-1-schnell';
@@ -78,7 +83,20 @@ export interface AiRoutingPrefs {
     news?: string;
     editor?: string;
     proofread?: string;
+    poem?: string;
     ask?: string;
+    text?: string;
+    image?: string;
+  };
+  taskRoutes?: {
+    article?: AiTaskRoutingTarget;
+    news?: AiTaskRoutingTarget;
+    poem?: AiTaskRoutingTarget;
+    edit_text?: AiTaskRoutingTarget;
+    proofread?: AiTaskRoutingTarget;
+    ask?: AiTaskRoutingTarget;
+    text?: AiTaskRoutingTarget;
+    image?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
   };
   lastTextOutcome?: CloudflareAiOutcome | null;
   lastImageOutcome?: CloudflareAiOutcome | null;
@@ -111,6 +129,7 @@ export function createDefaultRoutingPrefs(): AiRoutingPrefs {
     cloudflareImageModel: CLOUDFLARE_DEFAULT_IMAGE_MODEL,
     autoFallback: true,
     taskModels: {},
+    taskRoutes: {},
     lastTextOutcome: null,
     lastImageOutcome: null,
     lastCloudflareTest: null,
@@ -289,6 +308,7 @@ export interface CloudflareTextCallParams {
   temperature?: number;
   timeoutMs?: number;
   maxRetries?: number;
+  onUsage?: (usage: { inputTokens?: number | null; outputTokens?: number | null; totalTokens?: number | null; neurons?: number | null }) => void;
 }
 
 export async function runCloudflareTextGeneration(
@@ -375,6 +395,11 @@ export async function runCloudflareTextGeneration(
         result?: {
           response?: string | Record<string, unknown>;
           choices?: Array<{ message?: { content?: string } }>;
+          usage?: {
+            prompt_tokens?: number;
+            completion_tokens?: number;
+            total_tokens?: number;
+          };
         };
       };
       try {
@@ -414,6 +439,15 @@ export async function runCloudflareTextGeneration(
 
       if (params.expectJson) {
         text = stripJsonCodeFences(text);
+      }
+
+      if (params.onUsage && parsed.result?.usage) {
+        const u = parsed.result.usage;
+        params.onUsage({
+          inputTokens: typeof u.prompt_tokens === 'number' ? u.prompt_tokens : null,
+          outputTokens: typeof u.completion_tokens === 'number' ? u.completion_tokens : null,
+          totalTokens: typeof u.total_tokens === 'number' ? u.total_tokens : null,
+        });
       }
 
       return {
@@ -705,14 +739,60 @@ function getSbConfig(env: AiRuntimeEnv): { url: string; anonKey: string; service
   return { url, anonKey, serviceRoleKey };
 }
 
+function normalizeTaskRoutes(raw: unknown): NonNullable<AiRoutingPrefs['taskRoutes']> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const src = raw as Record<string, unknown>;
+  const out: NonNullable<AiRoutingPrefs['taskRoutes']> = {};
+  const textKeys: Array<'article' | 'news' | 'poem' | 'edit_text' | 'proofread' | 'ask' | 'text'> = [
+    'article',
+    'news',
+    'poem',
+    'edit_text',
+    'proofread',
+    'ask',
+    'text',
+  ];
+  for (const key of textKeys) {
+    const entry = src[key];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    const provider = obj.provider;
+    if (
+      provider === 'auto' ||
+      provider === 'gemini' ||
+      provider === 'openrouter' ||
+      provider === 'cloudflare'
+    ) {
+      const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim().slice(0, 160) : undefined;
+      out[key] = model ? { provider, model } : { provider };
+    }
+  }
+  const imgEntry = src.image;
+  if (imgEntry && typeof imgEntry === 'object' && !Array.isArray(imgEntry)) {
+    const obj = imgEntry as Record<string, unknown>;
+    const provider = obj.provider;
+    if (provider === 'auto' || provider === 'gemini' || provider === 'cloudflare') {
+      const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim().slice(0, 160) : undefined;
+      out.image = model ? { provider, model } : { provider };
+    }
+  }
+  return out;
+}
+
 function normalizeRoutingPrefs(raw: unknown): AiRoutingPrefs {
   const def = createDefaultRoutingPrefs();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return def;
   const obj = raw as Partial<AiRoutingPrefs>;
   return {
-    defaultProvider: obj.defaultProvider === 'cloudflare' ? 'cloudflare' : 'gemini',
+    defaultProvider:
+      obj.defaultProvider === 'cloudflare' || obj.defaultProvider === 'openrouter'
+        ? obj.defaultProvider
+        : 'gemini',
     textProvider:
-      obj.textProvider === 'cloudflare' || obj.textProvider === 'gemini' || obj.textProvider === 'auto'
+      obj.textProvider === 'cloudflare' ||
+      obj.textProvider === 'openrouter' ||
+      obj.textProvider === 'gemini' ||
+      obj.textProvider === 'auto'
         ? obj.textProvider
         : 'auto',
     imageProvider: obj.imageProvider === 'gemini' ? 'gemini' : 'cloudflare',
@@ -722,7 +802,8 @@ function normalizeRoutingPrefs(raw: unknown): AiRoutingPrefs {
         : CLOUDFLARE_DEFAULT_TEXT_MODEL,
     cloudflareImageModel: CLOUDFLARE_DEFAULT_IMAGE_MODEL,
     autoFallback: typeof obj.autoFallback === 'boolean' ? obj.autoFallback : true,
-    taskModels: obj.taskModels && typeof obj.taskModels === 'object' ? obj.taskModels : {},
+    taskModels: obj.taskModels && typeof obj.taskModels === 'object' && !Array.isArray(obj.taskModels) ? obj.taskModels : {},
+    taskRoutes: normalizeTaskRoutes(obj.taskRoutes),
     lastTextOutcome: obj.lastTextOutcome && typeof obj.lastTextOutcome === 'object' ? obj.lastTextOutcome : null,
     lastImageOutcome: obj.lastImageOutcome && typeof obj.lastImageOutcome === 'object' ? obj.lastImageOutcome : null,
     lastCloudflareTest: obj.lastCloudflareTest && typeof obj.lastCloudflareTest === 'object' ? obj.lastCloudflareTest : null,
@@ -788,6 +869,10 @@ export async function writeAiRoutingPrefs(
     taskModels: {
       ...(current.taskModels || {}),
       ...(patch.taskModels || {}),
+    },
+    taskRoutes: {
+      ...(current.taskRoutes || {}),
+      ...(patch.taskRoutes || {}),
     },
     updatedAt: new Date().toISOString(),
   });

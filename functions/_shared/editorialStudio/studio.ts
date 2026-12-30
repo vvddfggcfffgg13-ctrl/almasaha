@@ -24,6 +24,7 @@ import {
 } from '../../../src/lib/safeJson.ts';
 import { runAiCompletion } from '../ai/providers.ts';
 import { recordProviderOutcome } from '../ai/cloudflare.ts';
+import { recordAiOperation, type AiReturnedUsage } from '../ai/usageMonitor.ts';
 import { resolveCredentialChain, type VaultAuthContext } from '../ai/vault.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import { runGlobalImageSearch, type GlobalMediaRuntimeEnv } from '../media/globalSearch.ts';
@@ -257,7 +258,7 @@ async function callStudioAiJsonWithRetry(opts: {
           timeoutMs: opts.timeoutMs,
         });
       } else {
-        const { chain } = await resolveCredentialChain(opts.env, opts.vaultAuth);
+        const { chain } = await resolveCredentialChain(opts.env, opts.vaultAuth, { taskKey: 'article' });
         const usable = chain.filter((c) => c.apiKey?.trim());
         if (usable.length === 0) {
           return {
@@ -269,10 +270,12 @@ async function callStudioAiJsonWithRetry(opts: {
         let providerError: unknown = null;
         let succeededCred: (typeof usable)[number] | null = null;
         let usedFallback = false;
+        let capturedUsage: AiReturnedUsage | null = null;
         const callStart = Date.now();
         for (let idx = 0; idx < usable.length; idx += 1) {
           const cred = usable[idx];
           try {
+            capturedUsage = null;
             rawText = await runAiCompletion({
               provider: cred.provider,
               model: cred.model,
@@ -284,6 +287,9 @@ async function callStudioAiJsonWithRetry(opts: {
               expectJson: true,
               taskMode: opts.taskMode,
               timeoutMsOverride: opts.timeoutMs,
+              onUsage: (u) => {
+                capturedUsage = u;
+              },
             });
             succeededCred = cred;
             usedFallback = idx > 0;
@@ -291,6 +297,20 @@ async function callStudioAiJsonWithRetry(opts: {
             break;
           } catch (err) {
             providerError = err;
+            await recordAiOperation(
+              opts.env,
+              {
+                provider: cred.provider,
+                model: cred.model,
+                taskType: 'article',
+                surface: 'editorial_studio',
+                ok: false,
+                latencyMs: Date.now() - callStart,
+                error: err instanceof Error ? err.message : String(err),
+                fallbackUsed: idx > 0,
+              },
+              opts.vaultAuth
+            ).catch(() => {});
             await recordProviderOutcome(
               opts.env,
               'text',
@@ -310,6 +330,20 @@ async function callStudioAiJsonWithRetry(opts: {
         if (providerError || !succeededCred) {
           throw providerError || new Error('فشلت جميع مزودات الذكاء الاصطناعي المتاحة.');
         }
+        await recordAiOperation(
+          opts.env,
+          {
+            provider: succeededCred.provider,
+            model: succeededCred.model,
+            taskType: 'article',
+            surface: 'editorial_studio',
+            ok: true,
+            latencyMs: Date.now() - callStart,
+            usage: capturedUsage,
+            fallbackUsed: usedFallback,
+          },
+          opts.vaultAuth
+        ).catch(() => {});
         await recordProviderOutcome(
           opts.env,
           'text',

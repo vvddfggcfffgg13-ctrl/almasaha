@@ -32,6 +32,16 @@ import {
   testCloudflareAiConnection,
   writeAiRoutingPrefs,
 } from './cloudflare.ts';
+import {
+  AI_QUOTA_THRESHOLDS,
+  buildAiMonitorSnapshot,
+  clearAiOperationLogs,
+  mapContentTaskToOperationKind,
+  recordAiOperation,
+  writeAiAlertConfig,
+  type AiQuotaThreshold,
+  type AiReturnedUsage,
+} from './usageMonitor.ts';
 import { checkRateLimit } from './rateLimit.ts';
 import {
   advanceEditorJobStep,
@@ -565,7 +575,7 @@ export async function handleAskAlmasahaRequest(
     poetryType: item.poetryType,
   });
 
-  const { chain, policy } = await resolveCredentialChain(env);
+  const { chain, policy } = await resolveCredentialChain(env, undefined, { taskKey: 'ask' });
 
   // If no AI key is configured yet, return honest grounded search results (never fake AI replies)
   if (chain.length === 0) {
@@ -626,6 +636,8 @@ export async function handleAskAlmasahaRequest(
   }
 
   try {
+    let capturedUsage: AiReturnedUsage | null = null;
+    const askStartMs = Date.now();
     const failoverRes = await runWithFailover({
       chain,
       policy,
@@ -645,8 +657,22 @@ export async function handleAskAlmasahaRequest(
           expectJson: true,
           taskMode: 'ask',
           geminiCaller,
+          onUsage: (u) => {
+            capturedUsage = u;
+          },
         }),
     });
+
+    await recordAiOperation(env, {
+      provider: failoverRes.credential.provider,
+      model: failoverRes.credential.model,
+      taskType: 'ask',
+      surface: 'ask',
+      ok: true,
+      latencyMs: Date.now() - askStartMs,
+      usage: capturedUsage,
+      fallbackUsed: failoverRes.failoverUsed,
+    }).catch(() => {});
 
     const providerEntry = getProviderEntry(failoverRes.credential.provider);
     const providerLabel = providerEntry?.shortLabel ?? failoverRes.credential.provider;
@@ -721,6 +747,19 @@ export async function handleAskAlmasahaRequest(
     };
     return jsonResponse(responsePayload, 200);
   } catch (err) {
+    if (chain[0]) {
+      const isProviderErr = err instanceof AiProviderError;
+      await recordAiOperation(env, {
+        provider: chain[0].provider,
+        model: chain[0].model,
+        taskType: 'ask',
+        surface: 'ask',
+        ok: false,
+        httpStatus: isProviderErr ? err.httpStatus : null,
+        errorCode: isProviderErr ? err.code : 'upstream_error',
+        error: err instanceof Error ? err.message : String(err),
+      }).catch(() => {});
+    }
     const warningMsg =
       err instanceof AiProviderError
         ? err.code === 'quota_exceeded'
@@ -960,6 +999,7 @@ export async function handleAiConfigTestRequest(
   }
 
   const startedAt = Date.now();
+  let capturedTestUsage: AiReturnedUsage | null = null;
   try {
     const reply = await runAiCompletion({
       provider: credential.provider,
@@ -970,8 +1010,25 @@ export async function handleAiConfigTestRequest(
       prompt: 'اختبار اتصال لمجلة المساحة',
       taskMode: 'test',
       geminiCaller,
+      onUsage: (u) => {
+        capturedTestUsage = u;
+      },
     });
     const latencyMs = Date.now() - startedAt;
+
+    await recordAiOperation(
+      env,
+      {
+        provider: credential.provider,
+        model: credential.model,
+        taskType: 'test',
+        surface: 'config_test',
+        ok: true,
+        latencyMs,
+        usage: capturedTestUsage,
+      },
+      vaultAuth
+    ).catch(() => {});
 
     if (credential.keyId) {
       await recordKeyTestResult(env, credential.keyId, 'ok', null, null, vaultAuth).catch(() => {});
@@ -998,6 +1055,22 @@ export async function handleAiConfigTestRequest(
     const errorCode = isProviderErr ? err.code : 'upstream_error';
     const httpStatus = isProviderErr ? err.httpStatus : 502;
     const suggestedModel = isProviderErr ? err.suggestedModel : null;
+
+    await recordAiOperation(
+      env,
+      {
+        provider: credential.provider,
+        model: credential.model,
+        taskType: 'test',
+        surface: 'config_test',
+        ok: false,
+        latencyMs,
+        httpStatus,
+        errorCode,
+        error: message,
+      },
+      vaultAuth
+    ).catch(() => {});
 
     if (credential.keyId) {
       await recordKeyTestResult(
@@ -1106,6 +1179,7 @@ export async function handleAiConfigTestAllRequest(
 
   for (const cred of chain.slice(0, 8)) {
     const startedAt = Date.now();
+    let capturedItemUsage: AiReturnedUsage | null = null;
     try {
       await runAiCompletion({
         provider: cred.provider,
@@ -1116,8 +1190,24 @@ export async function handleAiConfigTestAllRequest(
         prompt: 'اختبار اتصال لمجلة المساحة',
         taskMode: 'test',
         geminiCaller,
+        onUsage: (u) => {
+          capturedItemUsage = u;
+        },
       });
       const latencyMs = Date.now() - startedAt;
+      await recordAiOperation(
+        env,
+        {
+          provider: cred.provider,
+          model: cred.model,
+          taskType: 'test',
+          surface: 'config_test_all',
+          ok: true,
+          latencyMs,
+          usage: capturedItemUsage,
+        },
+        vaultAuth
+      ).catch(() => {});
       if (cred.keyId) {
         await recordKeyTestResult(env, cred.keyId, 'ok', null, null, vaultAuth).catch(() => {});
       }
@@ -1142,6 +1232,22 @@ export async function handleAiConfigTestAllRequest(
       const errorCode = isProviderErr ? err.code : 'upstream_error';
       const httpStatus = isProviderErr ? err.httpStatus : 502;
       const suggestedModel = isProviderErr ? err.suggestedModel : null;
+
+      await recordAiOperation(
+        env,
+        {
+          provider: cred.provider,
+          model: cred.model,
+          taskType: 'test',
+          surface: 'config_test_all',
+          ok: false,
+          latencyMs,
+          httpStatus,
+          errorCode,
+          error: message,
+        },
+        vaultAuth
+      ).catch(() => {});
 
       if (cred.keyId) {
         await recordKeyTestResult(
@@ -1347,7 +1453,15 @@ export async function handleSmartEditorRequest(
     accessToken: auth.session.token,
     userId: auth.session.userId,
   };
-  const { chain, policy } = await resolveCredentialChain(env, vaultAuth);
+  const editorTaskKey =
+    taskType === 'poem'
+      ? 'poem'
+      : taskType === 'proofread'
+      ? 'proofread'
+      : taskType === 'edit_text' || taskType === 'revision' || taskType === 'critique'
+      ? 'edit_text'
+      : 'article';
+  const { chain, policy } = await resolveCredentialChain(env, vaultAuth, { taskKey: editorTaskKey });
   if (chain.length === 0) {
     return jsonResponse(
       {
@@ -1399,6 +1513,8 @@ export async function handleSmartEditorRequest(
   });
 
   try {
+    let capturedEditorUsage: AiReturnedUsage | null = null;
+    const editorStartMs = Date.now();
     const failoverRes = await runWithFailover({
       chain,
       policy,
@@ -1420,6 +1536,9 @@ export async function handleSmartEditorRequest(
           expectJson: true,
           taskMode,
           geminiCaller,
+          onUsage: (u) => {
+            capturedEditorUsage = u;
+          },
         });
         const parsedJson = extractJsonFromText(rawOutput);
         if (!parsedJson) {
@@ -1432,6 +1551,21 @@ export async function handleSmartEditorRequest(
         return parsedJson;
       },
     });
+
+    await recordAiOperation(
+      env,
+      {
+        provider: failoverRes.credential.provider,
+        model: failoverRes.credential.model,
+        taskType: mapContentTaskToOperationKind(taskType),
+        surface: 'smart_editor',
+        ok: true,
+        latencyMs: Date.now() - editorStartMs,
+        usage: capturedEditorUsage,
+        fallbackUsed: failoverRes.failoverUsed,
+      },
+      vaultAuth
+    ).catch(() => {});
 
     const parsed = failoverRes.result;
     const winningCredential = failoverRes.credential;
@@ -2011,11 +2145,16 @@ export async function handleAiRoutingRequest(
     if (!body) return jsonResponse({ error: 'صيغة الطلب غير صالحة.' }, 400);
 
     const patch: Record<string, unknown> = {};
-    if (body.defaultProvider === 'gemini' || body.defaultProvider === 'cloudflare') {
+    if (
+      body.defaultProvider === 'gemini' ||
+      body.defaultProvider === 'openrouter' ||
+      body.defaultProvider === 'cloudflare'
+    ) {
       patch.defaultProvider = body.defaultProvider;
     }
     if (
       body.textProvider === 'gemini' ||
+      body.textProvider === 'openrouter' ||
       body.textProvider === 'cloudflare' ||
       body.textProvider === 'auto'
     ) {
@@ -2029,6 +2168,32 @@ export async function handleAiRoutingRequest(
     }
     if (typeof body.autoFallback === 'boolean') {
       patch.autoFallback = body.autoFallback;
+    }
+    if (body.taskRoutes && typeof body.taskRoutes === 'object' && !Array.isArray(body.taskRoutes)) {
+      const incoming = body.taskRoutes as Record<string, unknown>;
+      const cleanRoutes: Record<string, { provider: string; model?: string }> = {};
+      const textKeys = ['article', 'news', 'poem', 'edit_text', 'proofread', 'ask', 'text'];
+      for (const k of textKeys) {
+        const entry = incoming[k] as Record<string, unknown> | undefined;
+        if (!entry || typeof entry !== 'object') continue;
+        const p = entry.provider;
+        if (p === 'auto' || p === 'gemini' || p === 'openrouter' || p === 'cloudflare') {
+          const m = typeof entry.model === 'string' ? entry.model.trim().slice(0, 120) : '';
+          cleanRoutes[k] = m ? { provider: p, model: m } : { provider: p };
+        }
+      }
+      // Strict text-vs-image separation: NEVER allow openrouter or text providers on image route!
+      const imgEntry = incoming.image as Record<string, unknown> | undefined;
+      if (imgEntry && typeof imgEntry === 'object') {
+        const p = imgEntry.provider;
+        if (p === 'auto' || p === 'gemini' || p === 'cloudflare') {
+          const m = typeof imgEntry.model === 'string' ? imgEntry.model.trim().slice(0, 120) : '';
+          cleanRoutes.image = m ? { provider: p, model: m } : { provider: p };
+        }
+      }
+      if (Object.keys(cleanRoutes).length > 0) {
+        patch.taskRoutes = cleanRoutes;
+      }
     }
 
     const routing = await writeAiRoutingPrefs(env, patch, vaultAuth);
@@ -2093,9 +2258,133 @@ export async function handleCloudflareAiTestRequest(
     vaultAuth
   ).catch(() => {});
 
+  await recordAiOperation(
+    env,
+    {
+      provider: 'cloudflare',
+      model: result.model,
+      taskType: 'test',
+      surface: 'cloudflare_test',
+      ok: result.ok,
+      latencyMs: result.latencyMs,
+      httpStatus: result.httpStatus ?? null,
+      errorCode: result.errorCode ?? null,
+      error: result.error ?? null,
+    },
+    vaultAuth
+  ).catch(() => {});
+
   const config = await getPublicAiConfig(env, vaultAuth).catch(() => undefined);
   return jsonResponse({ ...result, config }, 200);
 }
+
+/* ============================================================================
+ * 8. FOUNDER-ONLY AI USAGE, QUOTA, COST MONITOR & ALERTS: /api/ai/monitor
+ *    GET    -> full snapshot (?refresh=1 forces live official quota checks)
+ *    PATCH  -> update quota alert thresholds & provider toggles
+ *    DELETE -> clear internal operation logs
+ *    SECURITY:
+ *      - Strictly founder-only (verifyFounderRequest).
+ *      - Resolves OpenRouter key server-side ONLY to query /api/v1/key; never returns it.
+ * ============================================================================ */
+export async function handleAiMonitorRequest(
+  request: Request,
+  env: AiRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ error: auth.error }, auth.status);
+  }
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+  const method = request.method.toUpperCase();
+
+  const resolveServerOpenRouterKey = async (): Promise<string | null> => {
+    try {
+      const { chain } = await resolveCredentialChain(env, vaultAuth);
+      const found = chain.find((c) => c.provider === 'openrouter' && c.apiKey?.trim());
+      if (found) return found.apiKey.trim();
+    } catch {
+      // Fall back to env
+    }
+    return (env.OPENROUTER_API_KEY ?? '').trim() || null;
+  };
+
+  try {
+    if (method === 'GET') {
+      const url = new URL(request.url);
+      const refreshOfficial = url.searchParams.get('refresh') === '1';
+      const openRouterApiKey = await resolveServerOpenRouterKey();
+      const snapshot = await buildAiMonitorSnapshot(env, {
+        openRouterApiKey,
+        refreshOfficial,
+      });
+      return jsonResponse({ ok: true, snapshot }, 200);
+    }
+
+    if (method === 'PATCH' || method === 'POST') {
+      const body = await readJsonBody(request);
+      if (!body) return jsonResponse({ error: 'صيغة الطلب غير صالحة.' }, 400);
+
+      const patch: {
+        enabled?: boolean;
+        thresholds?: AiQuotaThreshold[];
+        providers?: { gemini?: boolean; openrouter?: boolean; cloudflare?: boolean };
+      } = {};
+      if (typeof body.enabled === 'boolean') {
+        patch.enabled = body.enabled;
+      }
+      if (Array.isArray(body.thresholds)) {
+        const valid = Array.from(
+          new Set(
+            body.thresholds
+              .map((v) => Number(v))
+              .filter((v): v is AiQuotaThreshold =>
+                AI_QUOTA_THRESHOLDS.includes(v as AiQuotaThreshold)
+              )
+          )
+        ).sort((a, b) => a - b);
+        patch.thresholds = valid;
+      }
+      if (body.providers && typeof body.providers === 'object' && !Array.isArray(body.providers)) {
+        const p = body.providers as Record<string, unknown>;
+        patch.providers = {
+          ...(typeof p.gemini === 'boolean' ? { gemini: p.gemini } : {}),
+          ...(typeof p.openrouter === 'boolean' ? { openrouter: p.openrouter } : {}),
+          ...(typeof p.cloudflare === 'boolean' ? { cloudflare: p.cloudflare } : {}),
+        };
+      }
+
+      await writeAiAlertConfig(env, patch, vaultAuth);
+      const openRouterApiKey = await resolveServerOpenRouterKey();
+      const snapshot = await buildAiMonitorSnapshot(env, {
+        openRouterApiKey,
+        refreshOfficial: false,
+      });
+      return jsonResponse({ ok: true, snapshot }, 200);
+    }
+
+    if (method === 'DELETE') {
+      await clearAiOperationLogs(env, vaultAuth);
+      const openRouterApiKey = await resolveServerOpenRouterKey();
+      const snapshot = await buildAiMonitorSnapshot(env, {
+        openRouterApiKey,
+        refreshOfficial: false,
+      });
+      return jsonResponse({ ok: true, snapshot }, 200);
+    }
+
+    return jsonResponse({ error: 'الطريقة غير مدعومة.' }, 405);
+  } catch (err) {
+    const msg = sanitizeProviderErrorText(
+      err instanceof Error ? err.message : 'تعذّر تحميل بيانات مراقبة الاستهلاك.'
+    );
+    return jsonResponse({ error: msg }, 500);
+  }
+}
+
 
 
 

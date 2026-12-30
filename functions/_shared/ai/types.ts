@@ -354,12 +354,32 @@ export interface AiConfigResponse {
     warningAr: string | null;
   };
   routing?: {
-    defaultProvider: 'gemini' | 'cloudflare';
-    textProvider: 'gemini' | 'cloudflare' | 'auto';
+    defaultProvider: 'gemini' | 'openrouter' | 'cloudflare';
+    textProvider: 'gemini' | 'openrouter' | 'cloudflare' | 'auto';
     imageProvider: 'gemini' | 'cloudflare';
     cloudflareTextModel: string;
     cloudflareImageModel: '@cf/black-forest-labs/flux-1-schnell';
     autoFallback: boolean;
+    taskModels?: {
+      article?: string;
+      news?: string;
+      editor?: string;
+      proofread?: string;
+      poem?: string;
+      ask?: string;
+      text?: string;
+      image?: string;
+    };
+    taskRoutes?: {
+      article?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
+      news?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
+      poem?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
+      edit_text?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
+      proofread?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
+      ask?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
+      text?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
+      image?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
+    };
     lastTextOutcome?: {
       ok: boolean;
       at: string;

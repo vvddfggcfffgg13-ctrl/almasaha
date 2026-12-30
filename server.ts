@@ -9,6 +9,7 @@ import {
   handleAiConfigTestAllRequest,
   handleAiConfigTestRequest,
   handleAiModelsVerifyRequest,
+  handleAiMonitorRequest,
   handleAiRoutingRequest,
   handleAiStatusRequest,
   handleAskAlmasahaRequest,
@@ -450,6 +451,16 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ error: 'تعذّر إتمام اختبار Cloudflare Workers AI.' });
+    }
+  });
+
+  // Founder-only AI usage, quota, cost monitor & alerts
+  app.all('/api/ai/monitor', async (req, res) => {
+    try {
+      const webRes = await handleAiMonitorRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر قراءة أو تحديث بيانات مراقبة استهلاك الذكاء الاصطناعي.' });
     }
   });
 
