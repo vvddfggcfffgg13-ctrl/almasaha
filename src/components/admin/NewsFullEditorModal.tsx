@@ -28,6 +28,7 @@ import {
   type NewsItem,
 } from '../../lib/newsTypes';
 import {
+  fetchNewsAdminItem,
   handoffNewsItemToDraft,
   performNewsItemAction,
 } from '../../services/newsService';
@@ -75,7 +76,54 @@ export function NewsFullEditorModal({
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const needsFullFetch = Boolean(item.overviewCompact || !item.body?.trim());
+  const [fullItemLoading, setFullItemLoading] = useState<boolean>(needsFullFetch);
+  const [fullItemError, setFullItemError] = useState<string | null>(null);
+  const [loadedItem, setLoadedItem] = useState<NewsItem>(item);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!needsFullFetch) {
+      setLoadedItem(item);
+      setFullItemLoading(false);
+      setFullItemError(null);
+      return;
+    }
+    let cancelled = false;
+    setFullItemLoading(true);
+    setFullItemError(null);
+    fetchNewsAdminItem(item.id)
+      .then((full) => {
+        if (cancelled) return;
+        setLoadedItem(full);
+        setTitle(full.title || '');
+        setSubtitle(full.subtitle || '');
+        setSummary(full.summary || '');
+        setBody(full.body || '');
+        setCategory(full.category);
+        setSubcategory(full.subcategory || '');
+        setKeywords(full.keywords ?? []);
+        setAuthorName(full.authorName || '');
+        setSourceName(full.sourceName || '');
+        setImageUrl(full.imageUrl || '');
+        setImageAlt(full.imageAlt || '');
+        setImageSourceName(full.imageSourceName || '');
+        setImageLicense(full.imageLicense || '');
+        setImageIsIllustrative(Boolean(full.imageIsIllustrative));
+        setIsBreaking(Boolean(full.isBreaking));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setFullItemError(err instanceof Error ? err.message : 'تعذّر تحميل النص الكامل للخبر.');
+      })
+      .finally(() => {
+        if (!cancelled) setFullItemLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [item, needsFullFetch, reloadNonce]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -92,11 +140,11 @@ export function NewsFullEditorModal({
 
   const previewItem = useMemo<NewsItem>(
     () => ({
-      ...item,
-      title: title.trim() || item.title,
+      ...loadedItem,
+      title: title.trim() || loadedItem.title,
       subtitle: subtitle.trim() || null,
-      summary: summary.trim() || item.summary,
-      body: body.trim() || item.body,
+      summary: summary.trim() || loadedItem.summary,
+      body: body.trim() || loadedItem.body,
       category,
       subcategory: subcategory || null,
       keywords,
@@ -110,7 +158,7 @@ export function NewsFullEditorModal({
       isBreaking,
     }),
     [
-      item,
+      loadedItem,
       title,
       subtitle,
       summary,
@@ -174,6 +222,10 @@ export function NewsFullEditorModal({
   });
 
   const handleSave = async (asDraft = false) => {
+    if (fullItemLoading || fullItemError) {
+      setFeedback({ kind: 'err', text: 'انتظر اكتمال تحميل النص الكامل للخبر قبل الحفظ.' });
+      return;
+    }
     if (!title.trim() || !body.trim()) {
       setFeedback({ kind: 'err', text: 'يرجى إدخال العنوان والنص الكامل قبل الحفظ.' });
       return;
@@ -196,6 +248,10 @@ export function NewsFullEditorModal({
   };
 
   const handlePublish = async () => {
+    if (fullItemLoading || fullItemError) {
+      setFeedback({ kind: 'err', text: 'انتظر اكتمال تحميل النص الكامل للخبر قبل النشر.' });
+      return;
+    }
     if (!title.trim() || body.trim().length < 20) {
       setFeedback({ kind: 'err', text: 'لا يمكن النشر قبل استكمال العنوان والنص الكامل للخبر.' });
       return;
@@ -235,6 +291,10 @@ export function NewsFullEditorModal({
   };
 
   const handleHandoff = async () => {
+    if (fullItemLoading || fullItemError) {
+      setFeedback({ kind: 'err', text: 'انتظر اكتمال تحميل النص الكامل للخبر قبل التحويل.' });
+      return;
+    }
     setBusyAction('handoff');
     setFeedback(null);
     try {
@@ -348,6 +408,29 @@ export function NewsFullEditorModal({
             </button>
           </div>
         </div>
+
+        {/* Full Item Loading / Error Guard */}
+        {fullItemLoading && (
+          <div className="px-5 py-2.5 text-xs font-semibold flex items-center gap-2 border-b border-[var(--border-hairline)] bg-surface-subtle text-ink-secondary">
+            <Loader2 className="w-4 h-4 animate-spin text-accent shrink-0" />
+            <span>جارٍ تحميل النص الكامل وبيانات الخبر من الخادم…</span>
+          </div>
+        )}
+        {fullItemError && !fullItemLoading && (
+          <div className="px-5 py-2.5 text-xs font-semibold flex flex-wrap items-center justify-between gap-2 border-b bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{fullItemError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="px-3 py-1 text-[11px] font-bold border border-rose-300 dark:border-rose-800 hover:bg-rose-100 dark:hover:bg-rose-900/40 cursor-pointer"
+            >
+              إعادة تحميل النص الكامل
+            </button>
+          </div>
+        )}
 
         {/* Inline Feedback */}
         {feedback && (
@@ -761,7 +844,7 @@ export function NewsFullEditorModal({
             <button
               type="button"
               onClick={() => void handleHandoff()}
-              disabled={busyAction !== null}
+              disabled={busyAction !== null || fullItemLoading || Boolean(fullItemError)}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
             >
               {busyAction === 'handoff' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
@@ -791,7 +874,7 @@ export function NewsFullEditorModal({
             <button
               type="button"
               onClick={() => void handleSave(true)}
-              disabled={busyAction !== null}
+              disabled={busyAction !== null || fullItemLoading || Boolean(fullItemError)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
             >
               {busyAction === 'draft' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -800,7 +883,7 @@ export function NewsFullEditorModal({
             <button
               type="button"
               onClick={() => void handleSave(false)}
-              disabled={busyAction !== null}
+              disabled={busyAction !== null || fullItemLoading || Boolean(fullItemError)}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold border border-ink text-ink hover:bg-ink hover:text-bg transition-colors cursor-pointer disabled:opacity-50"
             >
               {busyAction === 'save' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
@@ -809,7 +892,7 @@ export function NewsFullEditorModal({
             <button
               type="button"
               onClick={() => void handlePublish()}
-              disabled={busyAction !== null}
+              disabled={busyAction !== null || fullItemLoading || Boolean(fullItemError)}
               className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold bg-ink text-bg hover:opacity-90 cursor-pointer disabled:opacity-50"
             >
               {busyAction === 'publish' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}

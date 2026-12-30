@@ -44,6 +44,7 @@ import {
   handleNewsCoverTemplatesRequest,
   handleNewsHealthRequest,
   handleNewsItemActionRequest,
+  handleNewsAdminItemGetRequest,
   handleNewsItemHandoffRequest,
   handleNewsCoversScanRequest,
   handleNewsAdminMediaBackfillRequest,
@@ -852,7 +853,9 @@ async function startServer() {
         }
       );
       await sendWebResponse(res, webRes);
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[express] /api/news/admin/overview failed:', msg.slice(0, 240));
       res.status(500).json({ ok: false, error: 'تعذّر تحميل لوحة غرفة الأخبار.' });
     }
   });
@@ -919,6 +922,21 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّرت أرشفة الأخبار القديمة.' });
+    }
+  });
+
+  app.get('/api/news/admin/items/:id', async (req, res) => {
+    try {
+      const webRes = await handleNewsAdminItemGetRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[express] /api/news/admin/items/:id failed:', msg.slice(0, 240));
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل تفاصيل الخبر.' });
     }
   });
 

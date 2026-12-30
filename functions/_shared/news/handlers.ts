@@ -130,6 +130,53 @@ function projectPublicNewsListItem(item: NewsItem): Omit<NewsItem, 'body' | 'rev
   };
 }
 
+const MAX_INLINE_UNPUBLISHED_COVER_CHARS = 24_000;
+
+/**
+ * Projects a news item for the founder admin overview response.
+ * Keeps metadata needed by dashboard lists/cards/filters while offloading
+ * inline base64 covers (published items use `/api/news/<slug>/cover`),
+ * stripping large unpublished base64 blobs, omitting full article bodies
+ * (loaded on demand via GET /api/news/admin/items/:id), and capping revisions.
+ * All overview statistics are ALWAYS computed from the full unprojected arrays.
+ */
+function projectAdminOverviewItem(item: NewsItem, isPublished: boolean): NewsItem {
+  const trimmedCover = typeof item.coverUrl === 'string' ? item.coverUrl.trim() : '';
+  let projectedCoverUrl: string | null | undefined = item.coverUrl;
+  if (trimmedCover && DATA_IMAGE_RE.test(trimmedCover)) {
+    if (isPublished) {
+      projectedCoverUrl = `/api/news/${encodeURIComponent(item.slug || item.id)}/cover`;
+    } else if (trimmedCover.length > MAX_INLINE_UNPUBLISHED_COVER_CHARS) {
+      projectedCoverUrl = null;
+    }
+  } else if (trimmedCover.length > MAX_INLINE_UNPUBLISHED_COVER_CHARS && trimmedCover.startsWith('data:')) {
+    projectedCoverUrl = isPublished
+      ? `/api/news/${encodeURIComponent(item.slug || item.id)}/cover`
+      : null;
+  }
+
+  const trimmedPrevCover =
+    typeof item.previousCoverUrl === 'string' ? item.previousCoverUrl.trim() : '';
+  const projectedPrevCoverUrl =
+    trimmedPrevCover &&
+    (DATA_IMAGE_RE.test(trimmedPrevCover) ||
+      trimmedPrevCover.startsWith('data:') ||
+      trimmedPrevCover.length > MAX_INLINE_UNPUBLISHED_COVER_CHARS)
+      ? null
+      : item.previousCoverUrl;
+
+  const revisions = Array.isArray(item.revisions) ? item.revisions.slice(-3) : undefined;
+
+  return {
+    ...item,
+    body: '',
+    overviewCompact: true,
+    coverUrl: projectedCoverUrl,
+    previousCoverUrl: projectedPrevCoverUrl,
+    ...(revisions ? { revisions } : {}),
+  };
+}
+
 function decodeBase64ToBytes(b64: string): Uint8Array {
   const binary = atob(b64);
   const len = binary.length;
@@ -374,211 +421,251 @@ export async function handleNewsAdminOverviewRequest(
     schedulerAlert?: string | null;
   }
 ): Promise<Response> {
-  const auth = await verifyFounderRequest(request, env);
-  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
-  const vaultAuth = toVaultAuth(auth.session);
+  try {
+    const auth = await verifyFounderRequest(request, env);
+    if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+    const vaultAuth = toVaultAuth(auth.session);
 
-  const [config, publishedItems, queue, archiveRestore, schedulers, aiCfg, persistLockStatus] = await Promise.all([
-    readNewsConfig(env),
-    readPublishedNewsItems(env),
-    readNewsQueue(env, vaultAuth),
-    readArchiveRestoreState(env, vaultAuth),
-    readNewsSchedulerState(env, vaultAuth),
-    getPublicNewsAiConfig(env, vaultAuth).catch(() => null),
-    readPersistentNewsLockStatus(env).catch(() => null),
-  ]);
-  const persistLock = persistLockStatus?.lock ?? null;
-  const queues = classifyNewsQueues(queue.items);
-  const nowMs = Date.now();
-  const cooldownSources = config.sources.filter(
-    (s) => s.cooldownUntil && Date.parse(s.cooldownUntil) > nowMs
-  ).length;
-  const geminiActiveKeys = (aiCfg?.keys ?? []).filter((k) => k.enabled && k.status === 'active').length;
-  const geminiCooldownKeys = (aiCfg?.keys ?? []).filter(
-    (k) => k.cooldownUntil && Date.parse(k.cooldownUntil) > nowMs
-  ).length;
-  const lockMeta = getActivePipelineLockMeta() ?? (
-    persistLockStatus?.locked && persistLock
-      ? { owner: persistLock.owner, scope: persistLock.scope ?? 'full', expiresAt: persistLock.expiresAt, backend: 'durable_object' as const }
-      : null
-  );
+    const [config, publishedItems, queue, archiveRestore, schedulers, aiCfg, persistLockStatus] = await Promise.all([
+      readNewsConfig(env),
+      readPublishedNewsItems(env),
+      readNewsQueue(env, vaultAuth),
+      readArchiveRestoreState(env, vaultAuth),
+      readNewsSchedulerState(env, vaultAuth),
+      getPublicNewsAiConfig(env, vaultAuth).catch((err) => {
+        console.warn('[news-admin-overview] ai config read failed:', err instanceof Error ? err.message : String(err));
+        return null;
+      }),
+      readPersistentNewsLockStatus(env).catch((err) => {
+        console.warn('[news-admin-overview] lock status read failed:', err instanceof Error ? err.message : String(err));
+        return null;
+      }),
+    ]);
 
-  const iraqNow = getIraqNowInfo();
-  const todayKey = iraqNow.dateKey;
-  const cutoffInfo = resolveCutoffMs(config.timeFilter, iraqNow.ms);
-  const m = config.lastRunMetrics;
-  const searchProviderStatus = getSearchProviderStatus(env, config);
+    const safePublished = Array.isArray(publishedItems)
+      ? publishedItems.filter((i): i is NewsItem => Boolean(i && typeof i === 'object'))
+      : [];
+    const safeQueueItems = Array.isArray(queue?.items)
+      ? queue.items.filter((i): i is NewsItem => Boolean(i && typeof i === 'object'))
+      : [];
+    const safeSources = Array.isArray(config?.sources) ? config.sources : [];
+    const safeAllLogs = Array.isArray(queue?.logs) ? queue.logs : [];
+    const safeAllRunHistory = Array.isArray(queue?.runHistory) ? queue.runHistory : [];
 
-  const allTrackedItems = [...publishedItems, ...queue.items];
-  const withImagesCount = publishedItems.filter((i) => Boolean(i.imageUrl || i.coverUrl)).length;
-  const withVideosCount = publishedItems.filter((i) => Boolean(i.video?.url)).length;
-  const withBothImageAndVideoCount = publishedItems.filter(
-    (i) => Boolean(i.imageUrl || i.coverUrl) && Boolean(i.video?.url || i.videos?.length)
-  ).length;
-  const missingImageCount = publishedItems.filter((i) => !i.imageUrl || !i.imageUrl.trim()).length;
-  const missingVideoCount = publishedItems.filter((i) => !i.video?.url && !(i.videos && i.videos.length > 0)).length;
-  const mediaCompletedCount = publishedItems.filter(
-    (i) => Boolean(i.imageUrl && i.imageUrl.trim()) && Boolean(i.video?.url || (i.videos && i.videos.length > 0))
-  ).length;
-  const mediaUnmatchedCount = publishedItems.filter((i) => i.mediaSearch?.status === 'no_match').length;
-  const rejectedPoliticalCount = queue.items.filter(
-    (i) => i.status === 'rejected' && i.category === 'politics'
-  ).length;
-  const mediaFailedCount = allTrackedItems.filter((i) => Boolean(i.mediaExtractionError)).length;
-  const fullTextIncompleteCount = allTrackedItems.filter(
-    (i) =>
-      i.fullTextStatus === 'partial' ||
-      i.fullTextStatus === 'rss_only' ||
-      i.fullTextStatus === 'restricted_copyright' ||
-      i.fullTextStatus === 'failed'
-  ).length;
-  const lastPublishedRun = (queue.runHistory ?? []).find((r) => (r.published ?? 0) > 0);
-  const lastPublishAt =
-    lastPublishedRun?.finishedAt ??
-    lastPublishedRun?.at ??
-    (publishedItems.length > 0
-      ? publishedItems.reduce<string | null>((latest, item) => {
-          const ts = item.updatedAt || item.fetchedAt || item.publishedAt;
-          if (!ts || Number.isNaN(Date.parse(ts))) return latest;
-          if (!latest || Date.parse(ts) > Date.parse(latest)) return ts;
-          return latest;
-        }, null)
-      : null);
+    const persistLock = persistLockStatus?.lock ?? null;
+    const queues = classifyNewsQueues(safeQueueItems);
+    const nowMs = Date.now();
+    const cooldownSources = safeSources.filter(
+      (s) => s.cooldownUntil && Date.parse(s.cooldownUntil) > nowMs
+    ).length;
+    const geminiActiveKeys = (aiCfg?.keys ?? []).filter((k) => k.enabled && k.status === 'active').length;
+    const geminiCooldownKeys = (aiCfg?.keys ?? []).filter(
+      (k) => k.cooldownUntil && Date.parse(k.cooldownUntil) > nowMs
+    ).length;
+    const lockMeta = getActivePipelineLockMeta() ?? (
+      persistLockStatus?.locked && persistLock
+        ? { owner: persistLock.owner, scope: persistLock.scope ?? 'full', expiresAt: persistLock.expiresAt, backend: 'durable_object' as const }
+        : null
+    );
 
-  const autoPublishedCount = publishedItems.filter((i) => {
-    if (i.publishMethod === 'auto') return true;
-    if (i.publishMethod === 'manual') return false;
-    const pubRev = (i.revisions ?? []).find((r) => r.action === 'published');
-    return pubRev ? pubRev.actor === 'system' : false;
-  }).length;
-  const manualPublishedCount = Math.max(0, publishedItems.length - autoPublishedCount);
+    const iraqNow = getIraqNowInfo();
+    const todayKey = iraqNow.dateKey;
+    const cutoffInfo = resolveCutoffMs(config.timeFilter, iraqNow.ms);
+    const m = config.lastRunMetrics;
+    const searchProviderStatus = getSearchProviderStatus(env, config);
 
-  const intervalMinOverview = Math.max(5, Math.min(180, config.autoPublish.intervalMinutes || 5));
-  const stallThresholdMinutes = Math.max(15, intervalMinOverview * 3);
-  const persistedLastSuccessAt =
-    schedulers.tasks.fetch?.lastSuccessAt ??
-    (queue.runHistory ?? []).find((r) => r.ok && !r.skippedLocked)?.finishedAt ??
-    config.lastRunAt ??
-    m?.at ??
-    null;
-  const lastReferenceIso = config.lastRunAt ?? m?.at ?? schedulers.tasks.fetch?.lastRunAt ?? null;
-  const lastReferenceMs = lastReferenceIso ? Date.parse(lastReferenceIso) : NaN;
-  const schedulerStallMinutes =
-    Number.isFinite(lastReferenceMs) && nowMs > lastReferenceMs
-      ? Math.floor((nowMs - lastReferenceMs) / 60_000)
-      : 0;
-  const schedulerStalled = Boolean(
-    config.engineEnabled &&
-      config.autoPublish.serverSchedulerEnabled &&
-      (!Number.isFinite(lastReferenceMs) || schedulerStallMinutes >= stallThresholdMinutes)
-  );
-  const computedConsecutiveFailures = Math.max(
-    runtimeMeta?.consecutiveFailures ?? 0,
-    schedulers.tasks.fetch?.consecutiveFailures ?? 0
-  );
-  const computedSchedulerAlert =
-    runtimeMeta?.schedulerAlert ??
-    (schedulerStalled
-      ? Number.isFinite(lastReferenceMs)
-        ? `توقّف المجدول التلقائي منذ ${schedulerStallMinutes >= 60 ? `${Math.floor(schedulerStallMinutes / 60)} ساعة و${schedulerStallMinutes % 60} دقيقة` : `${schedulerStallMinutes} دقيقة`} (آخر دورة: ${formatIraqDisplay(lastReferenceMs)} بتوقيت العراق). تحقق من نشر عامل Cloudflare Cron (almasaha-news-cron) ومطابقة سر NEWS_CRON_SECRET.`
-        : 'لم تُسجَّل أي دورة جلب مجدولة بعد. تأكد من نشر عامل Cloudflare Cron (almasaha-news-cron) وتفعيل متغير NEWS_CRON_SECRET.'
-      : schedulers.tasks.fetch?.lastError
-      ? schedulers.tasks.fetch.lastError
-      : null);
+    const allTrackedItems = [...safePublished, ...safeQueueItems];
+    const withImagesCount = safePublished.filter((i) => Boolean(i.imageUrl || i.coverUrl)).length;
+    const withVideosCount = safePublished.filter((i) => Boolean(i.video?.url)).length;
+    const withBothImageAndVideoCount = safePublished.filter(
+      (i) => Boolean(i.imageUrl || i.coverUrl) && Boolean(i.video?.url || i.videos?.length)
+    ).length;
+    const missingImageCount = safePublished.filter((i) => !i.imageUrl || !i.imageUrl.trim()).length;
+    const missingVideoCount = safePublished.filter((i) => !i.video?.url && !(i.videos && i.videos.length > 0)).length;
+    const mediaCompletedCount = safePublished.filter(
+      (i) => Boolean(i.imageUrl && i.imageUrl.trim()) && Boolean(i.video?.url || (i.videos && i.videos.length > 0))
+    ).length;
+    const mediaUnmatchedCount = safePublished.filter((i) => i.mediaSearch?.status === 'no_match').length;
+    const rejectedPoliticalCount = safeQueueItems.filter(
+      (i) => i.status === 'rejected' && i.category === 'politics'
+    ).length;
+    const mediaFailedCount = allTrackedItems.filter((i) => Boolean(i.mediaExtractionError)).length;
+    const fullTextIncompleteCount = allTrackedItems.filter(
+      (i) =>
+        i.fullTextStatus === 'partial' ||
+        i.fullTextStatus === 'rss_only' ||
+        i.fullTextStatus === 'restricted_copyright' ||
+        i.fullTextStatus === 'failed'
+    ).length;
+    const lastPublishedRun = safeAllRunHistory.find((r) => (r.published ?? 0) > 0);
+    const lastPublishAt =
+      lastPublishedRun?.finishedAt ??
+      lastPublishedRun?.at ??
+      (safePublished.length > 0
+        ? safePublished.reduce<string | null>((latest, item) => {
+            const ts = item.updatedAt || item.fetchedAt || item.publishedAt;
+            if (!ts || Number.isNaN(Date.parse(ts))) return latest;
+            if (!latest || Date.parse(ts) > Date.parse(latest)) return ts;
+            return latest;
+          }, null)
+        : null);
 
-  const overview: NewsAdminOverview = {
-    config,
-    stats: {
-      published: publishedItems.length,
-      todayPublished: publishedItems.filter((i) => Boolean(i.publishedAt) && getIraqDateKey(i.publishedAt) === todayKey).length,
-      autoPublishedCount,
-      manualPublishedCount,
-      failedCount: queues.failedJobs.length,
-      review: queue.items.filter((i) => i.status === 'review').length,
-      pendingAi: queue.items.filter((i) => i.status === 'pending_ai').length,
-      freshPendingCount: queues.pendingFresh.length,
-      retryQueueCount: queues.retryQueue.length,
-      failedJobsCount: queues.failedJobs.length,
-      publicationReadyCount: queues.publicationReady.length,
-      reviewOnlyCount: queues.reviewOnly.length,
-      mutuallyExclusiveQueueTotal:
-        queues.pendingFresh.length +
-        queues.retryQueue.length +
-        queues.failedJobs.length +
-        queues.publicationReady.length +
-        queues.reviewOnly.length,
-      rejected: queue.items.filter((i) => i.status === 'rejected').length,
-      archived: queue.items.filter((i) => i.status === 'archived').length,
-      totalSources: config.sources.length,
-      activeSources: config.sources.filter((s) => s.enabled && !s.excluded).length,
-      okSources: config.sources.filter((s) => s.lastStatus === 'ok').length,
-      errorSources: config.sources.filter((s) => s.lastStatus === 'error').length,
-      cooldownSources,
-      discovered: m?.discovered ?? 0,
-      timeAccepted: m?.timeAccepted ?? 0,
-      rejectedOld: m?.rejectedOld ?? 0,
-      rejectedNoDate: m?.rejectedNoDate ?? 0,
-      duplicates: m?.duplicates ?? 0,
-      processed: m?.processed ?? 0,
-      breakingCount: publishedItems.filter((i) => i.isBreaking).length,
-      iraqCount: publishedItems.filter((i) => i.region === 'iraq').length,
-      arabCount: publishedItems.filter((i) => i.region === 'arab').length,
-      globalCount: publishedItems.filter((i) => i.region === 'global').length,
-      schedulerRunning: Boolean(runtimeMeta?.schedulerRunning && config.autoPublish.serverSchedulerEnabled && config.engineEnabled),
-      schedulerIntervalMinutes: intervalMinOverview,
-      lastAutoRunAt: runtimeMeta?.lastAutoRunAt ?? (m?.trigger === 'cron' ? m.at : config.lastRunAt),
-      nextScheduledRunAt: runtimeMeta?.nextScheduledRunAt ?? schedulers.tasks.fetch.nextDueAt ?? null,
-      coversPreparedLastRun: m?.coversPrepared ?? 0,
-      coverErrorsLastRun: m?.coverErrors ?? 0,
-      withImagesCount,
-      withVideosCount,
-      withBothImageAndVideoCount,
-      mediaFailedCount,
-      fullTextIncompleteCount,
-      missingImageCount,
-      missingVideoCount,
-      backfilledImagesLastRun: m?.backfilledImages ?? 0,
-      backfilledVideosLastRun: m?.backfilledVideos ?? 0,
-      mediaCompletedCount,
-      mediaUnmatchedCount,
-      rejectedPoliticalCount,
-      consecutiveFailures: computedConsecutiveFailures,
-      schedulerAlert: computedSchedulerAlert,
-      schedulerStalled,
-      schedulerStallMinutes,
-      lastSuccessAt: persistedLastSuccessAt,
-      lastRunErrorsCount: m?.errors ?? 0,
-      lastRunSourcesFailed: m?.sourcesFailed ?? 0,
-      lastRunSourcesSucceeded: m?.sourcesSucceeded ?? 0,
-      lastFetchAt: config.lastRunAt ?? m?.at ?? null,
-      lastPublishAt,
-      pipelineLocked: Boolean(isNewsPipelineLocked() || lockMeta),
-      lockBackend: 'durable_object',
-      lockTransport: persistLockStatus?.transport ?? 'unconfigured',
-      lockUnavailable: Boolean(persistLockStatus?.unavailable),
-      lockOwner: lockMeta?.owner ?? null,
-      lockScope: lockMeta?.scope ?? null,
-      lockExpiresAt: lockMeta?.expiresAt ?? null,
-      geminiHealthy: Boolean(aiCfg?.hasKey && aiCfg.enabled && (aiCfg.lastTestStatus === 'ok' || geminiActiveKeys > 0)),
-      geminiActiveKeys,
-      geminiCooldownKeys,
-      iraqNowIso: iraqNow.iso,
-      iraqNowDisplay: iraqNow.display,
-      cutoffDisplay: cutoffInfo.cutoffDisplay,
-      cutoffIso: cutoffInfo.cutoffIso,
-    },
-    archiveRestore: { ...archiveRestore, remainingCount: missingImageCount },
-    schedulers,
-    searchProviderStatus,
-    publishedItems,
-    queueItems: queue.items,
-    logs: queue.logs,
-    errorLogs: queue.logs.filter((l) => l.level === 'error' || l.level === 'warning'),
-    runHistory: queue.runHistory ?? [],
-  };
-  void getNewsCategoryLabel;
+    const autoPublishedCount = safePublished.filter((i) => {
+      if (i.publishMethod === 'auto') return true;
+      if (i.publishMethod === 'manual') return false;
+      const pubRev = (i.revisions ?? []).find((r) => r.action === 'published');
+      return pubRev ? pubRev.actor === 'system' : false;
+    }).length;
+    const manualPublishedCount = Math.max(0, safePublished.length - autoPublishedCount);
 
-  return json({ ok: true, ...overview });
+    const intervalMinOverview = Math.max(5, Math.min(180, config.autoPublish.intervalMinutes || 5));
+    const stallThresholdMinutes = Math.max(15, intervalMinOverview * 3);
+    const persistedLastSuccessAt =
+      schedulers.tasks.fetch?.lastSuccessAt ??
+      safeAllRunHistory.find((r) => r.ok && !r.skippedLocked)?.finishedAt ??
+      config.lastRunAt ??
+      m?.at ??
+      null;
+    const lastReferenceIso = config.lastRunAt ?? m?.at ?? schedulers.tasks.fetch?.lastRunAt ?? null;
+    const lastReferenceMs = lastReferenceIso ? Date.parse(lastReferenceIso) : NaN;
+    const schedulerStallMinutes =
+      Number.isFinite(lastReferenceMs) && nowMs > lastReferenceMs
+        ? Math.floor((nowMs - lastReferenceMs) / 60_000)
+        : 0;
+    const schedulerStalled = Boolean(
+      config.engineEnabled &&
+        config.autoPublish.serverSchedulerEnabled &&
+        (!Number.isFinite(lastReferenceMs) || schedulerStallMinutes >= stallThresholdMinutes)
+    );
+    const computedConsecutiveFailures = Math.max(
+      runtimeMeta?.consecutiveFailures ?? 0,
+      schedulers.tasks.fetch?.consecutiveFailures ?? 0
+    );
+    const computedSchedulerAlert =
+      runtimeMeta?.schedulerAlert ??
+      (schedulerStalled
+        ? Number.isFinite(lastReferenceMs)
+          ? `توقّف المجدول التلقائي منذ ${schedulerStallMinutes >= 60 ? `${Math.floor(schedulerStallMinutes / 60)} ساعة و${schedulerStallMinutes % 60} دقيقة` : `${schedulerStallMinutes} دقيقة`} (آخر دورة: ${formatIraqDisplay(lastReferenceMs)} بتوقيت العراق). تحقق من نشر عامل Cloudflare Cron (almasaha-news-cron) ومطابقة سر NEWS_CRON_SECRET.`
+          : 'لم تُسجَّل أي دورة جلب مجدولة بعد. تأكد من نشر عامل Cloudflare Cron (almasaha-news-cron) وتفعيل متغير NEWS_CRON_SECRET.'
+        : schedulers.tasks.fetch?.lastError
+        ? schedulers.tasks.fetch.lastError
+        : null);
+
+    const overviewLogs = safeAllLogs.slice(0, 120);
+    const overviewRunHistory = safeAllRunHistory.slice(0, 30);
+
+    const overview: NewsAdminOverview = {
+      config,
+      stats: {
+        published: safePublished.length,
+        todayPublished: safePublished.filter((i) => Boolean(i.publishedAt) && getIraqDateKey(i.publishedAt) === todayKey).length,
+        autoPublishedCount,
+        manualPublishedCount,
+        failedCount: queues.failedJobs.length,
+        review: safeQueueItems.filter((i) => i.status === 'review').length,
+        pendingAi: safeQueueItems.filter((i) => i.status === 'pending_ai').length,
+        freshPendingCount: queues.pendingFresh.length,
+        retryQueueCount: queues.retryQueue.length,
+        failedJobsCount: queues.failedJobs.length,
+        publicationReadyCount: queues.publicationReady.length,
+        reviewOnlyCount: queues.reviewOnly.length,
+        mutuallyExclusiveQueueTotal:
+          queues.pendingFresh.length +
+          queues.retryQueue.length +
+          queues.failedJobs.length +
+          queues.publicationReady.length +
+          queues.reviewOnly.length,
+        rejected: safeQueueItems.filter((i) => i.status === 'rejected').length,
+        archived: safeQueueItems.filter((i) => i.status === 'archived').length,
+        totalSources: safeSources.length,
+        activeSources: safeSources.filter((s) => s.enabled && !s.excluded).length,
+        okSources: safeSources.filter((s) => s.lastStatus === 'ok').length,
+        errorSources: safeSources.filter((s) => s.lastStatus === 'error').length,
+        cooldownSources,
+        discovered: m?.discovered ?? 0,
+        timeAccepted: m?.timeAccepted ?? 0,
+        rejectedOld: m?.rejectedOld ?? 0,
+        rejectedNoDate: m?.rejectedNoDate ?? 0,
+        duplicates: m?.duplicates ?? 0,
+        processed: m?.processed ?? 0,
+        breakingCount: safePublished.filter((i) => i.isBreaking).length,
+        iraqCount: safePublished.filter((i) => i.region === 'iraq').length,
+        arabCount: safePublished.filter((i) => i.region === 'arab').length,
+        globalCount: safePublished.filter((i) => i.region === 'global').length,
+        schedulerRunning: Boolean(runtimeMeta?.schedulerRunning && config.autoPublish.serverSchedulerEnabled && config.engineEnabled),
+        schedulerIntervalMinutes: intervalMinOverview,
+        lastAutoRunAt: runtimeMeta?.lastAutoRunAt ?? (m?.trigger === 'cron' ? m.at : config.lastRunAt),
+        nextScheduledRunAt: runtimeMeta?.nextScheduledRunAt ?? schedulers.tasks.fetch.nextDueAt ?? null,
+        coversPreparedLastRun: m?.coversPrepared ?? 0,
+        coverErrorsLastRun: m?.coverErrors ?? 0,
+        withImagesCount,
+        withVideosCount,
+        withBothImageAndVideoCount,
+        mediaFailedCount,
+        fullTextIncompleteCount,
+        missingImageCount,
+        missingVideoCount,
+        backfilledImagesLastRun: m?.backfilledImages ?? 0,
+        backfilledVideosLastRun: m?.backfilledVideos ?? 0,
+        mediaCompletedCount,
+        mediaUnmatchedCount,
+        rejectedPoliticalCount,
+        consecutiveFailures: computedConsecutiveFailures,
+        schedulerAlert: computedSchedulerAlert,
+        schedulerStalled,
+        schedulerStallMinutes,
+        lastSuccessAt: persistedLastSuccessAt,
+        lastRunErrorsCount: m?.errors ?? 0,
+        lastRunSourcesFailed: m?.sourcesFailed ?? 0,
+        lastRunSourcesSucceeded: m?.sourcesSucceeded ?? 0,
+        lastFetchAt: config.lastRunAt ?? m?.at ?? null,
+        lastPublishAt,
+        pipelineLocked: Boolean(isNewsPipelineLocked() || lockMeta),
+        lockBackend: 'durable_object',
+        lockTransport: persistLockStatus?.transport ?? 'unconfigured',
+        lockUnavailable: Boolean(persistLockStatus?.unavailable),
+        lockOwner: lockMeta?.owner ?? null,
+        lockScope: lockMeta?.scope ?? null,
+        lockExpiresAt: lockMeta?.expiresAt ?? null,
+        geminiHealthy: Boolean(aiCfg?.hasKey && aiCfg.enabled && (aiCfg.lastTestStatus === 'ok' || geminiActiveKeys > 0)),
+        geminiActiveKeys,
+        geminiCooldownKeys,
+        iraqNowIso: iraqNow.iso,
+        iraqNowDisplay: iraqNow.display,
+        cutoffDisplay: cutoffInfo.cutoffDisplay,
+        cutoffIso: cutoffInfo.cutoffIso,
+      },
+      archiveRestore: { ...archiveRestore, remainingCount: missingImageCount },
+      schedulers,
+      searchProviderStatus,
+      publishedItems: safePublished.map((i) => projectAdminOverviewItem(i, true)),
+      queueItems: safeQueueItems.map((i) => projectAdminOverviewItem(i, false)),
+      logs: overviewLogs,
+      errorLogs: overviewLogs.filter((l) => l.level === 'error' || l.level === 'warning'),
+      runHistory: overviewRunHistory,
+    };
+    void getNewsCategoryLabel;
+
+    return new Response(JSON.stringify({ ok: true, ...overview }), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Overview-Items': `${safePublished.length}/${safeQueueItems.length}`,
+      },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[news-admin-overview] failed:', msg.slice(0, 240));
+    return json(
+      {
+        ok: false,
+        error: 'تعذّر تحميل بيانات غرفة الأخبار من الخادم (خطأ داخلي أو في الاتصال بقاعدة البيانات).',
+      },
+      503
+    );
+  }
 }
 
 export async function handleNewsAdminConfigRequest(
@@ -972,6 +1059,46 @@ export async function handleNewsPipelineCronRequest(
   }
 
   return json(summary, summary.lockUnavailable ? 503 : 200);
+}
+
+/* ============================================================================
+ * NEWS ITEM DETAIL (FOUNDER ONLY — FULL UNPROJECTED ITEM FOR EDITOR)
+ * ============================================================================ */
+export async function handleNewsAdminItemGetRequest(
+  request: Request,
+  env: NewsRuntimeEnv,
+  itemId: string
+): Promise<Response> {
+  try {
+    const auth = await verifyFounderRequest(request, env);
+    if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+    const trimmedId = (itemId || '').trim();
+    if (!trimmedId) {
+      return json({ ok: false, error: 'معرّف الخبر غير صالح.' }, 400);
+    }
+    const vaultAuth = toVaultAuth(auth.session);
+    const [publishedItems, queue] = await Promise.all([
+      readPublishedNewsItems(env),
+      readNewsQueue(env, vaultAuth),
+    ]);
+    const safePublished = Array.isArray(publishedItems) ? publishedItems : [];
+    const safeQueueItems = Array.isArray(queue?.items) ? queue.items : [];
+    const item =
+      safePublished.find((i) => i && i.id === trimmedId) ??
+      safeQueueItems.find((i) => i && i.id === trimmedId) ??
+      null;
+    if (!item) {
+      return json({ ok: false, error: 'الخبر غير موجود.' }, 404);
+    }
+    return json({ ok: true, item });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[news-admin-item-get] failed:', msg.slice(0, 240));
+    return json(
+      { ok: false, error: 'تعذّر تحميل تفاصيل الخبر من الخادم.' },
+      503
+    );
+  }
 }
 
 /* ============================================================================

@@ -47,14 +47,46 @@ async function fetchWithTimeout(
   }
 }
 
+function safeDiagPath(url: string): string {
+  try {
+    return new URL(url, window.location.origin).pathname;
+  } catch {
+    return (url || '').split('?')[0].slice(0, 120);
+  }
+}
+
 async function parseJson<T>(res: Response, fallbackError: string): Promise<T> {
-  const rawText = await res.text().catch(() => '');
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const diagPath = safeDiagPath(res.url || '');
+  let rawText = '';
+  try {
+    rawText = await res.text();
+  } catch (readErr) {
+    const readMsg = readErr instanceof Error ? readErr.message : String(readErr);
+    console.error('[news-api] response body read failed', {
+      path: diagPath,
+      status: res.status,
+      contentType: contentType || '(empty)',
+      error: readMsg.slice(0, 160),
+    });
+    throw new Error(
+      `${fallbackError} (انقطعت قراءة استجابة الخادم قبل اكتمالها — HTTP ${res.status}، نوع المحتوى: ${contentType || 'غير محدد'}).`
+    );
+  }
+
+  const trimmed = rawText.trim();
   let data: (T & { ok?: boolean; error?: string }) | null = null;
-  if (rawText.trim()) {
+  let parseErrorMsg: string | null = null;
+  if (trimmed) {
     try {
-      data = JSON.parse(rawText) as T & { ok?: boolean; error?: string };
-    } catch {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        data = parsed as T & { ok?: boolean; error?: string };
+      } else {
+        parseErrorMsg = 'non_object_json';
+      }
+    } catch (jsonErr) {
+      parseErrorMsg = jsonErr instanceof Error ? jsonErr.message : 'invalid_json';
       data = null;
     }
   }
@@ -62,17 +94,35 @@ async function parseJson<T>(res: Response, fallbackError: string): Promise<T> {
   if (!data) {
     const looksHtml =
       contentType.includes('text/html') || /^\s*<!doctype\s+html/i.test(rawText) || /^\s*<html/i.test(rawText);
+    console.error('[news-api] invalid or empty response', {
+      path: diagPath,
+      status: res.status,
+      contentType: contentType || '(empty)',
+      bodyBytes: rawText.length,
+      parseError: parseErrorMsg || (trimmed ? 'empty_object' : 'empty_body'),
+      snippet: trimmed.slice(0, 160).replace(/\s+/g, ' '),
+    });
     if (!res.ok) {
       throw new Error(
         looksHtml
           ? `${fallbackError} (أعاد الخادم صفحة HTML برمز HTTP ${res.status} — تأكد من نشر مسارات API).`
-          : `${fallbackError} (رمز HTTP ${res.status}).`
+          : trimmed
+          ? `${fallbackError} (رمز HTTP ${res.status}، استجابة غير بصيغة JSON — نوع المحتوى: ${contentType || 'غير محدد'}).`
+          : `${fallbackError} (رمز HTTP ${res.status} مع استجابة فارغة من الخادم).`
       );
     }
     if (looksHtml) {
-      throw new Error(`${fallbackError} (مسار API غير منشور أو يعيد صفحة الموقع HTML).`);
+      throw new Error(`${fallbackError} (مسار API غير منشور أو يعيد صفحة الموقع HTML — HTTP ${res.status}).`);
     }
-    throw new Error(`${fallbackError} (استجابة فارغة أو غير صالحة من الخادم).`);
+    if (!trimmed) {
+      throw new Error(`${fallbackError} (أعاد الخادم استجابة فارغة — HTTP ${res.status}، نوع المحتوى: ${contentType || 'غير محدد'}).`);
+    }
+    if (parseErrorMsg === 'non_object_json') {
+      throw new Error(`${fallbackError} (تنسيق JSON غير متوقع من الخادم — HTTP ${res.status}).`);
+    }
+    throw new Error(
+      `${fallbackError} (استجابة JSON مقطوعة أو غير مكتملة — HTTP ${res.status}، الحجم: ${rawText.length} حرف، نوع المحتوى: ${contentType || 'غير محدد'}).`
+    );
   }
 
   if (!res.ok) {
@@ -180,10 +230,79 @@ export async function fetchPublicNewsDetail(slug: string): Promise<{
 /* ============================================================================
  * NEWSROOM ADMIN (FOUNDER ONLY)
  * ============================================================================ */
+function isValidNewsAdminOverview(data: unknown): data is NewsAdminOverview {
+  if (!data || typeof data !== 'object') return false;
+  const obj = data as Partial<NewsAdminOverview>;
+  return (
+    Boolean(obj.config && typeof obj.config === 'object') &&
+    Boolean(obj.stats && typeof obj.stats === 'object') &&
+    Array.isArray(obj.publishedItems) &&
+    Array.isArray(obj.queueItems)
+  );
+}
+
 export async function fetchNewsAdminOverview(): Promise<NewsAdminOverview> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/news/admin/overview', { headers, cache: 'no-store' });
-  return parseJson<NewsAdminOverview>(res, 'تعذّر تحميل بيانات غرفة أخبار المساحة.');
+  const fallback = 'تعذّر تحميل بيانات غرفة أخبار المساحة.';
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetchWithTimeout(
+        '/api/news/admin/overview',
+        { headers, cache: 'no-store' },
+        25_000,
+        'انتهت مهلة تحميل بيانات غرفة أخبار المساحة (تجاوز الطلب 25 ثانية).'
+      );
+
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt === 0) {
+        await res.text().catch(() => '');
+        await new Promise((r) => setTimeout(r, 700));
+        continue;
+      }
+
+      const data = await parseJson<NewsAdminOverview>(res, fallback);
+      if (!isValidNewsAdminOverview(data)) {
+        console.error('[news-api] overview shape mismatch', {
+          hasConfig: Boolean((data as Partial<NewsAdminOverview>)?.config),
+          hasStats: Boolean((data as Partial<NewsAdminOverview>)?.stats),
+          publishedIsArray: Array.isArray((data as Partial<NewsAdminOverview>)?.publishedItems),
+          queueIsArray: Array.isArray((data as Partial<NewsAdminOverview>)?.queueItems),
+        });
+        throw new Error(`${fallback} (بنية البيانات المستلمة من الخادم غير مطابقة للوحة الأخبار).`);
+      }
+      return data;
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : '';
+      const isTransientReadOrNetwork =
+        msg.includes('انقطعت قراءة استجابة الخادم') ||
+        msg.includes('مقطوعة أو غير مكتملة') ||
+        msg.includes('خطأ شبكة أو انقطاع مؤقت');
+      if (attempt === 0 && isTransientReadOrNetwork) {
+        await new Promise((r) => setTimeout(r, 700));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(fallback);
+}
+
+export async function fetchNewsAdminItem(itemId: string): Promise<NewsItem> {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithTimeout(
+    `/api/news/admin/items/${encodeURIComponent(itemId)}`,
+    { headers, cache: 'no-store' },
+    15_000,
+    'انتهت مهلة تحميل النص الكامل للخبر.'
+  );
+  const data = await parseJson<{ ok: boolean; item: NewsItem }>(res, 'تعذّر تحميل النص الكامل للخبر.');
+  if (!data.item || typeof data.item !== 'object') {
+    throw new Error('تعذّر تحميل النص الكامل للخبر (بيانات الخبر غير متوفرة في الاستجابة).');
+  }
+  return data.item;
 }
 
 export async function saveNewsAdminConfig(config: NewsConfig): Promise<NewsConfig> {

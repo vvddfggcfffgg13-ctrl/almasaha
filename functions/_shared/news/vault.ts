@@ -387,7 +387,13 @@ async function readSiteSetting(
       },
     }
   );
-  if (!res.ok) return { found: false, value: null };
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.warn(
+      `[news-vault] readSiteSetting(${key}) failed: HTTP ${res.status} ${errText.slice(0, 180)}`
+    );
+    return { found: false, value: null };
+  }
   const rows = (await res.json()) as Array<{ key?: string; value?: unknown }>;
   if (!Array.isArray(rows) || rows.length === 0) return { found: false, value: null };
   return { found: true, value: rows[0].value };
@@ -446,7 +452,13 @@ async function readAuditSnapshot(
       },
     }
   );
-  if (!res.ok) return { found: false, details: null };
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.warn(
+      `[news-vault] readAuditSnapshot(${entityType}/${entityId}) failed: HTTP ${res.status} ${errText.slice(0, 180)}`
+    );
+    return { found: false, details: null };
+  }
   const rows = (await res.json()) as Array<{ details?: Record<string, unknown> | null }>;
   if (!Array.isArray(rows) || rows.length === 0 || !rows[0]?.details) {
     return { found: false, details: null };

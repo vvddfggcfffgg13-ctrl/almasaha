@@ -724,6 +724,7 @@ export interface NewsItem {
   imageIsIllustrative?: boolean;
   coverUrl?: string | null;
   previousCoverUrl?: string | null;
+  overviewCompact?: boolean;
   coverRestoredAt?: string | null;
   coverPrepared?: boolean;
   coverPreparedAt?: string | null;
