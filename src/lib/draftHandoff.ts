@@ -386,6 +386,8 @@ export function buildArticlePayloadFromStudioItem(params: {
   const keywords =
     Array.isArray(params.keywords) && params.keywords.length > 0
       ? params.keywords
+      : Array.isArray(item.keywords) && item.keywords.length > 0
+      ? item.keywords
       : extractSimpleArabicKeywords(item.title, item.summary, item.coverBlueprint?.categoryLabel);
 
   const excerpt = String(item.summary || '').trim() || plainBody.slice(0, 260).trim();
@@ -403,7 +405,7 @@ export function buildArticlePayloadFromStudioItem(params: {
     excerpt: excerpt.slice(0, 500),
     cover_image_url: coverUrl,
     cover_caption: coverCaption,
-    author_id: params.authorId ?? null,
+    author_id: params.authorId ?? item.authorId ?? null,
     created_by: params.createdBy ?? null,
     category_id: params.categoryId ?? null,
     kind: resolveStudioKind(item.domain),

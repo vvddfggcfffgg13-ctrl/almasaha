@@ -68,19 +68,45 @@ const IMAGE_MODELS: AiImageConfigStatus['supportedModels'] = [
 ];
 
 const IMAGE_TYPE_HINTS: Record<AiImageType, string> = {
-  photorealistic: 'Ultra-realistic candid photograph shot on 35mm full-frame camera, natural grain, authentic lighting',
-  journalistic_editorial: 'Authentic editorial photojournalism style, candid composition, neutral realistic color grading',
-  documentary: 'Documentary photography aesthetic, truthful natural atmosphere, crisp environmental details',
-  cultural: 'Thoughtful cultural editorial photography with rich textures and authentic regional atmosphere',
-  historical_art: 'Museum-quality historical fine art visual aesthetic, timeless archival lighting and texture',
-  architectural: 'Fine architectural photography, crisp geometric lines, natural golden or diffused daylight',
-  nature: 'Atmospheric fine-art nature photography, wide dynamic range, serene realistic detail',
-  philosophical: 'Minimalist contemplative fine-art photograph evoking solitude, thought, and quiet depth',
-  symbolic: 'Poetic symbolic editorial visual art, restrained palette, refined metaphor without clichés',
-  scientific_illustration: 'Clean realistic scientific editorial illustration, precise visual clarity, zero embedded labels',
-  literary_poetic: 'Evocative literary atmospheric photograph, gentle mood, poetic light and shadow',
-  abstract: 'Refined museum-grade abstract visual composition, balanced color theory, painterly texture',
+  photorealistic: 'High-craft photorealistic editorial still-life or spatial composition shot on 35mm full-frame camera, rich tactile materials, natural grain, authentic lighting',
+  journalistic_editorial: 'Refined international cultural-magazine editorial photograph, conceptual visual storytelling, restrained natural color grading',
+  documentary: 'Authentic documentary atmosphere focused on spaces, artifacts, textures, light, and environmental detail',
+  cultural: 'Thoughtful cultural and intellectual magazine artwork featuring contemporary art installations, tactile materials, architecture, and regional atmosphere',
+  historical_art: 'Museum-quality historical fine art visual aesthetic, timeless archival lighting, stone, parchment, bronze, or ceramic textures',
+  architectural: 'Fine architectural photography, crisp geometric lines, dramatic light and shadow interplay, tranquil spatial voids',
+  nature: 'Atmospheric fine-art nature photography, wide dynamic range, organic mineral and botanical textures, serene depth',
+  philosophical: 'Minimalist contemplative fine-art composition evoking thought, absence, time, and quiet conceptual depth through form and shadow',
+  symbolic: 'Poetic symbolic editorial visual art, abstract contemporary composition, sculptural forms, reflections, restrained palette, refined metaphor without clichés',
+  scientific_illustration: 'Clean contemporary scientific editorial illustration, precise geometric clarity, abstract visual systems, zero embedded labels',
+  literary_poetic: 'Evocative literary atmospheric visual art, gentle mood, poetic chiaroscuro light and shadow, paper/ink/fabric/glass textures',
+  abstract: 'Refined museum-grade abstract contemporary composition, balanced color theory, layered impasto or sculptural material texture',
 };
+
+const NON_HUMAN_EDITORIAL_RULE =
+  'MANDATORY NON-HUMAN & SYMBOLIC ART DIRECTION: ' +
+  'NO humans, NO people, NO faces, NO portraits, NO human bodies, NO nude or clothed figures, NO torsos, ' +
+  'NO hands, NO limbs, NO human silhouettes, NO crowds, NO mannequins, and NO anatomical renderings of any kind. ' +
+  'Do NOT translate the title literally into human figures — even if the topic mentions words like body, soul, self, woman, man, child, society, or humanity. ' +
+  'Instead, deeply interpret the underlying intellectual, cultural, or emotional concept using symbolic, conceptual, and contemporary fine-art imagery: ' +
+  'abstract sculptural forms, geometric volumes, tactile artistic materials (stone, plaster, clay, brushed metal, glass, linen, wood, ink, paper), ' +
+  'expressive shadows and reflections, contemporary architectural spaces, light refractions, and original museum-grade visual metaphors suitable for a prestigious cultural and intellectual magazine. ' +
+  'Ensure a unique, non-repetitive visual composition tailored specifically to this article rather than a generic stock template.';
+
+const EXPLICIT_HUMAN_ALLOWED_RULE =
+  'HUMAN PRESENCE EXPLICITLY REQUESTED: Human figures may appear ONLY because the editor explicitly requested them. ' +
+  'Render natural, dignified, anatomically accurate proportions with zero distortion, unnatural limbs, or uncanny faces. ' +
+  'Maintain a refined, prestigious cultural-magazine editorial aesthetic with balanced composition and authentic lighting.';
+
+const SYMBOLIC_VARIATION_PALETTES = [
+  'Visual direction: monumental minimalist stone and plaster forms carved by crisp diagonal afternoon light against muted warm mineral shadows.',
+  'Visual direction: translucent ribbed glass, soft reflections, and quiet water ripples creating layered optical depth with restrained slate-and-ivory tones.',
+  'Visual direction: contemporary gallery installation using matte clay, raw linen drapes, and curved travertine planes in diffused north-window daylight.',
+  'Visual direction: sculpted oxidized bronze and dark basalt geometric fragments balanced on an airy neutral surface with sculptural chiaroscuro.',
+  'Visual direction: poetic architectural courtyard geometry, deep receding arches, warm ochre light cutting across cool limestone voids.',
+  'Visual direction: fine-art macro composition of layered handmade paper, charcoal dust, translucent vellum, and delicate folded reliefs.',
+  'Visual direction: serene suspended geometric forms and refracted prism light casting intricate abstract shadows across smooth concrete.',
+  'Visual direction: museum-grade contemporary still-life combining weathered timber, unglazed ceramic vessels, and subtle atmospheric haze.',
+];
 
 const CLEAN_IMAGE_SUFFIX =
   'CRITICAL OUTPUT RULES: Produce ONLY a single clean, standalone visual image. ' +
@@ -89,6 +115,34 @@ const CLEAN_IMAGE_SUFFIX =
   'NO magazine covers, NO collage layouts, NO poster templates. Full-bleed edge-to-edge clean visual only.';
 
 const SUPPORTED_ASPECTS = new Set<AiImageAspectRatio>(['16:9', '4:3', '3:2', '1:1', '3:4', '9:16']);
+
+/**
+ * Checks ONLY the editor's explicit manual prompt (never the article title/body!)
+ * for an unmistakable request to depict a person/portrait/human figure.
+ */
+export function detectExplicitHumanRequest(prompt?: string): boolean {
+  const clean = String(prompt || '').trim();
+  if (!clean) return false;
+  // Ignore generic auto-filled prompts derived from titles like "صورة تحريرية بصرية صافية ومعبّرة عن: ..."
+  if (/^صورة تحريرية بصرية صافية ومعبّرة عن:/i.test(clean)) return false;
+
+  const explicitPatterns: RegExp[] = [
+    /(?:^|\s)(?:بورتريه|صورة شخصية|أضف شخص|إظهار شخص|إظهار وجه|أشخاص حقيقيين|أريد صورة رجل|أريد صورة امرأة|أريد صورة طفل|صورة لوجه|وجوه بشرية)(?=$|\s|[،,.])/i,
+    /\b(?:portrait of a person|human portrait|show a person|include people|with people|close-?up face|headshot|depict a man|depict a woman|depict a child|explicitly human)\b/i,
+  ];
+  return explicitPatterns.some((re) => re.test(clean));
+}
+
+function pickTopicVariationHint(seedText: string): string {
+  const str = String(seedText || '').trim();
+  let hash = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const idx = (hash >>> 0) % SYMBOLIC_VARIATION_PALETTES.length;
+  return SYMBOLIC_VARIATION_PALETTES[idx];
+}
 
 export async function resolveImageGenCredential(
   env: AiRuntimeEnv & { NEWS_GEMINI_API_KEY?: string },
@@ -167,21 +221,44 @@ export async function getAiImageConfigStatus(
 
 export function buildCleanImagePrompt(req: AiImageGenerationRequest): string {
   const parts: string[] = [];
-  const imageType: AiImageType = req.imageType || 'photorealistic';
-  parts.push(IMAGE_TYPE_HINTS[imageType] || IMAGE_TYPE_HINTS.photorealistic);
+  const allowHumans = req.allowHumans === true || (req.allowHumans === undefined && detectExplicitHumanRequest(req.prompt));
+  const rawType: AiImageType = req.imageType || (req.mode === 'from_content' ? 'symbolic' : 'cultural');
+  // When humans are forbidden and the caller asked for journalistic/photorealistic default from an article/poem,
+  // prefer conceptual/symbolic framing so models don't default to random human portraits.
+  const effectiveType: AiImageType =
+    !allowHumans && req.mode === 'from_content' && (rawType === 'photorealistic' || rawType === 'journalistic_editorial')
+      ? 'symbolic'
+      : rawType;
+
+  parts.push(IMAGE_TYPE_HINTS[effectiveType] || IMAGE_TYPE_HINTS.symbolic);
+
+  // Enforce global non-human symbolic editorial rule by default (unless explicitly requested)
+  parts.push(allowHumans ? EXPLICIT_HUMAN_ALLOWED_RULE : NON_HUMAN_EDITORIAL_RULE);
 
   if (req.mode === 'from_content' && req.contentContext?.title) {
     const cType = req.contentContext.contentType || 'article';
-    const ctxSnippet = (req.contentContext.body || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    const ctxSnippet = (req.contentContext.body || '').replace(/\s+/g, ' ').trim().slice(0, 600);
     parts.push(
-      `Editorial visual concept representing this Arabic ${cType}: "${req.contentContext.title.trim()}".` +
-        (ctxSnippet ? ` Context summary: "${ctxSnippet}".` : '')
+      `Analyze the deeper intellectual and thematic meaning of this Arabic ${cType} before composing the visual scene: "${req.contentContext.title.trim()}".` +
+        (ctxSnippet ? ` Thematic context summary: "${ctxSnippet}".` : '') +
+        ' Create an original visual metaphor reflecting the essay’s core concept rather than a literal depiction of the headline words.'
     );
   }
 
   const userPrompt = (req.prompt || '').trim();
   if (userPrompt) {
-    parts.push(`Scene description: ${userPrompt}`);
+    const isGenericAutoPrompt = /^صورة تحريرية بصرية صافية ومعبّرة عن:/i.test(userPrompt);
+    if (!isGenericAutoPrompt || !req.contentContext?.title) {
+      parts.push(`Scene direction: ${userPrompt}`);
+    }
+  }
+
+  // Anti-template variation based on topic/prompt hash so adjacent articles never look identical
+  if (!allowHumans && !req.artStyle?.trim()) {
+    const variationSeed = `${req.contentContext?.title || ''}|${userPrompt}|${effectiveType}`;
+    if (variationSeed.replace(/\|/g, '').trim()) {
+      parts.push(pickTopicVariationHint(variationSeed));
+    }
   }
 
   if (req.artStyle?.trim()) parts.push(`Artistic style: ${req.artStyle.trim()}`);
@@ -192,9 +269,9 @@ export function buildCleanImagePrompt(req: AiImageGenerationRequest): string {
   if (req.background?.trim()) parts.push(`Background: ${req.background.trim()}`);
 
   if (req.realismLevel === 'high') {
-    parts.push('Realism: maximum photographic realism, natural optical depth of field, authentic textures.');
+    parts.push('Execution quality: crisp fine-art realism in physical materials, light transport, and depth of field.');
   } else if (req.realismLevel === 'stylized') {
-    parts.push('Realism: tasteful fine-art stylized editorial interpretation.');
+    parts.push('Execution quality: refined contemporary fine-art stylized editorial interpretation.');
   }
 
   if (req.aspectRatio && SUPPORTED_ASPECTS.has(req.aspectRatio)) {
@@ -330,16 +407,17 @@ async function generateWithGeminiImage(params: {
   }
 
   const generateSingle = async (idx: number): Promise<AiGeneratedImageResult> => {
+    const allowHumansInEdit = params.req.allowHumans === true || (params.req.allowHumans === undefined && detectExplicitHumanRequest(params.req.prompt));
     const inputPayload = params.parsedSource
       ? [
           { type: 'image' as const, data: params.parsedSource.base64, mime_type: params.parsedSource.mimeType },
           {
             type: 'text' as const,
-            text: `Edit this image carefully according to this instruction while preserving other elements as much as possible: ${params.req.prompt.trim()}\n${CLEAN_IMAGE_SUFFIX}`,
+            text: `Edit this image carefully according to this instruction while preserving other elements as much as possible: ${params.req.prompt.trim()}\n${allowHumansInEdit ? EXPLICIT_HUMAN_ALLOWED_RULE : NON_HUMAN_EDITORIAL_RULE}\n${CLEAN_IMAGE_SUFFIX}`,
           },
         ]
       : params.count > 1
-      ? `${params.promptUsed}\nVariation #${idx + 1}: distinct photographic framing and subtle lighting nuance.`
+      ? `${params.promptUsed}\nVariation #${idx + 1}: distinct conceptual composition, sculptural framing, and subtle lighting nuance.`
       : params.promptUsed;
 
     const interaction = await ai.interactions.create({

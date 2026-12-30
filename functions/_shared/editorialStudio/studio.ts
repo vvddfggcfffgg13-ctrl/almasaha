@@ -975,7 +975,7 @@ function blocksSnippetForContinuation(blocks: EditorialStudioBatchItem['blocks']
  *   - ZERO schema changes (strictly existing columns only)
  *   - Strict eligibility check (rejects incomplete/generating/failed/low-quality articles)
  *   - Idempotent updates (no duplicate drafts on retry)
- *   - Honest failure status (`retry_pending`) while preserving full data in IndexedDB
+ *   - Honest failure status (`retry_pending`) retaining full content inside the batch for auto-retry
  */
 async function handoffStudioItemToRegularDraft(
   env: StudioEnv,
@@ -991,8 +991,17 @@ async function handoffStudioItemToRegularDraft(
     };
   }
 
+  let defaultAuthorId: string | null = null;
+  try {
+    const settings = await readStudioSettings(env, vaultAuth);
+    defaultAuthorId = settings.defaultAuthorId || null;
+  } catch {
+    defaultAuthorId = null;
+  }
+
   const bundle = buildArticlePayloadFromStudioItem({
     item,
+    authorId: item.authorId || defaultAuthorId || null,
     createdBy: vaultAuth?.userId || null,
   });
 
@@ -1148,6 +1157,7 @@ export async function generateSingleBatchItem(params: {
           `أنت كاتب ومحرر أول في مجلة المساحة (ALMASAHA). النبرة التحريرية: ${settings.editorialVoice}. ` +
           `الجمهور المستهدف: ${settings.targetAudience}. أسلوب الكتابة: ${settings.writingStyle}. ` +
           'قواعد صارمة: لا تكرر قوالب المقدمة والخاتمة. فرّق بين الحقائق والآراء. لا تختلق مراجع أو روابط URL وهمية (اترك url فارغاً "" إن لم تكن متأكداً 100%). ' +
+          'بالنسبة إلى imageKeywords: اختر كلمات بصرية رمزية وتجريدية ومعمارية أو خامات ومنحوتات وظلال وانعكاسات معبّرة عن مضمون المقال، وتجنّب كلمات الوجوه أو البورتريه أو الأجساد البشرية ما لم يكن الموضوع توثيقياً عن شخصية محددة. ' +
           `اكتب مقالاً غنياً ومعمّقاً لا يقل عن ${effectiveTarget} كلمة فعلياً. ` +
           'أعد JSON صالحاً فقط بالشكل: ' +
           '{"title":"...","subtitle":"...","summary":"...","blocks":[{"block_type":"paragraph|heading|quote|list","text":"...","title":"..."}],"sources":[{"source_name":"...","title":"...","url":""}],"imageKeywords":["..."]}',
@@ -1281,6 +1291,14 @@ export async function generateSingleBatchItem(params: {
     item.blocks = blocks;
     item.sources = sources;
     item.wordCount = validation.wordCount;
+    if (imageKeywords.length > 0) {
+      item.keywords = Array.from(
+        new Set(imageKeywords.map((k) => k.trim()).filter((k) => k.length >= 2))
+      ).slice(0, 8);
+    }
+    if (!item.authorId && settings.defaultAuthorId) {
+      item.authorId = settings.defaultAuthorId;
+    }
     item.duplicateCheck = dedup;
     item.qualityCheck = {
       passed: validation.meetsTarget && issues.length === 0,
@@ -1339,10 +1357,10 @@ export async function generateSingleBatchItem(params: {
     }
 
     // Stage 8: Immediate automatic handoff into regular magazine drafts (`public.articles`)
-    // Strictly transfers ONLY completed articles passing validation & quality check.
+    // Mark production complete before validating eligibility so generating/searching_media does not block handoff.
+    item.status = 'ready_draft';
     const eligibility = isStudioItemEligibleForHandoff(item);
     if (!eligibility.eligible) {
-      item.status = 'ready_draft';
       item.handoffStatus = 'ready';
       item.handoffError = eligibility.reason;
       batch.logs.unshift({
@@ -1375,12 +1393,17 @@ export async function generateSingleBatchItem(params: {
         item.status = 'ready_draft';
         item.handoffStatus = 'retry_pending';
         item.handoffError = saveRes.error || 'تعذّر النقل مؤقتاً إلى المسودات الاعتيادية.';
-        item.savedArticleId = item.savedArticleId || `local_draft_${item.id}`;
-        item.savedSlug = item.savedSlug || slugifyArabicTitle(item.title || item.plannedTopic);
+        // Never mark a fake local_draft_* ID as saved; keep only a previously confirmed real DB ID if any
+        if (item.savedArticleId && item.savedArticleId.startsWith('local_draft_')) {
+          item.savedArticleId = undefined;
+        }
+        if (item.linkedArticleId && item.linkedArticleId.startsWith('local_draft_')) {
+          item.linkedArticleId = undefined;
+        }
         batch.logs.unshift({
           at: handoffTime,
           level: 'warn',
-          message: `حُفظت مسودة «${item.title}» محلياً في IndexedDB بانتظار إعادة محاولة النقل: ${item.handoffError}`,
+          message: `بقي المقال «${item.title}» محفوظاً كاملاً داخل الدفعة بانتظار إعادة التسليم التلقائي للمسودات الاعتيادية: ${item.handoffError}`,
         });
       }
     }
@@ -1459,6 +1482,18 @@ export async function runBatchProduction(params: {
       .filter((i) => i.status === 'planned' || i.status === 'failed')
       .map((i) => i.id);
 
+    const retryHandoffIds = batch.items
+      .filter(
+        (i) =>
+          i.status !== 'excluded' &&
+          i.status !== 'planned' &&
+          i.status !== 'failed' &&
+          i.handoffStatus === 'retry_pending' &&
+          Array.isArray(i.blocks) &&
+          i.blocks.length > 0
+      )
+      .map((i) => i.id);
+
     for (const id of pendingIds) {
       try {
         await generateSingleBatchItem({
@@ -1472,6 +1507,21 @@ export async function runBatchProduction(params: {
       } catch (itemErr) {
         // Double isolation guard so one crashing item NEVER stops the remaining batch
         console.error('Editorial Studio isolated item error:', itemIdSafe(id), redactSecretsForLog(String(itemErr)));
+      }
+    }
+
+    // Auto-retry completed items whose previous handoff to regular drafts failed (no regeneration!)
+    for (const id of retryHandoffIds) {
+      try {
+        await handoffSingleStudioBatchItem({
+          env: params.env,
+          vaultAuth: params.vaultAuth,
+          batchId: params.batchId,
+          itemId: id,
+          dbSaveFn: params.dbSaveFn,
+        });
+      } catch (handoffErr) {
+        console.error('Editorial Studio retry handoff error:', itemIdSafe(id), redactSecretsForLog(String(handoffErr)));
       }
     }
 
@@ -1504,13 +1554,13 @@ export async function runBatchProduction(params: {
       ).length;
       nextStages = upsertStage(nextStages, {
         stage: 'save_draft',
-        labelAr: 'النسخ المحلي الاحتياطي',
+        labelAr: 'تجهيز المقال المكتمل للتسليم',
         status: finalBatch.completedCount > 0 ? 'ok' : 'failed',
-        detail: `أُنجزت ${finalBatch.completedCount} مسودة مكتملة محفوظة أيضاً في التخزين المحلي IndexedDB.`,
+        detail: `أُنجزت ${finalBatch.completedCount} مقالة مكتملة ومؤهّلة للتسليم إلى المسودات الاعتيادية.`,
       });
       nextStages = upsertStage(nextStages, {
         stage: 'draft_handoff',
-        labelAr: 'النقل إلى المسودات الاعتيادية',
+        labelAr: 'التسليم التلقائي للمسودات الاعتيادية',
         status:
           transferredCount === finalBatch.completedCount && finalBatch.completedCount > 0
             ? 'ok'
@@ -1521,8 +1571,8 @@ export async function runBatchProduction(params: {
             : 'failed',
         detail:
           retryPendingCount > 0
-            ? `نُقلت ${transferredCount} مقالة إلى المسودات الاعتيادية، وبقيت ${retryPendingCount} بانتظار إعادة المحاولة.`
-            : `نُقلت ${transferredCount} مقالة مكتملة تلقائياً إلى المسودات الاعتيادية للمجلة.`,
+            ? `سُلّمت ${transferredCount} مقالة بنجاح إلى المسودات الاعتيادية، وبقيت ${retryPendingCount} بانتظار إعادة المحاولة التلقائية.`
+            : `سُلّمت ${transferredCount} مقالة مكتملة تلقائياً إلى المسودات الاعتيادية للمجلة.`,
       });
       nextStages = upsertStage(nextStages, {
         stage: 'return_report',
@@ -1549,8 +1599,62 @@ function itemIdSafe(id: string): string {
   return String(id || '').slice(0, 60);
 }
 
+export async function retryAllPendingStudioHandoffs(params: {
+  env: StudioEnv;
+  vaultAuth?: VaultAuthContext;
+  dbSaveFn?: StudioDraftSaver;
+  maxItems?: number;
+}): Promise<{ attempted: number; transferred: number; remaining: number }> {
+  const maxItems = Math.max(1, Math.min(20, params.maxItems ?? 10));
+  const batches = await readStudioBatches(params.env, params.vaultAuth);
+  const candidates: Array<{ batchId: string; itemId: string }> = [];
+
+  for (const batch of batches) {
+    for (const item of batch.items || []) {
+      if (
+        item.status !== 'excluded' &&
+        item.handoffStatus === 'retry_pending' &&
+        Array.isArray(item.blocks) &&
+        item.blocks.length > 0
+      ) {
+        candidates.push({ batchId: batch.id, itemId: item.id });
+      }
+      if (candidates.length >= maxItems) break;
+    }
+    if (candidates.length >= maxItems) break;
+  }
+
+  let transferred = 0;
+  for (const c of candidates) {
+    try {
+      const res = await handoffSingleStudioBatchItem({
+        env: params.env,
+        vaultAuth: params.vaultAuth,
+        batchId: c.batchId,
+        itemId: c.itemId,
+        dbSaveFn: params.dbSaveFn,
+      });
+      if (res.ok) transferred += 1;
+    } catch {
+      // Keep item as retry_pending with full data preserved inside the batch
+    }
+  }
+
+  return {
+    attempted: candidates.length,
+    transferred,
+    remaining: Math.max(0, candidates.length - transferred),
+  };
+}
+
 export async function runDueEditorialSchedules(env: StudioEnv): Promise<number> {
   if (isEditorialStudioLocked()) return 0;
+  // Opportunistically retry any failed regular-draft deliveries on each scheduler tick
+  try {
+    await retryAllPendingStudioHandoffs({ env, maxItems: 5 });
+  } catch {
+    // Non-blocking
+  }
   const schedules = await readStudioSchedules(env);
   const now = new Date();
   let executed = 0;

@@ -360,6 +360,24 @@ export async function handleEditorialStudioBatchItemActionRequest(
     item.updatedAt = new Date().toISOString();
     batch.updatedAt = item.updatedAt;
     await writeStudioBatches(env, batches, va);
+
+    if (
+      (body.action === 'set_image' || body.action === 'set_cover' || body.action === 'edit') &&
+      (item.handoffStatus === 'transferred' || item.handoffStatus === 'retry_pending') &&
+      Array.isArray(item.blocks) &&
+      item.blocks.length > 0
+    ) {
+      const syncRes = await handoffSingleStudioBatchItem({
+        env,
+        vaultAuth: va,
+        batchId,
+        itemId,
+      });
+      if (syncRes.batch) {
+        return json({ ok: true, batch: syncRes.batch });
+      }
+    }
+
     return json({ ok: true, batch });
   } catch (err) {
     return json(

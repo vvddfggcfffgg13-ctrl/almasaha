@@ -1,15 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
   Ban,
-  BookOpen,
   CalendarClock,
   CheckCircle2,
-  Download,
+  ClipboardList,
   Edit3,
   ExternalLink,
-  FileText,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -25,7 +24,6 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
@@ -45,19 +43,8 @@ import {
   type DraftHandoffStatus,
 } from '../../lib/draftHandoff';
 import {
-  blocksToPlainText,
-  buildDraftBackupJson,
-  countDraftWords,
-  deleteDraft,
-  exportAllDraftsBackup,
-  getAllDrafts,
-  importDraftsBackup,
-  plainTextToBlocks,
   readStudioUiPrefs,
-  syncBatchDraftsToStore,
-  updateDraft,
   writeStudioUiPrefs,
-  type IndependentEditorialDraft,
 } from '../../lib/editorialDraftStore';
 import { GlobalImageEnginePanel } from './GlobalImageEnginePanel';
 import {
@@ -71,8 +58,10 @@ import {
   type EditorialStudioSettings,
 } from '../../lib/mediaStudioTypes';
 
-type StudioTab = 'compose' | 'batches' | 'drafts' | 'schedules' | 'settings';
-type SaveIndicatorState = 'idle' | 'saving' | 'saved' | 'error';
+type StudioTab = 'compose' | 'batches' | 'schedules' | 'logs' | 'settings';
+type LogLevelFilter = 'all' | 'info' | 'warn' | 'error';
+
+const VALID_STUDIO_TABS: readonly StudioTab[] = ['compose', 'batches', 'schedules', 'logs', 'settings'];
 
 const HANDOFF_BADGE_MAP: Record<DraftHandoffStatus, { label: string; tone: string }> = {
   producing: {
@@ -101,30 +90,12 @@ const ITEM_STATUS_MAP: Record<EditorialStudioBatchItem['status'], { label: strin
   planned: { label: 'مخطط له', tone: 'bg-surface-subtle text-ink-secondary' },
   generating: { label: 'جارٍ الإنتاج', tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300' },
   searching_media: { label: 'بحث عن صورة', tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300' },
-  ready_draft: { label: 'مسودة ناقصة', tone: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
-  saved_to_db: { label: 'مسودة محفوظة', tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
+  ready_draft: { label: 'مقال مكتمل قيد التسليم', tone: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
+  saved_to_db: { label: 'مُسلَّم للمسودات الاعتيادية', tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
   published: { label: 'منشور', tone: 'bg-emerald-600 text-white' },
   failed: { label: 'فشل مستقل', tone: 'bg-rose-500/15 text-rose-700 dark:text-rose-300' },
   excluded: { label: 'مستبعد', tone: 'bg-surface-subtle text-ink-muted line-through' },
 };
-
-const DRAFT_STATUS_MAP: Record<IndependentEditorialDraft['status'], { label: string; tone: string }> = {
-  draft_saved: { label: 'مسودة محفوظة', tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
-  incomplete_draft: { label: 'مسودة ناقصة — تحتاج استكمال', tone: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
-  failed: { label: 'فشل', tone: 'bg-rose-500/15 text-rose-700 dark:text-rose-300' },
-};
-
-function triggerJsonDownload(filename: string, jsonText: string): void {
-  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 const CADENCE_LABELS: Record<EditorialStudioSchedule['cadence'], string> = {
   daily: 'يومياً',
@@ -133,12 +104,20 @@ const CADENCE_LABELS: Record<EditorialStudioSchedule['cadence'], string> = {
   continuous: 'مستمر (كل فترة)',
 };
 
+function resolveInitialTab(raw?: string): StudioTab {
+  if (raw && (VALID_STUDIO_TABS as readonly string[]).includes(raw)) {
+    return raw as StudioTab;
+  }
+  // Gracefully map retired standalone "drafts" tab preference to batch management
+  if (raw === 'drafts') return 'batches';
+  return 'compose';
+}
+
 export function EditorialStudioPanel() {
   const { toast } = useToast();
   const initialPrefs = useRef(readStudioUiPrefs());
-  const importFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [tab, setTab] = useState<StudioTab>(initialPrefs.current.lastTab || 'compose');
+  const [tab, setTab] = useState<StudioTab>(() => resolveInitialTab(initialPrefs.current.lastTab));
   const [loading, setLoading] = useState(true);
   const [locked, setLocked] = useState(false);
 
@@ -150,23 +129,7 @@ export function EditorialStudioPanel() {
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(
     initialPrefs.current.selectedBatchId || null
   );
-
-  // Independent IndexedDB drafts state
-  const [drafts, setDrafts] = useState<IndependentEditorialDraft[]>([]);
-  const [saveIndicator, setSaveIndicator] = useState<SaveIndicatorState>('idle');
-  const [saveErrorMsg, setSaveErrorMsg] = useState<string | null>(null);
-  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
-  const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
-  const [confirmDeleteDraftId, setConfirmDeleteDraftId] = useState<string | null>(null);
-  const [savingDraftEdit, setSavingDraftEdit] = useState(false);
-  const [expandingDraftId, setExpandingDraftId] = useState<string | null>(null);
-  const [draftEditor, setDraftEditor] = useState<{
-    title: string;
-    subtitle: string;
-    summary: string;
-    bodyText: string;
-    keywordsText: string;
-  } | null>(null);
+  const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>('all');
 
   // Compose new batch state
   const [requestText, setRequestText] = useState('');
@@ -220,58 +183,16 @@ export function EditorialStudioPanel() {
   } | null>(null);
 
   useEffect(() => {
-    writeStudioUiPrefs({ selectedBatchId, lastTab: tab });
+    // Store UI tab preference only (not drafts data)
+    writeStudioUiPrefs({
+      selectedBatchId,
+      lastTab: tab === 'logs' ? 'batches' : tab,
+    });
   }, [selectedBatchId, tab]);
-
-  const refreshLocalDrafts = useCallback(async () => {
-    try {
-      const list = await getAllDrafts();
-      setDrafts(list);
-      if (list.length > 0 && saveIndicator === 'idle') {
-        setLastSavedAt(list[0].lastSavedAt);
-      }
-      return list;
-    } catch (err) {
-      setSaveIndicator('error');
-      setSaveErrorMsg(err instanceof Error ? err.message : 'تعذّرت قراءة المسودات المحلية.');
-      return [];
-    }
-  }, [saveIndicator]);
-
-  const persistBatchToLocalDrafts = useCallback(
-    async (
-      batch: EditorialStudioBatch,
-      reason: 'generated' | 'expanded' | 'edited' | 'regenerated' = 'generated'
-    ) => {
-      setSaveIndicator('saving');
-      setSaveErrorMsg(null);
-      try {
-        const res = await syncBatchDraftsToStore(batch, reason);
-        const list = await getAllDrafts();
-        setDrafts(list);
-        if (res.failedItems.length > 0) {
-          setSaveIndicator('error');
-          setSaveErrorMsg(`تعذّر حفظ ${res.failedItems.length} مسودة في التخزين المستقل.`);
-          return { ok: false, savedCount: res.savedIds.length, failedItems: res.failedItems };
-        }
-        setSaveIndicator('saved');
-        setLastSavedAt(new Date().toISOString());
-        return { ok: true, savedCount: res.savedIds.length, failedItems: [] };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'تعذّر حفظ المسودات في IndexedDB.';
-        setSaveIndicator('error');
-        setSaveErrorMsg(msg);
-        return { ok: false, savedCount: 0, failedItems: [{ id: batch.id, error: msg }] };
-      }
-    },
-    []
-  );
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
     try {
-      // Load local IndexedDB drafts first so they remain available even if network is slow
-      await refreshLocalDrafts();
       const data = await fetchStudioOverview();
       setSettings(data.settings);
       setExcludedTopicsInput((data.settings.excludedTopics || []).join('، '));
@@ -284,33 +205,49 @@ export function EditorialStudioPanel() {
       if (fetchedBatches.length && !selectedBatchId) {
         setSelectedBatchId(fetchedBatches[0].id);
       }
-      // Seed any generated batch articles that aren't already stored in IndexedDB
-      const existingDraftIds = new Set((await getAllDrafts()).map((d) => d.id));
-      for (const b of fetchedBatches.slice(0, 5)) {
-        const missingItems = (b.items || []).filter(
-          (it) => Array.isArray(it.blocks) && it.blocks.length > 0 && !existingDraftIds.has(it.id)
-        );
-        if (missingItems.length > 0) {
-          await syncBatchDraftsToStore({ ...b, items: missingItems }, 'generated');
-        }
-      }
-      const hydrated = await getAllDrafts();
-      setDrafts(hydrated);
-      if (hydrated.length > 0) {
-        setSaveIndicator('saved');
-        setLastSavedAt(hydrated[0].lastSavedAt);
-      }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تحميل استوديو الإنتاج التحريري.', 'error');
     } finally {
       setLoading(false);
     }
-  }, [refreshLocalDrafts, selectedBatchId, toast]);
+  }, [selectedBatchId, toast]);
 
   useEffect(() => {
     void loadOverview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const productionStats = useMemo(() => {
+    const allItems = batches.flatMap((b) => b.items || []).filter((i) => i.status !== 'excluded');
+    const producing = allItems.filter(
+      (i) => i.status === 'planned' || i.status === 'generating' || i.status === 'searching_media'
+    ).length;
+    const delivered = allItems.filter(
+      (i) =>
+        i.handoffStatus === 'transferred' &&
+        Boolean(i.linkedArticleId) &&
+        !String(i.linkedArticleId).startsWith('local_draft_')
+    ).length;
+    const retryPending = allItems.filter((i) => i.handoffStatus === 'retry_pending').length;
+    const failed = allItems.filter((i) => i.status === 'failed').length;
+    const completed = allItems.filter(
+      (i) => i.status === 'ready_draft' || i.status === 'saved_to_db' || i.status === 'published'
+    ).length;
+    return { total: allItems.length, producing, completed, delivered, retryPending, failed };
+  }, [batches]);
+
+  const aggregatedLogs = useMemo(() => {
+    const entries = batches.flatMap((b) =>
+      (b.logs || []).map((l) => ({
+        ...l,
+        batchId: b.id,
+        batchTitle: b.requestText.slice(0, 48),
+      }))
+    );
+    const filtered =
+      logLevelFilter === 'all' ? entries : entries.filter((e) => e.level === logLevelFilter);
+    return filtered.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  }, [batches, logLevelFilter]);
 
   const toggleDomain = (id: EditorialStudioDomain) => {
     setSelectedDomains((prev) =>
@@ -336,6 +273,18 @@ export function EditorialStudioPanel() {
     } finally {
       setCheckingDup(false);
     }
+  };
+
+  const summarizeBatchDelivery = (batch: EditorialStudioBatch) => {
+    const active = (batch.items || []).filter((i) => i.status !== 'excluded');
+    const deliveredCount = active.filter(
+      (i) =>
+        i.handoffStatus === 'transferred' &&
+        Boolean(i.linkedArticleId) &&
+        !String(i.linkedArticleId).startsWith('local_draft_')
+    ).length;
+    const retryCount = active.filter((i) => i.handoffStatus === 'retry_pending').length;
+    return { deliveredCount, retryCount };
   };
 
   const handleCreateAndRunBatch = async (runImmediately: boolean) => {
@@ -376,16 +325,16 @@ export function EditorialStudioPanel() {
       try {
         const ran = await runStudioBatch(plannedBatch.id);
         setBatches((prev) => prev.map((b) => (b.id === ran.id ? ran : b)));
-        const persistRes = await persistBatchToLocalDrafts(ran, 'generated');
-        if (persistRes.ok) {
+        const { deliveredCount, retryCount } = summarizeBatchDelivery(ran);
+        if (retryCount > 0) {
           toast(
-            `انتهى تشغيل الدفعة وحُفظت ${persistRes.savedCount} مسودة في التخزين المستقل (فشل مستقل: ${ran.failedCount}).`,
-            ran.failedCount > 0 ? 'info' : 'success'
+            `انتهى التشغيل: سُلّمت ${deliveredCount} مقالة للمسودات الاعتيادية، وبقيت ${retryCount} بانتظار إعادة المحاولة التلقائية.`,
+            'info'
           );
         } else {
           toast(
-            `تم توليد الدفعة لكن تعذّر حفظ بعض المسودات محلياً (${persistRes.failedItems.length}).`,
-            'error'
+            `انتهى التشغيل: سُلّمت ${deliveredCount} مقالة مكتملة تلقائياً إلى المسودات الاعتيادية للمجلة (فشل مستقل: ${ran.failedCount}).`,
+            ran.failedCount > 0 ? 'info' : 'success'
           );
         }
       } catch (err) {
@@ -407,14 +356,17 @@ export function EditorialStudioPanel() {
     try {
       const updated = await runStudioBatch(batchId);
       setBatches((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
-      const persistRes = await persistBatchToLocalDrafts(updated, 'generated');
-      if (persistRes.ok) {
+      const { deliveredCount, retryCount } = summarizeBatchDelivery(updated);
+      if (retryCount > 0) {
         toast(
-          `اكتمل التشغيل وحُفظت ${persistRes.savedCount} مسودة في التخزين المستقل.`,
-          updated.failedCount > 0 ? 'info' : 'success'
+          `سُلّمت ${deliveredCount} مقالة للمسودات الاعتيادية، وبقيت ${retryCount} بانتظار إعادة المحاولة.`,
+          'info'
         );
       } else {
-        toast('اكتمل التوليد لكن تعذّر حفظ بعض المسودات في IndexedDB.', 'error');
+        toast(
+          `اكتمل التشغيل: سُلّمت ${deliveredCount} مقالة إلى المسودات الاعتيادية للمجلة.`,
+          updated.failedCount > 0 ? 'info' : 'success'
+        );
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تشغيل الدفعة.', 'error');
@@ -433,19 +385,17 @@ export function EditorialStudioPanel() {
     try {
       const updated = await runStudioBatchItemAction(batchId, itemId, payload);
       setBatches((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
-      const reason =
-        payload.action === 'expand'
-          ? 'expanded'
-          : payload.action === 'regenerate'
-          ? 'regenerated'
-          : payload.action === 'edit'
-          ? 'edited'
-          : 'generated';
-      const persistRes = await persistBatchToLocalDrafts(updated, reason);
-      if (persistRes.ok) {
-        toast(successMsg, 'success');
+      const updatedItem = updated.items.find((i) => i.id === itemId);
+      if (
+        (payload.action === 'generate' || payload.action === 'regenerate' || payload.action === 'expand') &&
+        updatedItem?.handoffStatus === 'retry_pending'
+      ) {
+        toast(
+          updatedItem.handoffError || 'أُنتجت المادة لكن تعذّر تسليمها مؤقتاً للمسودات الاعتيادية — ستُعاد المحاولة تلقائياً.',
+          'info'
+        );
       } else {
-        toast('تم تحديث المادة على الخادم لكن تعذّر حفظ النسخة في التخزين المستقل.', 'error');
+        toast(successMsg, 'success');
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تنفيذ الإجراء.', 'error');
@@ -459,194 +409,18 @@ export function EditorialStudioPanel() {
     try {
       const res = await handoffStudioBatchItem(batchId, itemId);
       setBatches((prev) => prev.map((b) => (b.id === res.batch.id ? res.batch : b)));
-      await persistBatchToLocalDrafts(res.batch, 'generated');
       if (res.ok) {
-        toast('نُقل المقال بنجاح إلى المسودات الاعتيادية للمجلة.', 'success');
+        toast('تم تسليم المقال بنجاح إلى المسودات الاعتيادية للمجلة.', 'success');
       } else {
-        toast(res.error || 'تعذّر النقل مؤقتاً — بقي المقال محفوظاً في IndexedDB لإعادة المحاولة.', 'info');
+        toast(
+          res.error || 'تعذّر التسليم حالياً — بقي المقال محفوظاً كاملاً داخل الدفعة لإعادة المحاولة تلقائياً.',
+          'info'
+        );
       }
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر إعادة محاولة النقل.', 'error');
+      toast(err instanceof Error ? err.message : 'تعذّر إعادة محاولة التسليم.', 'error');
     } finally {
       setBusyItemId(null);
-    }
-  };
-
-  const openDraftEditor = (draft: IndependentEditorialDraft) => {
-    setActiveDraftId(draft.id);
-    setDraftEditor({
-      title: draft.title,
-      subtitle: draft.subtitle || '',
-      summary: draft.summary || '',
-      bodyText: blocksToPlainText(draft.blocks || []),
-      keywordsText: (draft.keywords || []).join('، '),
-    });
-  };
-
-  const handleSaveDraftEdit = async () => {
-    if (!activeDraftId || !draftEditor) return;
-    setSavingDraftEdit(true);
-    setSaveIndicator('saving');
-    setSaveErrorMsg(null);
-    try {
-      const blocks = plainTextToBlocks(draftEditor.bodyText);
-      const keywords = draftEditor.keywordsText
-        .split(/[,،\n]/)
-        .map((k) => k.trim())
-        .filter(Boolean);
-      const saved = await updateDraft(
-        activeDraftId,
-        {
-          title: draftEditor.title.trim(),
-          subtitle: draftEditor.subtitle.trim(),
-          summary: draftEditor.summary.trim(),
-          blocks,
-          keywords,
-        },
-        'edited'
-      );
-      setDrafts((prev) => prev.map((d) => (d.id === saved.id ? saved : d)));
-      setSaveIndicator('saved');
-      setLastSavedAt(saved.lastSavedAt);
-      toast(
-        saved.meetsWordTarget
-          ? `تم حفظ التعديلات بنجاح (${saved.wordCount} كلمة).`
-          : `تم حفظ التعديلات (${saved.wordCount} من ${saved.targetWordCount} كلمة — ما زال ناقصاً).`,
-        saved.meetsWordTarget ? 'success' : 'info'
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذّر حفظ تعديلات المسودة.';
-      setSaveIndicator('error');
-      setSaveErrorMsg(msg);
-      toast(msg, 'error');
-    } finally {
-      setSavingDraftEdit(false);
-    }
-  };
-
-  const handleExpandDraft = async (draft: IndependentEditorialDraft) => {
-    setExpandingDraftId(draft.id);
-    setSaveIndicator('saving');
-    setSaveErrorMsg(null);
-    try {
-      const updatedBatch = await runStudioBatchItemAction(draft.batchId, draft.id, {
-        action: 'expand',
-        existingTitle: draft.title,
-        existingSummary: draft.summary,
-        existingBlocks: draft.blocks,
-        targetWordCount: draft.targetWordCount,
-      });
-      setBatches((prev) => prev.map((b) => (b.id === updatedBatch.id ? updatedBatch : b)));
-      const updatedItem = updatedBatch.items.find((it) => it.id === draft.id);
-      if (!updatedItem) {
-        throw new Error('تعذّر العثور على المادة بعد الاستكمال.');
-      }
-      const saved = await updateDraft(
-        draft.id,
-        {
-          title: updatedItem.title || draft.title,
-          summary: updatedItem.summary || draft.summary,
-          blocks: updatedItem.blocks,
-          sources: updatedItem.sources,
-          qualityCheck: updatedItem.qualityCheck,
-          targetWordCount: updatedItem.targetWordCount,
-        },
-        'expanded'
-      );
-      setDrafts((prev) => prev.map((d) => (d.id === saved.id ? saved : d)));
-      if (activeDraftId === saved.id) {
-        setDraftEditor({
-          title: saved.title,
-          subtitle: saved.subtitle || '',
-          summary: saved.summary || '',
-          bodyText: blocksToPlainText(saved.blocks || []),
-          keywordsText: (saved.keywords || []).join('، '),
-        });
-      }
-      setSaveIndicator('saved');
-      setLastSavedAt(saved.lastSavedAt);
-      toast(
-        saved.meetsWordTarget
-          ? `تم استكمال المقال وحفظه بنجاح (${saved.wordCount} كلمة).`
-          : `أُضيف نص جديد وحُفظ (${saved.wordCount} من ${saved.targetWordCount} كلمة) — يمكنك جولة استكمال إضافية.`,
-        saved.meetsWordTarget ? 'success' : 'info'
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذّر استكمال المقال حالياً.';
-      setSaveIndicator('error');
-      setSaveErrorMsg(msg);
-      toast(msg, 'error');
-    } finally {
-      setExpandingDraftId(null);
-    }
-  };
-
-  const handleConfirmDeleteDraft = async (id: string) => {
-    setSaveIndicator('saving');
-    try {
-      await deleteDraft(id);
-      setDrafts((prev) => prev.filter((d) => d.id !== id));
-      if (activeDraftId === id) {
-        setActiveDraftId(null);
-        setDraftEditor(null);
-      }
-      setConfirmDeleteDraftId(null);
-      setSaveIndicator('saved');
-      setLastSavedAt(new Date().toISOString());
-      toast('تم حذف المسودة من التخزين المحلي.', 'success');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذّر حذف المسودة.';
-      setSaveIndicator('error');
-      setSaveErrorMsg(msg);
-      toast(msg, 'error');
-    }
-  };
-
-  const handleExportAllBackup = async () => {
-    try {
-      const { json, count: cnt } = await exportAllDraftsBackup();
-      if (cnt === 0) {
-        toast('لا توجد مسودات محفوظة لتصديرها حالياً.', 'info');
-        return;
-      }
-      const dateStr = new Date().toISOString().slice(0, 10);
-      triggerJsonDownload(`almasaha-editorial-drafts-${dateStr}.json`, json);
-      toast(`تم تصدير نسخة احتياطية تحتوي على ${cnt} مسودة.`, 'success');
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تصدير النسخة الاحتياطية.', 'error');
-    }
-  };
-
-  const handleExportSingleDraft = (draft: IndependentEditorialDraft) => {
-    const safeSlug = (draft.title || draft.id).replace(/[^a-z0-9\u0600-\u06FF-]+/gi, '-').slice(0, 48);
-    triggerJsonDownload(`draft-${safeSlug || draft.id}.json`, buildDraftBackupJson([draft]));
-    toast('تم تصدير المسودة بصيغة JSON.', 'success');
-  };
-
-  const handleImportBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setSaveIndicator('saving');
-    try {
-      const raw = await file.text();
-      const res = await importDraftsBackup(raw);
-      if (!res.ok) {
-        setSaveIndicator('error');
-        setSaveErrorMsg(res.error || 'ملف النسخة الاحتياطية غير صالح.');
-        toast(res.error || 'تعذّر استيراد النسخة الاحتياطية.', 'error');
-        return;
-      }
-      const list = await getAllDrafts();
-      setDrafts(list);
-      setSaveIndicator('saved');
-      setLastSavedAt(new Date().toISOString());
-      toast(`تم الاستيراد بنجاح: ${res.imported} جديدة · ${res.updated} محدّثة.`, 'success');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذّر قراءة ملف النسخة الاحتياطية.';
-      setSaveIndicator('error');
-      setSaveErrorMsg(msg);
-      toast(msg, 'error');
     }
   };
 
@@ -669,7 +443,8 @@ export function EditorialStudioPanel() {
           dailyCap: schedCap,
           domains: selectedDomains.length > 0 ? selectedDomains : ['culture', 'philosophy'],
           minWordCount: schedMinWords,
-          promptTemplate: schedPrompt.trim() || 'إنتاج تحريري متوازن ومتنوع في المجالات المختارة مع توثيق المصادر.',
+          promptTemplate:
+            schedPrompt.trim() || 'إنتاج تحريري متوازن ومتنوع في المجالات المختارة مع توثيق المصادر.',
         },
         false
       );
@@ -716,7 +491,7 @@ export function EditorialStudioPanel() {
         excludedTopics,
       });
       setSettings(saved);
-      toast('تم حفظ إعدادات الاستوديو وسياسة النشر.', 'success');
+      toast('تم حفظ إعدادات الإنتاج.', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر حفظ الإعدادات.', 'error');
     } finally {
@@ -725,107 +500,98 @@ export function EditorialStudioPanel() {
   };
 
   const activeBatch = batches.find((b) => b.id === selectedBatchId) || batches[0] || null;
-  const activeDraft = drafts.find((d) => d.id === activeDraftId) || null;
-  const completedDraftsCount = drafts.filter((d) => d.status === 'draft_saved').length;
-  const incompleteDraftsCount = drafts.filter((d) => d.status === 'incomplete_draft').length;
 
   return (
     <div className="space-y-5" dir="rtl">
-      {/* Header */}
-      <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Layers className="w-5 h-5 text-accent" />
-            <h2 className="text-lg font-bold text-ink">ALMASAHA AI EDITORIAL STUDIO</h2>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-soft text-accent inline-flex items-center gap-1">
-              <ShieldCheck className="w-3 h-3" />
-              <span>حصري للمؤسس</span>
-            </span>
-            {locked && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300">
-                قيد التشغيل الآن
+      {/* Header & Production Status Bar */}
+      <div className="ios-card p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Layers className="w-5 h-5 text-accent" />
+              <h2 className="text-lg font-bold text-ink">استوديو الإنتاج التحريري — ALMASAHA</h2>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-soft text-accent inline-flex items-center gap-1">
+                <ShieldCheck className="w-3 h-3" />
+                <span>حصري للمؤسس</span>
               </span>
-            )}
-            {saveIndicator === 'saving' && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300 inline-flex items-center gap-1">
-                <Loader2 className="w-3 h-3 animate-spin" />
-                <span>جارٍ الحفظ</span>
-              </span>
-            )}
-            {saveIndicator === 'saved' && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3" />
-                <span>
-                  محفوظ ({drafts.length})
-                  {lastSavedAt ? ` · ${new Date(lastSavedAt).toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' })}` : ''}
+              {locked && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300 inline-flex items-center gap-1">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>قيد التشغيل الآن</span>
                 </span>
-              </span>
-            )}
-            {saveIndicator === 'error' && (
-              <span
-                title={saveErrorMsg || 'تعذّر الحفظ'}
-                className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300 inline-flex items-center gap-1"
-              >
-                <AlertCircle className="w-3 h-3" />
-                <span>تعذّر الحفظ</span>
-              </span>
-            )}
+              )}
+            </div>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              منصة إنتاج الدفعات فقط: تُولَّد المقالات ويُتحقَّق من اكتمالها ثم تُسلَّم تلقائياً إلى{' '}
+              <strong className="text-ink">المسودات الاعتيادية للمجلة</strong> لتُحرَّر وتُنشر من المحرر الاعتيادي مباشرةً.
+            </p>
           </div>
-          <p className="text-xs text-ink-muted leading-relaxed">
-            استوديو الإنتاج التحريري الذكي لإعداد دفعات المقالات عبر 16 مجالاً، مع نقل تلقائي للمقالات المكتملة إلى المسودات الاعتيادية للمجلة، والاحتفاظ بنسخة احتياطية كاملة في IndexedDB.
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
-            {(() => {
-              const allItems = batches.flatMap((b) => b.items || []).filter((i) => i.status !== 'excluded');
-              const producing = allItems.filter(
-                (i) => i.status === 'planned' || i.status === 'generating' || i.status === 'searching_media'
-              ).length;
-              const transferred = allItems.filter((i) => i.handoffStatus === 'transferred').length;
-              const retryPending = allItems.filter((i) => i.handoffStatus === 'retry_pending').length;
-              const completed = allItems.filter(
-                (i) => i.status === 'ready_draft' || i.status === 'saved_to_db' || i.status === 'published'
-              ).length;
-              return (
-                <>
-                  <span className="px-2 py-0.5 rounded-lg bg-sky-500/10 text-sky-700 dark:text-sky-300 font-semibold">
-                    قيد الإنتاج: {producing}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-lg bg-surface-subtle text-ink-secondary font-semibold">
-                    مكتمل: {completed}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold">
-                    منقول للمسودات الاعتيادية: {transferred}
-                  </span>
-                  {retryPending > 0 && (
-                    <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold">
-                      بانتظار إعادة المحاولة: {retryPending}
-                    </span>
-                  )}
-                </>
-              );
-            })()}
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/admin?tab=drafts"
+              className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>المسودات الاعتيادية</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => void loadOverview()}
+              disabled={loading}
+              className="px-3.5 py-2 rounded-xl admin-glass-subtle-btn text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              <span>تحديث</span>
+            </button>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadOverview()}
-          disabled={loading}
-          className="px-3.5 py-2 rounded-xl admin-glass-subtle-btn text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-          <span>تحديث</span>
-        </button>
+
+        {/* Production Status Indicators */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+          <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/20">
+            <p className="text-[11px] text-sky-800 dark:text-sky-300">قيد الإنتاج</p>
+            <p className="text-xl font-bold text-sky-900 dark:text-sky-200 tabular-nums">
+              {productionStats.producing}
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-surface-subtle border border-border/60">
+            <p className="text-[11px] text-ink-secondary">مكتملة الإنتاج</p>
+            <p className="text-xl font-bold text-ink tabular-nums">
+              {productionStats.completed}
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
+            <p className="text-[11px] text-emerald-800 dark:text-emerald-300">
+              سُلّمت للمسودات الاعتيادية
+            </p>
+            <p className="text-xl font-bold text-emerald-800 dark:text-emerald-200 tabular-nums">
+              {productionStats.delivered}
+            </p>
+          </div>
+          <div
+            className={`p-3 rounded-xl border ${
+              productionStats.retryPending > 0 || productionStats.failed > 0
+                ? 'bg-amber-500/10 border-amber-500/25'
+                : 'bg-surface-subtle border-border/60'
+            }`}
+          >
+            <p className="text-[11px] text-ink-secondary">بانتظار إعادة المحاولة / فشل</p>
+            <p className="text-xl font-bold text-ink tabular-nums">
+              {productionStats.retryPending} / {productionStats.failed}
+            </p>
+          </div>
+        </div>
       </div>
 
-      {/* Tabs */}
+      {/* Navigation Tabs (Production Only) */}
       <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-surface-subtle">
         {(
           [
-            { id: 'compose', label: 'دفعة جديدة', icon: Plus },
+            { id: 'compose', label: 'إنشاء دفعة جديدة', icon: Plus },
             { id: 'batches', label: `إدارة الدفعات (${batches.length})`, icon: Layers },
-            { id: 'drafts', label: `المسودات المحفوظة (${drafts.length})`, icon: BookOpen },
             { id: 'schedules', label: `الجدولة التلقائية (${schedules.length})`, icon: CalendarClock },
-            { id: 'settings', label: 'الإعدادات وسياسة النشر', icon: Settings },
+            { id: 'logs', label: `سجل العمليات (${aggregatedLogs.length})`, icon: ClipboardList },
+            { id: 'settings', label: 'إعدادات الإنتاج', icon: Settings },
           ] as const
         ).map((t) => {
           const Icon = t.icon;
@@ -847,7 +613,7 @@ export function EditorialStudioPanel() {
         })}
       </div>
 
-      {/* ==================== TAB 1: COMPOSE BATCH ==================== */}
+      {/* ==================== TAB 1: CREATE NEW BATCH ==================== */}
       {tab === 'compose' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2 ios-card p-5 space-y-4">
@@ -932,11 +698,11 @@ export function EditorialStudioPanel() {
             <div className="p-3 rounded-xl bg-surface-subtle text-[11px] text-ink-secondary flex items-start gap-2">
               <ShieldCheck className="w-4 h-4 text-accent shrink-0 mt-0.5" />
               <span>
-                السياسة المعتمدة:{' '}
+                مسار التسليم الموحّد:{' '}
                 <strong>
-                  حفظ مستقل في متصفح المؤسس (IndexedDB) كمسودات فقط — دون الكتابة في جدول articles أو النشر التلقائي
+                  الإنتاج ← التحقق من الاكتمال ← الحفظ المباشر في قاعدة بيانات المجلة كمسودة غير منشورة ← الظهور في المسودات الاعتيادية والمحرر الاعتيادي
                 </strong>
-                . كل مادة تُنفَّذ وتُحفظ باستقلالية تامة؛ وفشل مادة واحدة لا يوقف بقية الدفعة.
+                . لا تُنقل أي مقالة ناقصة، وإذا تعذّر الحفظ مؤقتاً تُحفظ داخل الدفعة لإعادة المحاولة تلقائياً دون تكرار.
               </span>
             </div>
 
@@ -1056,32 +822,37 @@ export function EditorialStudioPanel() {
         </div>
       )}
 
-      {/* ==================== TAB 2: BATCHES MANAGER ==================== */}
+      {/* ==================== TAB 2: BATCH MANAGEMENT ==================== */}
       {tab === 'batches' && (
         <div className="space-y-4">
           {batches.length === 0 ? (
             <div className="ios-card p-8 text-center space-y-2">
               <Layers className="w-7 h-7 text-ink-muted mx-auto" />
               <p className="text-sm font-semibold text-ink">لا توجد دفعات تحريرية بعد</p>
-              <p className="text-xs text-ink-muted">ابدأ من تبويب «دفعة جديدة» لتخطيط وتوليد أول دفعة.</p>
+              <p className="text-xs text-ink-muted">
+                ابدأ من تبويب «إنشاء دفعة جديدة» لتخطيط وتوليد أول دفعة وتسليمها تلقائياً للمسودات الاعتيادية.
+              </p>
             </div>
           ) : (
             <>
               <div className="flex flex-wrap gap-2">
-                {batches.map((b) => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => setSelectedBatchId(b.id)}
-                    className={`px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
-                      activeBatch?.id === b.id
-                        ? 'bg-accent text-white border-accent'
-                        : 'bg-surface border-border text-ink-secondary hover:text-ink'
-                    }`}
-                  >
-                    {b.completedCount} من {b.totalRequested} · {b.requestText.slice(0, 28)}
-                  </button>
-                ))}
+                {batches.map((b) => {
+                  const { deliveredCount } = summarizeBatchDelivery(b);
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setSelectedBatchId(b.id)}
+                      className={`px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
+                        activeBatch?.id === b.id
+                          ? 'bg-accent text-white border-accent'
+                          : 'bg-surface border-border text-ink-secondary hover:text-ink'
+                      }`}
+                    >
+                      {deliveredCount}/{b.totalRequested} مُسلَّم · {b.requestText.slice(0, 28)}
+                    </button>
+                  );
+                })}
               </div>
 
               {activeBatch && (
@@ -1092,7 +863,10 @@ export function EditorialStudioPanel() {
                       <div>
                         <h3 className="text-sm font-bold text-ink">{activeBatch.requestText}</h3>
                         <p className="text-[11px] text-ink-muted">
-                          التقدم: {activeBatch.completedCount} من {activeBatch.totalRequested} · المحفوظ: {activeBatch.savedCount} · الفشل المستقل: {activeBatch.failedCount}
+                          {(() => {
+                            const { deliveredCount, retryCount } = summarizeBatchDelivery(activeBatch);
+                            return `الإنتاج: ${activeBatch.completedCount} من ${activeBatch.totalRequested} · سُلِّم للمسودات الاعتيادية: ${deliveredCount} · بانتظار إعادة المحاولة: ${retryCount} · فشل مستقل: ${activeBatch.failedCount}`;
+                          })()}
                         </p>
                       </div>
                       <button
@@ -1106,7 +880,7 @@ export function EditorialStudioPanel() {
                         ) : (
                           <Play className="w-3.5 h-3.5" />
                         )}
-                        <span>تشغيل / إعادة محاولة المواد غير المكتملة</span>
+                        <span>تشغيل / إعادة محاولة المواد غير المكتملة أو المتعثّرة</span>
                       </button>
                     </div>
                     <div className="w-full h-2 rounded-full bg-surface-subtle overflow-hidden">
@@ -1180,6 +954,10 @@ export function EditorialStudioPanel() {
                       const domainLabel =
                         EDITORIAL_STUDIO_DOMAINS.find((d) => d.id === item.domain)?.labelAr || item.domain;
                       const isBusy = busyItemId === item.id;
+                      const isDelivered =
+                        item.handoffStatus === 'transferred' &&
+                        Boolean(item.linkedArticleId) &&
+                        !String(item.linkedArticleId).startsWith('local_draft_');
                       return (
                         <div key={item.id} className="ios-card p-4 space-y-3">
                           <div className="flex items-start justify-between gap-2">
@@ -1216,7 +994,7 @@ export function EditorialStudioPanel() {
                           ) : item.imageNeedsAiGeneration ? (
                             <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
                               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                              <span>لم يُعثر على صورة مناسبة في البحث — يُقترح اختيار/توليد صورة عبر الاستوديو.</span>
+                              <span>لم يُعثر على صورة مناسبة في البحث — يُقترح توليد صورة رمزية عبر الاستوديو.</span>
                             </div>
                           ) : null}
 
@@ -1230,8 +1008,10 @@ export function EditorialStudioPanel() {
                             <span>الكلمات: {item.wordCount} / {item.targetWordCount}</span>
                             <span>· تشابه الأرشيف: {item.duplicateCheck?.highestScore ?? 0}%</span>
                             <span>· المصادر: {item.sources?.length ?? 0}</span>
-                            {item.coverBlueprint && (
-                              <span className="text-accent">· مخطط غلاف جاهز</span>
+                            {item.lastHandoffAt && isDelivered && (
+                              <span className="text-emerald-700 dark:text-emerald-300">
+                                · سُلِّم: {new Date(item.lastHandoffAt).toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' })}
+                              </span>
                             )}
                           </div>
 
@@ -1250,7 +1030,7 @@ export function EditorialStudioPanel() {
                             </div>
                           )}
 
-                          {item.handoffError && item.handoffStatus !== 'transferred' && (
+                          {item.handoffError && !isDelivered && (
                             <div className="p-2.5 rounded-lg bg-amber-500/10 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-1.5">
                               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                               <span>{item.handoffError}</span>
@@ -1258,32 +1038,28 @@ export function EditorialStudioPanel() {
                           )}
 
                           <div className="flex flex-wrap gap-1.5 pt-1">
-                            {item.linkedArticleId && !item.linkedArticleId.startsWith('local_draft_') && (
-                              <a
-                                href={`/admin?tab=drafts&article=${encodeURIComponent(item.linkedArticleId)}`}
-                                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                            {isDelivered && item.linkedArticleId && (
+                              <Link
+                                to={`/admin?tab=drafts&article=${encodeURIComponent(item.linkedArticleId)}`}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>فتح في المحرر الاعتيادي</span>
-                              </a>
+                              </Link>
                             )}
 
-                            {item.status !== 'excluded' &&
-                              item.blocks?.length > 0 &&
-                              item.wordCount >= item.targetWordCount &&
-                              item.handoffStatus !== 'transferred' && (
+                            {!isDelivered &&
+                              item.status !== 'excluded' &&
+                              item.handoffStatus === 'retry_pending' &&
+                              item.blocks?.length > 0 && (
                                 <button
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => void handleRetryHandoff(activeBatch.id, item.id)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                                 >
                                   {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
-                                  <span>
-                                    {item.handoffStatus === 'retry_pending'
-                                      ? 'إعادة محاولة النقل'
-                                      : 'نقل إلى المسودات الاعتيادية'}
-                                  </span>
+                                  <span>إعادة محاولة التسليم</span>
                                 </button>
                               )}
 
@@ -1295,7 +1071,7 @@ export function EditorialStudioPanel() {
                                   activeBatch.id,
                                   item.id,
                                   { action: item.title ? 'regenerate' : 'generate' },
-                                  'تم تحديث وإعادة إنتاج المادة وحفظها في المسودات.'
+                                  'تم إنتاج المادة وتحديث تسليمها تلقائياً.'
                                 )
                               }
                               className="px-2.5 py-1.5 rounded-lg bg-accent-soft text-accent text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
@@ -1319,7 +1095,7 @@ export function EditorialStudioPanel() {
                                       existingBlocks: item.blocks,
                                       targetWordCount: item.targetWordCount,
                                     },
-                                    'تم استكمال المقال الناقص وحفظ النسخة المحدّثة.'
+                                    'تم استكمال المقال وتسليمه تلقائياً عند بلوغ الاكتمال.'
                                   )
                                 }
                                 className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
@@ -1351,7 +1127,7 @@ export function EditorialStudioPanel() {
                               className="px-2.5 py-1.5 rounded-lg bg-surface-subtle text-ink-secondary hover:text-ink text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Edit3 className="w-3 h-3" />
-                              <span>تعديل</span>
+                              <span>تعديل العنوان</span>
                             </button>
 
                             <button
@@ -1385,10 +1161,10 @@ export function EditorialStudioPanel() {
                     })}
                   </div>
 
-                  {/* Logs */}
+                  {/* Per-batch Logs */}
                   {activeBatch.logs?.length > 0 && (
                     <div className="ios-card p-4 space-y-2">
-                      <h4 className="text-xs font-bold text-ink">سجل تنفيذ الدفعة</h4>
+                      <h4 className="text-xs font-bold text-ink">سجل تنفيذ هذه الدفعة</h4>
                       <div className="max-h-48 overflow-y-auto space-y-1 text-[11px]">
                         {activeBatch.logs.slice().reverse().map((l, idx) => (
                           <p
@@ -1417,190 +1193,13 @@ export function EditorialStudioPanel() {
         </div>
       )}
 
-      {/* ==================== TAB: SAVED DRAFTS (IndexedDB) ==================== */}
-      {tab === 'drafts' && (
-        <div className="space-y-4">
-          <input
-            ref={importFileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={(e) => void handleImportBackupFile(e)}
-            className="hidden"
-          />
-
-          {/* Backup & Summary Bar */}
-          <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
-                <BookOpen className="w-4 h-4 text-accent" />
-                <span>المسودات المستقلة المحفوظة ({drafts.length})</span>
-              </h3>
-              <p className="text-[11px] text-ink-muted">
-                مكتملة: {completedDraftsCount} · ناقصة تحتاج استكمال: {incompleteDraftsCount} · التخزين: IndexedDB مستقل داخل المتصفح دون تعديل Supabase.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => void handleExportAllBackup()}
-                className="px-3.5 py-2 rounded-xl admin-glass-subtle-btn text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>تصدير نسخة احتياطية (JSON)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => importFileInputRef.current?.click()}
-                className="px-3.5 py-2 rounded-xl bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>استيراد نسخة احتياطية</span>
-              </button>
-            </div>
-          </div>
-
-          {drafts.length === 0 ? (
-            <div className="ios-card p-8 text-center space-y-2">
-              <FileText className="w-7 h-7 text-ink-muted mx-auto" />
-              <p className="text-sm font-semibold text-ink">لا توجد مسودات محفوظة في التخزين المستقل بعد</p>
-              <p className="text-xs text-ink-muted">
-                عند تشغيل أي دفعة أو استيراد نسخة احتياطية، تُحفظ المقالات كاملةً هنا بشكل مستقل وآمن.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {drafts.map((draft) => {
-                const st = DRAFT_STATUS_MAP[draft.status];
-                const domainLabel =
-                  EDITORIAL_STUDIO_DOMAINS.find((d) => d.id === draft.domain)?.labelAr || draft.domain;
-                const isExpanding = expandingDraftId === draft.id;
-                const isConfirmingDel = confirmDeleteDraftId === draft.id;
-                return (
-                  <div key={draft.id} className="ios-card p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="px-2 py-0.5 rounded-full bg-surface-subtle text-[10px] font-semibold text-ink-secondary">
-                            {domainLabel}
-                          </span>
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${st.tone}`}>
-                            {st.label}
-                          </span>
-                          {draft.handoffStatus && HANDOFF_BADGE_MAP[draft.handoffStatus] && (
-                            <span
-                              title={draft.handoffError || HANDOFF_BADGE_MAP[draft.handoffStatus].label}
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${HANDOFF_BADGE_MAP[draft.handoffStatus].tone}`}
-                            >
-                              {HANDOFF_BADGE_MAP[draft.handoffStatus].label}
-                            </span>
-                          )}
-                          {draft.versions?.length > 1 && (
-                            <span className="text-[10px] text-ink-muted">
-                              {draft.versions.length} نسخ
-                            </span>
-                          )}
-                        </div>
-                        <h4 className="text-sm font-bold text-ink leading-snug">{draft.title}</h4>
-                      </div>
-                    </div>
-
-                    {draft.summary && (
-                      <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2">
-                        {draft.summary}
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
-                      <span className={draft.meetsWordTarget ? 'text-emerald-700 dark:text-emerald-300 font-semibold' : 'text-amber-700 dark:text-amber-300 font-semibold'}>
-                        الكلمات: {draft.wordCount} / {draft.targetWordCount}
-                      </span>
-                      <span>· المصادر: {draft.sources?.length || 0}</span>
-                      <span>· آخر حفظ: {new Date(draft.lastSavedAt).toLocaleString('ar-IQ')}</span>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {draft.linkedArticleId && !draft.linkedArticleId.startsWith('local_draft_') && (
-                        <a
-                          href={`/admin?tab=drafts&article=${encodeURIComponent(draft.linkedArticleId)}`}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>فتح في المحرر الاعتيادي</span>
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => openDraftEditor(draft)}
-                        className="px-2.5 py-1.5 rounded-lg bg-accent-soft text-accent text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit3 className="w-3 h-3" />
-                        <span>فتح وتحرير</span>
-                      </button>
-
-                      {!draft.meetsWordTarget && (
-                        <button
-                          type="button"
-                          disabled={isExpanding}
-                          onClick={() => void handleExpandDraft(draft)}
-                          className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                        >
-                          {isExpanding ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
-                          <span>استكمال المقال الناقص</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => handleExportSingleDraft(draft)}
-                        className="px-2.5 py-1.5 rounded-lg admin-glass-subtle-btn text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Download className="w-3 h-3" />
-                        <span>تصدير JSON</span>
-                      </button>
-
-                      {isConfirmingDel ? (
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => void handleConfirmDeleteDraft(draft.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
-                          >
-                            تأكيد الحذف
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteDraftId(null)}
-                            className="px-2 py-1.5 rounded-lg bg-surface-subtle text-[11px] font-semibold cursor-pointer"
-                          >
-                            إلغاء
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteDraftId(draft.id)}
-                          className="px-2.5 py-1.5 rounded-lg bg-surface-subtle text-ink-secondary hover:text-rose-600 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>حذف</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* ==================== TAB 3: SCHEDULES ==================== */}
       {tab === 'schedules' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <form onSubmit={handleCreateSchedule} className="ios-card p-5 space-y-3 h-fit">
             <h3 className="text-sm font-bold text-ink">إنشاء جدولة إنتاج تلقائية</h3>
             <p className="text-[11px] text-ink-muted">
-              تعمل الجدولة على الخادم بقفل منع التداخل (كل دقيقة يفحص الاستحقاق)، وتحفظ المواد كمسودات افتراضياً.
+              تعمل الجدولة على الخادم بقفل منع التداخل، وتُسلِّم المواد المكتملة تلقائياً كمسودات غير منشورة داخل المسودات الاعتيادية، كما تعيد محاولة المواد المتعثّرة.
             </p>
             <input
               type="text"
@@ -1710,7 +1309,9 @@ export function EditorialStudioPanel() {
                     <div>
                       <h4 className="text-sm font-bold text-ink">{s.name}</h4>
                       <p className="text-[11px] text-ink-muted">
-                        {CADENCE_LABELS[s.cadence]} · {s.countPerRun} مواد/دفعة · {s.dailyCap > 0 ? `حد يومي ${s.dailyCap}` : 'بلا سقف يومي'} · إجمالي المنتج: {s.totalProduced}
+                        {CADENCE_LABELS[s.cadence]} · {s.countPerRun} مواد/دفعة ·{' '}
+                        {s.dailyCap > 0 ? `حد يومي ${s.dailyCap}` : 'بلا سقف يومي'} · إجمالي المنتج:{' '}
+                        {s.totalProduced}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -1730,6 +1331,7 @@ export function EditorialStudioPanel() {
                         type="button"
                         onClick={() => void handleDeleteSchedule(s.id)}
                         className="p-1.5 rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300 cursor-pointer"
+                        aria-label="حذف الجدولة"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1750,7 +1352,90 @@ export function EditorialStudioPanel() {
         </div>
       )}
 
-      {/* ==================== TAB 4: SETTINGS & PUBLISH POLICY ==================== */}
+      {/* ==================== TAB 4: OPERATIONS LOG ==================== */}
+      {tab === 'logs' && (
+        <div className="space-y-4">
+          <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
+                <ClipboardList className="w-4 h-4 text-accent" />
+                <span>سجل العمليات والتسليم التلقائي ({aggregatedLogs.length})</span>
+              </h3>
+              <p className="text-[11px] text-ink-muted">
+                متابعة فورية لعمليات الإنتاج والتحقق والتسليم إلى المسودات الاعتيادية وأي أسباب تعذّر أو إعادة محاولة.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'الكل' },
+                  { id: 'info', label: 'معلومات' },
+                  { id: 'warn', label: 'تحذيرات' },
+                  { id: 'error', label: 'أخطاء' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setLogLevelFilter(f.id)}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                    logLevelFilter === f.id
+                      ? 'bg-accent text-white'
+                      : 'bg-surface-subtle text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {aggregatedLogs.length === 0 ? (
+            <div className="ios-card p-8 text-center space-y-1">
+              <ClipboardList className="w-6 h-6 text-ink-muted mx-auto" />
+              <p className="text-sm font-semibold text-ink">لا توجد سجلات مطابقة حالياً</p>
+            </div>
+          ) : (
+            <div className="ios-card divide-y divide-border/60 overflow-hidden">
+              {aggregatedLogs.slice(0, 150).map((entry, idx) => (
+                <div key={`${entry.batchId}-${entry.at}-${idx}`} className="p-3.5 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          entry.level === 'error'
+                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : entry.level === 'warn'
+                            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {entry.level === 'error' ? 'خطأ' : entry.level === 'warn' ? 'تحذير' : 'تم'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedBatchId(entry.batchId);
+                          setTab('batches');
+                        }}
+                        className="text-accent hover:underline font-medium cursor-pointer"
+                      >
+                        {entry.batchTitle}
+                      </button>
+                    </div>
+                    <span className="font-mono text-[10px] text-ink-muted">
+                      {new Date(entry.at).toLocaleString('ar-IQ')}
+                    </span>
+                  </div>
+                  <p className="text-ink-secondary leading-relaxed">{entry.message}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 5: PRODUCTION SETTINGS ==================== */}
       {tab === 'settings' && (
         <div className="ios-card p-5 space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1810,7 +1495,7 @@ export function EditorialStudioPanel() {
                   setSettings({ ...settings, suggestAiImageIfNoMatch: e.target.checked })
                 }
               />
-              <span>اقتراح توليد صورة بالذكاء الاصطناعي عند عدم وجود تطابق مناسب</span>
+              <span>اقتراح توليد صورة رمزية عند عدم وجود تطابق مناسب</span>
             </label>
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
@@ -1824,28 +1509,25 @@ export function EditorialStudioPanel() {
             </label>
           </div>
 
-          <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 space-y-3">
+          <div className="p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
-                <h4 className="text-sm font-bold text-ink">سياسة النشر (حفظ مستقل كمسودات فقط)</h4>
+                <h4 className="text-sm font-bold text-ink">
+                  سياسة التسليم الموحّد (مسودات غير منشورة في قاعدة البيانات)
+                </h4>
                 <p className="text-xs text-ink-muted">
-                  تُحفظ جميع مقالات الدفعات في نظام المسودات المستقل داخل المتصفح (IndexedDB) للمراجعة والتحرير فقط، دون الكتابة في جدول articles أو تعديل Supabase.
+                  تُحفظ المقالات المكتملة مباشرةً في قاعدة بيانات المجلة بحالة مسودة (draft) دون نشر تلقائي، وتظهر فوراً في قسم المسودات الاعتيادية لتُفتح في المحرر الاعتيادي.
                 </p>
               </div>
               <label className="inline-flex items-center gap-2 text-xs font-semibold opacity-60 cursor-not-allowed">
-                <input
-                  type="checkbox"
-                  checked={false}
-                  disabled
-                  readOnly
-                />
+                <input type="checkbox" checked={false} disabled readOnly />
                 <span>النشر التلقائي معطّل لحماية الجودة</span>
               </label>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <label className="space-y-1">
-                <span className="text-[11px] text-ink-muted block">الحد اليومي للنشر التلقائي</span>
+                <span className="text-[11px] text-ink-muted block">الحد اليومي للإنتاج المجدول</span>
                 <input
                   type="number"
                   min={1}
@@ -1864,7 +1546,7 @@ export function EditorialStudioPanel() {
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-[11px] text-ink-muted block">حظر النشر إذا تجاوز التشابه (%)</span>
+                <span className="text-[11px] text-ink-muted block">حظر التسليم إذا تجاوز التشابه (%)</span>
                 <input
                   type="number"
                   min={20}
@@ -1943,7 +1625,7 @@ export function EditorialStudioPanel() {
             className="min-h-[42px] px-6 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             {savingSettings ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-            <span>حفظ إعدادات الاستوديو</span>
+            <span>حفظ إعدادات الإنتاج</span>
           </button>
         </div>
       )}
@@ -1973,7 +1655,7 @@ export function EditorialStudioPanel() {
                     imageUrl: payload.url,
                     imageRightsStatus: payload.rightsCategory,
                   },
-                  'تم ربط الصورة وحقوقها بالمادة بنجاح.'
+                  'تم ربط الصورة وحقوقها بالمادة وتحديث المسودة.'
                 );
                 setMediaModalItem(null);
               }}
@@ -1995,6 +1677,7 @@ export function EditorialStudioPanel() {
                 type="button"
                 onClick={() => setEditModalItem(null)}
                 className="p-1.5 rounded-full bg-surface-subtle cursor-pointer"
+                aria-label="إغلاق"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2028,161 +1711,13 @@ export function EditorialStudioPanel() {
                     target.batchId,
                     target.item.id,
                     { action: 'edit', title: target.title, summary: target.summary },
-                    'تم حفظ التعديل.'
+                    'تم حفظ التعديل ومزامنته مع المسودة الاعتيادية.'
                   );
                 }}
                 className="px-4 py-2 rounded-xl bg-accent text-white text-xs font-semibold cursor-pointer"
               >
                 حفظ
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Full Independent Draft Viewer & Editor */}
-      {activeDraft && draftEditor && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center p-3 sm:p-5 overflow-y-auto"
-          dir="rtl"
-        >
-          <div className="ios-card w-full max-w-4xl p-5 my-4 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-              <div className="space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-bold text-ink">تحرير المسودة المستقلة</h4>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${DRAFT_STATUS_MAP[activeDraft.status].tone}`}>
-                    {DRAFT_STATUS_MAP[activeDraft.status].label}
-                  </span>
-                </div>
-                <p className="text-[11px] text-ink-muted">
-                  عدد الكلمات المباشر: <strong>{countDraftWords(plainTextToBlocks(draftEditor.bodyText))}</strong> / {activeDraft.targetWordCount} كلمة
-                  {activeDraft.versions?.length ? ` · محفوظ ${activeDraft.versions.length} نسخ` : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveDraftId(null);
-                  setDraftEditor(null);
-                }}
-                className="p-1.5 rounded-full bg-surface-subtle cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-ink block">العنوان الرئيسي</span>
-                <input
-                  type="text"
-                  value={draftEditor.title}
-                  onChange={(e) => setDraftEditor({ ...draftEditor, title: e.target.value })}
-                  className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-sm text-ink"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-ink block">العنوان الفرعي</span>
-                <input
-                  type="text"
-                  value={draftEditor.subtitle}
-                  onChange={(e) => setDraftEditor({ ...draftEditor, subtitle: e.target.value })}
-                  className="w-full min-h-[40px] px-3 rounded-xl bg-canvas hairline text-sm text-ink"
-                />
-              </label>
-            </div>
-
-            <label className="space-y-1 block">
-              <span className="text-xs font-semibold text-ink block">الملخص / التمهيد التحريري</span>
-              <textarea
-                rows={2}
-                value={draftEditor.summary}
-                onChange={(e) => setDraftEditor({ ...draftEditor, summary: e.target.value })}
-                className="w-full p-3 rounded-xl bg-canvas hairline text-xs text-ink"
-              />
-            </label>
-
-            <label className="space-y-1 block">
-              <span className="text-xs font-semibold text-ink block">
-                نص المقال الكامل (استخدم «## » للعناوين الفرعية و«&gt; » للاقتباسات و«- » للقوائم)
-              </span>
-              <textarea
-                rows={16}
-                value={draftEditor.bodyText}
-                onChange={(e) => setDraftEditor({ ...draftEditor, bodyText: e.target.value })}
-                className="w-full p-3.5 rounded-xl bg-canvas hairline text-sm leading-relaxed text-ink"
-              />
-            </label>
-
-            <label className="space-y-1 block">
-              <span className="text-xs font-semibold text-ink block">الكلمات المفتاحية (مفصولة بفاصلة)</span>
-              <input
-                type="text"
-                value={draftEditor.keywordsText}
-                onChange={(e) => setDraftEditor({ ...draftEditor, keywordsText: e.target.value })}
-                className="w-full min-h-[38px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
-              />
-            </label>
-
-            {activeDraft.sources && activeDraft.sources.length > 0 && (
-              <div className="p-3 rounded-xl bg-surface-subtle text-[11px] space-y-1">
-                <p className="font-bold text-ink">المصادر المرفقة ({activeDraft.sources.length})</p>
-                {activeDraft.sources.map((s, idx) => (
-                  <p key={idx} className="text-ink-secondary">
-                    • {s.source_name ? `${s.source_name}: ` : ''}{s.title}
-                  </p>
-                ))}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
-              <div className="flex flex-wrap gap-2">
-                {countDraftWords(plainTextToBlocks(draftEditor.bodyText)) < activeDraft.targetWordCount && (
-                  <button
-                    type="button"
-                    disabled={expandingDraftId === activeDraft.id}
-                    onClick={() => void handleExpandDraft(activeDraft)}
-                    className="px-4 py-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    {expandingDraftId === activeDraft.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="w-3.5 h-3.5" />
-                    )}
-                    <span>استكمال المقال الناقص</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleExportSingleDraft(activeDraft)}
-                  className="px-3.5 py-2 rounded-xl admin-glass-subtle-btn text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>تصدير JSON</span>
-                </button>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveDraftId(null);
-                    setDraftEditor(null);
-                  }}
-                  className="px-4 py-2 rounded-xl bg-surface-subtle text-xs font-semibold cursor-pointer"
-                >
-                  إغلاق
-                </button>
-                <button
-                  type="button"
-                  disabled={savingDraftEdit}
-                  onClick={() => void handleSaveDraftEdit()}
-                  className="px-5 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  {savingDraftEdit ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                  <span>حفظ التعديلات</span>
-                </button>
-              </div>
             </div>
           </div>
         </div>

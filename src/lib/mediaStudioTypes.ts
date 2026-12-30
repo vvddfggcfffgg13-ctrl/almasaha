@@ -314,6 +314,7 @@ export interface AiImageGenerationRequest {
   steps?: number; // Cloudflare FLUX.1 Schnell 1..8
   seed?: number;
   count?: number; // 1..4
+  allowHumans?: boolean; // default false: forbid humans/faces/bodies unless explicitly requested
 }
 
 export interface AiGeneratedImageResult {
@@ -546,6 +547,7 @@ export interface EditorialStudioSettings {
   autoSearchImages: boolean;
   suggestAiImageIfNoMatch: boolean;
   prepareCoverBlueprint: boolean;
+  defaultAuthorId?: string;
   publishPolicy: EditorialStudioPublishPolicy;
 }
 
@@ -561,6 +563,8 @@ export interface EditorialStudioBatchItem {
   summary: string;
   wordCount: number;
   targetWordCount: number;
+  keywords?: string[];
+  authorId?: string;
   blocks: Array<{
     block_type: 'paragraph' | 'heading' | 'quote' | 'list' | 'image';
     text?: string;

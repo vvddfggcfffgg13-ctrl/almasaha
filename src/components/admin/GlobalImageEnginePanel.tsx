@@ -257,7 +257,10 @@ export function GlobalImageEnginePanel({
   const [aiPrompt, setAiPrompt] = useState(
     initialTitle ? `صورة تحريرية بصرية صافية ومعبّرة عن: ${initialTitle}` : ''
   );
-  const [aiType, setAiType] = useState<AiImageType>('journalistic_editorial');
+  const [aiType, setAiType] = useState<AiImageType>(
+    initialTitle || initialContent ? 'symbolic' : 'cultural'
+  );
+  const [aiAllowHumans, setAiAllowHumans] = useState(false);
   const [aiAspect, setAiAspect] = useState<AiImageAspectRatio>('16:9');
   const [aiRealism, setAiRealism] = useState<'high' | 'balanced' | 'stylized'>('high');
   const [aiImageSize, setAiImageSize] = useState<'1K' | '2K' | '4K'>('1K');
@@ -542,6 +545,7 @@ export function GlobalImageEnginePanel({
         colorPalette: aiColorPalette.trim() || undefined,
         mood: aiMood.trim() || undefined,
         background: aiBackground.trim() || undefined,
+        allowHumans: aiAllowHumans,
       });
 
       if (!res.ok) {
@@ -1711,19 +1715,30 @@ export function GlobalImageEnginePanel({
               </label>
             </div>
 
-            <div className="p-3 rounded-xl bg-surface-subtle text-[11px] text-ink-secondary flex flex-wrap items-center justify-between gap-2">
-              <span>
-                التعليمات الإلزامية مفعّلة: صورة صافية بلا نصوص، عناوين، بطاقات، إطارات، شعارات، أو علامات مائية.
-              </span>
-              <button
-                type="button"
-                disabled={aiGenerating}
-                onClick={() => void handleGenerateAi()}
-                className="min-h-[40px] px-5 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {aiGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
-                <span>{aiGenerating ? 'جارٍ التوليد...' : 'توليد الصور الأصلية'}</span>
-              </button>
+            <div className="p-3 rounded-xl bg-surface-subtle text-[11px] text-ink-secondary space-y-2.5">
+              <p className="leading-relaxed">
+                السياسة البصرية مفعّلة افتراضياً: صور تحريرية رمزية وتجريدية ومعاصرة (خامات، منحوتات، ظلال، انعكاسات، تكوينات فنية) <strong>دون وجوه أو أجساد بشرية</strong> ودون نصوص أو علامات مائية.
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-[11px] font-medium text-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={aiAllowHumans}
+                    onChange={(e) => setAiAllowHumans(e.target.checked)}
+                    className="accent-[var(--brand-accent)]"
+                  />
+                  <span>السماح بظهور أشخاص أو وجوه (عند الطلب الصريح فقط)</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={aiGenerating}
+                  onClick={() => void handleGenerateAi()}
+                  className="min-h-[40px] px-5 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {aiGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
+                  <span>{aiGenerating ? 'جارٍ التوليد...' : 'توليد الصور الأصلية'}</span>
+                </button>
+              </div>
             </div>
 
             {aiError && (

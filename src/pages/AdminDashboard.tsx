@@ -480,13 +480,38 @@ export function AdminDashboard() {
   const [editingArticle, setEditingArticle] = useState<Article | null | 'new'>(null);
   const [editingPoem, setEditingPoem] = useState<Article | null | 'new'>(null);
 
+  const deepLinkRefreshAttemptedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!pendingDeepLinkArticleId || articles.length === 0) return;
+    if (!pendingDeepLinkArticleId) {
+      deepLinkRefreshAttemptedRef.current = null;
+      return;
+    }
     const match = articles.find((a) => a.id === pendingDeepLinkArticleId);
     if (match) {
       setEditingArticle(match);
       setPendingDeepLinkArticleId(null);
+      deepLinkRefreshAttemptedRef.current = null;
+      return;
     }
+    if (deepLinkRefreshAttemptedRef.current === pendingDeepLinkArticleId) return;
+    deepLinkRefreshAttemptedRef.current = pendingDeepLinkArticleId;
+    let active = true;
+    fetchAdminArticles()
+      .then((fresh) => {
+        if (!active) return;
+        setArticles(fresh);
+        const found = fresh.find((a) => a.id === pendingDeepLinkArticleId);
+        if (found) {
+          setEditingArticle(found);
+          setPendingDeepLinkArticleId(null);
+        }
+      })
+      .catch(() => {
+        // Keep regular drafts tab visible even if refresh fails transiently
+      });
+    return () => {
+      active = false;
+    };
   }, [pendingDeepLinkArticleId, articles]);
 
   const [categories, setCategories] = useState<Category[]>(

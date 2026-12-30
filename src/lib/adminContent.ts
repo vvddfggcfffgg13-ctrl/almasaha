@@ -163,7 +163,10 @@ export function extractArticleKeywords(article: Article): string[] {
   const desc = article.seo_description ?? '';
   const idx = desc.indexOf(SMART_EDITOR_KEYWORDS_MARKER);
   if (idx === -1) return [];
-  const raw = desc.slice(idx + SMART_EDITOR_KEYWORDS_MARKER.length).trim();
+  const raw = desc
+    .slice(idx + SMART_EDITOR_KEYWORDS_MARKER.length)
+    .replace(/\s*\[(?:studio|news):[a-zA-Z0-9_-]+\]\s*/g, ' ')
+    .trim();
   if (!raw) return [];
   return raw
     .split(/[،,]/)
