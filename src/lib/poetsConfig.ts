@@ -157,10 +157,22 @@ export interface PoetRecord {
   rights_status: RightsStatus;
   rights_note: string | null;
   verified: boolean;
+  portrait_status?: 'existing' | 'fetched' | 'pending_verification' | 'not_found' | 'needs_review' | 'unavailable_rights';
+  portrait_source_name?: string | null;
+  portrait_source_url?: string | null;
+  portrait_license?: string | null;
+  portrait_library_id?: string | null;
+  figure_id?: string | null;
+  origin_scope?: 'iraqi' | 'arab' | 'global';
+  aliases?: string[];
+  awards?: string[];
+  needs_update?: boolean;
+  last_synced_at?: string | null;
   created_by?: string | null;
   created_at: string;
   updated_at: string;
   published_poems_count?: number;
+  linked_figure_slug?: string | null;
 }
 
 export interface PoetImportBatchLogEntry {
@@ -210,6 +222,12 @@ export interface ExternalPoetCandidate {
   rightsStatus: RightsStatus;
   rightsNote: string;
   license?: string;
+  portraitUrl?: string | null;
+  portraitThumbUrl?: string | null;
+  portraitSourceName?: string | null;
+  portraitSourceUrl?: string | null;
+  portraitLicense?: string | null;
+  portraitStatus?: 'existing' | 'fetched' | 'pending_verification' | 'not_found' | 'needs_review' | 'unavailable_rights';
 }
 
 export interface ExternalPoemCandidate {

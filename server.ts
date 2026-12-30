@@ -108,6 +108,21 @@ import {
   handleRelinkPoemsRequest,
 } from './functions/_shared/poets/handlers.ts';
 import {
+  handleEncyclopediaDiscoverRequest,
+  handleEncyclopediaImportOneRequest,
+  handleEncyclopediaJobsRequest,
+  handleEncyclopediaJobStepRequest,
+  handleEncyclopediaReconcileRequest,
+  handleEncyclopediaSearchRequest,
+  handleEncyclopediaStatsRequest,
+  handleFiguresManageItemRequest,
+  handleFiguresManageListOrCreateRequest,
+  handlePortraitImportRequest,
+  handlePortraitSearchRequest,
+  handlePublicFigureDetailRequest,
+  handlePublicFiguresListRequest,
+} from './functions/_shared/encyclopedia/handlers.ts';
+import {
   handleEditorialStudioBatchesRequest,
   handleEditorialStudioBatchItemActionRequest,
   handleEditorialStudioBatchRunRequest,
@@ -1381,6 +1396,139 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر تحميل صفحة الشاعر.' });
+    }
+  });
+
+  /* ==========================================================================
+   * UNIFIED FIGURES ENCYCLOPEDIA (الشخصيات), DISCOVERY & SMART PORTRAIT ENGINE
+   * ========================================================================== */
+  app.get('/api/figures', async (req, res) => {
+    try {
+      const webRes = await handlePublicFiguresListRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل موسوعة الشخصيات.' });
+    }
+  });
+
+  app.all('/api/figures/manage', async (req, res) => {
+    try {
+      const webRes = await handleFiguresManageListOrCreateRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة ملفات الشخصيات.' });
+    }
+  });
+
+  app.all('/api/figures/manage/:id', async (req, res) => {
+    try {
+      const webRes = await handleFiguresManageItemRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث أو حذف ملف الشخصية.' });
+    }
+  });
+
+  // Public single figure detail (must remain AFTER /api/figures/manage*)
+  app.get('/api/figures/:slug', async (req, res) => {
+    try {
+      const webRes = await handlePublicFigureDetailRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.slug
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل صفحة الشخصية.' });
+    }
+  });
+
+  app.get('/api/encyclopedia/stats', async (req, res) => {
+    try {
+      const webRes = await handleEncyclopediaStatsRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر حساب إحصاءات الموسوعة.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/discover', async (req, res) => {
+    try {
+      const webRes = await handleEncyclopediaDiscoverRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تنفيذ الاكتشاف التلقائي.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/search', async (req, res) => {
+    try {
+      const webRes = await handleEncyclopediaSearchRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر البحث في الموسوعة.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/import-one', async (req, res) => {
+    try {
+      const webRes = await handleEncyclopediaImportOneRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر استيراد الملف.' });
+    }
+  });
+
+  app.all('/api/encyclopedia/jobs', async (req, res) => {
+    try {
+      const webRes = await handleEncyclopediaJobsRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة مهام الاستيراد الجماعي.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/jobs/:id/step', async (req, res) => {
+    try {
+      const webRes = await handleEncyclopediaJobStepRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت متابعة مهمة الاستيراد.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/portrait/search', async (req, res) => {
+    try {
+      const webRes = await handlePortraitSearchRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر البحث التلقائي عن الصورة.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/portrait/import', async (req, res) => {
+    try {
+      const webRes = await handlePortraitImportRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر استيراد الصورة وربطها بالملف.' });
+    }
+  });
+
+  app.post('/api/encyclopedia/reconcile', async (req, res) => {
+    try {
+      const webRes = await handleEncyclopediaReconcileRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت مطابقة وربط الملفات الموحّدة.' });
     }
   });
 

@@ -15,6 +15,7 @@ export type SiteControlId =
   | 'poetry'
   | 'iraqi_poetry'
   | 'poets'
+  | 'figures'
   | 'podcasts'
   | 'audio'
   | 'videos'
@@ -120,9 +121,19 @@ export const SITE_CONTROL_ITEMS: readonly SiteControlDefinition[] = [
   {
     id: 'poets',
     label: 'موسوعة الشعراء',
-    description: 'القسم المستقل لموسوعة شعراء العرب والعراق /poets وصفحاتهم /poet/:slug (منفصل تماماً عن الشخصيات).',
+    description: 'القسم المستقل لموسوعة شعراء العرب والعراق والعالم /poets وصفحاتهم /poet/:slug.',
     group: 'main',
     routes: ['/poets', '/poet'],
+    hasSection: true,
+    defaultSectionEnabled: true,
+    defaultButtonVisible: true,
+  },
+  {
+    id: 'figures',
+    label: 'موسوعة الشخصيات',
+    description: 'الموسوعة الشاملة للشخصيات العراقية والعربية والعالمية /figures وصفحاتهم /figure/:slug.',
+    group: 'main',
+    routes: ['/figures', '/figure'],
     hasSection: true,
     defaultSectionEnabled: true,
     defaultButtonVisible: true,

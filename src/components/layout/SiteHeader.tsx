@@ -291,6 +291,12 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
                   <span>الشعراء</span>
                 </NavLink>
               )}
+              {showButton('figures') && (
+                <NavLink to="/figures" onClick={onClose} className={linkClass}>
+                  <UserRound className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />
+                  <span>الشخصيات</span>
+                </NavLink>
+              )}
               {showButton('authors') && (
                 <NavLink to="/authors" onClick={onClose} className={linkClass}>
                   <Users className="w-[18px] h-[18px] shrink-0" strokeWidth={1.9} />

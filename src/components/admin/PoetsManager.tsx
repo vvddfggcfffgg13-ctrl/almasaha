@@ -45,6 +45,8 @@ import {
   type PoetStatus,
   type RightsStatus,
 } from '../../lib/poetsConfig';
+import { PORTRAIT_STATUS_META } from '../../lib/figuresConfig';
+import { PortraitAutoFinder } from './PortraitAutoFinder';
 
 const STATUS_LABELS: Record<PoetStatus, string> = {
   draft: 'مسودة',
@@ -771,51 +773,76 @@ export const PoetsManager: React.FC = () => {
             <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
               {candidates.map((c) => {
                 const rights = RIGHTS_STATUS_META[c.rightsStatus];
+                const portraitMeta = c.portraitStatus ? PORTRAIT_STATUS_META[c.portraitStatus] : null;
+                const previewImg = c.portraitThumbUrl || c.portraitUrl || null;
                 return (
-                  <div key={`${c.source}-${c.sourceRef}`} className="p-4 space-y-2">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="font-bold text-sm text-ink">{c.fullName}</h3>
-                          {c.englishName && (
-                            <span className="text-[11px] text-ink-muted" dir="ltr">
-                              ({c.englishName})
-                            </span>
-                          )}
-                          {c.matchTier && (
-                            <span className="px-1.5 py-0.5 text-[10px] font-bold border border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
-                              {c.matchTier === 'exact' ? 'مطابقة تامة' : `مطابقة قوية (${Math.round((c.matchScore ?? 0.9) * 100)}%)`}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-ink-muted">
-                          {[c.sourceLabel, c.era, c.country].filter(Boolean).join(' · ')}
-                        </p>
+                  <div key={`${c.source}-${c.sourceRef}`} className="p-4 flex gap-3 items-start">
+                    {previewImg ? (
+                      <img
+                        src={previewImg}
+                        alt={c.fullName}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="w-14 h-16 object-cover object-top bg-canvas hairline shrink-0"
+                      />
+                    ) : (
+                      <div className="w-14 h-16 bg-surface-subtle hairline flex items-center justify-center font-display text-lg text-ink-muted shrink-0">
+                        {(c.fullName || 'ش').slice(0, 1)}
                       </div>
-                      <button
-                        type="button"
-                        disabled={busyId === c.sourceRef || Boolean(c.duplicateMatch?.exact)}
-                        onClick={() => void handleImportCandidate(c)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-accent text-white hover:opacity-95 disabled:opacity-45 cursor-pointer"
-                      >
-                        {busyId === c.sourceRef ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Plus className="w-3.5 h-3.5" />
+                    )}
+                    <div className="flex-1 min-w-0 space-y-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-bold text-sm text-ink">{c.fullName}</h3>
+                            {c.englishName && (
+                              <span className="text-[11px] text-ink-muted" dir="ltr">
+                                ({c.englishName})
+                              </span>
+                            )}
+                            {c.matchTier && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-bold border border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
+                                {c.matchTier === 'exact' ? 'مطابقة تامة' : `مطابقة قوية (${Math.round((c.matchScore ?? 0.9) * 100)}%)`}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-ink-muted">
+                            {[c.sourceLabel, c.era, c.country].filter(Boolean).join(' · ')}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyId === c.sourceRef || Boolean(c.duplicateMatch?.exact)}
+                          onClick={() => void handleImportCandidate(c)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-accent text-white hover:opacity-95 disabled:opacity-45 cursor-pointer"
+                        >
+                          {busyId === c.sourceRef ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5" />
+                          )}
+                          <span>{c.duplicateMatch?.exact ? 'مسجّل مسبقاً' : 'استيراد كمسودة'}</span>
+                        </button>
+                      </div>
+                      <p className="text-xs text-ink-secondary leading-relaxed line-clamp-3">
+                        {c.shortBio || c.literaryBiography}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                        <span className={`px-2 py-0.5 border ${rights.tone}`}>{rights.label}</span>
+                        {portraitMeta && (
+                          <span className={`px-2 py-0.5 ${portraitMeta.toneClass}`}>
+                            صورة: {portraitMeta.label}
+                          </span>
                         )}
-                        <span>{c.duplicateMatch?.exact ? 'مسجّل مسبقاً' : 'استيراد كمسودة'}</span>
-                      </button>
-                    </div>
-                    <p className="text-xs text-ink-secondary leading-relaxed line-clamp-3">
-                      {c.shortBio || c.literaryBiography}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2 text-[10px]">
-                      <span className={`px-2 py-0.5 border ${rights.tone}`}>{rights.label}</span>
-                      {c.duplicateMatch && !c.duplicateMatch.exact && (
-                        <span className="px-2 py-0.5 border border-amber-300 text-amber-800 bg-amber-50">
-                          تشابه محتمل مع: {c.duplicateMatch.poet.full_name} ({Math.round(c.duplicateMatch.score * 100)}%)
-                        </span>
-                      )}
+                        {c.portraitSourceName && (
+                          <span className="text-ink-muted">المصدر: {c.portraitSourceName}</span>
+                        )}
+                        {c.duplicateMatch && !c.duplicateMatch.exact && (
+                          <span className="px-2 py-0.5 border border-amber-300 text-amber-800 bg-amber-50">
+                            تشابه محتمل مع: {c.duplicateMatch.poet.full_name} ({Math.round(c.duplicateMatch.score * 100)}%)
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -1036,6 +1063,26 @@ export const PoetsManager: React.FC = () => {
               </select>
             </div>
           </div>
+
+          {/* Smart Real-Image Auto Finder */}
+          <PortraitAutoFinder
+            name={formName}
+            englishName={formEnglishName}
+            role="شاعر"
+            country={formCountry}
+            subjectType="poet"
+            subjectId={editingId || undefined}
+            currentAvatarUrl={formAvatarUrl}
+            onSelectPortrait={(res) => {
+              setFormAvatarUrl(res.avatarUrl);
+              toast(
+                res.portraitStatus === 'fetched'
+                  ? 'تم جلب وربط صورة الشاعر الحقيقية في مكتبة الوسائط.'
+                  : 'تم ربط رابط الصورة الموثّقة بحالة «بانتظار التحقق» — يرجى المراجعة أو الحفظ في التخزين.',
+                'success'
+              );
+            }}
+          />
 
           {/* Portrait Upload / Trusted HTTPS Import */}
           <div className="p-3.5 bg-surface-subtle border border-[var(--border-hairline)] space-y-3">

@@ -91,20 +91,37 @@ export function PoetProfilePage() {
 
       {/* Editorial Header */}
       <header className="border-b border-[var(--border-hairline)] pb-8 flex flex-col sm:flex-row items-start gap-6">
-        {poet.avatar_url ? (
-          <img
-            src={poet.avatar_url}
-            alt={poet.full_name}
-            referrerPolicy="no-referrer"
-            className="w-24 h-24 rounded-full object-cover shrink-0 hairline bg-surface-subtle"
-          />
-        ) : (
-          <div className="w-24 h-24 rounded-full shrink-0 bg-surface-subtle hairline flex items-center justify-center font-display text-3xl text-ink">
-            {poet.full_name.slice(0, 1)}
-          </div>
-        )}
+        <div className="shrink-0 space-y-1.5">
+          {poet.avatar_url ? (
+            <img
+              src={poet.avatar_url}
+              alt={poet.full_name}
+              referrerPolicy="no-referrer"
+              className="w-24 h-24 rounded-full object-cover hairline bg-surface-subtle"
+            />
+          ) : (
+            <div className="w-24 h-24 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-3xl text-ink">
+              {poet.full_name.slice(0, 1)}
+            </div>
+          )}
+          {poet.avatar_url && poet.portrait_source_name && (
+            <p className="text-[10px] text-ink-muted max-w-[120px] leading-snug">
+              المصدر: {poet.portrait_source_name}
+            </p>
+          )}
+        </div>
         <div className="space-y-3 min-w-0">
-          <p className="text-[11px] font-semibold tracking-wider text-accent">موسوعة الشعراء</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] font-semibold tracking-wider text-accent">موسوعة الشعراء</p>
+            {poet.linked_figure_slug && (
+              <Link
+                to={`/figure/${encodeURIComponent(poet.linked_figure_slug)}`}
+                className="text-[11px] font-semibold text-accent hover:underline"
+              >
+                الملف الشامل في الشخصيات ←
+              </Link>
+            )}
+          </div>
           <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">
             {poet.full_name}
           </h1>

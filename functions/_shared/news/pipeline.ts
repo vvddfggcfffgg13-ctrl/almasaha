@@ -604,7 +604,7 @@ export async function runNewsPipeline(opts: {
     );
   }
 
-  let cycleStats: Record<string, number> | null = null;
+  let cycleStats: Record<string, unknown> | null = null;
   try {
     const queue = await readNewsQueue(env, authCtx);
     let logs = queue.logs;
@@ -700,6 +700,10 @@ export async function runNewsPipeline(opts: {
     let backfilledVideos = 0;
     let backfillNoMatch = 0;
     let searchFallbackStatus = 'unconfigured';
+    let diagCfConfigured = false;
+    let diagGeminiTotal = 0;
+    let diagGeminiHealthy = 0;
+    let diagGeminiCooling = 0;
     const errorMessages: string[] = [];
     const pushErr = (msg: string) => {
       if (errorMessages.length < 6) errorMessages.push(msg.slice(0, 160));
@@ -1231,7 +1235,7 @@ export async function runNewsPipeline(opts: {
      * ========================================================================== */
     if (!leaseLost && (mode === 'full' || mode === 'process_ai' || mode === 'retry_queue')) {
       const chain = config.ai.enabled
-        ? await resolveNewsGeminiCredentialChain(env, authCtx, { nowMs }).catch(() => null)
+        ? await resolveNewsGeminiCredentialChain(env, authCtx, { nowMs, includeCooldown: true }).catch(() => null)
         : null;
       const unifiedChain = config.ai.enabled
         ? await resolveCredentialChain(env, authCtx, { taskKey: 'news' }).catch(() => null)
@@ -1275,8 +1279,13 @@ export async function runNewsPipeline(opts: {
       const allowCrossFallback = routing?.autoFallback !== false;
       const hasAnyGeminiKey = mergedGeminiKeys.length > 0;
       const availableGeminiKeys = mergedGeminiKeys.filter((k) => !k.inCooldown);
+      const coolingGeminiKeys = mergedGeminiKeys.filter((k) => k.inCooldown);
       const hasHealthyGemini = availableGeminiKeys.length > 0;
       const hasAnyAiProvider = hasAnyGeminiKey || cfCfg.configured;
+      diagCfConfigured = cfCfg.configured;
+      diagGeminiTotal = mergedGeminiKeys.length;
+      diagGeminiHealthy = availableGeminiKeys.length;
+      diagGeminiCooling = coolingGeminiKeys.length;
 
       // Safe stuck-job recovery: restore timed-out, expired, stale-lease, or transiently failed items
       // back into active eligibility WITHOUT resetting aiProcessed items or deleting anything.
@@ -1356,7 +1365,7 @@ export async function runNewsPipeline(opts: {
         });
       } else if (!hasAnyAiProvider && pendingCandidates.some((c) => !c.aiProcessed)) {
         const msg =
-          'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو Cloudflare Workers AI). بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار.';
+          'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو Cloudflare Workers AI). أضف مفتاح GEMINI_API_KEY أو إعدادات Cloudflare Workers AI على الخادم؛ بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار.';
         errors += 1;
         pushErr(msg);
         logs = appendNewsLog(logs, { level: 'error', stage: 'ai', message: msg });
@@ -1366,6 +1375,19 @@ export async function runNewsPipeline(opts: {
             item.updatedAt = nowIso;
           }
         }
+      } else if (!hasHealthyGemini && !cfCfg.configured && coolingGeminiKeys.length > 0 && pendingCandidates.some((c) => !c.aiProcessed)) {
+        const earliestMs = coolingGeminiKeys
+          .map((k) => (k.cooldownUntil ? Date.parse(k.cooldownUntil) : NaN))
+          .filter((ms) => Number.isFinite(ms))
+          .sort((a, b) => a - b)[0];
+        const waitMin = earliestMs ? Math.max(1, Math.ceil((earliestMs - nowMs) / 60_000)) : null;
+        const msg = `جميع مفاتيح Gemini (${coolingGeminiKeys.length}) في فترة تهدئة مؤقتة${waitMin ? ` (يعود أقرب مفتاح بعد نحو ${waitMin} دقيقة)` : ''} ولا يتوفر مسار Cloudflare Workers AI حالياً. بقيت الأخبار محفوظة في قائمة الانتظار وستُستأنف تلقائياً.`;
+        logs = appendNewsLog(logs, {
+          level: 'warning',
+          stage: 'ai',
+          message: msg,
+          autoAction: 'انتظار انتهاء فترة التهدئة ثم استئناف المعالجة تلقائياً',
+        });
       } else {
         const budget = Math.max(1, config.autoPublish.maxItemsPerRun || 12);
         const allowedAutoCats = config.autoPublish.allowedAutoPublishCategories;
@@ -2353,6 +2375,9 @@ export async function runNewsPipeline(opts: {
     }
 
     phaseDurationMs = Date.now() - runStartedWallMs;
+    const safeErrorSummary = errorMessages
+      .slice(0, 3)
+      .map((m) => m.replace(/AIza[0-9A-Za-z_-]{16,}/g, '[REDACTED]').replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]'));
     cycleStats = {
       discovered,
       timeAccepted,
@@ -2364,6 +2389,13 @@ export async function runNewsPipeline(opts: {
       sentToReview,
       pendingAi: pendingAiTotal,
       errors,
+      sourcesFailed,
+      aiEnabled: config.ai.enabled,
+      cfConfigured: diagCfConfigured,
+      geminiKeysTotal: diagGeminiTotal,
+      geminiKeysHealthy: diagGeminiHealthy,
+      geminiKeysCooling: diagGeminiCooling,
+      ...(safeErrorSummary.length > 0 ? { errorSummary: safeErrorSummary } : {}),
     };
     return {
       ok: !allSourcesFailed,

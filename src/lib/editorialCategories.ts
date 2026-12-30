@@ -247,9 +247,9 @@ export const EDITORIAL_CATEGORIES: EditorialCategorySpec[] = [
   },
   {
     slug: 'iraqi-arab-figures',
-    name_ar: 'شخصيات عراقية وعربية',
-    name_en: 'Iraqi & Arab Figures',
-    description: 'سير ودراسات صحفية وتحليلات موسوعية لشخصيات عراقية وعربية مؤثرة في الأدب والشعر والفكر والسياسة والتاريخ.',
+    name_ar: 'الشخصيات',
+    name_en: 'Figures',
+    description: 'سير ودراسات صحفية وموسوعية لشخصيات عراقية وعربية وعالمية مؤثرة في الأدب والشعر والفكر والعلوم والسياسة والتاريخ والفنون.',
     display_order: 17,
     icon: 'user-round',
     accentTextClass: 'text-amber-900 dark:text-amber-200',

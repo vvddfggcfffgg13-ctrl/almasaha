@@ -38,6 +38,7 @@ import {
   TrendingUp,
   Upload,
   UserCheck,
+  UserRound,
   Users,
   Video,
   X,
@@ -126,6 +127,11 @@ import { VideosManager } from '../components/admin/VideosManager';
 const PoetsManager = React.lazy(() =>
   import('../components/admin/PoetsManager').then((m) => ({ default: m.PoetsManager }))
 );
+const FiguresEncyclopediaManager = React.lazy(() =>
+  import('../components/admin/FiguresEncyclopediaManager').then((m) => ({
+    default: m.FiguresEncyclopediaManager,
+  }))
+);
 import { HomepageMediaSettingsPanel } from '../components/admin/HomepageMediaSettingsPanel';
 import { DEFAULT_HOMEPAGE_MEDIA_SETTINGS } from '../lib/homepageMediaSettings';
 import { ContentFilterBar } from '../components/admin/ContentFilterBar';
@@ -211,6 +217,7 @@ type AdminTab =
   | 'videos-drafts'
   | 'categories'
   | 'poets'
+  | 'figures'
   | 'authors'
   | 'editorial-board'
   | 'users'
@@ -249,6 +256,7 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'videos-drafts',
   'categories',
   'poets',
+  'figures',
   'authors',
   'editorial-board',
   'users',
@@ -1543,6 +1551,7 @@ export function AdminDashboard() {
     },
     { id: 'categories', label: 'الأقسام', icon: FolderKanban, group: 'structure', adminOnly: true },
     { id: 'poets', label: 'الشعراء', icon: Feather, group: 'structure', staffOnly: true },
+    { id: 'figures', label: 'الشخصيات', icon: UserRound, group: 'structure', staffOnly: true },
     { id: 'authors', label: 'الكتّاب', icon: Users, group: 'structure', adminOnly: true },
     { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, group: 'structure', adminOnly: true },
     { id: 'users', label: 'المستخدمون', icon: ShieldCheck, group: 'members', adminOnly: true },
@@ -3007,7 +3016,7 @@ export function AdminDashboard() {
                               }
                               if (result.added > 0) {
                                 toast(
-                                  `تمت إضافة ${result.added} مقالاً من ملف «شخصيات عراقية وعربية» كمسودات للمراجعة${
+                                  `تمت إضافة ${result.added} مقالاً من ملف «الشخصيات» كمسودات للمراجعة${
                                     result.skipped > 0 ? ` (تم تخطي ${result.skipped})` : ''
                                   }.`,
                                   'success'
@@ -3015,7 +3024,7 @@ export function AdminDashboard() {
                                 await loadData();
                               } else if (result.missingCategories.length > 0 && result.failed === 0) {
                                 toast(
-                                  'قسم «شخصيات عراقية وعربية» غير مفعّل بعد في قاعدة البيانات؛ فعّله من تبويب الأقسام (زر تجهيز الأقسام) أو شغّل الترحيل 007 ثم أعد الاستيراد.',
+                                  'قسم «الشخصيات» (iraqi-arab-figures) غير مفعّل بعد في قاعدة البيانات؛ فعّله من تبويب الأقسام (زر تجهيز الأقسام) أو شغّل الترحيل 007 ثم أعد الاستيراد.',
                                   'error'
                                 );
                               } else if (result.failed > 0) {
@@ -3024,11 +3033,11 @@ export function AdminDashboard() {
                                   'error'
                                 );
                               } else {
-                                toast('جميع مقالات ملف «شخصيات عراقية وعربية» موجودة مسبقاً وأُخفيت بطاقة الاستيراد.', 'info');
+                                toast('جميع مقالات ملف «الشخصيات» موجودة مسبقاً وأُخفيت بطاقة الاستيراد.', 'info');
                               }
                             } catch (err) {
                               toast(
-                                formatSupabaseError(err, 'تعذّر استيراد ملف الشخصيات العراقية والعربية.'),
+                                formatSupabaseError(err, 'تعذّر استيراد ملف الشخصيات.'),
                                 'error'
                               );
                             } finally {
@@ -4234,6 +4243,12 @@ export function AdminDashboard() {
               fallback={<AdminListSkeleton rows={4} />}
             >
               <PoetsManager />
+            </React.Suspense>
+          ) : effectiveTab === 'figures' ? (
+            <React.Suspense
+              fallback={<AdminListSkeleton rows={4} />}
+            >
+              <FiguresEncyclopediaManager />
             </React.Suspense>
           ) : (
             /* 11. إعدادات المجلة والتواصل والصفحات الرسمية + النشرة البريدية */

@@ -443,7 +443,7 @@ export interface FounderMediaLibraryItem {
   height?: number;
   approvalStatus: 'draft' | 'approved' | 'archived';
   linkedContentId?: string;
-  linkedContentType?: 'article' | 'poem' | 'news' | 'batch_item';
+  linkedContentType?: 'article' | 'poem' | 'news' | 'batch_item' | 'poet' | 'figure';
   linkedContentTitle?: string;
   contentHash?: string; // SHA-256 hex digest for deduplication
   storagePath?: string; // Verified Supabase Storage object path when truly imported

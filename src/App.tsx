@@ -18,6 +18,8 @@ import { PoetryPage } from './pages/PoetryPage';
 import { IraqiPoetryPage } from './pages/IraqiPoetryPage';
 import { PoetsPage } from './pages/PoetsPage';
 import { PoetProfilePage } from './pages/PoetProfilePage';
+import { FiguresPage } from './pages/FiguresPage';
+import { FigureProfilePage } from './pages/FigureProfilePage';
 import { SubmitPoemPage } from './pages/SubmitPoemPage';
 import { AuthorsPage } from './pages/AuthorsPage';
 import { AuthorProfilePage } from './pages/AuthorProfilePage';
@@ -124,6 +126,22 @@ export default function App() {
                           element={
                             <SectionGuard controlId="poets" sectionName="موسوعة الشعراء">
                               <PoetProfilePage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/figures"
+                          element={
+                            <SectionGuard controlId="figures" sectionName="موسوعة الشخصيات">
+                              <FiguresPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/figure/:slug"
+                          element={
+                            <SectionGuard controlId="figures" sectionName="موسوعة الشخصيات">
+                              <FigureProfilePage />
                             </SectionGuard>
                           }
                         />

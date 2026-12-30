@@ -241,20 +241,38 @@ export async function getPublicPoetBySlug(
     const poet = rows?.[0];
     if (!poet) return { ok: false, status: 404, error: 'الشاعر غير موجود أو لم يُنشر بعد.' };
 
-    // Fetch ONLY published poems linked to this poet
+    // Fetch ONLY published poems linked to this poet + optional unified figure slug (Migration 014)
     let poems: PublishedPoemsSummary[] = [];
-    try {
-      const poemsRes = await fetch(
-        `${cfg.url}/rest/v1/articles?poet_id=eq.${encodeURIComponent(poet.id)}&kind=eq.poem&status=eq.published&is_visible=eq.true&select=id,slug,title,subtitle,excerpt,poetry_type,published_at,cover_image_url&order=published_at.desc.nullslast&limit=100`,
-        { method: 'GET', headers: buildHeaders(env) }
-      );
-      if (poemsRes.ok) {
-        const rowsPoems = (await poemsRes.json()) as PublishedPoemsSummary[];
-        poems = Array.isArray(rowsPoems) ? rowsPoems : [];
-      }
-    } catch {
-      poems = [];
-    }
+    await Promise.all([
+      (async () => {
+        try {
+          const poemsRes = await fetch(
+            `${cfg.url}/rest/v1/articles?poet_id=eq.${encodeURIComponent(poet.id)}&kind=eq.poem&status=eq.published&is_visible=eq.true&select=id,slug,title,subtitle,excerpt,poetry_type,published_at,cover_image_url&order=published_at.desc.nullslast&limit=100`,
+            { method: 'GET', headers: buildHeaders(env) }
+          );
+          if (poemsRes.ok) {
+            const rowsPoems = (await poemsRes.json()) as PublishedPoemsSummary[];
+            poems = Array.isArray(rowsPoems) ? rowsPoems : [];
+          }
+        } catch {
+          poems = [];
+        }
+      })(),
+      (async () => {
+        try {
+          const figRes = await fetch(
+            `${cfg.url}/rest/v1/figures?poet_id=eq.${encodeURIComponent(poet.id)}&status=eq.published&select=slug&limit=1`,
+            { method: 'GET', headers: buildHeaders(env) }
+          );
+          if (figRes.ok) {
+            const figRows = (await figRes.json()) as Array<{ slug: string }>;
+            if (figRows?.[0]?.slug) poet.linked_figure_slug = figRows[0].slug;
+          }
+        } catch {
+          // Ignore if Migration 014 not yet applied
+        }
+      })(),
+    ]);
 
     return { ok: true, poet, poems };
   } catch {
@@ -320,7 +338,27 @@ export interface CreatePoetInput {
   rights_status?: RightsStatus;
   rights_note?: string | null;
   verified?: boolean;
+  // Optional Migration 014 fields (gracefully stripped if running on 013-only DB)
+  origin_scope?: 'iraqi' | 'arab' | 'global';
+  figure_id?: string | null;
+  portrait_status?: 'existing' | 'fetched' | 'pending_verification' | 'not_found' | 'needs_review' | 'unavailable_rights';
+  portrait_source_name?: string | null;
+  portrait_source_url?: string | null;
+  portrait_license?: string | null;
+  portrait_library_id?: string | null;
+  last_synced_at?: string | null;
 }
+
+const MIGRATION_014_POET_COLUMNS = [
+  'origin_scope',
+  'figure_id',
+  'portrait_status',
+  'portrait_source_name',
+  'portrait_source_url',
+  'portrait_license',
+  'portrait_library_id',
+  'last_synced_at',
+] as const;
 
 export async function createPoetRecord(
   env: AiRuntimeEnv,
@@ -363,6 +401,14 @@ export async function createPoetRecord(
     rights_note: input.rights_note || null,
     verified: Boolean(input.verified),
     created_by: vaultAuth.userId,
+    ...(input.origin_scope ? { origin_scope: input.origin_scope } : {}),
+    ...(input.figure_id !== undefined ? { figure_id: input.figure_id } : {}),
+    ...(input.portrait_status ? { portrait_status: input.portrait_status } : {}),
+    ...(input.portrait_source_name !== undefined ? { portrait_source_name: input.portrait_source_name } : {}),
+    ...(input.portrait_source_url !== undefined ? { portrait_source_url: input.portrait_source_url } : {}),
+    ...(input.portrait_license !== undefined ? { portrait_license: input.portrait_license } : {}),
+    ...(input.portrait_library_id !== undefined ? { portrait_library_id: input.portrait_library_id } : {}),
+    ...(input.last_synced_at !== undefined ? { last_synced_at: input.last_synced_at } : {}),
   };
 
   try {
@@ -373,9 +419,12 @@ export async function createPoetRecord(
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
-      // Graceful fallback if english_name column not yet added on older migration 013 install
-      if (isMissingColumnError(res.status, txt) && txt.includes('english_name')) {
-        delete payload.english_name;
+      // Graceful fallback if optional columns (Migration 014 or english_name) are missing on older schema
+      if (isMissingColumnError(res.status, txt)) {
+        if (txt.includes('english_name')) delete payload.english_name;
+        for (const col of MIGRATION_014_POET_COLUMNS) {
+          if (col in payload) delete payload[col];
+        }
         res = await fetch(`${cfg.url}/rest/v1/poets`, {
           method: 'POST',
           headers: { ...buildHeaders(env, vaultAuth), Prefer: 'return=representation' },
@@ -442,20 +491,40 @@ export async function updatePoetRecord(
     'rights_status',
     'rights_note',
     'verified',
+    ...MIGRATION_014_POET_COLUMNS,
   ];
   for (const f of fields) {
     if (patch[f] !== undefined) safe[f] = patch[f];
   }
 
   try {
-    const res = await fetch(`${cfg.url}/rest/v1/poets?id=eq.${encodeURIComponent(id)}`, {
+    let res = await fetch(`${cfg.url}/rest/v1/poets?id=eq.${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { ...buildHeaders(env, vaultAuth), Prefer: 'return=representation' },
       body: JSON.stringify(safe),
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
-      return { ok: false, status: res.status, error: `تعذّر تحديث ملف الشاعر (${res.status}). ${txt.slice(0, 120)}`.trim() };
+      if (isMissingColumnError(res.status, txt)) {
+        let stripped = false;
+        for (const col of MIGRATION_014_POET_COLUMNS) {
+          if (col in safe) {
+            delete safe[col];
+            stripped = true;
+          }
+        }
+        if (stripped) {
+          res = await fetch(`${cfg.url}/rest/v1/poets?id=eq.${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            headers: { ...buildHeaders(env, vaultAuth), Prefer: 'return=representation' },
+            body: JSON.stringify(safe),
+          });
+        }
+      }
+      if (!res.ok) {
+        const txtErr = await res.text().catch(() => txt);
+        return { ok: false, status: res.status, error: `تعذّر تحديث ملف الشاعر (${res.status}). ${txtErr.slice(0, 120)}`.trim() };
+      }
     }
     const rows = (await res.json()) as PoetRecord[];
     if (!rows[0]) return { ok: false, status: 404, error: 'ملف الشاعر غير موجود.' };

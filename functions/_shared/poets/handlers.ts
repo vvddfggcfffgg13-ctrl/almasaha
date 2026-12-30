@@ -22,6 +22,7 @@ import {
   probeAldiwanAccess,
   searchWikipediaArabicPoets,
 } from './aldiwan.ts';
+import { searchRealPortraits } from '../encyclopedia/portraitEngine.ts';
 import {
   createPoemBatch,
   createPoetBatch,
@@ -161,15 +162,56 @@ export async function handlePoetsSearchRequest(
   const existingRes = await listStaffPoets(env, vaultAuth);
   const existingPoets = existingRes.ok ? existingRes.poets : [];
 
-  const enrichedCandidates = (wikiRes.candidates || []).map((c) => {
-    const dup = matchPoetDuplicate(c.fullName, existingPoets);
-    return {
-      ...c,
-      duplicateMatch: dup.matched
-        ? { exact: dup.exact, score: Number(dup.score.toFixed(2)), poet: dup.matched }
-        : null,
-    };
-  });
+  const enrichedCandidates = await Promise.all(
+    (wikiRes.candidates || []).map(async (c) => {
+      const dup = matchPoetDuplicate(c.fullName, existingPoets);
+      let portraitUrl: string | null = null;
+      let portraitThumbUrl: string | null = null;
+      let portraitSourceName: string | null = null;
+      let portraitSourceUrl: string | null = null;
+      let portraitLicense: string | null = null;
+      let portraitStatus: 'pending_verification' | 'not_found' | 'needs_review' | 'unavailable_rights' = 'not_found';
+
+      try {
+        const pRes = await searchRealPortraits({
+          name: c.fullName,
+          englishName: c.englishName,
+          role: 'شاعر',
+          country: c.country,
+          wikiArTitle: c.fullName,
+          fastOnly: true,
+          limit: 1,
+          env: env as Record<string, string | undefined>,
+        });
+        if (pRes.bestCandidate) {
+          portraitUrl = pRes.bestCandidate.url;
+          portraitThumbUrl = pRes.bestCandidate.thumbUrl;
+          portraitSourceName = pRes.bestCandidate.sourceName;
+          portraitSourceUrl = pRes.bestCandidate.originalPageUrl || null;
+          portraitLicense = pRes.bestCandidate.license;
+          portraitStatus =
+            pRes.portraitStatus === 'existing' || pRes.portraitStatus === 'fetched'
+              ? 'pending_verification'
+              : pRes.portraitStatus;
+        }
+      } catch {
+        // Keep honest not_found fallback
+      }
+
+      return {
+        ...c,
+        portraitUrl,
+        portraitThumbUrl,
+        portraitSourceName,
+        portraitSourceUrl,
+        portraitLicense,
+        portraitStatus,
+        duplicateMatch: dup.matched
+          ? { exact: dup.exact, score: Number(dup.score.toFixed(2)), poet: dup.matched }
+          : null,
+      };
+    })
+  );
 
   return json({
     ok: true,
