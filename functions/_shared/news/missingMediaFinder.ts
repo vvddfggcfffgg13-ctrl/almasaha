@@ -1105,7 +1105,16 @@ export async function findMissingMediaForNewsItem(
       );
 
       const scored: Array<{ cand: (typeof searchRes.results)[number]; verdict: MediaMatchVerdict }> = [];
+      let skippedUnverifiedRights = 0;
       for (const cand of searchRes.results) {
+        if (
+          cand.provider === 'pinterest' ||
+          cand.rightsCategory === 'rights_unclear' ||
+          cand.editorialVerificationStatus === 'needs_rights_review'
+        ) {
+          skippedUnverifiedRights += 1;
+          continue;
+        }
         const verdict = evaluateMediaEventMatch(
           {
             url: cand.url,
@@ -1121,6 +1130,11 @@ export async function findMissingMediaForNewsItem(
         if (verdict.accepted) {
           scored.push({ cand, verdict });
         }
+      }
+      if (skippedUnverifiedRights > 0) {
+        warnings.push(
+          `تم استبعاد ${skippedUnverifiedRights} نتيجة غير موثّقة الحقوق (مثل Pinterest) من التعيين التلقائي للغلاف؛ تبقى متاحة كمرجع بصري للمراجعة اليدوية داخل محرك الصور العالمي.`
+        );
       }
 
       scored.sort((a, b) => b.verdict.score - a.verdict.score);

@@ -31,7 +31,6 @@ import {
 import { NewsEditorialCover } from '../news/NewsEditorialCover';
 import { NewsCoverStudio } from './NewsCoverStudio';
 import { NewsFullEditorModal } from './NewsFullEditorModal';
-import { NewsOpenRouterSettingsCard } from './NewsOpenRouterSettingsCard';
 import { sanitizeNewsPlainText } from '../../lib/newsMediaSanitizer';
 import {
   formatIraqDisplay,
@@ -1060,25 +1059,28 @@ export function NewsroomPanel() {
               type="button"
               onClick={() => void handleRunPipeline('ingest_only')}
               disabled={busyKey !== null}
-              className="px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
             >
-              جلب من المصادر فقط
+              {busyKey === 'run-ingest_only' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>جلب من المصادر فقط</span>
             </button>
             <button
               type="button"
               onClick={() => void handleQueueAction('run_process_ai')}
               disabled={busyKey !== null}
-              className="px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
             >
-              تشغيل المعالجة الذكية
+              {busyKey === 'q-run_process_ai' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>تشغيل المعالجة الذكية</span>
             </button>
             <button
               type="button"
               onClick={() => void handleQueueAction('publish_ready')}
               disabled={busyKey !== null}
-              className="px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border border-emerald-600/60 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/70 cursor-pointer disabled:opacity-50"
             >
-              نشر الأخبار الجاهزة المؤهلة
+              {busyKey === 'q-publish_ready' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>نشر الأخبار الجاهزة المؤهلة</span>
             </button>
             <button
               type="button"
@@ -1112,7 +1114,7 @@ export function NewsroomPanel() {
             </div>
             {publishedItems.length === 0 ? (
               <p className="text-xs text-ink-muted py-4">
-                لا توجد أخبار منشورة حالياً. تأكد من تفعيل المصادر وإعداد مفتاح Gemini أو OpenRouter.
+                لا توجد أخبار منشورة حالياً. تأكد من تفعيل المصادر وإعداد مفتاح Gemini أو Cloudflare Workers AI.
               </p>
             ) : (
               <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface">
@@ -1843,8 +1845,6 @@ export function NewsroomPanel() {
             )}
           </section>
 
-          {/* OpenRouter Settings (Preserved Intact) */}
-          <NewsOpenRouterSettingsCard onToast={toast} onUpdated={() => void loadOverview(true)} />
         </div>
       )}
 

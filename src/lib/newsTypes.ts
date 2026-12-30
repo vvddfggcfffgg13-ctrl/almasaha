@@ -779,71 +779,9 @@ export interface NewsLogEntry {
   autoAction?: string;
 }
 
-export type NewsAiKeySource = 'vault' | 'env_news' | 'env_gemini' | 'openrouter_vault' | 'env_openrouter' | 'none';
+export type NewsAiKeySource = 'vault' | 'env_news' | 'env_gemini' | 'env' | 'none';
 
 export type NewsApiKeyStatus = 'untested' | 'active' | 'invalid' | 'quota_exceeded' | 'cooldown' | 'error';
-
-export type NewsOpenRouterPriority = 'gemini_only' | 'gemini_first' | 'openrouter_first';
-
-export type NewsOpenRouterTaskId =
-  | 'editing'
-  | 'summarizing'
-  | 'rewriting'
-  | 'proofreading'
-  | 'dedup_similarity'
-  | 'quality_check';
-
-export const NEWS_OPENROUTER_TASKS: ReadonlyArray<{
-  id: NewsOpenRouterTaskId;
-  labelAr: string;
-  requiresJson: boolean;
-}> = [
-  { id: 'editing', labelAr: 'تحرير الأخبار', requiresJson: true },
-  { id: 'summarizing', labelAr: 'تلخيص الأخبار', requiresJson: true },
-  { id: 'rewriting', labelAr: 'إعادة الصياغة الصحفية', requiresJson: true },
-  { id: 'proofreading', labelAr: 'التدقيق اللغوي', requiresJson: false },
-  { id: 'dedup_similarity', labelAr: 'تحليل التشابه والتكرار', requiresJson: true },
-  { id: 'quality_check', labelAr: 'فحص جودة المحتوى', requiresJson: true },
-];
-
-export interface NewsOpenRouterModelInfo {
-  id: string;
-  name: string;
-  isFree: boolean;
-  contextLength: number | null;
-  supportsJsonMode: boolean;
-  promptPricePerMillion: number | null;
-  completionPricePerMillion: number | null;
-}
-
-export interface NewsOpenRouterConfigResponse {
-  enabled: boolean;
-  hasKey: boolean;
-  keySource: 'vault' | 'env' | 'none';
-  maskedKey: string | null;
-  envConfigured: boolean;
-  priority: NewsOpenRouterPriority;
-  primaryModel: string;
-  fallbackModel: string;
-  allowPaidModels: boolean;
-  dailyTokenLimit: number;
-  taskModels: Partial<Record<NewsOpenRouterTaskId, string>>;
-  lastStatus: 'untested' | 'ok' | 'error';
-  lastError: string | null;
-  lastTestedAt: string | null;
-  lastUsedAt: string | null;
-  lastUsedModel: string | null;
-  totalCalls: number;
-  totalFailures: number;
-  totalInputTokens: number;
-  totalOutputTokens: number;
-  totalTokens: number;
-  totalCostUsd: number;
-  storageBackend: 'cloudflare_kv' | 'supabase_vault' | 'server_memory';
-  encryptionReady: boolean;
-  encryptionSecretConfigured: boolean;
-  warnings: string[];
-}
 
 export interface PublicNewsApiKeyEntry {
   id: string;
@@ -956,10 +894,6 @@ export interface NewsAdminOverview {
     geminiHealthy?: boolean;
     geminiActiveKeys?: number;
     geminiCooldownKeys?: number;
-    openrouterEnabled?: boolean;
-    openrouterHealthy?: boolean;
-    openrouterPriority?: NewsOpenRouterPriority;
-    openrouterModel?: string | null;
     iraqNowIso: string;
     iraqNowDisplay: string;
     cutoffDisplay: string;

@@ -67,13 +67,13 @@ export interface CloudflareAiOutcome {
 }
 
 export interface AiTaskRoutingTarget {
-  provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare';
+  provider: 'auto' | 'gemini' | 'cloudflare';
   model?: string;
 }
 
 export interface AiRoutingPrefs {
-  defaultProvider: 'gemini' | 'openrouter' | 'cloudflare';
-  textProvider: 'gemini' | 'openrouter' | 'cloudflare' | 'auto';
+  defaultProvider: 'gemini' | 'cloudflare';
+  textProvider: 'gemini' | 'cloudflare' | 'auto';
   imageProvider: 'gemini' | 'cloudflare';
   cloudflareTextModel: string;
   cloudflareImageModel: '@cf/black-forest-labs/flux-1-schnell';
@@ -85,6 +85,7 @@ export interface AiRoutingPrefs {
     proofread?: string;
     poem?: string;
     ask?: string;
+    search?: string;
     text?: string;
     image?: string;
   };
@@ -95,6 +96,7 @@ export interface AiRoutingPrefs {
     edit_text?: AiTaskRoutingTarget;
     proofread?: AiTaskRoutingTarget;
     ask?: AiTaskRoutingTarget;
+    search?: AiTaskRoutingTarget;
     text?: AiTaskRoutingTarget;
     image?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
   };
@@ -743,13 +745,14 @@ function normalizeTaskRoutes(raw: unknown): NonNullable<AiRoutingPrefs['taskRout
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const src = raw as Record<string, unknown>;
   const out: NonNullable<AiRoutingPrefs['taskRoutes']> = {};
-  const textKeys: Array<'article' | 'news' | 'poem' | 'edit_text' | 'proofread' | 'ask' | 'text'> = [
+  const textKeys: Array<'article' | 'news' | 'poem' | 'edit_text' | 'proofread' | 'ask' | 'search' | 'text'> = [
     'article',
     'news',
     'poem',
     'edit_text',
     'proofread',
     'ask',
+    'search',
     'text',
   ];
   for (const key of textKeys) {
@@ -757,12 +760,7 @@ function normalizeTaskRoutes(raw: unknown): NonNullable<AiRoutingPrefs['taskRout
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
     const obj = entry as Record<string, unknown>;
     const provider = obj.provider;
-    if (
-      provider === 'auto' ||
-      provider === 'gemini' ||
-      provider === 'openrouter' ||
-      provider === 'cloudflare'
-    ) {
+    if (provider === 'auto' || provider === 'gemini' || provider === 'cloudflare') {
       const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim().slice(0, 160) : undefined;
       out[key] = model ? { provider, model } : { provider };
     }
@@ -784,15 +782,9 @@ function normalizeRoutingPrefs(raw: unknown): AiRoutingPrefs {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return def;
   const obj = raw as Partial<AiRoutingPrefs>;
   return {
-    defaultProvider:
-      obj.defaultProvider === 'cloudflare' || obj.defaultProvider === 'openrouter'
-        ? obj.defaultProvider
-        : 'gemini',
+    defaultProvider: obj.defaultProvider === 'cloudflare' ? 'cloudflare' : 'gemini',
     textProvider:
-      obj.textProvider === 'cloudflare' ||
-      obj.textProvider === 'openrouter' ||
-      obj.textProvider === 'gemini' ||
-      obj.textProvider === 'auto'
+      obj.textProvider === 'cloudflare' || obj.textProvider === 'gemini' || obj.textProvider === 'auto'
         ? obj.textProvider
         : 'auto',
     imageProvider: obj.imageProvider === 'gemini' ? 'gemini' : 'cloudflare',

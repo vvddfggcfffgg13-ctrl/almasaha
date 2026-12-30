@@ -1137,9 +1137,9 @@ export function GlobalImageEnginePanel({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="space-y-0.5">
                   <h3 className="text-xs font-bold text-ink flex items-center gap-1.5">
-                    <span>Pinterest — انتقال رسمي وآمن للبحث الخارجي</span>
+                    <span>Pinterest — تكامل Trial API ومرجع بصري آمن</span>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300">
-                      {pinterestHandoff.mode === 'official_api_and_handoff' ? 'واجهة API رسمية + انتقال مباشر' : 'انتقال خارجي (لا كشط غير مصرح)'}
+                      {pinterestHandoff.mode === 'official_api_and_handoff' ? 'Trial Access + انتقال مباشر (مرجع فقط)' : 'انتقال خارجي (لا كشط غير مصرح)'}
                     </span>
                   </h3>
                   <p className="text-[11px] text-ink-secondary leading-relaxed">

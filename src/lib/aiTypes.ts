@@ -1,4 +1,4 @@
-export type AiProviderId = 'gemini' | 'openrouter' | 'cloudflare';
+export type AiProviderId = 'gemini' | 'cloudflare';
 
 export type AiContentTaskType =
   | 'article'
@@ -101,6 +101,9 @@ export interface PublicAiKeyMetadata {
   enabled: boolean;
   priority: number;
   maskedKey: string;
+  maskedAccountId?: string | null;
+  hasAccountId?: boolean;
+  importSource?: 'single' | 'bulk';
   createdAt: string;
   updatedAt: string;
   lastTestedAt: string | null;
@@ -109,7 +112,32 @@ export interface PublicAiKeyMetadata {
   lastStatus: 'untested' | 'ok' | 'error' | 'quota_exceeded';
   lastErrorCode?: AiErrorCode | null;
   lastError: string | null;
+  quarantinedUntil?: string | null;
+  cooldownUntil?: string | null;
   isActive: boolean;
+}
+
+export interface BulkGeminiImportItemSummary {
+  index: number;
+  label: string;
+  maskedKey: string;
+  status: 'added' | 'added_untested' | 'duplicate' | 'invalid_format' | 'test_failed' | 'limit_reached';
+  saved: boolean;
+  enabled: boolean;
+  testStatus: 'untested' | 'ok' | 'error' | 'quota_exceeded';
+  message: string;
+}
+
+export interface BulkGeminiImportResponse {
+  ok: boolean;
+  totalDetected: number;
+  addedCount: number;
+  duplicateCount: number;
+  invalidFormatCount: number;
+  testFailedCount: number;
+  limitReachedCount: number;
+  items: BulkGeminiImportItemSummary[];
+  config: AiConfigResponse;
 }
 
 export interface AiProviderStateSummary {
@@ -182,13 +210,13 @@ export interface AiRoutingOutcome {
 }
 
 export interface AiTaskRoutingTarget {
-  provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare';
+  provider: 'auto' | 'gemini' | 'cloudflare';
   model?: string;
 }
 
 export interface AiRoutingPrefs {
-  defaultProvider: 'gemini' | 'openrouter' | 'cloudflare';
-  textProvider: 'gemini' | 'openrouter' | 'cloudflare' | 'auto';
+  defaultProvider: 'gemini' | 'cloudflare';
+  textProvider: 'gemini' | 'cloudflare' | 'auto';
   imageProvider: 'gemini' | 'cloudflare';
   cloudflareTextModel: string;
   cloudflareImageModel: '@cf/black-forest-labs/flux-1-schnell';
@@ -200,6 +228,7 @@ export interface AiRoutingPrefs {
     proofread?: string;
     poem?: string;
     ask?: string;
+    search?: string;
     text?: string;
     image?: string;
   };
@@ -210,6 +239,7 @@ export interface AiRoutingPrefs {
     edit_text?: AiTaskRoutingTarget;
     proofread?: AiTaskRoutingTarget;
     ask?: AiTaskRoutingTarget;
+    search?: AiTaskRoutingTarget;
     text?: AiTaskRoutingTarget;
     image?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
   };
@@ -278,28 +308,6 @@ export interface AiProviderCounterBucket {
   lastErrorSummary: string | null;
 }
 
-export interface AiOfficialOpenRouterQuota {
-  available: boolean;
-  source: 'official';
-  checkedAt: string;
-  reasonAr: string | null;
-  keyLabel?: string | null;
-  usageUsd?: number | null;
-  usageDailyUsd?: number | null;
-  usageWeeklyUsd?: number | null;
-  usageMonthlyUsd?: number | null;
-  limitUsd?: number | null;
-  limitRemainingUsd?: number | null;
-  limitReset?: string | null;
-  percentUsed?: number | null;
-  disabled?: boolean | null;
-  expiresAt?: string | null;
-  accountTotalCreditsUsd?: number | null;
-  accountTotalUsageUsd?: number | null;
-  accountRemainingUsd?: number | null;
-  billingWarningAr: string;
-}
-
 export interface AiOfficialCloudflareQuota {
   available: boolean;
   source: 'official';
@@ -341,7 +349,6 @@ export interface AiUsageAlertConfig {
   thresholds: AiQuotaThreshold[];
   providers: {
     gemini: boolean;
-    openrouter: boolean;
     cloudflare: boolean;
   };
   updatedAt: string;
@@ -383,7 +390,6 @@ export interface AiMonitorSnapshot {
   dailyHistory: Array<{
     dateKey: string;
     gemini: number;
-    openrouter: number;
     cloudflare: number;
     total: number;
     errors: number;
@@ -406,7 +412,6 @@ export interface AiMonitorSnapshot {
   }>;
   official: {
     gemini: AiOfficialGeminiQuota;
-    openrouter: AiOfficialOpenRouterQuota;
     cloudflare: AiOfficialCloudflareQuota;
   };
   resetInfo: {
@@ -809,7 +814,7 @@ export const AI_EDITORIAL_COVER_PRESETS: Array<{ url: string; label: string }> =
 
 /**
  * Fallback catalog used in the founder settings form when server status is loading or unreachable.
- * Strictly includes ONLY Google Gemini and OpenRouter.
+ * Strictly includes ONLY Google Gemini and Cloudflare Workers AI.
  */
 export const DEFAULT_AI_PROVIDER_CATALOG: AiProviderCatalogEntry[] = [
   {
@@ -835,53 +840,6 @@ export const DEFAULT_AI_PROVIDER_CATALOG: AiProviderCatalogEntry[] = [
         id: 'gemini-4-hydrogen',
         label: 'Gemini 4 Hydrogen',
         freeTierNote: 'خيار متقدم للتحليل الأعمق عند الحاجة (قد تكون حدوده أقل في الخطط المجانية).',
-      },
-    ],
-  },
-  {
-    id: 'openrouter',
-    label: 'OpenRouter',
-    shortLabel: 'OpenRouter',
-    description: 'بوابة موحدة تتيح نماذج مجانية محدودة (تنتهي عادةً بـ :free أو openrouter/free).',
-    envKeyName: 'OPENROUTER_API_KEY',
-    docsUrl: 'https://openrouter.ai/keys',
-    models: [
-      {
-        id: 'openrouter/free',
-        label: 'OpenRouter Auto-Router (مجاني محدود)',
-        freeTierNote: 'مجاني — يختار نموذجاً مجانياً متاحاً تلقائياً عبر OpenRouter (تخضع الحصة لحدود الاستخدام المجاني).',
-        isFree: true,
-        recommended: true,
-      },
-      {
-        id: 'google/gemma-4-31b-it:free',
-        label: 'Google Gemma 4 31B (مجاني محدود)',
-        freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة (تتغير القائمة حسب السعة).',
-        isFree: true,
-      },
-      {
-        id: 'google/gemma-4-26b-a4b-it:free',
-        label: 'Google Gemma 4 26B A4B (مجاني محدود)',
-        freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة.',
-        isFree: true,
-      },
-      {
-        id: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-        label: 'NVIDIA Nemotron 3 Ultra (مجاني محدود)',
-        freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة.',
-        isFree: true,
-      },
-      {
-        id: 'z-ai/glm-5.3:free',
-        label: 'Z.ai GLM 5.3 (مجاني محدود)',
-        freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة.',
-        isFree: true,
-      },
-      {
-        id: 'nvidia/nemotron-3.5-lightning:free',
-        label: 'NVIDIA Nemotron 3.5 Lightning (مجاني محدود)',
-        freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة.',
-        isFree: true,
       },
     ],
   },

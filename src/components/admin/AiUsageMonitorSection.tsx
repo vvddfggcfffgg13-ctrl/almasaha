@@ -29,7 +29,6 @@ export type AiMonitorTabView = 'usage' | 'quotas' | 'logs' | 'alerts';
 
 const PROVIDER_LABELS: Record<AiProviderId, string> = {
   gemini: 'Google Gemini',
-  openrouter: 'OpenRouter',
   cloudflare: 'Cloudflare Workers AI',
 };
 
@@ -120,7 +119,7 @@ interface AiUsageMonitorSectionProps {
   onUpdateAlerts: (patch: {
     enabled?: boolean;
     thresholds?: AiQuotaThreshold[];
-    providers?: { gemini?: boolean; openrouter?: boolean; cloudflare?: boolean };
+    providers?: { gemini?: boolean; cloudflare?: boolean };
   }) => void;
   onClearLogs: () => void;
 }
@@ -297,12 +296,11 @@ export function AiUsageMonitorSection({
               </section>
 
               {/* Per-Provider Side-by-Side (Official vs Internal) */}
-              <section className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-                {(['gemini', 'openrouter', 'cloudflare'] as AiProviderId[]).map((pid) => {
+              <section className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                {(['gemini', 'cloudflare'] as AiProviderId[]).map((pid) => {
                   const bucket = snapshot.internalByProvider[pid];
                   const today = snapshot.todayByProvider[pid];
                   const offCf = pid === 'cloudflare' ? snapshot.official.cloudflare : null;
-                  const offOr = pid === 'openrouter' ? snapshot.official.openrouter : null;
                   const offGm = pid === 'gemini' ? snapshot.official.gemini : null;
 
                   return (
@@ -347,27 +345,6 @@ export function AiUsageMonitorSection({
                           ) : (
                             <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
                               {offCf.reasonAr || 'البيانات غير متاحة من المزود حالياً'}
-                            </p>
-                          )
-                        )}
-                        {offOr && (
-                          offOr.available ? (
-                            <div className="space-y-1 text-xs">
-                              <div className="flex items-center justify-between">
-                                <span className="text-ink-muted">استهلاك المفتاح</span>
-                                <span className="font-bold text-ink tabular-nums">{fmtUsd(offOr.usageUsd)}</span>
-                              </div>
-                              <div className="flex items-center justify-between text-[11px]">
-                                <span className="text-ink-muted">الحد / المتبقي</span>
-                                <span className="text-ink tabular-nums">
-                                  {offOr.limitUsd != null ? fmtUsd(offOr.limitUsd) : 'غير محدد'} /{' '}
-                                  {offOr.limitRemainingUsd != null ? fmtUsd(offOr.limitRemainingUsd) : '—'}
-                                </span>
-                              </div>
-                            </div>
-                          ) : (
-                            <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
-                              {offOr.reasonAr || 'البيانات غير متاحة من المزود حالياً'}
                             </p>
                           )
                         )}
@@ -422,7 +399,6 @@ export function AiUsageMonitorSection({
                   </div>
                   <div className="flex flex-wrap items-center gap-3 text-[10px] text-ink-muted">
                     <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-sky-500" />Gemini</span>
-                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-violet-500" />OpenRouter</span>
                     <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-amber-500" />Cloudflare</span>
                   </div>
                 </div>
@@ -431,14 +407,12 @@ export function AiUsageMonitorSection({
                     {snapshot.dailyHistory.map((d) => {
                       const heightPct = d.total > 0 ? Math.max(8, Math.round((d.total / maxDailyTotal) * 100)) : 2;
                       const gPct = d.total > 0 ? (d.gemini / d.total) * 100 : 0;
-                      const oPct = d.total > 0 ? (d.openrouter / d.total) * 100 : 0;
                       const cPct = d.total > 0 ? (d.cloudflare / d.total) * 100 : 0;
                       return (
-                        <div key={d.dateKey} className="flex flex-col items-center gap-1 h-full justify-end" title={`${d.dateKey}: ${d.total} طلب (Gemini ${d.gemini} / OpenRouter ${d.openrouter} / CF ${d.cloudflare})`}>
+                        <div key={d.dateKey} className="flex flex-col items-center gap-1 h-full justify-end" title={`${d.dateKey}: ${d.total} طلب (Gemini ${d.gemini} / CF ${d.cloudflare})`}>
                           <span className="text-[9px] text-ink-muted tabular-nums">{d.total > 0 ? d.total : ''}</span>
                           <div className="w-full rounded-t-md bg-surface-subtle overflow-hidden flex flex-col-reverse" style={{ height: `${heightPct}%` }}>
                             {d.gemini > 0 && <div className="w-full bg-sky-500" style={{ height: `${gPct}%` }} />}
-                            {d.openrouter > 0 && <div className="w-full bg-violet-500" style={{ height: `${oPct}%` }} />}
                             {d.cloudflare > 0 && <div className="w-full bg-amber-500" style={{ height: `${cPct}%` }} />}
                           </div>
                           <span className="text-[9px] text-ink-muted font-mono tabular-nums" dir="ltr">
@@ -577,49 +551,6 @@ export function AiUsageMonitorSection({
                 </p>
               </section>
 
-              {/* OpenRouter Official Billing / Key Quota */}
-              <section className="admin-glass-panel p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-sm font-bold text-ink">OpenRouter — الرصيد واستهلاك المفتاح الرسمي</h4>
-                  <SourceBadge source="official" />
-                </div>
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-900 dark:text-amber-200 leading-relaxed flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{snapshot.official.openrouter.billingWarningAr}</span>
-                </div>
-                {snapshot.official.openrouter.available ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                    <div className="p-3 rounded-xl bg-surface/65 hairline space-y-0.5">
-                      <p className="text-[10px] text-ink-muted">استهلاك اليوم</p>
-                      <p className="text-sm font-bold text-ink tabular-nums">{fmtUsd(snapshot.official.openrouter.usageDailyUsd)}</p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-surface/65 hairline space-y-0.5">
-                      <p className="text-[10px] text-ink-muted">استهلاك الشهر</p>
-                      <p className="text-sm font-bold text-ink tabular-nums">{fmtUsd(snapshot.official.openrouter.usageMonthlyUsd)}</p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-surface/65 hairline space-y-0.5">
-                      <p className="text-[10px] text-ink-muted">حد المفتاح / المتبقي</p>
-                      <p className="text-sm font-bold text-ink tabular-nums">
-                        {snapshot.official.openrouter.limitUsd != null ? fmtUsd(snapshot.official.openrouter.limitUsd) : 'بلا حد'} /{' '}
-                        {snapshot.official.openrouter.limitRemainingUsd != null ? fmtUsd(snapshot.official.openrouter.limitRemainingUsd) : '—'}
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-surface/65 hairline space-y-0.5">
-                      <p className="text-[10px] text-ink-muted">رصيد الحساب المتبقي</p>
-                      <p className="text-sm font-bold text-ink tabular-nums">
-                        {snapshot.official.openrouter.accountRemainingUsd != null
-                          ? fmtUsd(snapshot.official.openrouter.accountRemainingUsd)
-                          : 'غير متاح'}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-ink-muted leading-relaxed">
-                    {snapshot.official.openrouter.reasonAr || 'البيانات غير متاحة من المزود حالياً'}
-                  </p>
-                )}
-              </section>
-
               {/* Google Gemini Official Status (Honest) */}
               <section className="admin-glass-panel p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -653,7 +584,6 @@ export function AiUsageMonitorSection({
                     >
                       <option value="all">كل المزودين</option>
                       <option value="gemini">Google Gemini</option>
-                      <option value="openrouter">OpenRouter</option>
                       <option value="cloudflare">Cloudflare Workers AI</option>
                     </select>
                     <select
@@ -864,7 +794,7 @@ export function AiUsageMonitorSection({
                   <div>
                     <h4 className="text-sm font-bold text-ink">عتبات تنبيه المؤسس الأعلى</h4>
                     <p className="text-[11px] text-ink-muted mt-0.5">
-                      تُفعَّل التنبيهات فقط عند توفر نسبة استهلاك رسمية موثوقة من المزود (مثل Cloudflare أو OpenRouter).
+                      تُفعَّل التنبيهات فقط عند توفر نسبة استهلاك رسمية موثوقة من المزود (مثل Cloudflare Workers AI).
                     </p>
                   </div>
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
@@ -910,8 +840,8 @@ export function AiUsageMonitorSection({
 
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-ink-secondary">المزودون الخاضعون للتنبيه</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {(['cloudflare', 'openrouter', 'gemini'] as AiProviderId[]).map((pid) => {
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {(['cloudflare', 'gemini'] as AiProviderId[]).map((pid) => {
                       const checked = snapshot.alertsConfig.providers[pid];
                       return (
                         <label

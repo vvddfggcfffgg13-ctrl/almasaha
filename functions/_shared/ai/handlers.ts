@@ -23,7 +23,6 @@ import {
   runAiCompletion,
   sanitizeProviderErrorText,
   verifyGeminiModels,
-  verifyOpenRouterModels,
 } from './providers.ts';
 import {
   getCloudflareAiConfig,
@@ -74,6 +73,7 @@ import {
 } from './types.ts';
 import {
   addKeyToVault,
+  bulkImportGeminiKeysToVault,
   deleteKeyFromVault,
   getPublicAiConfig,
   getPublicAiStatus,
@@ -846,8 +846,11 @@ export async function handleAiConfigRequest(
           provider: body.provider,
           model: sanitizeString(body.model, 120),
           apiKey: typeof body.apiKey === 'string' ? body.apiKey : '',
+          cloudflareAccountId:
+            typeof body.cloudflareAccountId === 'string' ? body.cloudflareAccountId : undefined,
           setActive: body.setActive === true,
           enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
+          importSource: 'single',
         },
         vaultAuth
       );
@@ -865,6 +868,8 @@ export async function handleAiConfigRequest(
           provider: body.provider,
           model: typeof body.model === 'string' ? body.model : undefined,
           apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
+          cloudflareAccountId:
+            typeof body.cloudflareAccountId === 'string' ? body.cloudflareAccountId : undefined,
           enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
         },
         vaultAuth
@@ -953,6 +958,75 @@ export async function handleAiConfigRequest(
 }
 
 /* ============================================================================
+ * 2b. FOUNDER-ONLY GEMINI BULK IMPORT: POST /api/ai/config/bulk-import
+ *     Accepts newline/comma-separated Gemini keys, deduplicates, validates format,
+ *     optionally tests sequentially, saves valid keys independently, returns masked summary.
+ * ============================================================================ */
+export async function handleAiConfigBulkImportRequest(
+  request: Request,
+  env: AiRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ error: auth.error }, auth.status);
+  }
+  const rl = checkRateLimit(request, `ai-bulk:${auth.session.userId}`, 6, 60_000);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: `يرجى الانتظار ${rl.retryAfterSec} ثانية قبل إعادة الاستيراد الجماعي.` },
+      429
+    );
+  }
+  const body = await readJsonBody(request);
+  if (!body || typeof body.rawKeys !== 'string') {
+    return jsonResponse({ error: 'يرجى لصق مفاتيح Google Gemini في الحقل المخصص.' }, 400);
+  }
+
+  const vaultAuth = {
+    accessToken: auth.session.token,
+    userId: auth.session.userId,
+  };
+  const model = sanitizeString(body.model, 120) || undefined;
+  const labelPrefix = sanitizeString(body.labelPrefix, 40) || undefined;
+  const testKeys = body.testKeys !== false;
+
+  try {
+    const result = await bulkImportGeminiKeysToVault(
+      env,
+      {
+        rawKeys: body.rawKeys,
+        model,
+        labelPrefix,
+        testKeys,
+      },
+      {
+        authCtx: vaultAuth,
+        testFn: async (apiKey, targetModel) => {
+          const check = await verifyGeminiModels(apiKey, targetModel);
+          if (check.ok) {
+            return { ok: true, status: 'ok', error: null, errorCode: null };
+          }
+          const isQuota =
+            check.errorCode === 'quota_exceeded' || check.errorCode === 'rate_limited';
+          return {
+            ok: false,
+            status: isQuota ? 'quota_exceeded' : 'error',
+            error: check.error || 'تعذّر التحقق من صلاحية مفتاح Google Gemini.',
+            errorCode: check.errorCode || 'upstream_error',
+          };
+        },
+      }
+    );
+    return jsonResponse(result, 200);
+  } catch (err) {
+    const msg = sanitizeProviderErrorText(
+      err instanceof Error ? err.message : 'تعذّر تنفيذ الاستيراد الجماعي للمفاتيح.'
+    );
+    return jsonResponse({ error: msg }, 400);
+  }
+}
+
+/* ============================================================================
  * 3. FOUNDER-ONLY CONNECTION TEST: POST /api/ai/config/test
  * ============================================================================ */
 export async function handleAiConfigTestRequest(
@@ -991,7 +1065,7 @@ export async function handleAiConfigTestRequest(
         ok: false,
         status: 'missing_key',
         error:
-          'لا يوجد مزوّد مفعّل للاختبار حالياً. أضف مفتاح Google Gemini (GEMINI_API_KEY) أو اضبط Cloudflare Workers AI (CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN) أو OpenRouter وفعّله أولاً.',
+          'لا يوجد مزوّد مفعّل للاختبار حالياً. أضف مفتاح Google Gemini (GEMINI_API_KEY) أو اضبط Cloudflare Workers AI (CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN) وفعّله أولاً.',
         config,
       },
       200
@@ -1351,13 +1425,11 @@ export async function handleAiModelsVerifyRequest(
       if (!targetModel) targetModel = cred.model;
     } else if (resolvedProvider === 'gemini' && (env.GEMINI_API_KEY ?? '').trim()) {
       apiKey = (env.GEMINI_API_KEY ?? '').trim();
-    } else if (resolvedProvider === 'openrouter' && (env.OPENROUTER_API_KEY ?? '').trim()) {
-      apiKey = (env.OPENROUTER_API_KEY ?? '').trim();
     }
   }
 
   if (!resolvedProvider) {
-    return jsonResponse({ error: 'يرجى تحديد المزود (Google Gemini أو OpenRouter).' }, 400);
+    return jsonResponse({ error: 'يرجى تحديد المزود (Google Gemini أو Cloudflare Workers AI).' }, 400);
   }
 
   if (resolvedProvider === 'gemini') {
@@ -1380,9 +1452,20 @@ export async function handleAiModelsVerifyRequest(
     return jsonResponse(result, 200);
   }
 
-  // OpenRouter public catalog works with or without an API key and verifies real pricing
-  const result = await verifyOpenRouterModels(apiKey || null, targetModel);
-  return jsonResponse(result, 200);
+  const cfCheck = await testCloudflareAiConnection(env, { model: targetModel || undefined });
+  return jsonResponse(
+    {
+      ok: cfCheck.ok,
+      provider: 'cloudflare',
+      checkedModel: cfCheck.model,
+      checkedModelValid: cfCheck.ok,
+      models: cfCheck.ok ? [{ id: cfCheck.model, label: cfCheck.model, freeTier: true }] : [],
+      error: cfCheck.error || null,
+      errorCode: cfCheck.errorCode || null,
+      checkedAt: new Date().toISOString(),
+    },
+    200
+  );
 }
 
 /* ============================================================================
@@ -2147,14 +2230,12 @@ export async function handleAiRoutingRequest(
     const patch: Record<string, unknown> = {};
     if (
       body.defaultProvider === 'gemini' ||
-      body.defaultProvider === 'openrouter' ||
       body.defaultProvider === 'cloudflare'
     ) {
       patch.defaultProvider = body.defaultProvider;
     }
     if (
       body.textProvider === 'gemini' ||
-      body.textProvider === 'openrouter' ||
       body.textProvider === 'cloudflare' ||
       body.textProvider === 'auto'
     ) {
@@ -2172,17 +2253,17 @@ export async function handleAiRoutingRequest(
     if (body.taskRoutes && typeof body.taskRoutes === 'object' && !Array.isArray(body.taskRoutes)) {
       const incoming = body.taskRoutes as Record<string, unknown>;
       const cleanRoutes: Record<string, { provider: string; model?: string }> = {};
-      const textKeys = ['article', 'news', 'poem', 'edit_text', 'proofread', 'ask', 'text'];
+      const textKeys = ['article', 'news', 'poem', 'edit_text', 'proofread', 'ask', 'search', 'text'];
       for (const k of textKeys) {
         const entry = incoming[k] as Record<string, unknown> | undefined;
         if (!entry || typeof entry !== 'object') continue;
         const p = entry.provider;
-        if (p === 'auto' || p === 'gemini' || p === 'openrouter' || p === 'cloudflare') {
+        if (p === 'auto' || p === 'gemini' || p === 'cloudflare') {
           const m = typeof entry.model === 'string' ? entry.model.trim().slice(0, 120) : '';
           cleanRoutes[k] = m ? { provider: p, model: m } : { provider: p };
         }
       }
-      // Strict text-vs-image separation: NEVER allow openrouter or text providers on image route!
+      // Strict text-vs-image separation: only image-capable providers on image route.
       const imgEntry = incoming.image as Record<string, unknown> | undefined;
       if (imgEntry && typeof imgEntry === 'object') {
         const p = imgEntry.provider;
@@ -2240,8 +2321,65 @@ export async function handleCloudflareAiTestRequest(
   };
   const body = await readJsonBody(request);
   const model = typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
+  const keyId = sanitizeString(body?.keyId, 64);
 
-  const result = await testCloudflareAiConnection(env, { model });
+  let targetEnv: AiRuntimeEnv = env;
+  if (keyId) {
+    const cred = await resolveCredentialById(env, keyId, vaultAuth).catch(() => null);
+    if (!cred || cred.provider !== 'cloudflare') {
+      return jsonResponse(
+        {
+          ok: false,
+          configured: false,
+          missingVars: ['CLOUDFLARE_API_TOKEN'],
+          model: model || '@cf/meta/llama-3.1-8b-instruct-fast',
+          latencyMs: 0,
+          errorCode: 'invalid_key',
+          error: 'تعذّر العثور على حساب Cloudflare المطلوب في الخزنة.',
+        },
+        200
+      );
+    }
+    targetEnv = {
+      ...env,
+      CLOUDFLARE_ACCOUNT_ID: cred.cloudflareAccountId || env.CLOUDFLARE_ACCOUNT_ID,
+      CLOUDFLARE_API_TOKEN: cred.apiKey,
+    };
+  }
+
+  let tokenVerifyStatus: string | null = null;
+  const verifyToken = (targetEnv.CLOUDFLARE_API_TOKEN || '').trim();
+  if (verifyToken) {
+    try {
+      const vtRes = await fetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
+        headers: { Authorization: `Bearer ${verifyToken}`, Accept: 'application/json' },
+      });
+      if (vtRes.ok) {
+        const vtJson = (await vtRes.json()) as { success?: boolean; result?: { status?: string } };
+        tokenVerifyStatus = vtJson?.result?.status || (vtJson?.success ? 'active' : 'unknown');
+      } else if (vtRes.status === 401 || vtRes.status === 403) {
+        tokenVerifyStatus = 'invalid';
+      }
+    } catch {
+      // Optional enrichment only; proceed to Workers AI ping
+    }
+  }
+
+  const result = await testCloudflareAiConnection(targetEnv, { model });
+  if (keyId) {
+    await recordKeyTestResult(
+      env,
+      keyId,
+      result.ok
+        ? 'ok'
+        : result.errorCode === 'quota_exceeded'
+          ? 'quota_exceeded'
+          : 'error',
+      result.ok ? null : result.error || 'فشل اتصال Cloudflare Workers AI.',
+      result.errorCode || null,
+      vaultAuth
+    ).catch(() => {});
+  }
   await recordProviderOutcome(
     env,
     'cf_test',
@@ -2275,7 +2413,7 @@ export async function handleCloudflareAiTestRequest(
   ).catch(() => {});
 
   const config = await getPublicAiConfig(env, vaultAuth).catch(() => undefined);
-  return jsonResponse({ ...result, config }, 200);
+  return jsonResponse({ ...result, tokenVerifyStatus, config }, 200);
 }
 
 /* ============================================================================
@@ -2285,7 +2423,7 @@ export async function handleCloudflareAiTestRequest(
  *    DELETE -> clear internal operation logs
  *    SECURITY:
  *      - Strictly founder-only (verifyFounderRequest).
- *      - Resolves OpenRouter key server-side ONLY to query /api/v1/key; never returns it.
+ *      - Never returns raw keys, tokens, or full Account IDs.
  * ============================================================================ */
 export async function handleAiMonitorRequest(
   request: Request,
@@ -2301,26 +2439,11 @@ export async function handleAiMonitorRequest(
   };
   const method = request.method.toUpperCase();
 
-  const resolveServerOpenRouterKey = async (): Promise<string | null> => {
-    try {
-      const { chain } = await resolveCredentialChain(env, vaultAuth);
-      const found = chain.find((c) => c.provider === 'openrouter' && c.apiKey?.trim());
-      if (found) return found.apiKey.trim();
-    } catch {
-      // Fall back to env
-    }
-    return (env.OPENROUTER_API_KEY ?? '').trim() || null;
-  };
-
   try {
     if (method === 'GET') {
       const url = new URL(request.url);
       const refreshOfficial = url.searchParams.get('refresh') === '1';
-      const openRouterApiKey = await resolveServerOpenRouterKey();
-      const snapshot = await buildAiMonitorSnapshot(env, {
-        openRouterApiKey,
-        refreshOfficial,
-      });
+      const snapshot = await buildAiMonitorSnapshot(env, { refreshOfficial });
       return jsonResponse({ ok: true, snapshot }, 200);
     }
 
@@ -2331,7 +2454,7 @@ export async function handleAiMonitorRequest(
       const patch: {
         enabled?: boolean;
         thresholds?: AiQuotaThreshold[];
-        providers?: { gemini?: boolean; openrouter?: boolean; cloudflare?: boolean };
+        providers?: { gemini?: boolean; cloudflare?: boolean };
       } = {};
       if (typeof body.enabled === 'boolean') {
         patch.enabled = body.enabled;
@@ -2352,27 +2475,18 @@ export async function handleAiMonitorRequest(
         const p = body.providers as Record<string, unknown>;
         patch.providers = {
           ...(typeof p.gemini === 'boolean' ? { gemini: p.gemini } : {}),
-          ...(typeof p.openrouter === 'boolean' ? { openrouter: p.openrouter } : {}),
           ...(typeof p.cloudflare === 'boolean' ? { cloudflare: p.cloudflare } : {}),
         };
       }
 
       await writeAiAlertConfig(env, patch, vaultAuth);
-      const openRouterApiKey = await resolveServerOpenRouterKey();
-      const snapshot = await buildAiMonitorSnapshot(env, {
-        openRouterApiKey,
-        refreshOfficial: false,
-      });
+      const snapshot = await buildAiMonitorSnapshot(env, { refreshOfficial: false });
       return jsonResponse({ ok: true, snapshot }, 200);
     }
 
     if (method === 'DELETE') {
       await clearAiOperationLogs(env, vaultAuth);
-      const openRouterApiKey = await resolveServerOpenRouterKey();
-      const snapshot = await buildAiMonitorSnapshot(env, {
-        openRouterApiKey,
-        refreshOfficial: false,
-      });
+      const snapshot = await buildAiMonitorSnapshot(env, { refreshOfficial: false });
       return jsonResponse({ ok: true, snapshot }, 200);
     }
 

@@ -264,7 +264,7 @@ async function callStudioAiJsonWithRetry(opts: {
           return {
             ok: false,
             error:
-              'لا يوجد مزوّد ذكاء اصطناعي مفعّل على الخادم (Gemini أو Cloudflare Workers AI أو OpenRouter). أضف مفتاحاً أو اضبط متغيرات الخادم في إعدادات الذكاء الاصطناعي.',
+              'لا يوجد مزوّد ذكاء اصطناعي مفعّل على الخادم (Gemini أو Cloudflare Workers AI). أضف مفتاحاً أو اضبط متغيرات الخادم في إعدادات الذكاء الاصطناعي.',
           };
         }
         let providerError: unknown = null;

@@ -105,28 +105,6 @@ export interface AiUsageLedgerState {
   updatedAt: string;
 }
 
-export interface AiOfficialOpenRouterQuota {
-  available: boolean;
-  source: 'official';
-  checkedAt: string;
-  reasonAr: string | null;
-  keyLabel?: string | null;
-  usageUsd?: number | null;
-  usageDailyUsd?: number | null;
-  usageWeeklyUsd?: number | null;
-  usageMonthlyUsd?: number | null;
-  limitUsd?: number | null;
-  limitRemainingUsd?: number | null;
-  limitReset?: string | null;
-  percentUsed?: number | null;
-  disabled?: boolean | null;
-  expiresAt?: string | null;
-  accountTotalCreditsUsd?: number | null;
-  accountTotalUsageUsd?: number | null;
-  accountRemainingUsd?: number | null;
-  billingWarningAr: string;
-}
-
 export interface AiOfficialCloudflareQuota {
   available: boolean;
   source: 'official';
@@ -168,7 +146,6 @@ export interface AiUsageAlertConfig {
   thresholds: AiQuotaThreshold[];
   providers: {
     gemini: boolean;
-    openrouter: boolean;
     cloudflare: boolean;
   };
   updatedAt: string;
@@ -210,7 +187,6 @@ export interface AiMonitorSnapshot {
   dailyHistory: Array<{
     dateKey: string;
     gemini: number;
-    openrouter: number;
     cloudflare: number;
     total: number;
     errors: number;
@@ -233,7 +209,6 @@ export interface AiMonitorSnapshot {
   }>;
   official: {
     gemini: AiOfficialGeminiQuota;
-    openrouter: AiOfficialOpenRouterQuota;
     cloudflare: AiOfficialCloudflareQuota;
   };
   resetInfo: {
@@ -257,7 +232,6 @@ let memoryLedger: AiUsageLedgerState | null = null;
 let memoryAlertsConfig: AiUsageAlertConfig | null = null;
 let officialCache: {
   at: number;
-  openrouter?: AiOfficialOpenRouterQuota;
   cloudflare?: AiOfficialCloudflareQuota;
   gemini?: AiOfficialGeminiQuota;
 } | null = null;
@@ -288,7 +262,6 @@ export function createEmptyUsageLedger(): AiUsageLedgerState {
     version: 1,
     providers: {
       gemini: emptyBucket(),
-      openrouter: emptyBucket(),
       cloudflare: emptyBucket(),
     },
     daily: {},
@@ -305,7 +278,6 @@ export function createDefaultAlertConfig(): AiUsageAlertConfig {
     thresholds: [50, 70, 85, 95, 100],
     providers: {
       gemini: true,
-      openrouter: true,
       cloudflare: true,
     },
     updatedAt: new Date().toISOString(),
@@ -517,7 +489,6 @@ function normalizeLedger(raw: unknown): AiUsageLedgerState {
   const obj = raw as Partial<AiUsageLedgerState>;
   const providers: Record<AiProviderId, AiProviderCounterBucket> = {
     gemini: { ...emptyBucket(), ...(obj.providers?.gemini || {}) },
-    openrouter: { ...emptyBucket(), ...(obj.providers?.openrouter || {}) },
     cloudflare: { ...emptyBucket(), ...(obj.providers?.cloudflare || {}) },
   };
   return {
@@ -544,7 +515,6 @@ function normalizeAlertConfig(raw: unknown): AiUsageAlertConfig {
     thresholds: thresholds.length > 0 ? thresholds : def.thresholds,
     providers: {
       gemini: typeof obj.providers?.gemini === 'boolean' ? obj.providers.gemini : true,
-      openrouter: typeof obj.providers?.openrouter === 'boolean' ? obj.providers.openrouter : true,
       cloudflare: typeof obj.providers?.cloudflare === 'boolean' ? obj.providers.cloudflare : true,
     },
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : def.updatedAt,
@@ -832,153 +802,6 @@ export async function recordAiOperation(
 /* ============================================================================
  * OFFICIAL PROVIDER USAGE FETCHERS (strictly server-side, honest fallbacks)
  * ============================================================================ */
-export async function fetchOfficialOpenRouterUsage(
-  apiKey: string | null | undefined,
-  env?: AiRuntimeEnv
-): Promise<AiOfficialOpenRouterQuota> {
-  const checkedAt = new Date().toISOString();
-  const billingWarningAr =
-    'تنبيه مهم: ليست كل نماذج OpenRouter مجانية. النماذج المجانية تنتهي عادةً بـ (:free) أو openrouter/free وتخضع لحدود استخدام مؤقتة؛ أما بقية النماذج فتُخصم مباشرة من رصيد الحساب بالدولار.';
-
-  const key = String(apiKey ?? '').trim();
-  if (!key) {
-    return {
-      available: false,
-      source: 'official',
-      checkedAt,
-      reasonAr: 'البيانات غير متاحة من المزود حالياً — لا يوجد مفتاح OpenRouter مفعّل أو مضبوط على الخادم.',
-      billingWarningAr,
-    };
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  try {
-    const res = await fetch('https://openrouter.ai/api/v1/key', {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${key}`,
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      return {
-        available: false,
-        source: 'official',
-        checkedAt,
-        reasonAr:
-          res.status === 401 || res.status === 403
-            ? `تعذّر جلب بيانات OpenRouter الرسمية (HTTP ${res.status}): تحقق من صلاحية المفتاح.`
-            : `البيانات غير متاحة من المزود حالياً (HTTP ${res.status}).`,
-        billingWarningAr,
-      };
-    }
-
-    const parsed = (await res.json()) as {
-      data?: {
-        label?: string | null;
-        usage?: number | null;
-        usage_daily?: number | null;
-        usage_weekly?: number | null;
-        usage_monthly?: number | null;
-        limit?: number | null;
-        limit_remaining?: number | null;
-        limit_reset?: string | null;
-        disabled?: boolean | null;
-        expires_at?: string | null;
-      };
-    };
-    const d = parsed?.data;
-    if (!d || typeof d !== 'object') {
-      return {
-        available: false,
-        source: 'official',
-        checkedAt,
-        reasonAr: 'البيانات غير متاحة من المزود حالياً (استجابة غير مكتملة من OpenRouter).',
-        billingWarningAr,
-      };
-    }
-
-    const usageUsd = finiteOrNull(d.usage);
-    const limitUsd = finiteOrNull(d.limit);
-    const limitRemainingUsd = finiteOrNull(d.limit_remaining);
-    const percentUsed =
-      limitUsd !== null && limitUsd > 0 && usageUsd !== null
-        ? Math.min(100, Number(((usageUsd / limitUsd) * 100).toFixed(2)))
-        : null;
-
-    // Best-effort global account credits endpoint (never fails the /key result)
-    let accountTotalCreditsUsd: number | null = null;
-    let accountTotalUsageUsd: number | null = null;
-    let accountRemainingUsd: number | null = null;
-    try {
-      const credController = new AbortController();
-      const credTimer = setTimeout(() => credController.abort(), 5_000);
-      try {
-        const credRes = await fetch('https://openrouter.ai/api/v1/credits', {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${key}`,
-            Accept: 'application/json',
-          },
-          signal: credController.signal,
-        });
-        if (credRes.ok) {
-          const credJson = (await credRes.json()) as {
-            data?: { total_credits?: number; total_usage?: number };
-          };
-          accountTotalCreditsUsd = finiteOrNull(credJson?.data?.total_credits);
-          accountTotalUsageUsd = finiteOrNull(credJson?.data?.total_usage);
-          if (accountTotalCreditsUsd !== null && accountTotalUsageUsd !== null) {
-            accountRemainingUsd = Math.max(0, Number((accountTotalCreditsUsd - accountTotalUsageUsd).toFixed(6)));
-          }
-        }
-      } finally {
-        clearTimeout(credTimer);
-      }
-    } catch {
-      // Optional enrichment only
-    }
-
-    return {
-      available: true,
-      source: 'official',
-      checkedAt,
-      reasonAr: null,
-      keyLabel: d.label ? sanitizeSummary(d.label, env)?.slice(0, 60) : null,
-      usageUsd,
-      usageDailyUsd: finiteOrNull(d.usage_daily),
-      usageWeeklyUsd: finiteOrNull(d.usage_weekly),
-      usageMonthlyUsd: finiteOrNull(d.usage_monthly),
-      limitUsd,
-      limitRemainingUsd,
-      limitReset: typeof d.limit_reset === 'string' ? d.limit_reset : null,
-      percentUsed,
-      disabled: typeof d.disabled === 'boolean' ? d.disabled : null,
-      expiresAt: typeof d.expires_at === 'string' ? d.expires_at : null,
-      accountTotalCreditsUsd,
-      accountTotalUsageUsd,
-      accountRemainingUsd,
-      billingWarningAr,
-    };
-  } catch (err) {
-    const isTimeout = (err as { name?: string })?.name === 'AbortError';
-    return {
-      available: false,
-      source: 'official',
-      checkedAt,
-      reasonAr: isTimeout
-        ? 'انتهت مهلة قراءة بيانات OpenRouter الرسمية.'
-        : 'البيانات غير متاحة من المزود حالياً بسبب تعذّر الاتصال بـ OpenRouter.',
-      billingWarningAr,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export async function fetchOfficialCloudflareUsage(
   env: AiRuntimeEnv,
   nowMs = Date.now()
@@ -1198,7 +1021,6 @@ export function buildHonestGeminiOfficialStatus(
  * ============================================================================ */
 const PROVIDER_LABELS: Record<AiProviderId, string> = {
   gemini: 'Google Gemini',
-  openrouter: 'OpenRouter',
   cloudflare: 'Cloudflare Workers AI',
 };
 
@@ -1243,14 +1065,6 @@ export function evaluateQuotaAlerts(
       `المستخدم ${official.cloudflare.neuronsUsed ?? 0} من ${official.cloudflare.neuronsLimit} Neurons اليوم. التصفير ${official.cloudflare.resetCountdownLabel}.`
     );
   }
-  if (official.openrouter.available) {
-    checkProvider(
-      'openrouter',
-      official.openrouter.percentUsed,
-      official.openrouter.checkedAt,
-      `الاستهلاك الرسمي للمفتاح $${(official.openrouter.usageUsd ?? 0).toFixed(4)} من حد $${(official.openrouter.limitUsd ?? 0).toFixed(2)}.`
-    );
-  }
   // Gemini never triggers fake percentage alerts because Google doesn't expose a REST quota percentage endpoint.
 
   return alerts;
@@ -1262,7 +1076,6 @@ export function evaluateQuotaAlerts(
 export async function buildAiMonitorSnapshot(
   env: AiRuntimeEnv,
   opts?: {
-    openRouterApiKey?: string | null;
     refreshOfficial?: boolean;
     nowMs?: number;
   }
@@ -1280,23 +1093,17 @@ export async function buildAiMonitorSnapshot(
     officialCache &&
     nowMs - officialCache.at < OFFICIAL_CACHE_TTL_MS;
 
-  let openrouterOfficial: AiOfficialOpenRouterQuota;
   let cloudflareOfficial: AiOfficialCloudflareQuota;
   let geminiOfficial: AiOfficialGeminiQuota;
 
-  if (useCache && officialCache?.openrouter && officialCache?.cloudflare && officialCache?.gemini) {
-    openrouterOfficial = officialCache.openrouter;
+  if (useCache && officialCache?.cloudflare && officialCache?.gemini) {
     cloudflareOfficial = officialCache.cloudflare;
     geminiOfficial = officialCache.gemini;
   } else {
-    [openrouterOfficial, cloudflareOfficial] = await Promise.all([
-      fetchOfficialOpenRouterUsage(opts?.openRouterApiKey ?? env.OPENROUTER_API_KEY ?? null, env),
-      fetchOfficialCloudflareUsage(env, nowMs),
-    ]);
+    cloudflareOfficial = await fetchOfficialCloudflareUsage(env, nowMs);
     geminiOfficial = buildHonestGeminiOfficialStatus(ledger);
     officialCache = {
       at: nowMs,
-      openrouter: openrouterOfficial,
       cloudflare: cloudflareOfficial,
       gemini: geminiOfficial,
     };
@@ -1305,11 +1112,10 @@ export async function buildAiMonitorSnapshot(
   const todayEntry = ledger.daily[baghdadTodayKey] || {};
   const todayByProvider: AiMonitorSnapshot['todayByProvider'] = {
     gemini: todayEntry.gemini || { requests: 0, errors: 0, tokens: 0, neurons: 0, costUsd: 0 },
-    openrouter: todayEntry.openrouter || { requests: 0, errors: 0, tokens: 0, neurons: 0, costUsd: 0 },
     cloudflare: todayEntry.cloudflare || { requests: 0, errors: 0, tokens: 0, neurons: 0, costUsd: 0 },
   };
 
-  const pIds: AiProviderId[] = ['gemini', 'openrouter', 'cloudflare'];
+  const pIds: AiProviderId[] = ['gemini', 'cloudflare'];
   const internalTotals: AiMonitorSnapshot['internalTotals'] = {
     allRequests: pIds.reduce((s, p) => s + (ledger.providers[p]?.requests || 0), 0),
     todayRequests: pIds.reduce((s, p) => s + (todayByProvider[p]?.requests || 0), 0),
@@ -1331,17 +1137,15 @@ export async function buildAiMonitorSnapshot(
     const key = getBaghdadDateKey(dayMs);
     const d = ledger.daily[key] || {};
     const g = d.gemini?.requests || 0;
-    const o = d.openrouter?.requests || 0;
     const c = d.cloudflare?.requests || 0;
-    const errs = (d.gemini?.errors || 0) + (d.openrouter?.errors || 0) + (d.cloudflare?.errors || 0);
-    dailyHistory.push({ dateKey: key, gemini: g, openrouter: o, cloudflare: c, total: g + o + c, errors: errs });
+    const errs = (d.gemini?.errors || 0) + (d.cloudflare?.errors || 0);
+    dailyHistory.push({ dateKey: key, gemini: g, cloudflare: c, total: g + c, errors: errs });
   }
 
   const byModel = Object.values(ledger.byModel).sort((a, b) => b.requests - a.requests).slice(0, 30);
   const byTask = Object.values(ledger.byTask).sort((a, b) => b.requests - a.requests);
   const official = {
     gemini: geminiOfficial,
-    openrouter: openrouterOfficial,
     cloudflare: cloudflareOfficial,
   };
   const activeAlerts = evaluateQuotaAlerts(official, alertsConfig);

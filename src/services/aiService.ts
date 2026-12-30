@@ -14,6 +14,7 @@ import type {
   AiProviderTestAllResponse,
   AiQuotaThreshold,
   AiRoutingPrefs,
+  BulkGeminiImportResponse,
   AskAlmasahaResponse,
   PublicAiStatusResponse,
   SmartEditorGeneratedDraft,
@@ -287,6 +288,7 @@ export async function addAiKey(input: {
   provider: AiProviderId;
   model: string;
   apiKey: string;
+  cloudflareAccountId?: string;
   setActive?: boolean;
   enabled?: boolean;
 }): Promise<AiConfigResponse> {
@@ -301,12 +303,30 @@ export async function addAiKey(input: {
   return (await res.json()) as AiConfigResponse;
 }
 
+export async function bulkImportGeminiKeys(input: {
+  rawKeys: string;
+  model?: string;
+  labelPrefix?: string;
+  testKeys?: boolean;
+}): Promise<BulkGeminiImportResponse> {
+  const res = await founderFetch('/api/ai/config/bulk-import', {
+    method: 'POST',
+    body: input,
+    timeoutMs: 120_000,
+  });
+  if (!res.ok) {
+    throw await buildErrorFromResponse(res, 'تعذّر تنفيذ الاستيراد الجماعي لمفاتيح Gemini.');
+  }
+  return (await res.json()) as BulkGeminiImportResponse;
+}
+
 export async function updateAiKey(input: {
   id: string;
   label?: string;
   provider?: AiProviderId;
   model?: string;
   apiKey?: string;
+  cloudflareAccountId?: string;
   enabled?: boolean;
 }): Promise<AiConfigResponse> {
   const res = await founderFetch('/api/ai/config', {
@@ -455,7 +475,10 @@ export async function updateAiRouting(
   };
 }
 
-export async function testCloudflareAiConnection(model?: string): Promise<{
+export async function testCloudflareAiConnection(
+  model?: string,
+  keyId?: string
+): Promise<{
   ok: boolean;
   configured: boolean;
   missingVars: string[];
@@ -465,11 +488,12 @@ export async function testCloudflareAiConnection(model?: string): Promise<{
   httpStatus?: number | null;
   errorCode?: string | null;
   error?: string;
+  tokenVerifyStatus?: string | null;
   config?: AiConfigResponse;
 }> {
   const res = await founderFetch('/api/ai/cloudflare/test', {
     method: 'POST',
-    body: model ? { model } : {},
+    body: { ...(model ? { model } : {}), ...(keyId ? { keyId } : {}) },
     timeoutMs: 25_000,
   });
   if (!res.ok) {
@@ -485,6 +509,7 @@ export async function testCloudflareAiConnection(model?: string): Promise<{
     httpStatus?: number | null;
     errorCode?: string | null;
     error?: string;
+    tokenVerifyStatus?: string | null;
     config?: AiConfigResponse;
   };
 }
@@ -505,7 +530,7 @@ export async function fetchAiMonitor(refreshOfficial = false): Promise<AiMonitor
 export async function updateAiAlertConfig(patch: {
   enabled?: boolean;
   thresholds?: AiQuotaThreshold[];
-  providers?: { gemini?: boolean; openrouter?: boolean; cloudflare?: boolean };
+  providers?: { gemini?: boolean; cloudflare?: boolean };
 }): Promise<AiMonitorSnapshot> {
   const res = await founderFetch('/api/ai/monitor', {
     method: 'PATCH',

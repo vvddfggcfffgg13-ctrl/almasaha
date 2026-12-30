@@ -21,6 +21,8 @@ import {
   type AiRuntimeEnv,
   type AiStorageBackend,
   type AiVaultState,
+  type BulkGeminiImportItemSummary,
+  type BulkGeminiImportResponse,
   type EnvFallbackStatus,
   type PublicAiKeyMetadata,
   type PublicAiStatusResponse,
@@ -645,6 +647,11 @@ function toPublicKey(
         ? record.priority
         : fallbackIndex,
     maskedKey: record.maskedKey,
+    maskedAccountId: record.maskedAccountId ?? null,
+    hasAccountId: Boolean(record.encryptedAccountId),
+    quarantinedUntil: record.quarantinedUntil ?? null,
+    cooldownUntil: record.cooldownUntil ?? null,
+    importSource: record.importSource ?? 'single',
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     lastTestedAt: record.lastTestedAt,
@@ -671,12 +678,6 @@ function getEnvFallbacks(env: AiRuntimeEnv): EnvFallbackStatus[] {
       model: getDefaultModel('cloudflare'),
       envVar: 'CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN',
       configured: cf.configured,
-    },
-    {
-      provider: 'openrouter',
-      model: getDefaultModel('openrouter'),
-      envVar: 'OPENROUTER_API_KEY',
-      configured: Boolean((env.OPENROUTER_API_KEY ?? '').trim()),
     },
   ];
 }
@@ -760,16 +761,19 @@ export async function getPublicAiConfig(
 
   const hasGeminiVaultKey = vault.keys.some((k) => k.provider === 'gemini');
   const hasGeminiEnvKey = envFallbacks.some((f) => f.provider === 'gemini' && f.configured);
-  if (!hasGeminiVaultKey && !hasGeminiEnvKey && !cfCfg.configured) {
+  const hasCloudflareVaultKey = vault.keys.some(
+    (k) => k.provider === 'cloudflare' && k.enabled !== false && Boolean(k.encryptedAccountId)
+  );
+  if (!hasGeminiVaultKey && !hasGeminiEnvKey && !cfCfg.configured && !hasCloudflareVaultKey) {
     warnings.push(
-      'مفتاح Google Gemini (GEMINI_API_KEY) ومتغيرات Cloudflare Workers AI غير مضبوطة حالياً. أضف مفتاح Gemini أدناه أو اضبط CLOUDFLARE_ACCOUNT_ID و CLOUDFLARE_API_TOKEN في بيئة الخادم.'
+      'مفتاح Google Gemini وبيانات Cloudflare Workers AI غير مضبوطة حالياً. أضف مفتاح Gemini أو إعداد Cloudflare Workers AI من داخل لوحة الإدارة.'
     );
   } else if (!hasGeminiVaultKey && !hasGeminiEnvKey) {
     warnings.push(
-      'مفتاح Google Gemini (GEMINI_API_KEY) غير مضبوط حالياً. يعمل Cloudflare Workers AI حالياً؛ أضف مفتاح Gemini للتبديل التلقائي والنسخ الاحتياطي.'
+      'مفتاح Google Gemini غير مضبوط حالياً. يعمل Cloudflare Workers AI حالياً؛ أضف مفتاح Gemini للتبديل التلقائي والنسخ الاحتياطي.'
     );
   }
-  if (!cfCfg.configured && cfCfg.warningAr) {
+  if (!cfCfg.configured && !hasCloudflareVaultKey && cfCfg.warningAr) {
     warnings.push(cfCfg.warningAr);
   }
 
@@ -914,10 +918,10 @@ export async function updatePublicAiFlags(
 /**
  * Returns the ordered failover chain of all enabled decrypted credentials:
  *   1. Primary active key (when preferPrimary !== false)
- *   2. Remaining enabled vault keys sorted by priority ascending
- *   3. Configured server env fallbacks (GEMINI_API_KEY, OPENROUTER_API_KEY) not duplicating a vault key
+ *   2. Remaining enabled non-quarantined vault keys sorted by priority ascending
+ *   3. Configured server env fallbacks ONLY when the founder has NOT configured vault entries for that provider
  */
-export type AiRoutingTaskKey = 'article' | 'news' | 'poem' | 'edit_text' | 'proofread' | 'ask' | 'text';
+export type AiRoutingTaskKey = 'article' | 'news' | 'poem' | 'edit_text' | 'proofread' | 'ask' | 'search' | 'text';
 
 export async function resolveCredentialChain(
   env: AiRuntimeEnv,
@@ -936,10 +940,20 @@ export async function resolveCredentialChain(
   const chain: ResolvedActiveCredential[] = [];
   const seenFingerprints = new Set<string>();
   const decryptionFailures: Array<{ keyId: string; label: string; provider: AiProviderId; model: string }> = [];
+  const nowMs = Date.now();
+  const hasVaultGeminiRecords = Boolean(vault?.keys.some((k) => k.provider === 'gemini'));
+  const hasVaultCloudflareRecords = Boolean(vault?.keys.some((k) => k.provider === 'cloudflare'));
 
   if (vault && vault.keys.length > 0) {
     const enabledKeys = sortKeysByPriority(
-      vault.keys.filter((k) => isValidProvider(k.provider) && k.enabled !== false)
+      vault.keys.filter((k) => {
+        if (!isValidProvider(k.provider) || k.enabled === false) return false;
+        if (k.quarantinedUntil) {
+          const qMs = Date.parse(k.quarantinedUntil);
+          if (Number.isFinite(qMs) && qMs > nowMs) return false;
+        }
+        return true;
+      })
     );
 
     let ordered = enabledKeys;
@@ -955,8 +969,17 @@ export async function resolveCredentialChain(
       try {
         const plainKey = (await decryptApiKey(record.encryptedKey, secret)).trim();
         if (!plainKey) continue;
+        let cloudflareAccountId: string | undefined;
+        if (record.provider === 'cloudflare') {
+          if (record.encryptedAccountId) {
+            cloudflareAccountId = (await decryptApiKey(record.encryptedAccountId, secret)).trim();
+          } else if (env.CLOUDFLARE_ACCOUNT_ID) {
+            cloudflareAccountId = env.CLOUDFLARE_ACCOUNT_ID.trim();
+          }
+          if (!cloudflareAccountId) continue;
+        }
         const fp = record.keyFingerprint || (await fingerprintApiKey(plainKey));
-        const dedupKey = `${record.provider}:${fp}`;
+        const dedupKey = `${record.provider}:${fp}:${cloudflareAccountId ?? ''}`;
         if (seenFingerprints.has(dedupKey)) continue;
         seenFingerprints.add(dedupKey);
         chain.push({
@@ -966,6 +989,7 @@ export async function resolveCredentialChain(
           provider: record.provider,
           model: record.model,
           apiKey: plainKey,
+          ...(cloudflareAccountId ? { cloudflareAccountId } : {}),
         });
       } catch {
         decryptionFailures.push({
@@ -982,6 +1006,7 @@ export async function resolveCredentialChain(
   const routing = await readAiRoutingPrefs(env).catch(() => null);
   const cfTextModel = routing?.cloudflareTextModel || getDefaultModel('cloudflare');
 
+  // Respect vault settings: do NOT silently bypass explicit disabled vault entries with env secrets.
   const envMap: Array<{
     provider: AiProviderId;
     key: string;
@@ -989,12 +1014,16 @@ export async function resolveCredentialChain(
     model?: string;
     cloudflareAccountId?: string;
   }> = [
-    {
-      provider: 'gemini',
-      key: (env.GEMINI_API_KEY ?? '').trim(),
-      label: 'مفتاح الخادم الافتراضي (Gemini)',
-    },
-    ...(cfCfg.configured
+    ...(!hasVaultGeminiRecords && (env.GEMINI_API_KEY ?? '').trim()
+      ? [
+          {
+            provider: 'gemini' as AiProviderId,
+            key: (env.GEMINI_API_KEY ?? '').trim(),
+            label: 'مفتاح الخادم الأساسي (Gemini)',
+          },
+        ]
+      : []),
+    ...(!hasVaultCloudflareRecords && cfCfg.configured
       ? [
           {
             provider: 'cloudflare' as AiProviderId,
@@ -1005,17 +1034,12 @@ export async function resolveCredentialChain(
           },
         ]
       : []),
-    {
-      provider: 'openrouter',
-      key: (env.OPENROUTER_API_KEY ?? '').trim(),
-      label: 'مفتاح الخادم الافتراضي (OpenRouter)',
-    },
   ];
 
   for (const item of envMap) {
     if (!item.key) continue;
     const fp = await fingerprintApiKey(item.key);
-    const dedupKey = `${item.provider}:${fp}`;
+    const dedupKey = `${item.provider}:${fp}:${item.cloudflareAccountId ?? ''}`;
     if (seenFingerprints.has(dedupKey)) continue;
     seenFingerprints.add(dedupKey);
     chain.push({
@@ -1029,7 +1053,7 @@ export async function resolveCredentialChain(
     });
   }
 
-  // Respect task-level route first, then unified global text/default provider (without deleting any keys!)
+  // Respect task-level route first, then unified global text/default provider
   const taskRoute = opts?.taskKey ? routing?.taskRoutes?.[opts.taskKey] : undefined;
   const preferredText: AiProviderId | null =
     taskRoute?.provider && taskRoute.provider !== 'auto'
@@ -1038,12 +1062,8 @@ export async function resolveCredentialChain(
       ? 'cloudflare'
       : routing?.textProvider === 'gemini'
       ? 'gemini'
-      : routing?.textProvider === 'openrouter'
-      ? 'openrouter'
       : routing?.defaultProvider === 'cloudflare'
       ? 'cloudflare'
-      : routing?.defaultProvider === 'openrouter'
-      ? 'openrouter'
       : null;
 
   const taskModelOverride =
@@ -1085,6 +1105,14 @@ export async function resolveCredentialById(
   const record = vault.keys.find((k) => k.id === keyId && isValidProvider(k.provider));
   if (!record) return null;
   const plainKey = await decryptApiKey(record.encryptedKey, getEncryptionSecret(env));
+  let cloudflareAccountId: string | undefined;
+  if (record.provider === 'cloudflare') {
+    if (record.encryptedAccountId) {
+      cloudflareAccountId = (await decryptApiKey(record.encryptedAccountId, getEncryptionSecret(env))).trim();
+    } else if (env.CLOUDFLARE_ACCOUNT_ID) {
+      cloudflareAccountId = env.CLOUDFLARE_ACCOUNT_ID.trim();
+    }
+  }
   return {
     source: 'vault',
     keyId: record.id,
@@ -1092,6 +1120,7 @@ export async function resolveCredentialById(
     provider: record.provider,
     model: record.model,
     apiKey: plainKey.trim(),
+    ...(cloudflareAccountId ? { cloudflareAccountId } : {}),
   };
 }
 
@@ -1120,6 +1149,28 @@ async function findDuplicateKeyRecord(
   return null;
 }
 
+function maskAccountId(raw: string): string {
+  const clean = raw.trim();
+  if (clean.length <= 8) return '****';
+  return `${clean.slice(0, 4)}…${clean.slice(-4)}`;
+}
+
+export function isValidGeminiKeyFormat(raw: string): boolean {
+  const clean = raw.trim();
+  if (clean.length < 20 || clean.length > 256) return false;
+  if (/\s/.test(clean)) return false;
+  // Standard Google AI Studio / Cloud API keys start with AIza, or accept well-formed opaque tokens without spaces
+  if (/^AIza[0-9A-Za-z_-]{20,}$/.test(clean)) return true;
+  return /^[A-Za-z0-9._-]{28,256}$/.test(clean);
+}
+
+export function parseBulkGeminiKeys(rawText: string): string[] {
+  return String(rawText || '')
+    .split(/[\r\n,;]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
 export async function addKeyToVault(
   env: AiRuntimeEnv,
   input: {
@@ -1127,19 +1178,25 @@ export async function addKeyToVault(
     provider: unknown;
     model?: string;
     apiKey: string;
+    cloudflareAccountId?: string;
     setActive?: boolean;
     enabled?: boolean;
+    importSource?: 'single' | 'bulk';
   },
   authCtx?: VaultAuthContext
 ): Promise<AiConfigResponse> {
   if (!isValidProvider(input.provider)) {
-    throw new Error('مزود الذكاء الاصطناعي غير صالح.');
+    throw new Error('مزود الذكاء الاصطناعي غير صالح. المزودان المعتمدان هما Google Gemini وCloudflare Workers AI فقط.');
   }
   const cleanKey = (input.apiKey ?? '').trim();
   if (cleanKey.length < 10 || cleanKey.length > 512) {
     throw new Error('مفتاح API غير صالح أو قصير جداً.');
   }
-  const cleanLabel = (input.label ?? '').trim().slice(0, 80) || `مفتاح ${input.provider}`;
+  const cleanAccountId = (input.cloudflareAccountId ?? '').trim();
+  if (input.provider === 'cloudflare' && cleanAccountId && !/^[a-f0-9]{16,64}$/i.test(cleanAccountId)) {
+    throw new Error('معرّف حساب Cloudflare Account ID غير صالح (يجب أن يكون سلسلة سداسية عشوائية من 16 إلى 64 محرفاً).');
+  }
+  const cleanLabel = (input.label ?? '').trim().slice(0, 80) || (input.provider === 'gemini' ? 'Gemini Key' : 'Cloudflare AI Account');
   const model = (input.model ?? '').trim() || getDefaultModel(input.provider);
   if (!isAllowedModelForProvider(input.provider, model)) {
     throw new Error('اسم النموذج المختار غير صالح أو غير مدعوم.');
@@ -1149,9 +1206,9 @@ export async function addKeyToVault(
   const secret = requireDurableEncryptionSecret(env, backend);
 
   const vault = await readVault(env, authCtx);
-  if (vault.keys.length >= 20) {
+  if (vault.keys.length >= 40) {
     throw new Error(
-      'تم الوصول إلى الحد الأقصى للمفاتيح المحفوظة (20 مفتاحاً). احذف مفتاحاً غير مستخدم أولاً.'
+      'تم الوصول إلى الحد الأقصى للمفاتيح المحفوظة (40 مفتاحاً). احذف مفتاحاً غير مستخدم أولاً.'
     );
   }
 
@@ -1164,6 +1221,10 @@ export async function addKeyToVault(
   }
 
   const encryptedKey = await encryptApiKey(cleanKey, secret);
+  const encryptedAccountId =
+    input.provider === 'cloudflare' && cleanAccountId
+      ? await encryptApiKey(cleanAccountId, secret)
+      : undefined;
   const now = new Date().toISOString();
   const isEnabled = input.enabled !== false;
   const maxPriority = vault.keys.reduce(
@@ -1179,7 +1240,9 @@ export async function addKeyToVault(
     priority: maxPriority + 1,
     maskedKey: maskApiKey(cleanKey),
     encryptedKey,
+    ...(encryptedAccountId ? { encryptedAccountId, maskedAccountId: maskAccountId(cleanAccountId) } : {}),
     keyFingerprint,
+    importSource: input.importSource ?? 'single',
     createdAt: now,
     updatedAt: now,
     lastTestedAt: null,
@@ -1187,6 +1250,8 @@ export async function addKeyToVault(
     lastUsedAt: null,
     lastStatus: 'untested',
     lastError: null,
+    quarantinedUntil: null,
+    cooldownUntil: null,
   };
 
   vault.keys.push(newRecord);
@@ -1198,6 +1263,236 @@ export async function addKeyToVault(
   return getPublicAiConfig(env, authCtx);
 }
 
+/**
+ * Bulk import for Google Gemini keys ONLY.
+ * Parses newline/comma-separated keys, trims whitespace, deduplicates against vault + batch,
+ * validates format, optionally runs orderly sequential tests (never flooding concurrent requests),
+ * auto-labels as "Gemini Key 1", "Gemini Key 2", ..., and saves each valid key independently.
+ */
+export async function bulkImportGeminiKeysToVault(
+  env: AiRuntimeEnv,
+  input: {
+    rawKeys: string;
+    model?: string;
+    testKeys?: boolean;
+    labelPrefix?: string;
+  },
+  opts: {
+    authCtx?: VaultAuthContext;
+    testFn?: (apiKey: string, model: string) => Promise<{ ok: boolean; error?: string | null; status?: 'ok' | 'error' | 'quota_exceeded'; errorCode?: AiErrorCode | null }>;
+  } = {}
+): Promise<BulkGeminiImportResponse> {
+  const tokens = parseBulkGeminiKeys(input.rawKeys);
+  const model = (input.model ?? '').trim() || getDefaultModel('gemini');
+  if (!isAllowedModelForProvider('gemini', model)) {
+    throw new Error('اسم نموذج Google Gemini غير صالح أو غير مدعوم.');
+  }
+
+  const backend = resolveVaultStorageBackend(env, opts.authCtx);
+  const secret = requireDurableEncryptionSecret(env, backend);
+  const vault = await readVault(env, opts.authCtx);
+
+  const labelPrefix = (input.labelPrefix ?? '').trim().slice(0, 40) || 'Gemini Key';
+  const existingLabels = new Set(vault.keys.map((k) => k.label.toLowerCase()));
+  let nextNum = 1;
+  const pickNextLabel = (): string => {
+    while (existingLabels.has(`${labelPrefix} ${nextNum}`.toLowerCase())) {
+      nextNum += 1;
+    }
+    const label = `${labelPrefix} ${nextNum}`;
+    existingLabels.add(label.toLowerCase());
+    nextNum += 1;
+    return label;
+  };
+
+  const batchFingerprints = new Set<string>();
+  const items: BulkGeminiImportItemSummary[] = [];
+  let addedCount = 0;
+  let duplicateCount = 0;
+  let invalidFormatCount = 0;
+  let testFailedCount = 0;
+  let limitReachedCount = 0;
+  let maxPriority = vault.keys.reduce(
+    (max, k) => (typeof k.priority === 'number' && k.priority > max ? k.priority : max),
+    -1
+  );
+
+  for (let i = 0; i < tokens.length; i++) {
+    const rawKey = tokens[i];
+    const masked = maskApiKey(rawKey);
+
+    if (!isValidGeminiKeyFormat(rawKey)) {
+      invalidFormatCount += 1;
+      items.push({
+        index: i + 1,
+        label: `مدخل #${i + 1}`,
+        maskedKey: masked,
+        status: 'invalid_format',
+        tested: false,
+        error: 'تنسيق المفتاح غير صالح أو قصير جداً.',
+      });
+      continue;
+    }
+
+    const fp = await fingerprintApiKey(rawKey);
+    if (batchFingerprints.has(fp)) {
+      duplicateCount += 1;
+      items.push({
+        index: i + 1,
+        label: `مكرر #${i + 1}`,
+        maskedKey: masked,
+        status: 'duplicate',
+        tested: false,
+        error: 'مفتاح مكرر داخل قائمة الاستيراد نفسها.',
+      });
+      continue;
+    }
+    const dupInVault = await findDuplicateKeyRecord(vault.keys, fp, rawKey, secret);
+    if (dupInVault) {
+      batchFingerprints.add(fp);
+      duplicateCount += 1;
+      items.push({
+        index: i + 1,
+        label: dupInVault.label,
+        maskedKey: masked,
+        status: 'duplicate',
+        tested: false,
+        error: `محفوظ مسبقاً باسم «${dupInVault.label}».`,
+      });
+      continue;
+    }
+
+    if (vault.keys.length >= 40) {
+      limitReachedCount += 1;
+      items.push({
+        index: i + 1,
+        label: `مدخل #${i + 1}`,
+        maskedKey: masked,
+        status: 'limit_reached',
+        tested: false,
+        error: 'تم بلوغ الحد الأقصى للمفاتيح المحفوظة (40 مفتاحاً).',
+      });
+      continue;
+    }
+
+    batchFingerprints.add(fp);
+    let tested = false;
+    let testOk: boolean | undefined;
+    let lastStatus: StoredAiKeyRecord['lastStatus'] = 'untested';
+    let lastError: string | null = null;
+    let lastErrorCode: AiErrorCode | null = null;
+    let quarantinedUntil: string | null = null;
+    let cooldownUntil: string | null = null;
+
+    if (input.testKeys && opts.testFn) {
+      tested = true;
+      try {
+        const t = await opts.testFn(rawKey, model);
+        testOk = t.ok;
+        if (t.ok) {
+          lastStatus = 'ok';
+        } else {
+          testFailedCount += 1;
+          lastStatus = t.status === 'quota_exceeded' ? 'quota_exceeded' : 'error';
+          lastErrorCode = t.errorCode ?? 'invalid_key';
+          lastError = t.error ? sanitizeProviderErrorText(t.error, rawKey).slice(0, 260) : 'فشل اختبار المفتاح.';
+          if (lastErrorCode === 'invalid_key') {
+            quarantinedUntil = new Date(Date.now() + 60 * 60_000).toISOString();
+          } else if (lastErrorCode === 'quota_exceeded' || lastErrorCode === 'rate_limited') {
+            cooldownUntil = new Date(Date.now() + 15 * 60_000).toISOString();
+          }
+        }
+      } catch (err) {
+        testOk = false;
+        testFailedCount += 1;
+        lastStatus = 'error';
+        lastError = sanitizeProviderErrorText(err instanceof Error ? err.message : String(err), rawKey).slice(0, 260);
+      }
+      // Orderly pacing between sequential key tests to respect provider rate limits
+      if (i + 1 < tokens.length) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+
+    // If testing ran and failed, still record result clearly — do NOT save broken invalid keys as active;
+    // keep failed-test keys disabled & quarantined only when NOT rejected, or save valid ones cleanly.
+    const shouldSave = !(tested && testOk === false && lastErrorCode === 'invalid_key');
+    const label = pickNextLabel();
+
+    if (!shouldSave) {
+      items.push({
+        index: i + 1,
+        label,
+        maskedKey: masked,
+        status: 'test_failed',
+        tested: true,
+        testOk: false,
+        error: lastError,
+      });
+      continue;
+    }
+
+    const encryptedKey = await encryptApiKey(rawKey, secret);
+    const now = new Date().toISOString();
+    maxPriority += 1;
+    const isEnabled = !(tested && testOk === false);
+    const rec: StoredAiKeyRecord = {
+      id: generateKeyId(),
+      label,
+      provider: 'gemini',
+      model,
+      enabled: isEnabled,
+      priority: maxPriority,
+      maskedKey: masked,
+      encryptedKey,
+      keyFingerprint: fp,
+      importSource: 'bulk',
+      createdAt: now,
+      updatedAt: now,
+      lastTestedAt: tested ? now : null,
+      lastSuccessAt: tested && testOk ? now : null,
+      lastUsedAt: null,
+      lastStatus,
+      lastErrorCode,
+      lastError,
+      quarantinedUntil,
+      cooldownUntil,
+    };
+    vault.keys.push(rec);
+    if (isEnabled && !vault.activeKeyId) {
+      vault.activeKeyId = rec.id;
+    }
+    addedCount += 1;
+    items.push({
+      index: i + 1,
+      label,
+      maskedKey: masked,
+      status: tested && testOk === false ? 'test_failed' : 'added',
+      tested,
+      testOk,
+      error: lastError,
+    });
+  }
+
+  if (addedCount > 0) {
+    await writeVault(env, vault, opts.authCtx);
+  }
+  const config = await getPublicAiConfig(env, opts.authCtx);
+  return {
+    ok: true,
+    summary: {
+      totalDetected: tokens.length,
+      addedCount,
+      duplicateCount,
+      invalidFormatCount,
+      testFailedCount,
+      limitReachedCount,
+    },
+    items,
+    config,
+  };
+}
+
 export async function updateKeyInVault(
   env: AiRuntimeEnv,
   input: {
@@ -1206,6 +1501,7 @@ export async function updateKeyInVault(
     provider?: unknown;
     model?: string;
     apiKey?: string;
+    cloudflareAccountId?: string;
     enabled?: boolean;
   },
   authCtx?: VaultAuthContext
@@ -1220,7 +1516,7 @@ export async function updateKeyInVault(
   const nextProvider =
     input.provider !== undefined ? input.provider : current.provider;
   if (!isValidProvider(nextProvider)) {
-    throw new Error('مزود الذكاء الاصطناعي غير صالح.');
+    throw new Error('مزود الذكاء الاصطناعي غير صالح. المزودان المعتمدان هما Google Gemini وCloudflare Workers AI فقط.');
   }
 
   const nextModel =
@@ -1240,6 +1536,8 @@ export async function updateKeyInVault(
   let nextEncrypted = current.encryptedKey;
   let nextMasked = current.maskedKey;
   let nextFingerprint = current.keyFingerprint;
+  let nextEncryptedAccountId = current.encryptedAccountId;
+  let nextMaskedAccountId = current.maskedAccountId;
   let statusReset = false;
 
   if (typeof input.apiKey === 'string' && input.apiKey.trim().length > 0) {
@@ -1261,6 +1559,18 @@ export async function updateKeyInVault(
     statusReset = true;
   }
 
+  if (nextProvider === 'cloudflare' && typeof input.cloudflareAccountId === 'string' && input.cloudflareAccountId.trim().length > 0) {
+    const cleanAccountId = input.cloudflareAccountId.trim();
+    if (!/^[a-f0-9]{16,64}$/i.test(cleanAccountId)) {
+      throw new Error('معرّف حساب Cloudflare Account ID غير صالح.');
+    }
+    const backend = resolveVaultStorageBackend(env, authCtx);
+    const secret = requireDurableEncryptionSecret(env, backend);
+    nextEncryptedAccountId = await encryptApiKey(cleanAccountId, secret);
+    nextMaskedAccountId = maskAccountId(cleanAccountId);
+    statusReset = true;
+  }
+
   vault.keys[idx] = {
     ...current,
     label:
@@ -1272,10 +1582,14 @@ export async function updateKeyInVault(
     enabled: nextEnabled,
     encryptedKey: nextEncrypted,
     maskedKey: nextMasked,
+    encryptedAccountId: nextEncryptedAccountId,
+    maskedAccountId: nextMaskedAccountId,
     keyFingerprint: nextFingerprint,
     updatedAt: new Date().toISOString(),
     lastStatus: statusReset || nextModel !== current.model ? 'untested' : current.lastStatus,
     lastError: statusReset || nextModel !== current.model ? null : current.lastError,
+    quarantinedUntil: statusReset || nextEnabled ? null : current.quarantinedUntil,
+    cooldownUntil: statusReset ? null : current.cooldownUntil,
   };
 
   if (!nextEnabled && vault.activeKeyId === current.id) {
@@ -1392,6 +1706,18 @@ export async function recordKeyTestResult(
     lastStatus: status,
     lastErrorCode: status === 'ok' ? null : errorCode,
     lastError: errorMessage ? sanitizeProviderErrorText(errorMessage).slice(0, 400) : null,
+    quarantinedUntil:
+      status === 'error' && errorCode === 'invalid_key'
+        ? new Date(Date.now() + 60 * 60_000).toISOString()
+        : status === 'ok'
+        ? null
+        : vault.keys[idx].quarantinedUntil ?? null,
+    cooldownUntil:
+      status === 'quota_exceeded'
+        ? new Date(Date.now() + 15 * 60_000).toISOString()
+        : status === 'ok'
+        ? null
+        : vault.keys[idx].cooldownUntil ?? null,
     updatedAt: now,
   };
   await writeVault(env, vault, authCtx);
@@ -1417,6 +1743,8 @@ export async function recordKeyRuntimeOutcome(
       lastStatus: 'ok',
       lastErrorCode: null,
       lastError: null,
+      quarantinedUntil: null,
+      cooldownUntil: null,
       updatedAt: now,
     };
   } else {
@@ -1426,6 +1754,14 @@ export async function recordKeyRuntimeOutcome(
       lastStatus: outcome.status,
       lastErrorCode: outcome.errorCode,
       lastError: sanitizeProviderErrorText(outcome.errorMessage).slice(0, 400),
+      quarantinedUntil:
+        outcome.errorCode === 'invalid_key'
+          ? new Date(Date.now() + 60 * 60_000).toISOString()
+          : vault.keys[idx].quarantinedUntil ?? null,
+      cooldownUntil:
+        outcome.status === 'quota_exceeded' || outcome.errorCode === 'rate_limited'
+          ? new Date(Date.now() + 15 * 60_000).toISOString()
+          : vault.keys[idx].cooldownUntil ?? null,
       updatedAt: now,
     };
   }

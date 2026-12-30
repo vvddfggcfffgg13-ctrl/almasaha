@@ -1,4 +1,4 @@
-export type AiProviderId = 'gemini' | 'openrouter' | 'cloudflare';
+export type AiProviderId = 'gemini' | 'cloudflare';
 
 export type AiContentTaskType =
   | 'article'
@@ -123,53 +123,6 @@ export const AI_PROVIDER_CATALOG: AiProviderCatalogEntry[] = [
     ],
   },
   {
-    id: 'openrouter',
-    label: 'OpenRouter',
-    shortLabel: 'OpenRouter',
-    description: 'بوابة موحدة تتيح نماذج مجانية محدودة (تنتهي عادةً بـ :free أو openrouter/free).',
-    envKeyName: 'OPENROUTER_API_KEY',
-    docsUrl: 'https://openrouter.ai/keys',
-    models: [
-      {
-        id: 'openrouter/free',
-        label: 'OpenRouter Auto-Router (مجاني محدود)',
-        freeTierNote: 'مجاني — يختار نموذجاً مجانياً متاحاً تلقائياً عبر OpenRouter (تخضع الحصة لحدود الاستخدام المجاني).',
-        isFree: true,
-        recommended: true,
-      },
-      {
-        id: 'google/gemma-4-31b-it:free',
-        label: 'Google Gemma 4 31B (مجاني محدود)',
-        freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة (تتغير القائمة حسب السعة).',
-        isFree: true,
-      },
-      {
-        id: 'google/gemma-4-26b-a4b-it:free',
-        label: 'Google Gemma 4 26B A4B (مجاني محدود)',
-        freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة.',
-        isFree: true,
-      },
-      {
-        id: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-        label: 'NVIDIA Nemotron 3 Ultra (مجاني محدود)',
-        freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة.',
-        isFree: true,
-      },
-      {
-        id: 'z-ai/glm-5.3:free',
-        label: 'Z.ai GLM 5.3 (مجاني محدود)',
-        freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة.',
-        isFree: true,
-      },
-      {
-        id: 'nvidia/nemotron-3.5-lightning:free',
-        label: 'NVIDIA Nemotron 3.5 Lightning (مجاني محدود)',
-        freeTierNote: 'مجاني (0/0) عبر OpenRouter بحدود استخدام يومية ودقيقة.',
-        isFree: true,
-      },
-    ],
-  },
-  {
     id: 'cloudflare',
     label: 'Cloudflare Workers AI',
     shortLabel: 'Cloudflare AI',
@@ -207,7 +160,7 @@ export function getProviderEntry(provider: AiProviderId): AiProviderCatalogEntry
 }
 
 export function isValidProvider(value: unknown): value is AiProviderId {
-  return value === 'gemini' || value === 'openrouter' || value === 'cloudflare';
+  return value === 'gemini' || value === 'cloudflare';
 }
 
 export function getDefaultModel(provider: AiProviderId): string {
@@ -218,7 +171,7 @@ export function getDefaultModel(provider: AiProviderId): string {
 export function isAllowedModelForProvider(provider: AiProviderId, modelId: string): boolean {
   const clean = modelId.trim();
   if (!clean || clean.length > 120) return false;
-  if (!/^[a-zA-Z0-9._:/-]+$/.test(clean)) return false;
+  if (!/^[@a-zA-Z0-9._:/-]+$/.test(clean)) return false;
   const entry = getProviderEntry(provider);
   if (!entry) return false;
   // Allow catalog models and well-formed provider model IDs (e.g. gemini-2.5-flash)
@@ -252,8 +205,18 @@ export interface StoredAiKeyRecord {
   maskedKey: string;
   /** AES-GCM encrypted payload (base64 iv:ciphertext) */
   encryptedKey: string;
+  /** Optional AES-GCM encrypted Cloudflare Account ID (for provider === 'cloudflare'). */
+  encryptedAccountId?: string;
+  /** Masked Cloudflare Account ID for safe UI display (never full ID). */
+  maskedAccountId?: string;
+  /** Whether this key is temporarily quarantined due to invalid credentials (401/403). */
+  quarantinedUntil?: string | null;
+  /** Cooldown timestamp when quota/rate limit is hit (never bypassed across keys of same project). */
+  cooldownUntil?: string | null;
   /** Server-only SHA-256 fingerprint for duplicate detection (never returned to clients). */
   keyFingerprint?: string;
+  /** Origin of this entry: single manual add or Gemini bulk import. */
+  importSource?: 'single' | 'bulk';
   createdAt: string;
   updatedAt: string;
   lastTestedAt: string | null;
@@ -293,6 +256,11 @@ export interface PublicAiKeyMetadata {
   enabled: boolean;
   priority: number;
   maskedKey: string;
+  maskedAccountId?: string | null;
+  hasAccountId?: boolean;
+  quarantinedUntil?: string | null;
+  cooldownUntil?: string | null;
+  importSource?: 'single' | 'bulk';
   createdAt: string;
   updatedAt: string;
   lastTestedAt: string | null;
@@ -302,6 +270,30 @@ export interface PublicAiKeyMetadata {
   lastErrorCode?: AiErrorCode | null;
   lastError: string | null;
   isActive: boolean;
+}
+
+export interface BulkGeminiImportItemSummary {
+  index: number;
+  label: string;
+  maskedKey: string;
+  status: 'added' | 'duplicate' | 'invalid_format' | 'test_failed' | 'limit_reached';
+  tested: boolean;
+  testOk?: boolean;
+  error?: string | null;
+}
+
+export interface BulkGeminiImportResponse {
+  ok: boolean;
+  summary: {
+    totalDetected: number;
+    addedCount: number;
+    duplicateCount: number;
+    invalidFormatCount: number;
+    testFailedCount: number;
+    limitReachedCount: number;
+  };
+  items: BulkGeminiImportItemSummary[];
+  config: AiConfigResponse;
 }
 
 export interface AiProviderStateSummary {
@@ -354,8 +346,8 @@ export interface AiConfigResponse {
     warningAr: string | null;
   };
   routing?: {
-    defaultProvider: 'gemini' | 'openrouter' | 'cloudflare';
-    textProvider: 'gemini' | 'openrouter' | 'cloudflare' | 'auto';
+    defaultProvider: 'gemini' | 'cloudflare';
+    textProvider: 'gemini' | 'cloudflare' | 'auto';
     imageProvider: 'gemini' | 'cloudflare';
     cloudflareTextModel: string;
     cloudflareImageModel: '@cf/black-forest-labs/flux-1-schnell';
@@ -367,17 +359,19 @@ export interface AiConfigResponse {
       proofread?: string;
       poem?: string;
       ask?: string;
+      search?: string;
       text?: string;
       image?: string;
     };
     taskRoutes?: {
-      article?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
-      news?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
-      poem?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
-      edit_text?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
-      proofread?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
-      ask?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
-      text?: { provider: 'auto' | 'gemini' | 'openrouter' | 'cloudflare'; model?: string };
+      article?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
+      news?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
+      poem?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
+      edit_text?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
+      proofread?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
+      ask?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
+      search?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
+      text?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
       image?: { provider: 'auto' | 'gemini' | 'cloudflare'; model?: string };
     };
     lastTextOutcome?: {
@@ -474,7 +468,6 @@ export interface AiRuntimeEnv {
   SUPABASE_SERVICE_ROLE_KEY?: string;
   VITE_SITE_URL?: string;
   GEMINI_API_KEY?: string;
-  OPENROUTER_API_KEY?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_API_TOKEN?: string;
   AI_KEY_ENCRYPTION_SECRET?: string;

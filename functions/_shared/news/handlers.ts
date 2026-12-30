@@ -36,11 +36,6 @@ import {
   type NewsGeminiCaller,
 } from './newsAIService.ts';
 import {
-  listNewsOpenRouterModels,
-  testNewsOpenRouterConnection,
-  type NewsOpenRouterCaller,
-} from './openrouterService.ts';
-import {
   getNewsCategoryLabel,
   type NewsSchedulerTaskId,
 } from '../../../src/lib/newsTypes.ts';
@@ -62,9 +57,7 @@ import {
   appendNewsLog,
   deleteNewsAiKey,
   deleteNewsAiKeyById,
-  deleteNewsOpenRouterKey,
   getPublicNewsAiConfig,
-  getPublicNewsOpenRouterConfig,
   getSearchProviderStatus,
   readArchiveRestoreState,
   readNewsConfig,
@@ -75,12 +68,9 @@ import {
   readPublishedNewsItems,
   readSiteControl,
   recordNewsKeyOutcome,
-  recordNewsOpenRouterUsage,
   reorderNewsAiKeys,
   resolveNewsGeminiCredentialChain,
-  resolveNewsOpenRouterCredential,
   saveNewsAiConfig,
-  saveNewsOpenRouterConfig,
   setPrimaryNewsAiKey,
   updateNewsAiKey,
   writeArchiveRestoreState,
@@ -388,14 +378,13 @@ export async function handleNewsAdminOverviewRequest(
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = toVaultAuth(auth.session);
 
-  const [config, publishedItems, queue, archiveRestore, schedulers, aiCfg, orCfg, persistLockStatus] = await Promise.all([
+  const [config, publishedItems, queue, archiveRestore, schedulers, aiCfg, persistLockStatus] = await Promise.all([
     readNewsConfig(env),
     readPublishedNewsItems(env),
     readNewsQueue(env, vaultAuth),
     readArchiveRestoreState(env, vaultAuth),
     readNewsSchedulerState(env, vaultAuth),
     getPublicNewsAiConfig(env, vaultAuth).catch(() => null),
-    getPublicNewsOpenRouterConfig(env, vaultAuth).catch(() => null),
     readPersistentNewsLockStatus(env).catch(() => null),
   ]);
   const persistLock = persistLockStatus?.lock ?? null;
@@ -573,10 +562,6 @@ export async function handleNewsAdminOverviewRequest(
       geminiHealthy: Boolean(aiCfg?.hasKey && aiCfg.enabled && (aiCfg.lastTestStatus === 'ok' || geminiActiveKeys > 0)),
       geminiActiveKeys,
       geminiCooldownKeys,
-      openrouterEnabled: Boolean(orCfg?.enabled && orCfg?.priority !== 'gemini_only'),
-      openrouterHealthy: Boolean(orCfg?.enabled && orCfg?.hasKey && orCfg?.lastStatus === 'ok'),
-      openrouterPriority: orCfg?.priority ?? 'gemini_first',
-      openrouterModel: orCfg?.primaryModel ?? null,
       iraqNowIso: iraqNow.iso,
       iraqNowDisplay: iraqNow.display,
       cutoffDisplay: cutoffInfo.cutoffDisplay,
@@ -2187,136 +2172,3 @@ export async function handleNewsCoversScanRequest(
     items: affected,
   });
 }
-
-/* ============================================================================
- * OPENROUTER AI SETTINGS & TEST (FOUNDER ONLY, ISOLATED FROM GEMINI)
- * ============================================================================ */
-export async function handleNewsOpenRouterConfigRequest(
-  request: Request,
-  env: NewsRuntimeEnv
-): Promise<Response> {
-  const auth = await verifyFounderRequest(request, env);
-  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
-  const vaultAuth = toVaultAuth(auth.session);
-
-  if (request.method === 'GET') {
-    const config = await getPublicNewsOpenRouterConfig(env, vaultAuth);
-    return json({ ok: true, config });
-  }
-
-  if (request.method === 'PUT' || request.method === 'POST') {
-    const body = (await request.json().catch(() => ({}))) as {
-      apiKey?: string;
-      enabled?: boolean;
-      priority?: 'gemini_only' | 'gemini_first' | 'openrouter_first';
-      primaryModel?: string;
-      fallbackModel?: string;
-      allowPaidModels?: boolean;
-      dailyTokenLimit?: number;
-      taskModels?: Record<string, string>;
-    };
-    try {
-      const config = await saveNewsOpenRouterConfig(env, body, vaultAuth);
-      return json({ ok: true, config });
-    } catch (err) {
-      return json(
-        { ok: false, error: err instanceof Error ? err.message : 'تعذّر حفظ إعدادات OpenRouter.' },
-        400
-      );
-    }
-  }
-
-  if (request.method === 'DELETE') {
-    try {
-      const config = await deleteNewsOpenRouterKey(env, vaultAuth);
-      return json({ ok: true, config });
-    } catch (err) {
-      return json(
-        { ok: false, error: err instanceof Error ? err.message : 'تعذّر حذف مفتاح OpenRouter.' },
-        400
-      );
-    }
-  }
-
-  return json({ ok: false, error: 'Method not allowed' }, 405);
-}
-
-export async function handleNewsOpenRouterTestRequest(
-  request: Request,
-  env: NewsRuntimeEnv,
-  caller?: NewsOpenRouterCaller
-): Promise<Response> {
-  const auth = await verifyFounderRequest(request, env);
-  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
-  const vaultAuth = toVaultAuth(auth.session);
-
-  const body = (await request.json().catch(() => ({}))) as {
-    apiKey?: string;
-    primaryModel?: string;
-    fallbackModel?: string;
-    allowPaidModels?: boolean;
-  };
-
-  const saved = await resolveNewsOpenRouterCredential(env, vaultAuth);
-  const apiKey = typeof body.apiKey === 'string' && body.apiKey.trim()
-    ? body.apiKey.trim()
-    : saved?.apiKey ?? '';
-  const primaryModel = typeof body.primaryModel === 'string' && body.primaryModel.trim()
-    ? body.primaryModel.trim()
-    : saved?.primaryModel ?? 'openrouter/free';
-  const fallbackModel = typeof body.fallbackModel === 'string' && body.fallbackModel.trim()
-    ? body.fallbackModel.trim()
-    : saved?.fallbackModel ?? 'openrouter/free';
-  const allowPaidModels =
-    typeof body.allowPaidModels === 'boolean' ? body.allowPaidModels : Boolean(saved?.allowPaidModels);
-
-  const result = await testNewsOpenRouterConnection(
-    { apiKey, primaryModel, fallbackModel, allowPaidModels },
-    caller
-  );
-
-  // Only persist health stats when testing the stored/env key (not an unsaved draft key)
-  if (!body.apiKey || !body.apiKey.trim()) {
-    await recordNewsOpenRouterUsage(
-      env,
-      {
-        ok: result.ok,
-        tested: true,
-        model: result.usedModel,
-        error: result.error,
-        inputTokens: result.usage.inputTokens,
-        outputTokens: result.usage.outputTokens,
-        totalTokens: result.usage.totalTokens,
-        costUsd: result.usage.costUsd,
-      },
-      vaultAuth
-    ).catch(() => undefined);
-  }
-
-  return json({ ok: result.ok, result });
-}
-
-export async function handleNewsOpenRouterModelsRequest(
-  request: Request,
-  env: NewsRuntimeEnv
-): Promise<Response> {
-  const auth = await verifyFounderRequest(request, env);
-  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
-  const vaultAuth = toVaultAuth(auth.session);
-
-  const url = new URL(request.url);
-  const includePaid = url.searchParams.get('includePaid') === 'true';
-  const saved = await resolveNewsOpenRouterCredential(env, vaultAuth);
-  const result = await listNewsOpenRouterModels({
-    apiKey: saved?.apiKey,
-    includePaid,
-  });
-
-  return json({
-    ok: result.ok,
-    models: result.models,
-    error: result.error,
-  });
-}
-
-

@@ -29,6 +29,7 @@ import { useAiStatus } from '../../contexts/AiStatusContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
   addAiKey,
+  bulkImportGeminiKeys,
   clearAiOperationLogs,
   deleteAiKey,
   fetchAiConfig,
@@ -58,6 +59,7 @@ import {
   type AiProviderTestAllResponse,
   type AiQuotaThreshold,
   type AiRoutingPrefs,
+  type BulkGeminiImportResponse,
   type PublicAiKeyMetadata,
 } from '../../lib/aiTypes';
 
@@ -81,7 +83,7 @@ const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string; icon: React.Compo
 ];
 
 const TASK_ROUTE_ROWS: Array<{
-  key: 'article' | 'news' | 'poem' | 'edit_text' | 'proofread' | 'ask' | 'text' | 'image';
+  key: 'article' | 'news' | 'poem' | 'edit_text' | 'proofread' | 'ask' | 'search' | 'text' | 'image';
   label: string;
   desc: string;
   imageOnly?: boolean;
@@ -92,8 +94,9 @@ const TASK_ROUTE_ROWS: Array<{
   { key: 'edit_text', label: 'التحرير وإعادة الصياغة', desc: 'تطوير الأسلوب والسبك والمراجعة الشاملة' },
   { key: 'proofread', label: 'التدقيق اللغوي', desc: 'مهام قصيرة وسريعة للنحو والإملاء' },
   { key: 'ask', label: 'مساعد اسأل المساحة', desc: 'الردود الفورية المستندة إلى أرشيف المجلة' },
+  { key: 'search', label: 'البحث وتحليل النتائج', desc: 'فهم طلبات البحث العربية والإنجليزية وتحليل الكيانات' },
   { key: 'text', label: 'المهام النصية العامة', desc: 'التلخيص والاستعلامات الافتراضية' },
-  { key: 'image', label: 'توليد الصور والأغلفة', desc: 'مفصول صارماً عن نماذج النصوص (Gemini أو Cloudflare FLUX فقط)', imageOnly: true },
+  { key: 'image', label: 'توليد الصور والأغلفة التوضيحية', desc: 'مفصول صارماً عن نماذج النصوص (Gemini أو Cloudflare FLUX فقط)', imageOnly: true },
 ];
 
 function errorCodeLabel(code?: AiErrorCode | null): string | null {
@@ -181,7 +184,16 @@ export function AiSettingsPanel() {
   const [newModel, setNewModel] = useState('gemini-helium');
   const [customModel, setCustomModel] = useState('');
   const [newApiKey, setNewApiKey] = useState('');
+  const [newCloudflareAccountId, setNewCloudflareAccountId] = useState('');
   const [newSetActive, setNewSetActive] = useState(true);
+
+  // Gemini bulk import state
+  const [bulkRawKeys, setBulkRawKeys] = useState('');
+  const [bulkModel, setBulkModel] = useState('gemini-helium');
+  const [bulkLabelPrefix, setBulkLabelPrefix] = useState('Gemini Key');
+  const [bulkTestKeys, setBulkTestKeys] = useState(true);
+  const [importingBulk, setImportingBulk] = useState(false);
+  const [bulkResult, setBulkResult] = useState<BulkGeminiImportResponse | null>(null);
 
   // Edit/replace existing key modal state
   const [editingKey, setEditingKey] = useState<PublicAiKeyMetadata | null>(null);
@@ -190,6 +202,7 @@ export function AiSettingsPanel() {
   const [editModel, setEditModel] = useState('');
   const [editCustomModel, setEditCustomModel] = useState('');
   const [editApiKey, setEditApiKey] = useState('');
+  const [editCloudflareAccountId, setEditCloudflareAccountId] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -455,7 +468,18 @@ export function AiSettingsPanel() {
     }
 
     const resolvedLabel =
-      newLabel.trim() || `مفتاح ${selectedProviderMeta?.shortLabel ?? newProvider}`;
+      newLabel.trim() ||
+      (newProvider === 'cloudflare'
+        ? 'Cloudflare AI Account'
+        : `مفتاح ${selectedProviderMeta?.shortLabel ?? newProvider}`);
+
+    const trimmedCfAccountId = newCloudflareAccountId.trim();
+    if (newProvider === 'cloudflare' && trimmedCfAccountId && !/^[a-f0-9]{16,64}$/i.test(trimmedCfAccountId)) {
+      const msg = 'معرّف حساب Cloudflare Account ID غير صالح (يجب أن يكون 16–64 محرفاً سداسياً عشوائياً).';
+      setSaveFeedback({ type: 'error', text: msg });
+      toast(msg, 'error');
+      return;
+    }
 
     savingNewRef.current = true;
     setSavingNew(true);
@@ -465,6 +489,9 @@ export function AiSettingsPanel() {
         provider: newProvider,
         model: chosenModel,
         apiKey: trimmedKey,
+        ...(newProvider === 'cloudflare' && trimmedCfAccountId
+          ? { cloudflareAccountId: trimmedCfAccountId }
+          : {}),
         setActive: newSetActive,
         enabled: true,
       });
@@ -478,6 +505,7 @@ export function AiSettingsPanel() {
       setError(null);
       setNewLabel('');
       setNewApiKey('');
+      setNewCloudflareAccountId('');
       setCustomModel('');
       const storageNote = updated.persistent
         ? updated.storageBackend === 'cloudflare_kv'
@@ -499,6 +527,41 @@ export function AiSettingsPanel() {
     }
   };
 
+  const detectedBulkCount = bulkRawKeys
+    .split(/[\r\n,;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean).length;
+
+  const handleBulkImportGemini = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (importingBulk) return;
+    if (!bulkRawKeys.trim()) {
+      toast('يرجى لصق مفتاح Gemini واحد على الأقل للاستيراد.', 'error');
+      return;
+    }
+    setImportingBulk(true);
+    setBulkResult(null);
+    try {
+      const res = await bulkImportGeminiKeys({
+        rawKeys: bulkRawKeys,
+        model: bulkModel,
+        labelPrefix: bulkLabelPrefix.trim() || 'Gemini Key',
+        testKeys: bulkTestKeys,
+      });
+      setBulkResult(res);
+      if (res.config) setConfig(res.config);
+      setBulkRawKeys('');
+      toast(
+        `اكتمل الاستيراد: أُضيف ${res.addedCount} من أصل ${res.totalDetected} (مكرر ${res.duplicateCount}، غير صالح ${res.invalidFormatCount}).`,
+        res.addedCount > 0 ? 'success' : 'info'
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تنفيذ الاستيراد الجماعي.', 'error');
+    } finally {
+      setImportingBulk(false);
+    }
+  };
+
   const handleActivate = async (keyId: string | null) => {
     setBusyId(keyId ?? 'env');
     try {
@@ -517,8 +580,23 @@ export function AiSettingsPanel() {
 
   const handleTest = async (keyId?: string) => {
     const targetId = keyId ?? config?.activeKeyId ?? 'test-active';
+    const targetRecord = keyId ? config?.keys.find((k) => k.id === keyId) : undefined;
     setBusyId(keyId ?? 'test-active');
     try {
+      if (targetRecord?.provider === 'cloudflare') {
+        const cfRes = await testCloudflareAiConnection(targetRecord.model, targetRecord.id);
+        if (cfRes.config) setConfig(cfRes.config);
+        if (cfRes.ok) {
+          toast(
+            `نجح اتصال حساب Cloudflare (${cfRes.latencyMs}ms)${cfRes.tokenVerifyStatus ? ` · حالة الرمز: ${cfRes.tokenVerifyStatus}` : ''}.`,
+            'success'
+          );
+        } else {
+          toast(cfRes.error || 'فشل اختبار حساب Cloudflare Workers AI.', 'error');
+        }
+        void loadMonitor(false);
+        return;
+      }
       const res = await testAiKeyConnection(keyId);
       if (res.config) setConfig(res.config);
       if (res.ok) {
@@ -572,6 +650,7 @@ export function AiSettingsPanel() {
     setEditModel(inCatalog ? record.model : provMeta?.models[0]?.id ?? record.model);
     setEditCustomModel(inCatalog ? '' : record.model);
     setEditApiKey('');
+    setEditCloudflareAccountId('');
   };
 
   const handleToggleKeyEnabled = async (record: PublicAiKeyMetadata, nextEnabled: boolean) => {
@@ -610,10 +689,14 @@ export function AiSettingsPanel() {
         provider: editProvider,
         model: chosenModel,
         apiKey: editApiKey.trim() || undefined,
+        ...(editProvider === 'cloudflare' && editCloudflareAccountId.trim()
+          ? { cloudflareAccountId: editCloudflareAccountId.trim() }
+          : {}),
       });
       setConfig(updated);
       setEditingKey(null);
       setEditApiKey('');
+      setEditCloudflareAccountId('');
       setEditCustomModel('');
       toast('تم التحقق من تحديث إعدادات المفتاح وحفظها بنجاح.', 'success');
     } catch (err) {
@@ -724,7 +807,7 @@ export function AiSettingsPanel() {
   const handleUpdateAlerts = async (patch: {
     enabled?: boolean;
     thresholds?: AiQuotaThreshold[];
-    providers?: { gemini?: boolean; openrouter?: boolean; cloudflare?: boolean };
+    providers?: { gemini?: boolean; cloudflare?: boolean };
   }) => {
     if (savingAlerts) return;
     setSavingAlerts(true);
@@ -782,8 +865,8 @@ export function AiSettingsPanel() {
               ) : null}
             </div>
             <p className="text-xs text-ink-secondary leading-relaxed max-w-2xl">
-              إدارة موحدة للمزودين الثلاثة (Google Gemini، OpenRouter، Cloudflare Workers AI)،
-              خزنة المفاتيح المشفّرة، التوجيه حسب المهمة، والحصص الرسمية. متاح حصرياً للمؤسس الأعلى.
+              إدارة موحدة للمزودين المعتمدين فقط (Google Gemini وCloudflare Workers AI)،
+              خزنة المفاتيح المشفّرة مع الاستيراد الجماعي لـ Gemini وحسابات Cloudflare المتعددة، والتوجيه حسب المهمة. متاح حصرياً للمؤسس الأعلى.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -856,13 +939,13 @@ export function AiSettingsPanel() {
        * ==================================================================== */}
       {activeTab === 'providers' && (
         <div className="space-y-4">
-          {/* 3 Independent Provider Cards */}
-          <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* 2 Independent Provider Cards (Gemini & Cloudflare Workers AI) */}
+          <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {providers.map((catalog) => {
               const ps = config?.providerStates.find((s) => s.provider === catalog.id);
               const envItem = config?.envFallbacks.find((f) => f.provider === catalog.id);
               const isCf = catalog.id === 'cloudflare';
-              const cfConfigured = Boolean(config?.cloudflareStatus?.configured);
+              const cfConfigured = Boolean(config?.cloudflareStatus?.configured || (ps?.enabledCount ?? 0) > 0);
               const configured = isCf
                 ? cfConfigured
                 : Boolean((ps?.enabledCount ?? 0) > 0 || ps?.envConfigured || envItem?.configured);
@@ -874,10 +957,6 @@ export function AiSettingsPanel() {
                 catalog.id === 'cloudflare'
                   ? monitor?.official.cloudflare.available
                     ? `${monitor.official.cloudflare.percentUsed ?? 0}% من 10,000 N`
-                    : 'الحصة الرسمية غير متاحة'
-                  : catalog.id === 'openrouter'
-                  ? monitor?.official.openrouter.available
-                    ? `$${(monitor.official.openrouter.usageUsd ?? 0).toFixed(4)} مستهلك`
                     : 'الحصة الرسمية غير متاحة'
                   : 'لا يوجد API رسمي للرصيد';
 
@@ -1222,19 +1301,42 @@ export function AiSettingsPanel() {
                 </select>
               </label>
               <label className="space-y-1.5 block">
-                <span className="text-xs font-medium text-ink-secondary">مفتاح API (يُشفّر فوراً)</span>
-                <input type="password" autoComplete="off" dir="ltr" value={newApiKey} onChange={(e) => setNewApiKey(e.target.value)} placeholder="AIza... أو sk-or-..." className="w-full min-h-[42px] px-3.5 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent font-mono" />
+                <span className="text-xs font-medium text-ink-secondary">
+                  {newProvider === 'cloudflare' ? 'رمز Cloudflare API Token (يُشفّر فوراً)' : 'مفتاح Gemini API (يُشفّر فوراً)'}
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  dir="ltr"
+                  value={newApiKey}
+                  onChange={(e) => setNewApiKey(e.target.value)}
+                  placeholder={newProvider === 'cloudflare' ? 'رمز API من لوحة Cloudflare' : 'AIza...'}
+                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent font-mono"
+                />
               </label>
             </div>
+            {newProvider === 'cloudflare' && (
+              <label className="space-y-1.5 block max-w-md">
+                <span className="text-xs font-medium text-ink-secondary">معرّف حساب Cloudflare Account ID (يُشفّر ويُخفى جزئياً)</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  dir="ltr"
+                  value={newCloudflareAccountId}
+                  onChange={(e) => setNewCloudflareAccountId(e.target.value)}
+                  placeholder="مثال: 32 محرفاً سداسياً عشوائياً من لوحة Cloudflare"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent font-mono"
+                />
+                <span className="text-[11px] text-ink-muted block">
+                  يتطلب رمز API صلاحية Workers AI: Read/Write. يُختبر الاتصال مباشرة دون كشف المعرّف الكامل في المتصفح.
+                </span>
+              </label>
+            )}
             {selectedProviderMeta && (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-end gap-3">
                   <label className="space-y-1 block flex-1 min-w-[240px] max-w-md">
-                    <span className="text-[11px] font-medium text-ink-muted">
-                      {newProvider === 'openrouter'
-                        ? 'نموذج OpenRouter مخصص (اختياري — النماذج غير المنتهية بـ :free قد تكون مدفوعة)'
-                        : 'نموذج مخصص (اختياري)'}
-                    </span>
+                    <span className="text-[11px] font-medium text-ink-muted">نموذج مخصص (اختياري)</span>
                     <input type="text" dir="ltr" value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder="اتركه فارغاً لاستخدام النموذج المختار أعلاه" className="w-full min-h-[38px] px-3 rounded-xl bg-surface hairline text-xs font-mono text-ink outline-none focus:border-accent" />
                   </label>
                   <button
@@ -1265,11 +1367,6 @@ export function AiSettingsPanel() {
                             className="p-2 rounded-lg bg-surface hairline hover:border-accent/50 text-right flex items-center justify-between gap-2 cursor-pointer"
                           >
                             <span className="text-[11px] font-mono text-ink truncate" dir="ltr">{m.id}</span>
-                            {formModelsResult.provider === 'openrouter' && (
-                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${m.isFree && m.pricingVerified ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'}`}>
-                                {m.isFree && m.pricingVerified ? 'مجاني' : 'مدفوع'}
-                              </span>
-                            )}
                           </button>
                         ))}
                       </div>
@@ -1294,6 +1391,129 @@ export function AiSettingsPanel() {
                 <span>{savingNew ? 'جارٍ التشفير والحفظ...' : 'حفظ المفتاح على الخادم'}</span>
               </button>
             </div>
+          </form>
+
+          {/* Dedicated Gemini Bulk Import Panel */}
+          <form onSubmit={handleBulkImportGemini} className="admin-glass-panel p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-accent" />
+                  <span>الاستيراد الجماعي لمفاتيح Google Gemini</span>
+                </h3>
+                <p className="text-[11px] text-ink-muted mt-0.5">
+                  الصق عدة مفاتيح مفصولة بأسطر جديدة أو فواصل. تُنظَّف وتُفرز وتُمنع التكرارات وتُسمّى تلقائياً، وتُختبر بالتسلسل دون ضغط متزامن.
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-md bg-surface-subtle text-[11px] font-bold text-ink-secondary tabular-nums">
+                مكتشف: {detectedBulkCount}
+              </span>
+            </div>
+
+            <textarea
+              dir="ltr"
+              rows={4}
+              value={bulkRawKeys}
+              onChange={(e) => setBulkRawKeys(e.target.value)}
+              placeholder={'AIzaSy...\nAIzaSy...\nAIzaSy...'}
+              className="w-full p-3.5 rounded-xl bg-surface hairline text-xs font-mono text-ink outline-none focus:border-accent leading-relaxed"
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <label className="space-y-1 block">
+                <span className="text-[11px] font-medium text-ink-secondary">بادئة التسمية التلقائية</span>
+                <input
+                  type="text"
+                  value={bulkLabelPrefix}
+                  onChange={(e) => setBulkLabelPrefix(e.target.value)}
+                  placeholder="Gemini Key"
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-surface hairline text-xs text-ink outline-none focus:border-accent"
+                />
+              </label>
+              <label className="space-y-1 block">
+                <span className="text-[11px] font-medium text-ink-secondary">النموذج الافتراضي للمفاتيح</span>
+                <select
+                  value={bulkModel}
+                  onChange={(e) => setBulkModel(e.target.value)}
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-surface hairline text-xs text-ink outline-none focus:border-accent"
+                >
+                  {(providers.find((p) => p.id === 'gemini')?.models ?? []).map((m) => (
+                    <option key={m.id} value={m.id}>{m.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer min-h-[38px]">
+                <input
+                  type="checkbox"
+                  checked={bulkTestKeys}
+                  onChange={(e) => setBulkTestKeys(e.target.checked)}
+                  className="rounded accent-[var(--brand-accent)]"
+                />
+                <span>اختبار كل مفتاح بالتسلسل قبل التفعيل</span>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <p className="text-[11px] text-ink-muted">
+                ملاحظة التزام: لا يُستخدم تعدد المفاتيح لتجاوز حصص المزوّد، بل للاستمرارية وإدارة المفاتيح المصرّح بها.
+              </p>
+              <button
+                type="submit"
+                disabled={importingBulk || detectedBulkCount === 0}
+                className="ios-tap min-h-[40px] px-5 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {importingBulk ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                <span>{importingBulk ? 'جارٍ الاستيراد والاختبار المتسلسل...' : 'استيراد مفاتيح Gemini'}</span>
+              </button>
+            </div>
+
+            {bulkResult && (
+              <div className="p-4 rounded-xl bg-surface/75 hairline space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-[11px]">
+                  <div className="p-2 rounded-lg bg-surface hairline">
+                    <div className="text-ink-muted">المكتشف</div>
+                    <div className="text-sm font-bold text-ink tabular-nums">{bulkResult.totalDetected}</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                    <div className="text-emerald-700 dark:text-emerald-300">أُضيف</div>
+                    <div className="text-sm font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">{bulkResult.addedCount}</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-surface hairline">
+                    <div className="text-ink-muted">مكرر</div>
+                    <div className="text-sm font-bold text-ink tabular-nums">{bulkResult.duplicateCount}</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20">
+                    <div className="text-amber-800 dark:text-amber-300">تنسيق خاطئ</div>
+                    <div className="text-sm font-bold text-amber-800 dark:text-amber-300 tabular-nums">{bulkResult.invalidFormatCount}</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/20">
+                    <div className="text-rose-700 dark:text-rose-300">فشل الاختبار</div>
+                    <div className="text-sm font-bold text-rose-700 dark:text-rose-300 tabular-nums">{bulkResult.testFailedCount}</div>
+                  </div>
+                </div>
+                {bulkResult.items.length > 0 && (
+                  <div className="max-h-48 overflow-y-auto divide-y divide-hairline text-[11px]">
+                    {bulkResult.items.map((it) => (
+                      <div key={`${it.index}-${it.maskedKey}`} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-ink">{it.label}</span>
+                        <span className="font-mono text-ink-muted" dir="ltr">{it.maskedKey}</span>
+                        <span className={`px-2 py-0.5 rounded font-semibold ${
+                          it.status === 'added'
+                            ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                            : it.status === 'added_untested'
+                            ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
+                            : it.status === 'duplicate'
+                            ? 'bg-surface-subtle text-ink-muted'
+                            : 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                        }`}>
+                          {it.message}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </form>
 
           {/* Saved Keys List (All Controls Preserved) */}
@@ -1333,9 +1553,19 @@ export function AiSettingsPanel() {
                             <span className="text-sm font-bold text-ink">{k.label}</span>
                             {k.isActive && <span className="px-2 py-0.5 rounded-md bg-accent text-white text-[11px] font-semibold">رئيسي نشط</span>}
                             {k.enabled === false && <span className="px-2 py-0.5 rounded-md bg-surface-subtle text-ink-muted text-[11px] font-semibold">موقوف</span>}
+                            {k.importSource === 'bulk' && <span className="px-2 py-0.5 rounded-md bg-sky-500/12 text-sky-700 dark:text-sky-300 text-[10px] font-semibold">مستورد جماعياً</span>}
+                            {k.quarantinedUntil && Date.parse(k.quarantinedUntil) > Date.now() && (
+                              <span className="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-semibold">معزول مؤقتاً</span>
+                            )}
+                            {k.cooldownUntil && Date.parse(k.cooldownUntil) > Date.now() && (
+                              <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">تهدئة حصة</span>
+                            )}
                             <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${st.cls}`}>{st.label}</span>
                           </div>
-                          <p className="text-xs text-ink-secondary font-mono" dir="ltr">{provLabel} · {k.model} · {k.maskedKey}</p>
+                          <p className="text-xs text-ink-secondary font-mono" dir="ltr">
+                            {provLabel} · {k.model} · {k.maskedKey}
+                            {k.maskedAccountId ? ` · Account ${k.maskedAccountId}` : ''}
+                          </p>
                           {k.lastError && <p className="text-xs text-rose-700 dark:text-rose-300">{k.lastError}</p>}
                           {suggestedModel && suggestedModel !== k.model && (
                             <button type="button" disabled={isBusy} onClick={() => void handleApplySuggestedModel(k, suggestedModel)} className="px-2.5 py-1 rounded-lg bg-accent text-white text-[11px] font-semibold cursor-pointer">
@@ -1452,7 +1682,6 @@ export function AiSettingsPanel() {
                 >
                   <option value="gemini">Google Gemini</option>
                   <option value="cloudflare">Cloudflare Workers AI</option>
-                  <option value="openrouter">OpenRouter</option>
                 </select>
               </label>
 
@@ -1467,7 +1696,6 @@ export function AiSettingsPanel() {
                   <option value="auto">تلقائي (حسب الأولوية)</option>
                   <option value="gemini">Google Gemini</option>
                   <option value="cloudflare">Cloudflare Workers AI</option>
-                  <option value="openrouter">OpenRouter</option>
                 </select>
               </label>
 
@@ -1576,7 +1804,6 @@ export function AiSettingsPanel() {
                       <option value="auto">تلقائي (يتبع العام)</option>
                       <option value="gemini">Google Gemini</option>
                       <option value="cloudflare">Cloudflare Workers AI</option>
-                      {!row.imageOnly && <option value="openrouter">OpenRouter</option>}
                     </select>
                   </div>
                 );
@@ -1659,6 +1886,12 @@ export function AiSettingsPanel() {
               <span className="text-xs font-medium text-ink-secondary">نموذج مخصص (اختياري)</span>
               <input type="text" dir="ltr" value={editCustomModel} onChange={(e) => setEditCustomModel(e.target.value)} placeholder="اتركه فارغاً لاستخدام النموذج المختار" className="w-full min-h-[40px] px-3 rounded-xl bg-surface hairline text-xs text-ink font-mono outline-none focus:border-accent" />
             </label>
+            {editProvider === 'cloudflare' && (
+              <label className="space-y-1 block">
+                <span className="text-xs font-medium text-ink-secondary">معرّف Cloudflare Account ID بديل (اتركه فارغاً للإبقاء على الحالي)</span>
+                <input type="password" autoComplete="off" dir="ltr" value={editCloudflareAccountId} onChange={(e) => setEditCloudflareAccountId(e.target.value)} placeholder={editingKey.maskedAccountId || '32 محرفاً سداسياً عشوائياً'} className="w-full min-h-[40px] px-3 rounded-xl bg-surface hairline text-sm text-ink font-mono outline-none focus:border-accent" />
+              </label>
+            )}
             <label className="space-y-1 block">
               <span className="text-xs font-medium text-ink-secondary">مفتاح بديل (اتركه فارغاً للإبقاء على المفتاح الحالي)</span>
               <input type="password" autoComplete="off" dir="ltr" value={editApiKey} onChange={(e) => setEditApiKey(e.target.value)} placeholder={editingKey.maskedKey} className="w-full min-h-[40px] px-3 rounded-xl bg-surface hairline text-sm text-ink font-mono outline-none focus:border-accent" />

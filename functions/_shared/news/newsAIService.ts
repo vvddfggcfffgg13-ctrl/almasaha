@@ -22,8 +22,6 @@ import {
   type NewsCategoryId,
   type NewsFactAttribution,
   type NewsGeoScope,
-  type NewsOpenRouterPriority,
-  type NewsOpenRouterTaskId,
 } from '../../../src/lib/newsTypes.ts';
 import {
   CLOUDFLARE_DEFAULT_TEXT_MODEL,
@@ -31,12 +29,6 @@ import {
   getCloudflareAiConfig,
   runCloudflareTextGeneration,
 } from '../ai/cloudflare.ts';
-import {
-  callOpenRouterWithFallback,
-  NewsOpenRouterError,
-  type NewsOpenRouterCaller,
-  type NewsOpenRouterUsage,
-} from './openrouterService.ts';
 
 export interface NewsGeminiCallArgs {
   apiKey: string;
@@ -99,7 +91,7 @@ export interface ProcessedNewsDraft {
   reviewReason: string | null;
   factualCheckOk: boolean;
   usedModel: string;
-  usedProvider?: 'gemini' | 'openrouter' | 'cloudflare';
+  usedProvider?: 'gemini' | 'cloudflare';
   usedKeyId: string;
   usedKeyLabel: string;
   usedKeyMasked: string;
@@ -661,30 +653,6 @@ export async function processNewsItemWithGemini(
     cloudflareTextModel?: string;
     preferCloudflare?: boolean;
     autoFallbackProvider?: boolean;
-    /** Optional server-only OpenRouter AI configuration (free-first, isolated from Gemini). */
-    openrouterConfig?: {
-      enabled: boolean;
-      apiKey: string;
-      maskedKey?: string;
-      keySource?: NewsAiKeySource;
-      priority: NewsOpenRouterPriority;
-      primaryModel: string;
-      fallbackModel?: string;
-      allowPaidModels?: boolean;
-      dailyTokenLimit?: number;
-      totalTokens?: number;
-      taskModels?: Partial<Record<NewsOpenRouterTaskId, string>>;
-      caller?: NewsOpenRouterCaller;
-      onUsage?: (outcome: {
-        ok: boolean;
-        model?: string;
-        error?: string | null;
-        inputTokens?: number;
-        outputTokens?: number;
-        totalTokens?: number;
-        costUsd?: number;
-      }) => Promise<void> | void;
-    };
   },
   caller?: NewsGeminiCaller
 ): Promise<ProcessedNewsDraft> {
@@ -727,32 +695,22 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
   const cfCfg = args.cloudflareEnv ? getCloudflareAiConfig(args.cloudflareEnv) : null;
   const cfConfigured = Boolean(cfCfg?.configured);
   const hasGeminiKeys = keyChain.length > 0;
-  const orCfg = args.openrouterConfig;
-  const orTokenLimitReached = Boolean(
-    orCfg &&
-      typeof orCfg.dailyTokenLimit === 'number' &&
-      orCfg.dailyTokenLimit > 0 &&
-      (orCfg.totalTokens ?? 0) >= orCfg.dailyTokenLimit
-  );
-  const orUsable = Boolean(
-    orCfg &&
-      orCfg.enabled &&
-      orCfg.priority !== 'gemini_only' &&
-      orCfg.apiKey &&
-      orCfg.apiKey.trim().length >= 16 &&
-      !orTokenLimitReached
-  );
   const allowCrossFallback = args.autoFallbackProvider !== false;
 
   type ProviderAttemptResult = {
     text: string;
     usedModel: string;
-    usedProvider: 'gemini' | 'openrouter' | 'cloudflare';
+    usedProvider: 'gemini' | 'cloudflare';
     usedKey: NewsFailoverKey;
     fallbackUsed: boolean;
     keyFailoverUsed: boolean;
     attempts: number;
-    usage?: NewsOpenRouterUsage;
+    usage?: {
+      inputTokens?: number;
+      outputTokens?: number;
+      totalTokens?: number;
+      costUsd?: number;
+    };
   };
 
   let result: ProviderAttemptResult;
@@ -810,78 +768,20 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
     };
   };
 
-  const runOpenRouterNewsAttempt = async (isFallback: boolean): Promise<ProviderAttemptResult> => {
-    if (!orCfg) {
-      throw new NewsOpenRouterError('OpenRouter غير مُعدّ.', { httpStatus: 401, retryable: false });
-    }
-    try {
-      const oRes = await callOpenRouterWithFallback({
-        caller: orCfg.caller,
-        apiKey: orCfg.apiKey,
-        task: 'editing',
-        primaryModel: orCfg.primaryModel,
-        fallbackModel: orCfg.fallbackModel,
-        taskModels: orCfg.taskModels,
-        allowPaidModels: orCfg.allowPaidModels,
-        systemInstruction,
-        input,
-        jsonSchema: NEWS_PROCESS_SCHEMA,
-        expectJson: true,
-        temperature: 0.2,
-        maxTokens: 4096,
-        timeoutMs: 32_000,
-      });
-      await orCfg.onUsage?.({
-        ok: true,
-        model: oRes.usedModel,
-        inputTokens: oRes.usage.inputTokens,
-        outputTokens: oRes.usage.outputTokens,
-        totalTokens: oRes.usage.totalTokens,
-        costUsd: oRes.usage.costUsd,
-      });
-      return {
-        text: oRes.text,
-        usedModel: oRes.usedModel,
-        usedProvider: 'openrouter',
-        usedKey: {
-          id: orCfg.keySource === 'env_openrouter' ? 'env_openrouter' : 'openrouter_vault',
-          label: `OpenRouter (${oRes.usedModel})`,
-          apiKey: '',
-          maskedKey: orCfg.maskedKey || 'OR-KEY',
-          keySource: orCfg.keySource ?? 'openrouter_vault',
-        },
-        fallbackUsed: isFallback || oRes.fallbackUsed,
-        keyFailoverUsed: isFallback,
-        attempts: oRes.attempts,
-        usage: oRes.usage,
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذّر الاتصال بـ OpenRouter.';
-      await orCfg.onUsage?.({ ok: false, model: orCfg.primaryModel, error: msg });
-      throw err;
-    }
-  };
-
-  // Build ordered provider chain respecting priority without ever breaking Gemini-only mode
-  const providerOrder: Array<'gemini' | 'openrouter' | 'cloudflare'> = [];
+  // Build ordered provider chain exclusively between Gemini and Cloudflare Workers AI
+  const providerOrder: Array<'gemini' | 'cloudflare'> = [];
   if (args.preferCloudflare && cfConfigured) {
     providerOrder.push('cloudflare');
     if (allowCrossFallback && hasGeminiKeys) providerOrder.push('gemini');
-    if (allowCrossFallback && orUsable) providerOrder.push('openrouter');
-  } else if (orCfg?.priority === 'openrouter_first' && orUsable) {
-    providerOrder.push('openrouter');
-    if (allowCrossFallback && hasGeminiKeys) providerOrder.push('gemini');
-    if (allowCrossFallback && cfConfigured) providerOrder.push('cloudflare');
   } else {
     if (hasGeminiKeys) providerOrder.push('gemini');
-    if ((allowCrossFallback || !hasGeminiKeys) && orUsable) providerOrder.push('openrouter');
-    if ((allowCrossFallback || (!hasGeminiKeys && !orUsable)) && cfConfigured) {
+    if ((allowCrossFallback || !hasGeminiKeys) && cfConfigured) {
       providerOrder.push('cloudflare');
     }
   }
 
   if (providerOrder.length === 0) {
-    throw new NewsGeminiError('لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً.', {
+    throw new NewsGeminiError('لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو Cloudflare Workers AI).', {
       httpStatus: 401,
       retryable: false,
     });
@@ -894,7 +794,6 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
     const isFallback = pIdx > 0;
     try {
       if (provider === 'gemini') succeeded = await runGeminiNewsAttempt(isFallback);
-      else if (provider === 'openrouter') succeeded = await runOpenRouterNewsAttempt(isFallback);
       else succeeded = await runCloudflareNewsAttempt(isFallback);
       break;
     } catch (err) {
@@ -908,13 +807,6 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
         httpStatus: lastErr.httpStatus,
         retryable: lastErr.retryable,
         model: args.cloudflareTextModel || CLOUDFLARE_DEFAULT_TEXT_MODEL,
-      });
-    }
-    if (lastErr instanceof NewsOpenRouterError) {
-      throw new NewsGeminiError(lastErr.message, {
-        httpStatus: lastErr.httpStatus,
-        retryable: lastErr.retryable,
-        model: lastErr.model,
       });
     }
     throw lastErr;

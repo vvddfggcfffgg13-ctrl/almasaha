@@ -126,7 +126,9 @@ export function resolveTaskSettings(
 function suggestAlternativeModel(provider: AiProviderId, failedModel: string): string | null {
   const fallback = getDefaultModel(provider);
   if (failedModel.trim().toLowerCase() === fallback.toLowerCase()) {
-    return provider === 'gemini' ? 'gemini-3.5-flash-lite' : 'openrouter/free';
+    return provider === 'gemini'
+      ? 'gemini-3.5-flash-lite'
+      : '@cf/meta/llama-3.1-8b-instruct-fast';
   }
   return fallback;
 }
@@ -290,7 +292,7 @@ export function classifyHttpError(
     );
   }
 
-  // Billing / insufficient credits / payment required (OpenRouter 402, Gemini billing disabled)
+  // Billing / insufficient credits / payment required (e.g. Gemini billing disabled)
   if (
     status === 402 ||
     lower.includes('insufficient credits') ||
@@ -585,155 +587,8 @@ async function callGeminiInteractionsRest(params: GeminiServerCallParams): Promi
 }
 
 /**
- * Strictly allowlisted OpenRouter chat completions host (prevents SSRF).
+ * Builds unified completion calls exclusively for Google Gemini and Cloudflare Workers AI.
  */
-function buildCompactJsonSchemaGuide(schema: Record<string, unknown>): string {
-  try {
-    return JSON.stringify(schema);
-  } catch {
-    return '{}';
-  }
-}
-
-async function callOpenRouter(params: UnifiedAiCallParams): Promise<string> {
-  const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
-  const label = 'OpenRouter';
-  const { timeoutMs } = resolveTaskSettings(
-    'openrouter',
-    params.model,
-    params.taskMode,
-    params.timeoutMsOverride
-  );
-
-  const messages: Array<{ role: string; content: string }> = [];
-  let systemContent = params.systemInstruction ?? '';
-  if (params.expectJson && params.jsonSchema) {
-    const schemaGuide = buildCompactJsonSchemaGuide(params.jsonSchema);
-    systemContent = systemContent
-      ? `${systemContent}\n\nالتزم التزاماً صارماً ببنية JSON التالية وأعد كائن JSON فقط بدون أي شرح أو علامات Markdown خارج الكائن:\n${schemaGuide}`
-      : `أعد كائن JSON صالحاً فقط يطابق البنية التالية بدون أي شرح إضافي:\n${schemaGuide}`;
-  }
-  if (systemContent) {
-    messages.push({ role: 'system', content: systemContent });
-  }
-  for (const h of (params.history ?? []).slice(-10)) {
-    if ((h.role === 'user' || h.role === 'assistant') && h.content.trim()) {
-      messages.push({ role: h.role, content: h.content.trim().slice(0, 2200) });
-    }
-  }
-  messages.push({ role: 'user', content: params.prompt });
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${params.apiKey}`,
-    'HTTP-Referer': 'https://almasaha.pages.dev',
-    'X-Title': 'ALMASAHA Magazine',
-  };
-
-  const executeAttempt = async (withJsonFormat: boolean): Promise<string> => {
-    const body: Record<string, unknown> = {
-      model: params.model,
-      messages,
-    };
-    if (withJsonFormat) {
-      body.response_format = { type: 'json_object' };
-    }
-
-    let res: Response;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      res = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-    } catch (err) {
-      const isTimeout = (err as { name?: string })?.name === 'AbortError';
-      throw new AiProviderError(
-        isTimeout
-          ? `انتهت مهلة انتظار استجابة ${label} (${Math.round(timeoutMs / 1000)} ثانية). جرّب إعادة المحاولة أو اختيار نموذج أسرع.`
-          : `تعذّر الاتصال بخادم ${label} بسبب مشكلة في الشبكة.`,
-        isTimeout ? 504 : 503,
-        isTimeout ? 'timeout' : 'network_error',
-        {
-          httpStatus: isTimeout ? 504 : 503,
-          suggestedModel: suggestAlternativeModel('openrouter', params.model),
-        }
-      );
-    } finally {
-      clearTimeout(timer);
-    }
-
-    const rawText = await res.text();
-    if (!res.ok) {
-      // Some free OpenRouter models reject response_format: json_object with HTTP 400.
-      // Retry ONCE cleanly without response_format while keeping the JSON prompt instruction.
-      if (withJsonFormat && res.status === 400 && /response_format|json|unsupported/i.test(rawText)) {
-        return executeAttempt(false);
-      }
-      throw classifyHttpError('openrouter', label, res.status, rawText, params.model, params.apiKey);
-    }
-
-    let parsed: {
-      error?: { message?: string; code?: number };
-      choices?: Array<{
-        finish_reason?: string;
-        message?: { content?: string | null; reasoning?: string | null };
-      }>;
-      usage?: {
-        prompt_tokens?: number;
-        completion_tokens?: number;
-        total_tokens?: number;
-        cost?: number;
-      };
-    };
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      throw new AiProviderError(`استجابة ${label} غير قابلة للقراءة.`, 502, 'upstream_error', {
-        httpStatus: res.status,
-      });
-    }
-
-    if (parsed.error) {
-      throw classifyHttpError(
-        'openrouter',
-        label,
-        typeof parsed.error.code === 'number' ? parsed.error.code : 502,
-        parsed.error.message || rawText,
-        params.model,
-        params.apiKey
-      );
-    }
-
-    if (parsed.usage && typeof parsed.usage === 'object') {
-      params.onUsage?.({
-        inputTokens: typeof parsed.usage.prompt_tokens === 'number' ? parsed.usage.prompt_tokens : null,
-        outputTokens: typeof parsed.usage.completion_tokens === 'number' ? parsed.usage.completion_tokens : null,
-        totalTokens: typeof parsed.usage.total_tokens === 'number' ? parsed.usage.total_tokens : null,
-        costUsd: typeof parsed.usage.cost === 'number' && Number.isFinite(parsed.usage.cost) ? parsed.usage.cost : null,
-      });
-    }
-
-    const text = (parsed.choices?.[0]?.message?.content ?? '').trim();
-    if (!text) {
-      throw new AiProviderError(
-        `عاد ${label} باستجابة فارغة دون نص مولّد. قد يكون النموذج مزدحماً أو أنهى الرموز أثناء التفكير.`,
-        502,
-        'empty_response',
-        {
-          httpStatus: res.status,
-          suggestedModel: suggestAlternativeModel('openrouter', params.model),
-        }
-      );
-    }
-    return text;
-  };
-
-  return executeAttempt(Boolean(params.expectJson));
-}
 
 export async function runAiCompletion(params: UnifiedAiCallParams): Promise<string> {
   if (params.provider === 'gemini') {
@@ -811,10 +666,6 @@ export async function runAiCompletion(params: UnifiedAiCallParams): Promise<stri
       const msg = err instanceof Error ? err.message : String(err);
       throw classifyHttpError('gemini', 'Google Gemini', status, msg, params.model, params.apiKey);
     }
-  }
-
-  if (params.provider === 'openrouter') {
-    return callOpenRouter(params);
   }
 
   if (params.provider === 'cloudflare') {
@@ -978,141 +829,6 @@ export async function verifyGeminiModels(
       checkedModelValid: null,
       models: [],
       error: 'تعذّر قراءة قائمة النماذج من Google Gemini.',
-      errorCode: 'upstream_error',
-      checkedAt,
-    };
-  }
-}
-
-/**
- * Live model verification against OpenRouter catalog + pricing check (never marks paid as free).
- */
-export async function verifyOpenRouterModels(
-  apiKey?: string | null,
-  checkedModel?: string | null
-): Promise<AiModelsVerificationResponse> {
-  const checkedAt = new Date().toISOString();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12_000);
-  let res: Response;
-  try {
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    if (apiKey && apiKey.trim()) {
-      headers.Authorization = `Bearer ${apiKey.trim()}`;
-    }
-    res = await fetch('https://openrouter.ai/api/v1/models', {
-      method: 'GET',
-      headers,
-      signal: controller.signal,
-    });
-  } catch (err) {
-    const isTimeout = (err as { name?: string })?.name === 'AbortError';
-    return {
-      ok: false,
-      provider: 'openrouter',
-      checkedModel: checkedModel ?? null,
-      checkedModelValid: null,
-      models: [],
-      error: isTimeout
-        ? 'انتهت مهلة جلب قائمة نماذج OpenRouter.'
-        : 'تعذّر الاتصال بخادم OpenRouter لجلب النماذج.',
-      errorCode: isTimeout ? 'timeout' : 'network_error',
-      checkedAt,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-
-  const rawText = await res.text();
-  if (!res.ok) {
-    const classified = classifyHttpError('openrouter', 'OpenRouter', res.status, rawText, checkedModel ?? undefined, apiKey ?? undefined);
-    return {
-      ok: false,
-      provider: 'openrouter',
-      checkedModel: checkedModel ?? null,
-      checkedModelValid: false,
-      models: [],
-      error: classified.message,
-      errorCode: classified.code,
-      checkedAt,
-    };
-  }
-
-  try {
-    const parsed = JSON.parse(rawText) as {
-      data?: Array<{
-        id?: string;
-        name?: string;
-        context_length?: number;
-        pricing?: { prompt?: string | number; completion?: string | number };
-      }>;
-    };
-
-    const allModels: LiveVerifiedModel[] = (parsed.data ?? [])
-      .map((m) => {
-        const id = (m.id ?? '').trim();
-        const promptPrice = Number(m.pricing?.prompt);
-        const completionPrice = Number(m.pricing?.completion);
-        const hasPricing =
-          m.pricing !== undefined &&
-          Number.isFinite(promptPrice) &&
-          Number.isFinite(completionPrice);
-        const isFree =
-          id === 'openrouter/free' || (hasPricing && promptPrice === 0 && completionPrice === 0);
-        return {
-          id,
-          label: m.name?.trim() || id,
-          available: Boolean(id),
-          isFree,
-          pricingVerified: hasPricing || id === 'openrouter/free',
-          pricingNote: isFree
-            ? 'مجاني (0/0 — تحقّق حي من OpenRouter) ضمن حدود الاستخدام المجاني.'
-            : hasPricing
-            ? `مدفوع (إدخال: ${m.pricing?.prompt} / إخراج: ${m.pricing?.completion})`
-            : 'السعر غير مؤكد — تحقّق قبل الاستخدام.',
-          contextLength: m.context_length,
-          supportsGeneration: true,
-        };
-      })
-      .filter((m) => m.available);
-
-    // Free models first so founder never confuses paid with free
-    const freeModels = allModels.filter((m) => m.isFree);
-    const normalizedChecked = (checkedModel ?? '').trim();
-    const exactMatch = normalizedChecked
-      ? allModels.find((m) => m.id.toLowerCase() === normalizedChecked.toLowerCase())
-      : undefined;
-    const suggestedModel =
-      freeModels.find((m) => m.id === 'openrouter/free')?.id ?? freeModels[0]?.id ?? null;
-
-    // Return all verified free models plus the checked model if it happens to be paid
-    const displayList = [...freeModels];
-    if (exactMatch && !exactMatch.isFree) {
-      displayList.unshift(exactMatch);
-    }
-
-    return {
-      ok: true,
-      provider: 'openrouter',
-      checkedModel: normalizedChecked || null,
-      checkedModelValid: normalizedChecked ? Boolean(exactMatch) : null,
-      suggestedModel: exactMatch ? exactMatch.id : suggestedModel,
-      models: displayList.slice(0, 40),
-      error:
-        normalizedChecked && !exactMatch
-          ? `النموذج (${normalizedChecked}) غير موجود في قائمة OpenRouter الحية. النموذج المجاني المقترح: ${suggestedModel ?? 'openrouter/free'}.`
-          : undefined,
-      errorCode: normalizedChecked && !exactMatch ? 'model_not_found' : undefined,
-      checkedAt,
-    };
-  } catch {
-    return {
-      ok: false,
-      provider: 'openrouter',
-      checkedModel: checkedModel ?? null,
-      checkedModelValid: null,
-      models: [],
-      error: 'تعذّر قراءة قائمة النماذج من OpenRouter.',
       errorCode: 'upstream_error',
       checkedAt,
     };

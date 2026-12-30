@@ -7,10 +7,6 @@ import type {
   NewsCategoryId,
   NewsConfig,
   NewsItem,
-  NewsOpenRouterConfigResponse,
-  NewsOpenRouterModelInfo,
-  NewsOpenRouterPriority,
-  NewsOpenRouterTaskId,
   NewsSchedulerState,
   NewsSchedulerTaskId,
 } from '../lib/newsTypes';
@@ -842,102 +838,4 @@ export async function revertPreviousNewsCover(
   });
   return parseJson(res, 'تعذّر التراجع إلى الغلاف السابق.');
 }
-
-/* ============================================================================
- * OPTIONAL OPENROUTER AI SETTINGS (FOUNDER ONLY, ISOLATED FROM GEMINI)
- * ============================================================================ */
-export async function fetchNewsOpenRouterConfig(): Promise<NewsOpenRouterConfigResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/news/ai/openrouter/config', { headers, cache: 'no-store' });
-  const data = await parseJson<{ config: NewsOpenRouterConfigResponse }>(
-    res,
-    'تعذّر تحميل إعدادات OpenRouter.'
-  );
-  return data.config;
-}
-
-export async function saveNewsOpenRouterSettings(input: {
-  apiKey?: string;
-  enabled?: boolean;
-  priority?: NewsOpenRouterPriority;
-  primaryModel?: string;
-  fallbackModel?: string;
-  allowPaidModels?: boolean;
-  dailyTokenLimit?: number;
-  taskModels?: Partial<Record<NewsOpenRouterTaskId, string>>;
-}): Promise<NewsOpenRouterConfigResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/news/ai/openrouter/config', {
-    method: 'PUT',
-    headers,
-    body: JSON.stringify(input),
-  });
-  const data = await parseJson<{ config: NewsOpenRouterConfigResponse }>(
-    res,
-    'تعذّر حفظ إعدادات OpenRouter.'
-  );
-  return data.config;
-}
-
-export async function deleteNewsOpenRouterKey(): Promise<NewsOpenRouterConfigResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/news/ai/openrouter/config', {
-    method: 'DELETE',
-    headers,
-  });
-  const data = await parseJson<{ config: NewsOpenRouterConfigResponse }>(
-    res,
-    'تعذّر حذف مفتاح OpenRouter.'
-  );
-  return data.config;
-}
-
-export async function testNewsOpenRouterConnection(input?: {
-  apiKey?: string;
-  primaryModel?: string;
-  fallbackModel?: string;
-  allowPaidModels?: boolean;
-}): Promise<{
-  ok: boolean;
-  result: {
-    ok: boolean;
-    latencyMs: number;
-    usedModel: string;
-    requestedModel: string;
-    fallbackUsed: boolean;
-    attempts: number;
-    httpStatus: number | null;
-    usage: { inputTokens: number; outputTokens: number; totalTokens: number; costUsd: number };
-    error: string | null;
-  };
-}> {
-  const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(
-    '/api/news/ai/openrouter/test',
-    {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(input ?? {}),
-    },
-    30_000,
-    'انتهت مهلة اختبار اتصال OpenRouter.'
-  );
-  return parseJson(res, 'تعذّر اختبار اتصال OpenRouter.');
-}
-
-export async function fetchNewsOpenRouterModels(includePaid = false): Promise<{
-  ok: boolean;
-  models: NewsOpenRouterModelInfo[];
-  error: string | null;
-}> {
-  const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(
-    `/api/news/ai/openrouter/models?includePaid=${includePaid ? 'true' : 'false'}`,
-    { headers, cache: 'no-store' },
-    20_000,
-    'انتهت مهلة جلب قائمة نماذج OpenRouter.'
-  );
-  return parseJson(res, 'تعذّر جلب قائمة نماذج OpenRouter.');
-}
-
 

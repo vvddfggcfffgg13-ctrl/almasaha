@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import {
+  handleAiConfigBulkImportRequest,
   handleAiConfigRequest,
   handleAiConfigTestAllRequest,
   handleAiConfigTestRequest,
@@ -37,9 +38,6 @@ import {
   handleNewsAiKeyReorderRequest,
   handleNewsAiKeysRequest,
   handleNewsAiTestRequest,
-  handleNewsOpenRouterConfigRequest,
-  handleNewsOpenRouterModelsRequest,
-  handleNewsOpenRouterTestRequest,
   handleNewsArchiveOldRequest,
   handleNewsArchiveRestoreRequest,
   handleNewsCoverTemplatesRequest,
@@ -133,7 +131,6 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     BING_SEARCH_API_KEY: process.env.BING_SEARCH_API_KEY,
     PINTEREST_ACCESS_TOKEN: process.env.PINTEREST_ACCESS_TOKEN,
     YOUTUBE_API_KEY: process.env.YOUTUBE_API_KEY,
-    OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
     CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
     CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
     AI_KEY_ENCRYPTION_SECRET: process.env.AI_KEY_ENCRYPTION_SECRET,
@@ -416,6 +413,16 @@ async function startServer() {
     }
   });
 
+  // Founder-only Gemini bulk key import (sequential testing + masked summary)
+  app.post('/api/ai/config/bulk-import', async (req, res) => {
+    try {
+      const webRes = await handleAiConfigBulkImportRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ error: 'تعذّر تنفيذ الاستيراد الجماعي لمفاتيح Gemini.' });
+    }
+  });
+
   // Founder-only connection test
   app.post('/api/ai/config/test', async (req, res) => {
     try {
@@ -444,7 +451,7 @@ async function startServer() {
     }
   });
 
-  // Founder-only live model verification (Gemini & OpenRouter)
+  // Founder-only live model verification (Gemini & Cloudflare Workers AI)
   app.post('/api/ai/models', async (req, res) => {
     try {
       const webRes = await handleAiModelsVerifyRequest(
@@ -929,33 +936,6 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر اختبار اتصال Gemini للأخبار.' });
-    }
-  });
-
-  app.all('/api/news/ai/openrouter/config', async (req, res) => {
-    try {
-      const webRes = await handleNewsOpenRouterConfigRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر حفظ أو قراءة إعدادات OpenRouter.' });
-    }
-  });
-
-  app.post('/api/news/ai/openrouter/test', async (req, res) => {
-    try {
-      const webRes = await handleNewsOpenRouterTestRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر اختبار اتصال OpenRouter.' });
-    }
-  });
-
-  app.get('/api/news/ai/openrouter/models', async (req, res) => {
-    try {
-      const webRes = await handleNewsOpenRouterModelsRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر جلب قائمة نماذج OpenRouter.' });
     }
   });
 

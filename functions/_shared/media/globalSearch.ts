@@ -396,10 +396,10 @@ export function buildPinterestSearchHandoff(
     mode: hasToken ? 'official_api_and_handoff' : 'external_handoff_only',
     configured: hasToken,
     apiStatusNote: hasToken
-      ? 'تم تفعيل رمز Pinterest API v5 الرسمي للبحث ضمن الدبابيس المصرّح بها، مع روابط انتقال مباشر لنتائج البحث العامة.'
-      : 'واجهة Pinterest API v5 الرسمية لا تتيح بحث الويب العام دون اعتماد شراكة/رمز OAuth. حفاظاً على الامتثال وعدم استخدام Scraping أو نتائج وهمية، وفّرنا لك انتقالاً فورياً منظّماً إلى نتائج Pinterest المباشرة.',
+      ? 'تم تفعيل رمز Pinterest API v5 (Trial Access): يقرأ هذا الوصول الدبابيس المصرّح بها داخل حساب التطبيق فقط (GET /v5/pins)، ولا يتيح بحث الويب العام عبر كل دبابيس Pinterest إلا بعد ترقية Standard/Partnership Access. الروابط أدناه للانتقال المباشر الآمن.'
+      : 'واجهة Pinterest API v5 الرسمية (Trial Access) لا تتيح بحث الويب العام عبر كامل Pinterest دون ترقية Standard/Partnership Access وموافقة OAuth. حفاظاً على الامتثال وعدم استخدام Scraping أو نتائج وهمية، وفّرنا انتقالاً مباشراً منظّماً إلى نتائج Pinterest الرسمية.',
     rightsWarning:
-      'تنبيه حقوق مهم: ظهور صورة في Pinterest لا يمنح أي ترخيص أو حق إعادة استخدام تلقائي. يجب دائماً فتح المصدر الأصلي والتحقق من صاحب الصورة ورخصة الاستخدام قبل النشر.',
+      'تنبيه حقوق إلزامي: ظهور صورة في Pinterest لا يمنح ترخيص نشر أو حق إعادة استخدام أو استضافة تلقائياً. تُستخدم نتائج Pinterest كمرجع بصري فقط في غرفة الأخبار، ويجب دائماً فتح المصدر الأصلي والتحقق من صاحب الصورة ورخصتها قبل أي نشر صحفي.',
     directSearchUrl: pinUrl(safeBase),
     links: [
       { id: 'main', label: 'بحث مباشر (العربية)', query: safeBase, url: pinUrl(safeBase) },
@@ -714,16 +714,16 @@ export function getGlobalImageProviderCatalog(
     },
     {
       id: 'pinterest',
-      label: 'Pinterest (وصول رسمي / انتقال مباشر)',
+      label: 'Pinterest (Trial API / انتقال رسمي)',
       description: pinterestTokenOk
-        ? 'متصل برمز Pinterest API v5 الرسمي للبحث في الدبابيس المصرّح بها، مع روابط بحث مباشر.'
-        : 'يوفر انتقالاً فورياً منظّماً إلى نتائج بحث Pinterest الرسمية بالعربية والإنجليزية (لا يدعم بحث الويب العام بدون شراكة API).',
+        ? 'متصل برمز Pinterest API v5 (Trial Access) لقراءة الدبابيس المصرّح بها فقط، مدمج كمرجع بصري بجانب بقية المصادر (بحث الويب العام يتطلب Standard Access).'
+        : 'يوفر انتقالاً فورياً منظّماً إلى نتائج Pinterest الرسمية بالعربية والإنجليزية (لا يدعم بحث الويب العام دون Standard Access وموافقة OAuth).',
       category: 'external_handoff',
       configured: true,
       requiresEnvKeys: ['PINTEREST_ACCESS_TOKEN (اختياري)'],
       defaultEnabled: true,
       statusKind: pinterestTokenOk ? 'connected' : 'external_handoff',
-      rightsNote: 'Pinterest لا يمنح أي حقوق استخدام تلقائية — تحقّق دائماً من صاحب الصورة ومصدرها الأصلي.',
+      rightsNote: 'مرجع بصري فقط — Pinterest لا يمنح حقوق نشر أو إعادة استضافة تلقائية.',
     },
     {
       id: 'rijksmuseum',
@@ -2340,21 +2340,30 @@ async function searchPinterestOfficial(
   query: string,
   queriesForScore: string[]
 ): Promise<GlobalImageCandidate[]> {
-  // Official Pinterest API v5 ONLY accesses authorized user's pins (not open web search).
+  // Pinterest API v5 (Trial Access) ONLY accesses authorized user's pins (not open web search).
   const url = 'https://api.pinterest.com/v5/pins?page_size=25';
   const data = (await fetchJsonWithTimeout(url, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+    },
   })) as {
     items?: Array<{
       id?: string;
       title?: string;
       description?: string;
       link?: string;
+      created_at?: string;
       media?: { images?: Record<string, { url?: string; width?: number; height?: number }> };
     }>;
   };
-  const normQ = normalizeArabicSimple(query);
-  const terms = normQ.split(/\s+/).filter((t) => t.length >= 2);
+  const allTerms = Array.from(
+    new Set(
+      [query, ...queriesForScore]
+        .flatMap((q) => normalizeArabicSimple(q).split(/\s+/))
+        .filter((t) => t.length >= 2)
+    )
+  );
   const now = new Date().toISOString();
   const out: GlobalImageCandidate[] = [];
   for (const pin of data.items || []) {
@@ -2364,23 +2373,26 @@ async function searchPinterestOfficial(
       Object.values(pin.media?.images || {})[0];
     if (!imgObj?.url || !checkSafeExternalUrl(imgObj.url).ok) continue;
     const text = normalizeArabicSimple(`${pin.title || ''} ${pin.description || ''}`);
-    if (terms.length > 0 && !terms.some((t) => text.includes(t))) continue;
+    if (allTerms.length > 0 && !allTerms.some((t) => text.includes(t))) continue;
+    const pinPageUrl = pin.id ? `https://www.pinterest.com/pin/${pin.id}/` : undefined;
+    const externalSourceUrl =
+      pin.link && checkSafeExternalUrl(pin.link).ok ? pin.link : undefined;
     const cleanTitle = stripHtml(pin.title || pin.description || 'Pinterest Pin').slice(0, 120);
     const match = computeMatchScore(`${cleanTitle} ${pin.description || ''}`, queriesForScore, 6);
     out.push({
       id: `pinterest:${pin.id || imgObj.url}`,
       url: imgObj.url,
       thumbUrl: imgObj.url,
-      originalPageUrl: pin.link || (pin.id ? `https://www.pinterest.com/pin/${pin.id}/` : undefined),
+      originalPageUrl: pinPageUrl || externalSourceUrl,
       title: cleanTitle,
       alt: cleanTitle,
       caption: stripHtml(pin.description || cleanTitle).slice(0, 180),
       provider: 'pinterest',
-      sourceName: 'Pinterest (Official API)',
-      license: 'تحتاج مراجعة حقوق — Pinterest لا يمنح ترخيصاً تلقائياً',
-      licenseUrl: pin.link || (pin.id ? `https://www.pinterest.com/pin/${pin.id}/` : undefined),
+      sourceName: 'Pinterest (Trial API — مرجع بصري)',
+      license: 'مرجع بصري فقط — يحتاج مراجعة حقوق (لا يمنح ترخيص نشر صحفي تلقائي)',
+      licenseUrl: externalSourceUrl || pinPageUrl,
       licenseCode: 'check_rights',
-      attributionText: `Pinterest — تحقّق من صاحب الصورة الأصلي والرخصة قبل النشر`,
+      attributionText: `Pinterest Pin${pinPageUrl ? ` (${pinPageUrl})` : ''} — مرجع بصري فقط؛ تحقّق من المصدر الأصلي وصاحب الحقوق قبل النشر`,
       rightsCategory: 'rights_unclear',
       editorialVerificationStatus: 'needs_rights_review',
       imageType: 'editorial',
@@ -2391,8 +2403,8 @@ async function searchPinterestOfficial(
       orientation: detectOrientation(imgObj.width, imgObj.height),
       styleHint: 'artistic',
       matchScore: match.score,
-      qualityScore: 65,
-      relevanceReason: match.reason,
+      qualityScore: 60,
+      relevanceReason: `${match.reason} (Pinterest Trial Access — لا يُعتمد كغلاف صحفي تلقائياً دون مراجعة الحقوق)`,
       fetchedAt: now,
     });
   }
@@ -3045,13 +3057,14 @@ export async function testGlobalImageProviders(
   const tested = await Promise.all(
     catalog.map(async (prov): Promise<GlobalImageProviderStatus> => {
       if (prov.id === 'pinterest') {
+        const pinToken = (env.PINTEREST_ACCESS_TOKEN || '').trim();
         const handoff = buildPinterestSearchHandoff(
           sampleQueryAr,
           sampleQueryEn,
           sampleQueryAr,
-          Boolean((env.PINTEREST_ACCESS_TOKEN || '').trim())
+          Boolean(pinToken)
         );
-        if (!(env.PINTEREST_ACCESS_TOKEN || '').trim()) {
+        if (!pinToken) {
           return {
             ...prov,
             count: 0,
@@ -3059,6 +3072,36 @@ export async function testGlobalImageProviders(
             statusKind: 'external_handoff',
             externalSearchUrl: handoff.directSearchUrl,
             error: undefined,
+          };
+        }
+        const t0 = Date.now();
+        let accountErr: string | undefined;
+        let accountHttp: number | undefined;
+        try {
+          const acctRes = await fetch('https://api.pinterest.com/v5/user_account', {
+            headers: { Authorization: `Bearer ${pinToken}`, Accept: 'application/json' },
+          });
+          accountHttp = acctRes.status;
+          if (acctRes.status === 401 || acctRes.status === 403) {
+            accountErr = 'رمز Pinterest غير صالح أو منتهي الصلاحية أو يفتقر لصلاحية القراءة (user_accounts:read / pins:read).';
+          } else if (acctRes.status === 429) {
+            accountErr = 'تم تجاوز حد الطلبات المؤقت لواجهة Pinterest API v5 (HTTP 429).';
+          } else if (!acctRes.ok) {
+            accountErr = `تعذّر التحقق من حساب Pinterest (HTTP ${acctRes.status}).`;
+          }
+        } catch {
+          accountErr = 'تعذّر الاتصال بخادم Pinterest API v5 للتحقق من صلاحية الرمز.';
+        }
+        if (accountErr) {
+          return {
+            ...prov,
+            count: 0,
+            latencyMs: Date.now() - t0,
+            httpStatus: accountHttp,
+            lastTestedAt: testedAt,
+            statusKind: accountHttp === 429 ? 'rate_limited' : 'key_required',
+            externalSearchUrl: handoff.directSearchUrl,
+            error: accountErr,
           };
         }
         const r = await runSingleProviderAdapter(prov, {

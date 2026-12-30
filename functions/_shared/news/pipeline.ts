@@ -65,7 +65,8 @@ import {
   processNewsItemWithGemini,
   type NewsGeminiCaller,
 } from './newsAIService.ts';
-import type { NewsOpenRouterCaller } from './openrouterService.ts';
+import { resolveCredentialChain } from '../ai/vault.ts';
+import { maskApiKey } from '../ai/crypto.ts';
 import {
   computeBackoffWithJitterMs,
   fetchRssSource,
@@ -83,10 +84,8 @@ import {
   readNewsQueue,
   readPublishedNewsItems,
   recordNewsKeyOutcome,
-  recordNewsOpenRouterUsage,
   releasePersistentNewsLock,
   resolveNewsGeminiCredentialChain,
-  resolveNewsOpenRouterCredential,
   writeNewsConfig,
   writeNewsQueue,
   writePublishedNewsItems,
@@ -361,7 +360,6 @@ export async function runNewsPipeline(opts: {
   trigger: 'manual' | 'cron' | 'retry_queue' | 'process_ai' | 'ingest_only' | 'publish_ready';
   mode?: 'full' | 'ingest_only' | 'process_ai' | 'retry_queue' | 'publish_ready';
   geminiCaller?: NewsGeminiCaller;
-  openrouterCaller?: NewsOpenRouterCaller;
   rssFetcher?: RssFetcherFn;
   authCtx?: VaultAuthContext;
   nowMs?: number;
@@ -379,7 +377,6 @@ export async function runNewsPipeline(opts: {
     trigger,
     mode = trigger === 'retry_queue' ? 'retry_queue' : 'full',
     geminiCaller,
-    openrouterCaller,
     rssFetcher = fetchRssSource,
     authCtx,
     nowMs = Date.now(),
@@ -1197,28 +1194,51 @@ export async function runNewsPipeline(opts: {
       const chain = config.ai.enabled
         ? await resolveNewsGeminiCredentialChain(env, authCtx, { nowMs }).catch(() => null)
         : null;
-      const orCred = config.ai.enabled
-        ? await resolveNewsOpenRouterCredential(env, authCtx).catch(() => null)
+      const unifiedChain = config.ai.enabled
+        ? await resolveCredentialChain(env, authCtx, { taskKey: 'news' }).catch(() => null)
         : null;
-      const cfCfg = getCloudflareAiConfig(env);
+      const mergedGeminiKeys = [...(chain?.keys ?? [])];
+      if (unifiedChain?.chain) {
+        const seenApiKeys = new Set(mergedGeminiKeys.map((k) => k.apiKey));
+        for (const u of unifiedChain.chain) {
+          if (u.provider === 'gemini' && u.apiKey?.trim() && !seenApiKeys.has(u.apiKey.trim())) {
+            seenApiKeys.add(u.apiKey.trim());
+            mergedGeminiKeys.push({
+              id: u.keyId || `unified_${mergedGeminiKeys.length + 1}`,
+              label: u.label || 'Gemini (خزنة موحدة)',
+              apiKey: u.apiKey.trim(),
+              maskedKey: maskApiKey(u.apiKey.trim()),
+              isPrimary: false,
+              keySource: 'vault',
+              model: u.model,
+              fallbackModels: [],
+              enabled: true,
+              inCooldown: false,
+              cooldownUntil: null,
+            });
+          }
+        }
+      }
+      const unifiedCfCred = unifiedChain?.chain?.find(
+        (c) => c.provider === 'cloudflare' && c.apiKey?.trim()
+      );
+      const cfEffectiveEnv = {
+        CLOUDFLARE_ACCOUNT_ID: unifiedCfCred?.cloudflareAccountId || env.CLOUDFLARE_ACCOUNT_ID,
+        CLOUDFLARE_API_TOKEN: unifiedCfCred?.apiKey || env.CLOUDFLARE_API_TOKEN,
+      };
+      const cfCfg = getCloudflareAiConfig(cfEffectiveEnv);
       const routing = await readAiRoutingPrefs(env).catch(() => null);
       const newsRouteProvider = routing?.taskRoutes?.news?.provider;
       const preferCloudflare =
         newsRouteProvider === 'cloudflare'
           ? true
-          : newsRouteProvider === 'gemini' || newsRouteProvider === 'openrouter'
+          : newsRouteProvider === 'gemini'
           ? false
           : routing?.textProvider === 'cloudflare' ||
             (routing?.textProvider === 'auto' && routing?.defaultProvider === 'cloudflare');
       const allowCrossFallback = routing?.autoFallback !== false;
-      const hasAnyGeminiKey = Boolean(chain && chain.enabled && chain.keys.length > 0);
-      const orTokenLimitReached = Boolean(
-        orCred && orCred.dailyTokenLimit > 0 && orCred.totalTokens >= orCred.dailyTokenLimit
-      );
-      const hasAnyOpenRouter = Boolean(
-        orCred && orCred.enabled && orCred.priority !== 'gemini_only' && !orTokenLimitReached
-      );
-      const hasAnyAiProvider = hasAnyGeminiKey || hasAnyOpenRouter || cfCfg.configured;
+      const hasAnyGeminiKey = mergedGeminiKeys.length > 0;
+      const hasAnyAiProvider = hasAnyGeminiKey || cfCfg.configured;
 
       const pendingCandidatesRaw = queueItems.filter((i) => {
         if (i.status !== 'pending_ai') return false;
@@ -1243,7 +1263,7 @@ export async function runNewsPipeline(opts: {
         });
       } else if (!hasAnyAiProvider && pendingCandidates.some((c) => !c.aiProcessed)) {
         const msg =
-          'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو OpenRouter أو Cloudflare Workers AI). بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار.';
+          'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو Cloudflare Workers AI). بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار.';
         errors += 1;
         pushErr(msg);
         logs = appendNewsLog(logs, { level: 'error', stage: 'ai', message: msg });
@@ -1329,36 +1349,14 @@ export async function runNewsPipeline(opts: {
               if (!hasAnyAiProvider) continue;
               const draft = await processNewsItemWithGemini(
                 {
-                  keys: chain?.keys ?? [],
+                  keys: mergedGeminiKeys,
                   autoFailover: chain?.autoFailoverEnabled ?? true,
                   model: chain?.model || 'gemini-helium',
                   fallbackModels: chain?.fallbackModels,
-                  cloudflareEnv: {
-                    CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID,
-                    CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_API_TOKEN,
-                  },
+                  cloudflareEnv: cfEffectiveEnv,
                   cloudflareTextModel: routing?.cloudflareTextModel,
                   preferCloudflare,
                   autoFallbackProvider: allowCrossFallback,
-                  openrouterConfig: orCred
-                    ? {
-                        enabled: orCred.enabled,
-                        apiKey: orCred.apiKey,
-                        maskedKey: orCred.maskedKey,
-                        keySource: orCred.keySource,
-                        priority: orCred.priority,
-                        primaryModel: orCred.primaryModel,
-                        fallbackModel: orCred.fallbackModel,
-                        allowPaidModels: orCred.allowPaidModels,
-                        dailyTokenLimit: orCred.dailyTokenLimit,
-                        totalTokens: orCred.totalTokens,
-                        taskModels: orCred.taskModels,
-                        caller: openrouterCaller,
-                        onUsage: async (outcome) => {
-                          await recordNewsOpenRouterUsage(env, outcome, authCtx).catch(() => undefined);
-                        },
-                      }
-                    : undefined,
                   sourceName: item.sourceName,
                   sourceUrl: item.sourceUrl,
                   originalTitle: item.originalTitle,
@@ -1376,9 +1374,7 @@ export async function runNewsPipeline(opts: {
               );
 
               const newsAiProvider =
-                draft.usedProvider === 'openrouter'
-                  ? 'openrouter'
-                  : draft.usedProvider === 'cloudflare' || draft.usedKeyId === 'env_cloudflare'
+                draft.usedProvider === 'cloudflare' || draft.usedKeyId === 'env_cloudflare'
                   ? 'cloudflare'
                   : 'gemini';
               await recordAiOperation(
@@ -1455,9 +1451,7 @@ export async function runNewsPipeline(opts: {
               const finalBody = aiShortenedLongArticle ? sourceBodyTrimmed : draftBodyTrimmed;
 
               const providerLabel =
-                newsAiProvider === 'openrouter'
-                  ? 'OpenRouter'
-                  : newsAiProvider === 'cloudflare'
+                newsAiProvider === 'cloudflare'
                   ? 'Cloudflare Workers AI'
                   : 'Gemini';
               const aiRevNote = aiShortenedLongArticle
