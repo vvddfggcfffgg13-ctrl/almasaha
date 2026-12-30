@@ -26,6 +26,7 @@ import {
   stepPoetBatch,
   updatePoet,
   type AldiwanProbeStatus,
+  type PoetsSchemaDiagnostics,
 } from '../../services/poetsService';
 import {
   POET_COUNTRIES,
@@ -60,6 +61,7 @@ export const PoetsManager: React.FC = () => {
   const [poets, setPoets] = useState<PoetRecord[]>([]);
   const [batches, setBatches] = useState<PoetImportBatch[]>([]);
   const [migrationRequired, setMigrationRequired] = useState(false);
+  const [schemaDiag, setSchemaDiag] = useState<PoetsSchemaDiagnostics | null>(null);
   const [loading, setLoading] = useState(true);
   const [probe, setProbe] = useState<AldiwanProbeStatus | null>(null);
   const [listQuery, setListQuery] = useState('');
@@ -68,13 +70,16 @@ export const PoetsManager: React.FC = () => {
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchSource, setSearchSource] = useState<'wikipedia_ar' | 'aldiwan'>('wikipedia_ar');
   const [searching, setSearching] = useState(false);
   const [candidates, setCandidates] = useState<SearchCandidateWithDup[]>([]);
   const [wikiError, setWikiError] = useState<string | null>(null);
+  const [noMatchMessage, setNoMatchMessage] = useState<string | null>(null);
 
   // Manual Create / Edit state
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formName, setFormName] = useState('');
+  const [formEnglishName, setFormEnglishName] = useState('');
   const [formShortBio, setFormShortBio] = useState('');
   const [formBio, setFormBio] = useState('');
   const [formEra, setFormEra] = useState<string>('العصر العباسي');
@@ -102,6 +107,8 @@ export const PoetsManager: React.FC = () => {
       ]);
       setPoets(poetsRes.poets);
       setMigrationRequired(Boolean(poetsRes.migrationRequired));
+      if (poetsRes.schema) setSchemaDiag(poetsRes.schema);
+      else if (statusRes?.schema) setSchemaDiag(statusRes.schema);
       if (statusRes?.aldiwan) setProbe(statusRes.aldiwan);
       if (!poetsRes.migrationRequired) {
         const b = await fetchPoetBatches().catch(() => []);
@@ -121,6 +128,7 @@ export const PoetsManager: React.FC = () => {
   const resetForm = () => {
     setEditingId(null);
     setFormName('');
+    setFormEnglishName('');
     setFormShortBio('');
     setFormBio('');
     setFormEra('العصر العباسي');
@@ -138,6 +146,7 @@ export const PoetsManager: React.FC = () => {
   const handleEditStart = (p: PoetRecord) => {
     setEditingId(p.id);
     setFormName(p.full_name);
+    setFormEnglishName(p.english_name || p.extra_info?.englishName || '');
     setFormShortBio(p.short_bio || '');
     setFormBio(p.literary_biography || '');
     setFormEra(p.era || 'غير محدد');
@@ -158,11 +167,14 @@ export const PoetsManager: React.FC = () => {
     if (!searchQuery.trim()) return;
     setSearching(true);
     setWikiError(null);
+    setNoMatchMessage(null);
+    setCandidates([]);
     try {
-      const res = await searchExternalPoets(searchQuery.trim(), 'auto');
+      const res = await searchExternalPoets(searchQuery.trim(), searchSource);
       if (res.aldiwanProbe) setProbe(res.aldiwanProbe);
       setCandidates(res.candidates || []);
       if (res.wikipediaError) setWikiError(res.wikipediaError);
+      if (res.noExactMatchMessage) setNoMatchMessage(res.noExactMatchMessage);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر البحث عن الشعراء.', 'error');
     } finally {
@@ -175,6 +187,7 @@ export const PoetsManager: React.FC = () => {
     try {
       const created = await createPoet({
         full_name: c.fullName,
+        english_name: c.englishName || undefined,
         short_bio: c.shortBio,
         literary_biography: c.literaryBiography,
         era: c.era,
@@ -211,6 +224,7 @@ export const PoetsManager: React.FC = () => {
     try {
       const payload = {
         full_name: formName.trim(),
+        english_name: formEnglishName.trim() || undefined,
         short_bio: formShortBio.trim(),
         literary_biography: formBio.trim(),
         era: formEra,
@@ -362,16 +376,26 @@ export const PoetsManager: React.FC = () => {
         </div>
       </div>
 
-      {migrationRequired && (
-        <div className="p-4 border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/25 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+      {(migrationRequired || (schemaDiag && !schemaDiag.ready)) && (
+        <div className="p-4 border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/25 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
           <p className="font-bold flex items-center gap-1.5">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>جدول موسوعة الشعراء غير مهيّأ بعد في قاعدة البيانات</span>
+            <span>مخطط موسوعة الشعراء في قاعدة البيانات غير مكتمل بعد</span>
           </p>
           <p className="leading-relaxed">
-            يرجى تطبيق ملف الترحيل الإضافي الآمن{' '}
-            <code className="font-mono">supabase/migrations/013_poets_encyclopedia.sql</code> في Supabase SQL Editor لتفعيل الحفظ الفعلي ودفعات الاستيراد.
+            {schemaDiag?.messageAr ||
+              'يرجى تطبيق ملف الترحيل الإضافي الآمن supabase/migrations/013_poets_encyclopedia.sql في Supabase SQL Editor لتفعيل الحفظ الفعلي ودفعات الاستيراد.'}
           </p>
+          {schemaDiag && (schemaDiag.missingTables.length > 0 || schemaDiag.missingColumns.length > 0) && (
+            <div className="text-[11px] font-mono space-y-0.5 pt-1">
+              {schemaDiag.missingTables.length > 0 && (
+                <div>جداول مفقودة: {schemaDiag.missingTables.join(' , ')}</div>
+              )}
+              {schemaDiag.missingColumns.length > 0 && (
+                <div>أعمدة مفقودة: {schemaDiag.missingColumns.join(' , ')}</div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -478,6 +502,11 @@ export const PoetsManager: React.FC = () => {
                   <div className="space-y-0.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-sm text-ink">{p.full_name}</span>
+                      {(p.english_name || p.extra_info?.englishName) && (
+                        <span className="text-[11px] text-ink-muted" dir="ltr">
+                          ({p.english_name || p.extra_info?.englishName})
+                        </span>
+                      )}
                       <span className="text-[10px] font-semibold text-accent border border-accent/30 px-1.5 py-0.5">
                         {STATUS_LABELS[p.status]}
                       </span>
@@ -546,12 +575,46 @@ export const PoetsManager: React.FC = () => {
       {/* TAB: SEARCH & SINGLE IMPORT */}
       {subTab === 'search' && (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-ink-muted font-semibold">مصدر البحث (منفصل تماماً بدون خلط):</span>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchSource('wikipedia_ar');
+                setCandidates([]);
+                setNoMatchMessage(null);
+              }}
+              className={`px-3 py-1 border font-bold cursor-pointer ${
+                searchSource === 'wikipedia_ar'
+                  ? 'border-accent bg-accent text-white'
+                  : 'border-[var(--border-hairline)] text-ink-secondary'
+              }`}
+            >
+              ويكيبيديا العربية (CC BY-SA 4.0)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchSource('aldiwan');
+                setCandidates([]);
+                setNoMatchMessage(null);
+              }}
+              className={`px-3 py-1 border font-bold cursor-pointer ${
+                searchSource === 'aldiwan'
+                  ? 'border-accent bg-accent text-white'
+                  : 'border-[var(--border-hairline)] text-ink-secondary'
+              }`}
+            >
+              الديوان (aldiwan.net)
+            </button>
+          </div>
+
           <form onSubmit={(e) => void handleSearch(e)} className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="اكتب اسم الشاعر (مثال: المتنبي، بدر شاكر السياب، نازك الملائكة، الجواهري)..."
+              placeholder="اكتب اسم الشاعر بدقة (مثال: المتنبي، بدر شاكر السياب، نازك الملائكة، الجواهري)..."
               className="flex-1 min-h-[42px] px-3.5 bg-surface hairline text-sm text-ink outline-none focus:border-accent"
             />
             <button
@@ -570,6 +633,12 @@ export const PoetsManager: React.FC = () => {
             </div>
           )}
 
+          {noMatchMessage && candidates.length === 0 && (
+            <div className="p-3.5 border border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+              {noMatchMessage}
+            </div>
+          )}
+
           {candidates.length > 0 && (
             <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
               {candidates.map((c) => {
@@ -578,7 +647,19 @@ export const PoetsManager: React.FC = () => {
                   <div key={`${c.source}-${c.sourceRef}`} className="p-4 space-y-2">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <h3 className="font-bold text-sm text-ink">{c.fullName}</h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-bold text-sm text-ink">{c.fullName}</h3>
+                          {c.englishName && (
+                            <span className="text-[11px] text-ink-muted" dir="ltr">
+                              ({c.englishName})
+                            </span>
+                          )}
+                          {c.matchTier && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-bold border border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
+                              {c.matchTier === 'exact' ? 'مطابقة تامة' : `مطابقة قوية (${Math.round((c.matchScore ?? 0.9) * 100)}%)`}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-ink-muted">
                           {[c.sourceLabel, c.era, c.country].filter(Boolean).join(' · ')}
                         </p>
@@ -715,13 +796,25 @@ export const PoetsManager: React.FC = () => {
         <form onSubmit={(e) => void handleSaveForm(e)} className="ios-card p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink-muted">الاسم الكامل *</label>
+              <label className="text-xs font-semibold text-ink-muted">الاسم العربي الكامل *</label>
               <input
                 type="text"
                 required
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
+                placeholder="مثال: بدر شاكر السياب"
                 className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">الاسم بالإنجليزية (اختياري)</label>
+              <input
+                type="text"
+                dir="ltr"
+                value={formEnglishName}
+                onChange={(e) => setFormEnglishName(e.target.value)}
+                placeholder="Badr Shakir al-Sayyab"
+                className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink text-left"
               />
             </div>
             <div className="space-y-1">

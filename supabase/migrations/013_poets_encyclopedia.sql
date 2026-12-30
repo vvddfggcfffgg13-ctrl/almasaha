@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS public.poets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   slug text NOT NULL UNIQUE,
   full_name text NOT NULL,
+  english_name text NOT NULL DEFAULT '',
   normalized_name text NOT NULL,
   short_bio text NOT NULL DEFAULT '',
   literary_biography text NOT NULL DEFAULT '',
@@ -91,6 +92,34 @@ CREATE TABLE IF NOT EXISTS public.poet_import_batches (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- 2b) ترقية آمنة عند إعادة التشغيل على جدول موجود مسبقاً
+ALTER TABLE public.poets
+  ADD COLUMN IF NOT EXISTS english_name text NOT NULL DEFAULT '';
+
+-- 3b) جدول دفعات استيراد القصائد القابلة للاستئناف (القصائد نفسها تُحفظ كمسودات داخل public.articles)
+CREATE TABLE IF NOT EXISTS public.poem_import_batches (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  query text NOT NULL DEFAULT '',
+  source text NOT NULL DEFAULT 'manual_paste',
+  batch_size integer NOT NULL DEFAULT 5,
+  total integer NOT NULL DEFAULT 0,
+  processed integer NOT NULL DEFAULT 0,
+  succeeded integer NOT NULL DEFAULT 0,
+  skipped_duplicates integer NOT NULL DEFAULT 0,
+  attribution_warnings integer NOT NULL DEFAULT 0,
+  blocked_rights integer NOT NULL DEFAULT 0,
+  failed integer NOT NULL DEFAULT 0,
+  cursor integer NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'running', 'paused', 'completed', 'failed')),
+  filters jsonb NOT NULL DEFAULT '{}'::jsonb,
+  items_queue jsonb NOT NULL DEFAULT '[]'::jsonb,
+  items_log jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- 4) أعمدة اختيارية على جدول articles الحالي لربط القصائد بموسوعة الشعراء
 --    (بدون إنشاء نظام قصائد موازٍ وبدون المساس بقسم الشخصيات أو الكتّاب)
 ALTER TABLE public.articles
@@ -129,9 +158,15 @@ CREATE TRIGGER trg_poet_batches_touch_updated_at
   BEFORE UPDATE ON public.poet_import_batches
   FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at_generic();
 
+DROP TRIGGER IF EXISTS trg_poem_batches_touch_updated_at ON public.poem_import_batches;
+CREATE TRIGGER trg_poem_batches_touch_updated_at
+  BEFORE UPDATE ON public.poem_import_batches
+  FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at_generic();
+
 -- 6) تفعيل RLS الصارم
 ALTER TABLE public.poets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.poet_import_batches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.poem_import_batches ENABLE ROW LEVEL SECURITY;
 
 -- القراءة العامة: الشعراء المنشورون فقط
 DROP POLICY IF EXISTS "Public read published poets" ON public.poets;
@@ -153,7 +188,14 @@ CREATE POLICY "Staff manage poet import batches"
   USING (public.is_staff())
   WITH CHECK (public.is_staff());
 
+DROP POLICY IF EXISTS "Staff manage poem import batches" ON public.poem_import_batches;
+CREATE POLICY "Staff manage poem import batches"
+  ON public.poem_import_batches FOR ALL
+  USING (public.is_staff())
+  WITH CHECK (public.is_staff());
+
 -- 7) منح الصلاحيات المناسبة (باحترام RLS)
 GRANT SELECT ON public.poets TO anon, authenticated;
 GRANT INSERT, UPDATE, DELETE ON public.poets TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.poet_import_batches TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.poem_import_batches TO authenticated;

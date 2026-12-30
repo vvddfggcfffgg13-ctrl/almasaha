@@ -94,6 +94,8 @@ import {
   handleMediaImportRequest,
 } from './functions/_shared/media/handlers.ts';
 import {
+  handlePoemBatchesRequest,
+  handlePoemBatchStepRequest,
   handlePoetsBatchesRequest,
   handlePoetsBatchStepRequest,
   handlePoetsManageItemRequest,
@@ -1333,6 +1335,28 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّرت متابعة دفعة الاستيراد.' });
+    }
+  });
+
+  app.all('/api/poets/poem-batches', async (req, res) => {
+    try {
+      const webRes = await handlePoemBatchesRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة دفعات استيراد القصائد.' });
+    }
+  });
+
+  app.post('/api/poets/poem-batches/:id/step', async (req, res) => {
+    try {
+      const webRes = await handlePoemBatchStepRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت متابعة دفعة استيراد القصائد.' });
     }
   });
 

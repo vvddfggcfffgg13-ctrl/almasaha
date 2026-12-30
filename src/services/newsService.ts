@@ -810,18 +810,32 @@ export async function performNewsQueueAction(
   ok: boolean;
   requeued?: number;
   recovered?: number;
+  startedCount?: number;
   processed?: number;
+  errors?: number;
+  errorMessages?: string[];
+  cloudflareProcessed?: number;
+  geminiProcessed?: number;
+  recoveredStuck?: number;
+  skippedLocked?: boolean;
+  lockUnavailable?: boolean;
+  durationMs?: number;
   published?: number;
   sentToReview?: number;
   pendingAi?: number;
   message?: string;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/news/admin/queues', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ action }),
-  });
+  const res = await fetchWithTimeout(
+    '/api/news/admin/queues',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ action }),
+    },
+    45_000,
+    'انتهت مهلة طلب معالجة الطابور (تم حفظ ما اكتمل على الخادم — حدّث الصفحة للتحقق).'
+  );
   return parseJson(res, 'تعذّر تنفيذ إجراء الطابور.');
 }
 

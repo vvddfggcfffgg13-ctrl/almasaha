@@ -18,6 +18,7 @@ import {
   parseImportedPoemText,
   POET_COUNTRIES,
   POET_ERAS,
+  scorePoetNameMatch,
   type ExternalPoemCandidate,
   type ExternalPoetCandidate,
 } from '../../../src/lib/poetsConfig.ts';
@@ -162,7 +163,9 @@ function extractDeathYearFromText(text: string): number | null {
 
 /**
  * Compliant Arabic Wikipedia API search for poet biographies (CC BY-SA 4.0).
- * Verified HTTP 200 in this environment.
+ * Strictly filters results with `scorePoetNameMatch` so unrelated names
+ * from single-token overlap are never returned (e.g. searching
+ * "بدر شاكر السياب" returns only matching entries for that poet).
  */
 export async function searchWikipediaArabicPoets(query: string, limit = 6): Promise<{
   ok: boolean;
@@ -172,10 +175,10 @@ export async function searchWikipediaArabicPoets(query: string, limit = 6): Prom
   const trimmed = (query || '').trim();
   if (!trimmed) return { ok: true, candidates: [] };
 
-  const searchTerm = trimmed.includes('شاعر') ? trimmed : `${trimmed} شاعر`;
+  // Query exact name first WITHOUT blindly appending "شاعر" (which previously caused unrelated hits)
   const url =
-    `https://ar.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}` +
-    `&gsrlimit=${Math.min(10, Math.max(1, limit))}&prop=extracts|pageimages|info&inprop=url&exintro=1&explaintext=1&format=json&origin=*`;
+    `https://ar.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(trimmed)}` +
+    `&gsrlimit=12&prop=extracts|info|langlinks&inprop=url&lllang=en&exintro=1&explaintext=1&format=json&origin=*`;
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 10_000);
@@ -201,43 +204,58 @@ export async function searchWikipediaArabicPoets(query: string, limit = 6): Prom
             title?: string;
             extract?: string;
             fullurl?: string;
+            langlinks?: Array<{ lang?: string; '*'?: string }>;
           }
         >;
       };
     };
     const pages = Object.values(data.query?.pages || {});
-    const candidates: ExternalPoetCandidate[] = pages
+    const scored = pages
       .filter((p) => p.title && p.extract)
       .map((p) => {
-        const extract = String(p.extract || '').trim();
-        const firstSentence = extract.split(/[.؟!]/)[0]?.trim() || extract.slice(0, 180);
-        const era = detectEraFromText(extract);
-        const country = detectCountryFromText(extract);
-        const deathYear = extractDeathYearFromText(extract);
-        const rights = classifyPoemRights({ era, deathYearGregorian: deathYear, explicitLicense: 'open_licensed' });
-        return {
-          source: 'wikipedia_ar',
-          sourceLabel: 'ويكيبيديا العربية (CC BY-SA 4.0)',
-          sourceRef: String(p.pageid || p.title),
-          sourceUrl: p.fullurl || `https://ar.wikipedia.org/wiki/${encodeURIComponent(String(p.title))}`,
-          fullName: String(p.title).replace(/\s*\(شاعر.*\)\s*$/, '').trim(),
-          shortBio: firstSentence.slice(0, 260),
-          literaryBiography: extract.slice(0, 4000),
-          era,
-          country,
-          birthInfo: '',
-          deathInfo: deathYear ? String(deathYear) : '',
-          poeticSchool: '',
-          notableWorks: [],
-          extraInfo: {
-            license: 'CC BY-SA 4.0',
-            normalizedName: normalizePoetName(String(p.title)),
-          },
-          rightsStatus: rights.status,
-          rightsNote: 'سيرة مستوردة من ويكيبيديا العربية برخصة CC BY-SA 4.0 — يجب حفظ الإسناد الداخلي والمراجعة التحريرية.',
+        const cleanTitle = String(p.title).replace(/\s*\(شاعر.*\)\s*$/, '').trim();
+        const match = scorePoetNameMatch(trimmed, cleanTitle);
+        return { p, cleanTitle, match };
+      })
+      .filter((item) => item.match.accepted)
+      .sort((a, b) => b.match.score - a.match.score)
+      .slice(0, Math.min(10, Math.max(1, limit)));
+
+    const candidates: ExternalPoetCandidate[] = scored.map(({ p, cleanTitle, match }) => {
+      const extract = String(p.extract || '').trim();
+      const firstSentence = extract.split(/[.؟!]/)[0]?.trim() || extract.slice(0, 180);
+      const era = detectEraFromText(extract);
+      const country = detectCountryFromText(extract);
+      const deathYear = extractDeathYearFromText(extract);
+      const englishName = p.langlinks?.find((l) => l.lang === 'en')?.['*']?.replace(/\s*\(poet\)\s*$/i, '').trim() || '';
+      const rights = classifyPoemRights({ era, deathYearGregorian: deathYear, explicitLicense: 'open_licensed' });
+      return {
+        source: 'wikipedia_ar',
+        sourceLabel: 'ويكيبيديا العربية (CC BY-SA 4.0)',
+        sourceRef: String(p.pageid || cleanTitle),
+        sourceUrl: p.fullurl || `https://ar.wikipedia.org/wiki/${encodeURIComponent(String(p.title))}`,
+        fullName: cleanTitle,
+        englishName,
+        matchScore: match.score,
+        matchTier: match.tier === 'exact' ? 'exact' : 'variant',
+        shortBio: firstSentence.slice(0, 260),
+        literaryBiography: extract.slice(0, 4000),
+        era,
+        country,
+        birthInfo: '',
+        deathInfo: deathYear ? String(deathYear) : '',
+        poeticSchool: '',
+        notableWorks: [],
+        extraInfo: {
           license: 'CC BY-SA 4.0',
-        };
-      });
+          normalizedName: normalizePoetName(cleanTitle),
+          ...(englishName ? { englishName } : {}),
+        },
+        rightsStatus: rights.status,
+        rightsNote: 'سيرة مستوردة من ويكيبيديا العربية برخصة CC BY-SA 4.0 — يجب حفظ الإسناد الداخلي والمراجعة التحريرية.',
+        license: 'CC BY-SA 4.0',
+      };
+    });
     return { ok: true, candidates };
   } catch (err) {
     return {

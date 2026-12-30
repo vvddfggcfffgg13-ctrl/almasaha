@@ -801,7 +801,7 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
       expectJson: true,
       maxTokens: 4096,
       temperature: 0.25,
-      timeoutMs: Math.min(25_000, args.requestTimeoutMs ?? 20_000),
+      timeoutMs: Math.max(8_000, Math.min(20_000, args.requestTimeoutMs ?? 15_000)),
       maxRetries: 0,
     });
     return {
@@ -831,7 +831,7 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
       systemInstruction,
       input,
       jsonSchema: NEWS_PROCESS_SCHEMA,
-      timeoutMs: Math.min(20_000, args.requestTimeoutMs ?? 15_000),
+      timeoutMs: Math.max(8_000, Math.min(20_000, args.requestTimeoutMs ?? 14_000)),
       maxRetriesPerModel: args.maxRetriesPerModel ?? 0,
       baseBackoffMs: args.baseBackoffMs ?? 450,
       onKeyOutcome: args.onKeyOutcome,
@@ -859,6 +859,7 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
     throw new NewsGeminiError('لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو Cloudflare Workers AI).', {
       httpStatus: 401,
       retryable: false,
+      errorKind: 'invalid_key',
     });
   }
 
@@ -878,10 +879,23 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
 
   if (!succeeded) {
     if (lastErr instanceof CloudflareAiError) {
+      const mappedKind =
+        lastErr.code === 'quota_exceeded'
+          ? 'quota_exceeded'
+          : lastErr.code === 'rate_limited'
+          ? 'rate_limited'
+          : lastErr.code === 'invalid_key'
+          ? 'invalid_key'
+          : lastErr.code === 'timeout'
+          ? 'timeout'
+          : lastErr.code === 'upstream_error'
+          ? 'overloaded'
+          : 'unknown';
       throw new NewsGeminiError(lastErr.message, {
         httpStatus: lastErr.httpStatus,
         retryable: lastErr.retryable,
         model: args.cloudflareTextModel || CLOUDFLARE_DEFAULT_TEXT_MODEL,
+        errorKind: mappedKind,
       });
     }
     throw lastErr;

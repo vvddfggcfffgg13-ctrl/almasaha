@@ -6,11 +6,21 @@ import { supabase } from '../lib/supabase';
 import type {
   ExternalPoemCandidate,
   ExternalPoetCandidate,
+  PoemImportBatch,
   PoetImportBatch,
   PoetRecord,
   PoetStatus,
   RightsStatus,
 } from '../lib/poetsConfig';
+
+export interface PoetsSchemaDiagnostics {
+  configured: boolean;
+  ready: boolean;
+  missingTables: string[];
+  missingColumns: string[];
+  messageAr: string;
+  migrationFile: string;
+}
 
 export interface AldiwanProbeStatus {
   source: 'aldiwan';
@@ -91,6 +101,7 @@ export async function fetchPublicPoetDetail(slug: string): Promise<{
 
 export async function fetchPoetsSourceStatus(): Promise<{
   aldiwan: AldiwanProbeStatus;
+  schema?: PoetsSchemaDiagnostics;
   alternatives: Array<{ id: string; label: string; license: string; status: string }>;
 }> {
   const res = await fetch('/api/poets/status', { headers: await getAuthHeaders(), cache: 'no-store' });
@@ -99,8 +110,9 @@ export async function fetchPoetsSourceStatus(): Promise<{
 
 export async function searchExternalPoets(
   query: string,
-  source: 'auto' | 'aldiwan' | 'wikipedia_ar' = 'auto'
+  source: 'aldiwan' | 'wikipedia_ar' = 'wikipedia_ar'
 ): Promise<{
+  selectedSource?: 'aldiwan' | 'wikipedia_ar';
   aldiwanProbe: AldiwanProbeStatus | null;
   candidates: Array<
     ExternalPoetCandidate & {
@@ -108,6 +120,7 @@ export async function searchExternalPoets(
     }
   >;
   wikipediaError?: string;
+  noExactMatchMessage?: string;
 }> {
   const res = await fetch('/api/poets/search', {
     method: 'POST',
@@ -140,20 +153,29 @@ export async function previewImportedPoem(payload: {
   return data.candidate;
 }
 
-export async function fetchStaffPoets(): Promise<{ poets: PoetRecord[]; migrationRequired?: boolean }> {
+export async function fetchStaffPoets(): Promise<{
+  poets: PoetRecord[];
+  migrationRequired?: boolean;
+  schema?: PoetsSchemaDiagnostics;
+}> {
   const res = await fetch('/api/poets/manage', { headers: await getAuthHeaders(), cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (data?.migrationRequired) {
-      return { poets: [], migrationRequired: true };
+      return { poets: [], migrationRequired: true, schema: data.schema };
     }
     throw new Error(data?.error || 'تعذّر تحميل سجل الشعراء.');
   }
-  return { poets: Array.isArray(data.poets) ? data.poets : [], migrationRequired: false };
+  return {
+    poets: Array.isArray(data.poets) ? data.poets : [],
+    migrationRequired: false,
+    schema: data.schema,
+  };
 }
 
 export async function createPoet(payload: {
   full_name: string;
+  english_name?: string;
   slug?: string;
   short_bio?: string;
   literary_biography?: string;
@@ -234,5 +256,46 @@ export async function stepPoetBatch(
     body: JSON.stringify(options || { stepSize: 5 }),
   });
   const data = await parseJson<{ ok: boolean; batch: PoetImportBatch }>(res, 'تعذّر متابعة دفعة الاستيراد.');
+  return data.batch;
+}
+
+/* ==================== POEM IMPORT BATCHES ==================== */
+
+export async function fetchPoemBatches(): Promise<{ batches: PoemImportBatch[]; migrationRequired?: boolean }> {
+  const res = await fetch('/api/poets/poem-batches', { headers: await getAuthHeaders(), cache: 'no-store' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (data?.migrationRequired) return { batches: [], migrationRequired: true };
+    throw new Error(data?.error || 'تعذّر تحميل دفعات استيراد القصائد.');
+  }
+  return { batches: Array.isArray(data.batches) ? data.batches : [], migrationRequired: false };
+}
+
+export async function createPoemBatch(payload: {
+  query: string;
+  source: string;
+  batchSize: number;
+  filters?: Record<string, string>;
+  items: Array<Record<string, unknown>>;
+}): Promise<PoemImportBatch> {
+  const res = await fetch('/api/poets/poem-batches', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJson<{ ok: boolean; batch: PoemImportBatch }>(res, 'تعذّر إنشاء دفعة استيراد القصائد.');
+  return data.batch;
+}
+
+export async function stepPoemBatch(
+  batchId: string,
+  options?: { stepSize?: number; action?: 'step' | 'pause' }
+): Promise<PoemImportBatch> {
+  const res = await fetch(`/api/poets/poem-batches/${encodeURIComponent(batchId)}/step`, {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(options || { stepSize: 5 }),
+  });
+  const data = await parseJson<{ ok: boolean; batch: PoemImportBatch }>(res, 'تعذّر متابعة دفعة القصائد.');
   return data.batch;
 }

@@ -92,6 +92,17 @@ export async function writeFounderMediaLibrary(
   }
 }
 
+export async function findMediaLibraryItemByHash(
+  env: AiRuntimeEnv,
+  contentHash: string,
+  vaultAuth?: VaultAuthContext
+): Promise<FounderMediaLibraryItem | null> {
+  const cleanHash = (contentHash || '').trim().toLowerCase();
+  if (!cleanHash) return null;
+  const existing = await readFounderMediaLibrary(env, vaultAuth);
+  return existing.find((item) => (item.contentHash || '').toLowerCase() === cleanHash) || null;
+}
+
 export async function addMediaLibraryItem(
   env: AiRuntimeEnv,
   input: Omit<FounderMediaLibraryItem, 'id' | 'versions' | 'createdAt' | 'updatedAt' | 'currentUrl'> & {

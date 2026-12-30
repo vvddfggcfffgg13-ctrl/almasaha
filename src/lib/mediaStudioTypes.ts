@@ -182,6 +182,7 @@ export interface PinterestSearchLink {
 
 export interface PinterestSearchHandoff {
   mode: 'official_api_and_handoff' | 'external_handoff_only';
+  apiMode?: 'authorized_pins_only' | 'standard_search' | 'unconfigured' | 'restricted';
   configured: boolean;
   apiStatusNote: string;
   rightsWarning: string;
@@ -444,9 +445,75 @@ export interface FounderMediaLibraryItem {
   linkedContentId?: string;
   linkedContentType?: 'article' | 'poem' | 'news' | 'batch_item';
   linkedContentTitle?: string;
+  contentHash?: string; // SHA-256 hex digest for deduplication
+  storagePath?: string; // Verified Supabase Storage object path when truly imported
+  importStatus?: 'reference_only' | 'needs_rights_review' | 'licensed_reusable' | 'imported_verified' | 'import_failed';
+  importError?: string;
   versions: MediaAssetVersion[];
   createdAt: string;
   updatedAt: string;
+}
+
+export type MediaFiveStateStatus =
+  | 'reference_only'
+  | 'needs_rights_review'
+  | 'licensed_reusable'
+  | 'imported_verified'
+  | 'import_failed';
+
+export const MEDIA_FIVE_STATE_META: Record<
+  MediaFiveStateStatus,
+  { label: string; toneClass: string }
+> = {
+  reference_only: {
+    label: 'صورة مرجعية فقط',
+    toneClass: 'bg-slate-500/15 text-slate-800 dark:text-slate-200 border border-slate-500/25',
+  },
+  needs_rights_review: {
+    label: 'تحتاج مراجعة حقوق',
+    toneClass: 'bg-amber-500/15 text-amber-900 dark:text-amber-200 border border-amber-500/30',
+  },
+  licensed_reusable: {
+    label: 'قابلة للاستخدام وفق ترخيص موثق',
+    toneClass: 'bg-sky-500/15 text-sky-900 dark:text-sky-200 border border-sky-500/30',
+  },
+  imported_verified: {
+    label: 'تم استيراد الملف بنجاح',
+    toneClass: 'bg-emerald-500/15 text-emerald-900 dark:text-emerald-200 border border-emerald-500/30',
+  },
+  import_failed: {
+    label: 'فشل الاستيراد مع توضيح السبب',
+    toneClass: 'bg-rose-500/15 text-rose-900 dark:text-rose-200 border border-rose-500/30',
+  },
+};
+
+export function resolveCandidateFiveState(candidate: {
+  provider: GlobalImageProviderId;
+  rightsCategory: MediaRightsCategory;
+  editorialVerificationStatus?: MediaEditorialVerificationStatus;
+}): MediaFiveStateStatus {
+  if (candidate.provider === 'pinterest') return 'reference_only';
+  if (
+    candidate.rightsCategory === 'reusable_open' ||
+    candidate.rightsCategory === 'external_licensed' ||
+    candidate.editorialVerificationStatus === 'open_verified' ||
+    candidate.editorialVerificationStatus === 'attribution_required'
+  ) {
+    return 'licensed_reusable';
+  }
+  return 'needs_rights_review';
+}
+
+export function resolveLibraryItemFiveState(item: FounderMediaLibraryItem): MediaFiveStateStatus {
+  if (item.importStatus) return item.importStatus;
+  if (item.storagePath || item.currentUrl.includes('/storage/v1/object/public/article-images/')) {
+    return 'imported_verified';
+  }
+  if (item.provider === 'pinterest') return 'reference_only';
+  if (item.rightsCategory === 'reusable_open' || item.rightsCategory === 'external_licensed' || item.rightsCategory === 'user_uploaded') {
+    return 'licensed_reusable';
+  }
+  return 'needs_rights_review';
 }
 
 /* -------------------------------------------------------------------------- */

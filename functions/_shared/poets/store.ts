@@ -15,6 +15,8 @@ import type { VaultAuthContext } from '../ai/vault.ts';
 import {
   normalizePoetName,
   slugifyPoetName,
+  type ExistingPoemRef,
+  type PoemImportBatch,
   type PoetImportBatch,
   type PoetRecord,
   type PoetStatus,
@@ -55,6 +57,86 @@ function isMissingTableError(status: number, bodyText: string): boolean {
     lower.includes('could not find the table') ||
     lower.includes('does not exist')
   );
+}
+
+function isMissingColumnError(status: number, bodyText: string): boolean {
+  const lower = (bodyText || '').toLowerCase();
+  return (
+    status === 400 &&
+    (lower.includes('42703') || lower.includes('pgrst204') || lower.includes('could not find the'))
+  );
+}
+
+export interface PoetsSchemaDiagnostics {
+  configured: boolean;
+  ready: boolean;
+  missingTables: string[];
+  missingColumns: string[];
+  messageAr: string;
+  migrationFile: string;
+}
+
+export async function inspectPoetsSchema(
+  env: AiRuntimeEnv,
+  vaultAuth?: VaultAuthContext
+): Promise<PoetsSchemaDiagnostics> {
+  const cfg = getDbConfig(env);
+  if (!cfg) {
+    return {
+      configured: false,
+      ready: false,
+      missingTables: ['public.poets', 'public.poet_import_batches', 'public.poem_import_batches'],
+      missingColumns: ['public.poets.english_name', 'public.articles.poet_id'],
+      messageAr: 'متغيرات اتصال Supabase غير مضبوطة في هذه البيئة.',
+      migrationFile: 'supabase/migrations/013_poets_encyclopedia.sql',
+    };
+  }
+
+  const headers = buildHeaders(env, vaultAuth);
+  const missingTables: string[] = [];
+  const missingColumns: string[] = [];
+
+  const check = async (path: string, tableLabel: string, colLabel?: string) => {
+    try {
+      const res = await fetch(`${cfg.url}/rest/v1/${path}`, { method: 'GET', headers });
+      if (res.ok) return;
+      const txt = await res.text().catch(() => '');
+      if (isMissingTableError(res.status, txt)) {
+        missingTables.push(tableLabel);
+      } else if (colLabel && isMissingColumnError(res.status, txt)) {
+        missingColumns.push(colLabel);
+      }
+    } catch {
+      missingTables.push(tableLabel);
+    }
+  };
+
+  await Promise.all([
+    check('poets?select=id&limit=1', 'public.poets'),
+    check('poets?select=english_name&limit=1', 'public.poets', 'public.poets.english_name'),
+    check('poet_import_batches?select=id&limit=1', 'public.poet_import_batches'),
+    check('poem_import_batches?select=id&limit=1', 'public.poem_import_batches'),
+    check('articles?select=poet_id,source_ref,rights_status&limit=1', 'public.articles', 'public.articles.poet_id'),
+  ]);
+
+  const uniqueTables = Array.from(new Set(missingTables));
+  const uniqueCols = Array.from(new Set(missingColumns)).filter((c) => {
+    const tbl = c.split('.').slice(0, 2).join('.');
+    return !uniqueTables.includes(tbl);
+  });
+  const ready = uniqueTables.length === 0 && uniqueCols.length === 0;
+  return {
+    configured: true,
+    ready,
+    missingTables: uniqueTables,
+    missingColumns: uniqueCols,
+    migrationFile: 'supabase/migrations/013_poets_encyclopedia.sql',
+    messageAr: ready
+      ? 'مخطط موسوعة الشعراء واستيراد القصائد مكتمل وجاهز في Supabase.'
+      : `مخطط قاعدة البيانات غير مكتمل. الجداول المفقودة: ${uniqueTables.length ? uniqueTables.join('، ') : 'لا يوجد'}${
+          uniqueCols.length ? ` · الأعمدة المفقودة: ${uniqueCols.join('، ')}` : ''
+        }. نفّذ ملف supabase/migrations/013_poets_encyclopedia.sql في Supabase SQL Editor.`,
+  };
 }
 
 export interface PublishedPoemsSummary {
@@ -218,6 +300,7 @@ export async function listStaffPoets(
 
 export interface CreatePoetInput {
   full_name: string;
+  english_name?: string;
   slug?: string;
   short_bio?: string;
   literary_biography?: string;
@@ -251,9 +334,15 @@ export async function createPoetRecord(
   if (!fullName) return { ok: false, status: 400, error: 'الاسم الكامل للشاعر مطلوب.' };
 
   const slug = (input.slug || '').trim() || slugifyPoetName(fullName);
-  const payload = {
+  const englishName = (input.english_name || '').trim();
+  const extraInfo = {
+    ...(input.extra_info && typeof input.extra_info === 'object' ? input.extra_info : {}),
+    ...(englishName ? { englishName } : {}),
+  };
+  const payload: Record<string, unknown> = {
     slug,
     full_name: fullName,
+    english_name: englishName,
     normalized_name: normalizePoetName(fullName),
     short_bio: (input.short_bio || '').trim(),
     literary_biography: (input.literary_biography || '').trim(),
@@ -263,7 +352,7 @@ export async function createPoetRecord(
     death_info: (input.death_info || '').trim(),
     poetic_school: (input.poetic_school || '').trim(),
     notable_works: Array.isArray(input.notable_works) ? input.notable_works : [],
-    extra_info: input.extra_info && typeof input.extra_info === 'object' ? input.extra_info : {},
+    extra_info: extraInfo,
     avatar_url: input.avatar_url || null,
     status: input.status || 'draft',
     source_name: input.source_name || null,
@@ -276,20 +365,40 @@ export async function createPoetRecord(
   };
 
   try {
-    const res = await fetch(`${cfg.url}/rest/v1/poets`, {
+    let res = await fetch(`${cfg.url}/rest/v1/poets`, {
       method: 'POST',
       headers: { ...buildHeaders(env, vaultAuth), Prefer: 'return=representation' },
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
-      if (isMissingTableError(res.status, txt)) {
+      // Graceful fallback if english_name column not yet added on older migration 013 install
+      if (isMissingColumnError(res.status, txt) && txt.includes('english_name')) {
+        delete payload.english_name;
+        res = await fetch(`${cfg.url}/rest/v1/poets`, {
+          method: 'POST',
+          headers: { ...buildHeaders(env, vaultAuth), Prefer: 'return=representation' },
+          body: JSON.stringify(payload),
+        });
+      } else {
+        if (isMissingTableError(res.status, txt)) {
+          return { ok: false, status: 503, error: 'جدول public.poets غير مهيّأ بعد. طبّق supabase/migrations/013_poets_encyclopedia.sql في Supabase SQL Editor.' };
+        }
+        if (res.status === 409) {
+          return { ok: false, status: 409, error: 'يوجد شاعر مسجّل مسبقاً بنفس المعرّف (slug) أو نفس المرجع.' };
+        }
+        return { ok: false, status: res.status, error: `تعذّر حفظ الشاعر (${res.status}). ${txt.slice(0, 140)}`.trim() };
+      }
+    }
+    if (!res.ok) {
+      const txt2 = await res.text().catch(() => '');
+      if (isMissingTableError(res.status, txt2)) {
         return { ok: false, status: 503, error: 'طبّق Migration 013 أولاً لإنشاء جدول الشعراء.' };
       }
       if (res.status === 409) {
         return { ok: false, status: 409, error: 'يوجد شاعر مسجّل مسبقاً بنفس المعرّف (slug) أو نفس المرجع.' };
       }
-      return { ok: false, status: res.status, error: `تعذّر حفظ الشاعر (${res.status}). ${txt.slice(0, 140)}`.trim() };
+      return { ok: false, status: res.status, error: `تعذّر حفظ الشاعر (${res.status}). ${txt2.slice(0, 140)}`.trim() };
     }
     const rows = (await res.json()) as PoetRecord[];
     return { ok: true, poet: rows[0] };
@@ -314,6 +423,7 @@ export async function updatePoetRecord(
   }
   const fields: Array<keyof CreatePoetInput> = [
     'slug',
+    'english_name',
     'short_bio',
     'literary_biography',
     'era',
@@ -475,6 +585,233 @@ export async function getPoetBatchById(
     const rows = (await res.json()) as PoetImportBatch[];
     if (!rows[0]) return { ok: false, status: 404, error: 'الدفعة غير موجودة.' };
     return { ok: true, batch: rows[0] };
+  } catch {
+    return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
+  }
+}
+
+/* ==================== POEM IMPORT BATCHES (SAVES DRAFTS TO public.articles) ==================== */
+
+export async function listExistingPoemsForDedup(
+  env: AiRuntimeEnv,
+  vaultAuth: VaultAuthContext
+): Promise<ExistingPoemRef[]> {
+  const cfg = getDbConfig(env);
+  if (!cfg) return [];
+  try {
+    const res = await fetch(
+      `${cfg.url}/rest/v1/articles?kind=eq.poem&select=id,title,slug,content_markdown,poet_name&order=created_at.desc&limit=400`,
+      { method: 'GET', headers: buildHeaders(env, vaultAuth) }
+    );
+    if (!res.ok) return [];
+    const rows = (await res.json()) as Array<{
+      id: string;
+      title: string;
+      slug?: string;
+      content_markdown?: string | null;
+      poet_name?: string | null;
+    }>;
+    return (Array.isArray(rows) ? rows : []).map((r) => ({
+      id: r.id,
+      title: r.title,
+      slug: r.slug,
+      poet_name: r.poet_name ?? null,
+      body_text: r.content_markdown ?? null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function listPoemBatches(
+  env: AiRuntimeEnv,
+  vaultAuth: VaultAuthContext
+): Promise<{ ok: true; batches: PoemImportBatch[] } | { ok: false; status: number; error: string; migrationRequired?: boolean }> {
+  const cfg = getDbConfig(env);
+  if (!cfg) return { ok: false, status: 503, migrationRequired: true, error: 'إعدادات Supabase غير متوفرة.' };
+  try {
+    const res = await fetch(
+      `${cfg.url}/rest/v1/poem_import_batches?select=*&order=created_at.desc&limit=30`,
+      { method: 'GET', headers: buildHeaders(env, vaultAuth) }
+    );
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      if (isMissingTableError(res.status, txt)) {
+        return { ok: false, status: 503, migrationRequired: true, error: 'جدول public.poem_import_batches غير موجود بعد. طبّق Migration 013.' };
+      }
+      return { ok: false, status: res.status, error: `تعذّر تحميل دفعات استيراد القصائد (${res.status}).` };
+    }
+    const batches = (await res.json()) as PoemImportBatch[];
+    return { ok: true, batches: Array.isArray(batches) ? batches : [] };
+  } catch {
+    return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
+  }
+}
+
+export async function createPoemBatch(
+  env: AiRuntimeEnv,
+  vaultAuth: VaultAuthContext,
+  input: {
+    query: string;
+    source: string;
+    batchSize: number;
+    filters?: Record<string, string>;
+    itemsQueue: Array<Record<string, unknown>>;
+  }
+): Promise<{ ok: true; batch: PoemImportBatch } | { ok: false; status: number; error: string }> {
+  const cfg = getDbConfig(env);
+  if (!cfg) return { ok: false, status: 503, error: 'إعدادات Supabase غير متوفرة.' };
+  try {
+    const res = await fetch(`${cfg.url}/rest/v1/poem_import_batches`, {
+      method: 'POST',
+      headers: { ...buildHeaders(env, vaultAuth), Prefer: 'return=representation' },
+      body: JSON.stringify({
+        query: input.query,
+        source: input.source,
+        batch_size: Math.min(20, Math.max(1, input.batchSize || 5)),
+        total: input.itemsQueue.length,
+        processed: 0,
+        succeeded: 0,
+        skipped_duplicates: 0,
+        attribution_warnings: 0,
+        blocked_rights: 0,
+        failed: 0,
+        cursor: 0,
+        status: input.itemsQueue.length > 0 ? 'pending' : 'completed',
+        filters: input.filters || {},
+        items_queue: input.itemsQueue,
+        items_log: [],
+        created_by: vaultAuth.userId,
+      }),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      return { ok: false, status: res.status, error: `تعذّر إنشاء دفعة القصائد (${res.status}). ${txt.slice(0, 120)}`.trim() };
+    }
+    const rows = (await res.json()) as PoemImportBatch[];
+    return { ok: true, batch: rows[0] };
+  } catch {
+    return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
+  }
+}
+
+export async function getPoemBatchById(
+  env: AiRuntimeEnv,
+  vaultAuth: VaultAuthContext,
+  batchId: string
+): Promise<{ ok: true; batch: PoemImportBatch } | { ok: false; status: number; error: string }> {
+  const cfg = getDbConfig(env);
+  if (!cfg) return { ok: false, status: 503, error: 'إعدادات Supabase غير متوفرة.' };
+  try {
+    const res = await fetch(
+      `${cfg.url}/rest/v1/poem_import_batches?id=eq.${encodeURIComponent(batchId)}&select=*&limit=1`,
+      { method: 'GET', headers: buildHeaders(env, vaultAuth) }
+    );
+    if (!res.ok) return { ok: false, status: res.status, error: `تعذّر قراءة دفعة القصائد (${res.status}).` };
+    const rows = (await res.json()) as PoemImportBatch[];
+    if (!rows[0]) return { ok: false, status: 404, error: 'دفعة القصائد غير موجودة.' };
+    return { ok: true, batch: rows[0] };
+  } catch {
+    return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
+  }
+}
+
+export async function updatePoemBatch(
+  env: AiRuntimeEnv,
+  vaultAuth: VaultAuthContext,
+  batchId: string,
+  patch: Partial<PoemImportBatch>
+): Promise<{ ok: true; batch: PoemImportBatch } | { ok: false; status: number; error: string }> {
+  const cfg = getDbConfig(env);
+  if (!cfg) return { ok: false, status: 503, error: 'إعدادات Supabase غير متوفرة.' };
+  try {
+    const res = await fetch(`${cfg.url}/rest/v1/poem_import_batches?id=eq.${encodeURIComponent(batchId)}`, {
+      method: 'PATCH',
+      headers: { ...buildHeaders(env, vaultAuth), Prefer: 'return=representation' },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) return { ok: false, status: res.status, error: `تعذّر تحديث دفعة القصائد (${res.status}).` };
+    const rows = (await res.json()) as PoemImportBatch[];
+    if (!rows[0]) return { ok: false, status: 404, error: 'دفعة القصائد غير موجودة.' };
+    return { ok: true, batch: rows[0] };
+  } catch {
+    return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
+  }
+}
+
+export async function savePoemDraftToArticles(
+  env: AiRuntimeEnv,
+  vaultAuth: VaultAuthContext,
+  poem: {
+    title: string;
+    poetName: string;
+    poetId?: string | null;
+    bodyText: string;
+    era?: string;
+    poemType?: string;
+    meter?: string;
+    theme?: string;
+    sourceRef?: string;
+    sourceUrl?: string;
+    rightsStatus: RightsStatus;
+    rightsNote: string;
+  }
+): Promise<{ ok: true; article: { id: string; slug: string; title: string } } | { ok: false; status: number; error: string }> {
+  const cfg = getDbConfig(env);
+  if (!cfg) return { ok: false, status: 503, error: 'إعدادات Supabase غير متوفرة.' };
+
+  const slug = `${slugifyPoetName(poem.title)}-${Date.now().toString(36).slice(-5)}`;
+  const metaSubtitle = [poem.poetName, poem.era && poem.era !== 'غير محدد' ? poem.era : '', poem.theme && poem.theme !== 'غير محدد' ? poem.theme : '']
+    .filter(Boolean)
+    .join(' — ');
+  const payload: Record<string, unknown> = {
+    title: poem.title.trim(),
+    slug,
+    subtitle: metaSubtitle || poem.poetName,
+    excerpt: (poem.bodyText || '').split('\n').slice(0, 2).join(' / ').slice(0, 240),
+    content_markdown: poem.bodyText,
+    kind: 'poem',
+    status: 'draft',
+    is_visible: false,
+    poetry_type: poem.poemType && poem.poemType !== 'غير محدد' ? poem.poemType : null,
+    poetry_meter: poem.meter?.trim() || null,
+    poet_name: poem.poetName.trim() || null,
+    poet_id: poem.poetId || null,
+    source_ref: poem.sourceRef || null,
+    rights_status: poem.rightsStatus,
+    rights_note: poem.rightsNote,
+    internal_source_url: poem.sourceUrl || null,
+    created_by: vaultAuth.userId,
+  };
+
+  try {
+    let res = await fetch(`${cfg.url}/rest/v1/articles`, {
+      method: 'POST',
+      headers: { ...buildHeaders(env, vaultAuth), Prefer: 'return=representation' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      // Graceful fallback when optional migration 013 columns aren't applied yet on public.articles
+      if (isMissingColumnError(res.status, txt)) {
+        for (const col of ['poet_id', 'source_ref', 'rights_status', 'rights_note', 'internal_source_url', 'poet_name', 'poetry_meter', 'poetry_type']) {
+          if (txt.includes(col)) delete payload[col];
+        }
+        res = await fetch(`${cfg.url}/rest/v1/articles`, {
+          method: 'POST',
+          headers: { ...buildHeaders(env, vaultAuth), Prefer: 'return=representation' },
+          body: JSON.stringify(payload),
+        });
+      } else {
+        return { ok: false, status: res.status, error: `تعذّر حفظ مسودة القصيدة (${res.status}). ${txt.slice(0, 140)}`.trim() };
+      }
+    }
+    if (!res.ok) {
+      const txt2 = await res.text().catch(() => '');
+      return { ok: false, status: res.status, error: `تعذّر حفظ مسودة القصيدة (${res.status}). ${txt2.slice(0, 140)}`.trim() };
+    }
+    const rows = (await res.json()) as Array<{ id: string; slug: string; title: string }>;
+    return { ok: true, article: rows[0] };
   } catch {
     return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
   }

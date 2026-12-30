@@ -219,19 +219,36 @@ export const RealMediaImportCard: React.FC<RealMediaImportCardProps> = ({ onImpo
 
       {result && (
         <div
-          className={`p-3 border text-xs space-y-1 ${
+          className={`p-3 border text-xs space-y-1.5 ${
             result.ok
               ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-900 dark:text-emerald-200'
               : 'border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/25 text-rose-900 dark:text-rose-200'
           }`}
         >
-          <div className="flex items-start gap-2 font-bold">
-            {result.ok ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            )}
-            <span>{result.ok ? 'تم الاستيراد الفعلي والتحقق من قابلية القراءة في Supabase Storage.' : result.error}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2 font-bold">
+              {result.ok ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <span>
+                {result.ok
+                  ? result.duplicate
+                    ? 'تم العثور على نسخة مطابقة (SHA-256) في مكتبة المساحة دون تكرار.'
+                    : 'تم الاستيراد الفعلي والتحقق من قابلية القراءة في Supabase Storage.'
+                  : result.error}
+              </span>
+            </div>
+            <span
+              className={`px-2 py-0.5 text-[10px] font-bold ${
+                result.ok
+                  ? 'bg-emerald-600/15 text-emerald-900 dark:text-emerald-200 border border-emerald-500/30'
+                  : 'bg-rose-600/15 text-rose-900 dark:text-rose-200 border border-rose-500/30'
+              }`}
+            >
+              {result.ok ? 'تم استيراد الملف بنجاح' : 'فشل الاستيراد مع توضيح السبب'}
+            </span>
           </div>
           {result.ok && result.publicUrl && (
             <div className="pr-6 space-y-0.5 text-[11px]">
@@ -240,6 +257,7 @@ export const RealMediaImportCard: React.FC<RealMediaImportCardProps> = ({ onImpo
               </p>
               <p className="tabular-nums">
                 الحجم: {Math.round((result.bytes || 0) / 1024)} KB · النوع: {result.mimeType} · المصدر: {result.provider}
+                {result.contentHash ? ` · SHA-256: ${result.contentHash.slice(0, 12)}…` : ''}
               </p>
               {result.rightsWarning && <p className="font-semibold">{result.rightsWarning}</p>}
             </div>

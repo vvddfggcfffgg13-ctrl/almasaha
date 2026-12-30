@@ -141,6 +141,22 @@ export function NewsroomPanel() {
   const [newKeyValue, setNewKeyValue] = useState('');
   const [addingKey, setAddingKey] = useState(false);
   const [testingKeyId, setTestingKeyId] = useState<string | null>(null);
+  const [lastQueueResult, setLastQueueResult] = useState<{
+    actionLabel: string;
+    at: string;
+    ok: boolean;
+    started: number;
+    succeeded: number;
+    failed: number;
+    published: number;
+    recovered: number;
+    cloudflare: number;
+    gemini: number;
+    skippedLocked?: boolean;
+    lockUnavailable?: boolean;
+    errorMessages: string[];
+    message: string;
+  } | null>(null);
 
   // Editable config draft for Settings tab
   const [savingSettings, setSavingSettings] = useState(false);
@@ -238,23 +254,35 @@ export function NewsroomPanel() {
 
   const processingGroups = useMemo(() => {
     const items = (overview?.queueItems ?? []).filter((i) => i.status === 'pending_ai');
+    const nowMs = Date.now();
+    const activelyProcessing: NewsItem[] = [];
     const pendingFresh: NewsItem[] = [];
     const retryQueue: NewsItem[] = [];
+    const stuckJobs: NewsItem[] = [];
     const failedJobs: NewsItem[] = [];
     for (const item of items) {
+      const procStartMs = item.processingStartedAt ? Date.parse(item.processingStartedAt) : NaN;
+      const isActivelyProcessing =
+        !item.aiProcessed && Number.isFinite(procStartMs) && nowMs - procStartMs < 3 * 60_000;
+      const isStaleLease =
+        !item.aiProcessed && Number.isFinite(procStartMs) && nowMs - procStartMs >= 3 * 60_000;
       const aiFailedHard =
         item.aiAttempts >= 8 ||
         Boolean(item.lastError && !item.nextRetryAt && item.aiAttempts > 0 && !item.aiProcessed);
       const coverFailedHard = item.aiProcessed && !item.coverPrepared && (item.coverAttempts ?? 0) >= 6;
-      if (aiFailedHard || coverFailedHard) {
+      if (isActivelyProcessing) {
+        activelyProcessing.push(item);
+      } else if (aiFailedHard || coverFailedHard) {
         failedJobs.push(item);
+      } else if (isStaleLease) {
+        stuckJobs.push(item);
       } else if (item.nextRetryAt || item.aiAttempts > 0 || (item.aiProcessed && !item.coverPrepared)) {
         retryQueue.push(item);
       } else {
         pendingFresh.push(item);
       }
     }
-    return { pendingFresh, retryQueue, failedJobs };
+    return { activelyProcessing, pendingFresh, retryQueue, stuckJobs, failedJobs };
   }, [overview]);
 
   const readyItems = useMemo(
@@ -334,13 +362,73 @@ export function NewsroomPanel() {
   const handleQueueAction = async (
     action: 'requeue_failed' | 'run_process_ai' | 'run_retry_queue' | 'publish_ready' | 'recover_stuck'
   ) => {
+    const actionLabels: Record<typeof action, string> = {
+      run_process_ai: 'معالجة قائمة الانتظار الآن',
+      run_retry_queue: 'تشغيل إعادة المحاولات',
+      requeue_failed: 'إعادة المهام الفاشلة للطابور',
+      recover_stuck: 'استعادة المهام العالقة',
+      publish_ready: 'نشر جميع الأخبار الجاهزة',
+    };
     setBusyKey(`q-${action}`);
     try {
       const res = await performNewsQueueAction(action);
-      toast(res.message || 'تم تنفيذ إجراء الطابور بنجاح.', res.ok ? 'success' : 'error');
+      const started = res.startedCount ?? res.requeued ?? res.recovered ?? 0;
+      const succeeded =
+        action === 'requeue_failed'
+          ? res.requeued ?? 0
+          : action === 'recover_stuck'
+          ? res.recovered ?? 0
+          : res.processed ?? res.published ?? 0;
+      const failed = res.errors ?? 0;
+      const resultPayload = {
+        actionLabel: actionLabels[action],
+        at: new Date().toISOString(),
+        ok: Boolean(res.ok) && !res.lockUnavailable,
+        started,
+        succeeded,
+        failed,
+        published: res.published ?? 0,
+        recovered: res.recoveredStuck ?? res.recovered ?? 0,
+        cloudflare: res.cloudflareProcessed ?? 0,
+        gemini: res.geminiProcessed ?? 0,
+        skippedLocked: res.skippedLocked,
+        lockUnavailable: res.lockUnavailable,
+        errorMessages: Array.isArray(res.errorMessages) ? res.errorMessages.slice(0, 6) : [],
+        message: res.message || 'اكتمل الإجراء.',
+      };
+      setLastQueueResult(resultPayload);
+      const summaryKind: ToastKind =
+        res.lockUnavailable || (!res.ok && succeeded === 0)
+          ? 'error'
+          : failed > 0 && succeeded === 0
+          ? 'error'
+          : failed > 0 || res.skippedLocked
+          ? 'info'
+          : 'success';
+      toast(
+        `${actionLabels[action]}: بدأت ${started} · نجحت ${succeeded} · فشلت ${failed}${
+          resultPayload.published > 0 ? ` · نُشرت ${resultPayload.published}` : ''
+        }`,
+        summaryKind
+      );
       await loadOverview(true);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تنفيذ إجراء الطابور.', 'error');
+      const msg = err instanceof Error ? err.message : 'تعذّر تنفيذ إجراء الطابور.';
+      setLastQueueResult({
+        actionLabel: actionLabels[action],
+        at: new Date().toISOString(),
+        ok: false,
+        started: 0,
+        succeeded: 0,
+        failed: 1,
+        published: 0,
+        recovered: 0,
+        cloudflare: 0,
+        gemini: 0,
+        errorMessages: [msg],
+        message: msg,
+      });
+      toast(msg, 'error');
     } finally {
       setBusyKey(null);
     }
@@ -795,10 +883,12 @@ export function NewsroomPanel() {
   const s = overview.stats;
   const isAutoPublishOn = overview.config.autoPublish.autoPublishNormal;
 
+  const hasStuckJobs = processingGroups.stuckJobs.length > 0;
   const hasEngineIssue = Boolean(
     s.schedulerAlert ||
       (s.lastRunErrorsCount ?? 0) > 0 ||
-      (s.failedCount ?? 0) > 0
+      (s.failedCount ?? 0) > 0 ||
+      hasStuckJobs
   );
   const engineStatusLabel =
     busyKey === 'run-process_ai' || busyKey === 'q-run_process_ai' || busyKey === 'q-run_retry_queue'
@@ -807,13 +897,17 @@ export function NewsroomPanel() {
       ? 'ينشر'
       : !overview.config.engineEnabled
       ? 'متوقف'
+      : processingGroups.activelyProcessing.length > 0
+      ? 'يعالج'
+      : hasStuckJobs
+      ? 'مهام عالقة'
       : hasEngineIssue
       ? 'توجد مشكلة'
       : 'يعمل';
   const engineStatusTone =
     engineStatusLabel === 'متوقف' || engineStatusLabel === 'توجد مشكلة'
       ? 'border-rose-600/40 text-rose-700 dark:text-rose-400'
-      : engineStatusLabel === 'يعالج' || engineStatusLabel === 'ينشر'
+      : engineStatusLabel === 'يعالج' || engineStatusLabel === 'ينشر' || engineStatusLabel === 'مهام عالقة'
       ? 'border-amber-600/50 text-amber-700 dark:text-amber-300'
       : 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400';
 
@@ -1030,17 +1124,17 @@ export function NewsroomPanel() {
               ? 'يعالج'
               : cfConfigured === false
               ? 'غير مهيّأ'
-              : cfProcessed > 0 && cfErrors === 0
-              ? 'يعمل'
               : cfErrors > 0 && cfProcessed === 0
               ? 'فشل اتصال'
               : cfProcessed > 0 && cfErrors > 0
               ? 'يعمل جزئياً'
+              : cfProcessed > 0 && cfErrors === 0
+              ? 'يعمل'
               : s.cloudflareLastSuccessAt
-              ? 'متاح (بانتظار دورة)'
+              ? 'جاهز (بنجاح سابق)'
               : 'لم يُختبر بعد';
             const cfTone =
-              cfStatusLabel === 'يعمل' || cfStatusLabel === 'يعمل جزئياً'
+              cfStatusLabel === 'يعمل' || cfStatusLabel === 'يعمل جزئياً' || cfStatusLabel === 'جاهز (بنجاح سابق)'
                 ? 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400'
                 : cfStatusLabel === 'يعالج'
                 ? 'border-amber-600/50 text-amber-700 dark:text-amber-300'
@@ -1050,15 +1144,19 @@ export function NewsroomPanel() {
 
             const geminiStatusLabel = isBusyAi
               ? 'احتياطي'
-              : gActive > 0
-              ? gErrors > 0 && gProcessed === 0
-                ? 'ينتظر استعادة الخدمة'
-                : 'يعمل (احتياطي)'
-              : gCooling > 0
+              : gCooling > 0 && gActive === 0
               ? 'حصة مستنفدة / تهدئة'
+              : gErrors > 0 && gProcessed === 0
+              ? 'ينتظر استعادة الخدمة'
+              : gProcessed > 0 && gErrors === 0
+              ? 'يعمل (احتياطي)'
+              : s.geminiLastSuccessAt
+              ? 'جاهز (احتياطي — بنجاح سابق)'
+              : gActive > 0
+              ? 'بانتظار اختبار اتصال فعلي'
               : 'غير مفعّل';
             const geminiTone =
-              geminiStatusLabel === 'يعمل (احتياطي)'
+              geminiStatusLabel === 'يعمل (احتياطي)' || geminiStatusLabel === 'جاهز (احتياطي — بنجاح سابق)'
                 ? 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400'
                 : geminiStatusLabel === 'حصة مستنفدة / تهدئة' || geminiStatusLabel === 'ينتظر استعادة الخدمة'
                 ? 'border-rose-600/40 text-rose-700 dark:text-rose-400'
@@ -1534,18 +1632,63 @@ export function NewsroomPanel() {
             </button>
             <button
               type="button"
+              onClick={() => void handleQueueAction('recover_stuck')}
+              disabled={busyKey !== null}
+              className="px-3.5 py-2 text-xs font-bold border border-amber-600/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer disabled:opacity-50"
+            >
+              استعادة المهام العالقة ({processingGroups.stuckJobs.length})
+            </button>
+            <button
+              type="button"
               onClick={() => void handleQueueAction('requeue_failed')}
               disabled={busyKey !== null}
               className="px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
             >
-              إعادة المهام الفاشلة للطابور
+              إعادة المهام الفاشلة للطابور ({processingGroups.failedJobs.length})
             </button>
           </div>
 
+          {lastQueueResult && (
+            <div
+              className={`border p-4 text-xs space-y-2 ${
+                !lastQueueResult.ok || (lastQueueResult.failed > 0 && lastQueueResult.succeeded === 0)
+                  ? 'border-rose-500/40 bg-rose-500/5 text-rose-900 dark:text-rose-200'
+                  : lastQueueResult.failed > 0 || lastQueueResult.skippedLocked
+                  ? 'border-amber-500/40 bg-amber-500/5 text-amber-900 dark:text-amber-200'
+                  : 'border-emerald-500/40 bg-emerald-500/5 text-emerald-900 dark:text-emerald-200'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold">نتيجة آخر إجراء: {lastQueueResult.actionLabel}</p>
+                <span className="text-[11px] opacity-80 tabular-nums">
+                  {formatIraqDisplay(lastQueueResult.at)}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-[11px] tabular-nums">
+                <div>بدأت معالجتها: <strong>{lastQueueResult.started}</strong></div>
+                <div>نجحت: <strong>{lastQueueResult.succeeded}</strong></div>
+                <div>فشلت: <strong>{lastQueueResult.failed}</strong></div>
+                <div>نُشرت: <strong>{lastQueueResult.published}</strong></div>
+                <div>Cloudflare: <strong>{lastQueueResult.cloudflare}</strong></div>
+                <div>Gemini: <strong>{lastQueueResult.gemini}</strong></div>
+              </div>
+              <p className="text-[11px] opacity-90">{lastQueueResult.message}</p>
+              {lastQueueResult.errorMessages.length > 0 && (
+                <ul className="list-disc pr-5 space-y-0.5 text-[11px]">
+                  {lastQueueResult.errorMessages.map((errMsg, idx) => (
+                    <li key={idx}>{errMsg}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {[
+            { title: 'قيد المعالجة النشطة الآن', items: processingGroups.activelyProcessing },
             { title: 'بانتظار المعالجة الأولية', items: processingGroups.pendingFresh },
             { title: 'في قائمة إعادة المحاولة', items: processingGroups.retryQueue },
-            { title: 'مهام متعثرة / فاشلة', items: processingGroups.failedJobs },
+            { title: 'مهام عالقة (>3 دقائق دون إكمال)', items: processingGroups.stuckJobs },
+            { title: 'مهام متعثرة / فاشلة نهائياً', items: processingGroups.failedJobs },
           ].map((group) => (
             <section key={group.title} className="space-y-2">
               <h3 className="text-xs font-bold text-ink flex items-center gap-2">

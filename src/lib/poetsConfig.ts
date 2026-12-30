@@ -63,6 +63,32 @@ export const POET_SCHOOLS = [
   'غير محدد',
 ] as const;
 
+export const POEM_IMPORT_TYPES = [
+  'قصيدة عمودية',
+  'شعر حر',
+  'قصيدة نثر',
+  'موشح',
+  'مقطوعة',
+  'رباعيات',
+  'غير محدد',
+] as const;
+
+export const POEM_IMPORT_THEMES = [
+  'الغزل',
+  'الرثاء',
+  'المدح',
+  'الهجاء',
+  'الحكمة',
+  'الفخر',
+  'الوطنية',
+  'الوجدانيات',
+  'الفلسفة',
+  'الطبيعة',
+  'الوصف',
+  'التصوف',
+  'غير محدد',
+] as const;
+
 export type PoetStatus = 'draft' | 'in_review' | 'published' | 'archived';
 
 export type RightsStatus =
@@ -112,6 +138,7 @@ export interface PoetRecord {
   id: string;
   slug: string;
   full_name: string;
+  english_name?: string;
   normalized_name: string;
   short_bio: string;
   literary_biography: string;
@@ -168,6 +195,9 @@ export interface ExternalPoetCandidate {
   sourceRef: string;
   sourceUrl?: string;
   fullName: string;
+  englishName?: string;
+  matchScore?: number;
+  matchTier?: 'exact' | 'variant';
   shortBio: string;
   literaryBiography: string;
   era: string;
@@ -189,6 +219,7 @@ export interface ExternalPoemCandidate {
   title: string;
   poetName: string;
   era?: string;
+  poemType?: string;
   meter?: string;
   theme?: string;
   versesRaw: string;
@@ -196,6 +227,36 @@ export interface ExternalPoemCandidate {
   rightsStatus: RightsStatus;
   rightsNote: string;
   allowFullImport: boolean;
+}
+
+export interface PoemImportBatchLogEntry {
+  title: string;
+  poetName: string;
+  status: 'imported' | 'duplicate_skipped' | 'attribution_mismatch' | 'blocked_rights' | 'failed';
+  reason: string;
+  articleId?: string;
+  at: string;
+}
+
+export interface PoemImportBatch {
+  id: string;
+  query: string;
+  source: string;
+  batch_size: number;
+  total: number;
+  processed: number;
+  succeeded: number;
+  skipped_duplicates: number;
+  attribution_warnings: number;
+  blocked_rights: number;
+  failed: number;
+  cursor: number;
+  status: 'pending' | 'running' | 'paused' | 'completed' | 'failed';
+  filters: Record<string, string>;
+  items_queue: Array<Record<string, unknown>>;
+  items_log: PoemImportBatchLogEntry[];
+  created_at: string;
+  updated_at: string;
 }
 
 /**
@@ -229,6 +290,73 @@ export function slugifyPoetName(name: string): string {
     .replace(/^-|-$/g, '')
     .slice(0, 72);
   return base || `poet-${Date.now().toString(36)}`;
+}
+
+/**
+ * Strict Arabic poet name matcher for search relevance.
+ * Normalizes harmless Arabic spelling variants (hamza, ta marbuta, alif maqsura,
+ * diacritics, Persian yeh/kaf ONLY for comparison — NEVER mutating stored display text).
+ * Returns score 1.0 for exact match, 0.85..0.99 for strong spelling variant/complete name match,
+ * and rejects unrelated candidates with single-token overlap.
+ */
+export function normalizeForSearchComparison(raw: string): string {
+  return normalizePoetName(raw)
+    .replace(/\u06CC/g, 'ي') // Persian yeh only inside search comparison
+    .replace(/\u06A9/g, 'ك') // Persian kaf only inside search comparison
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function scorePoetNameMatch(
+  query: string,
+  candidateName: string
+): { score: number; tier: 'exact' | 'variant' | 'unrelated'; accepted: boolean } {
+  const qNorm = normalizeForSearchComparison(query);
+  const cNorm = normalizeForSearchComparison(candidateName).replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  if (!qNorm || !cNorm) return { score: 0, tier: 'unrelated', accepted: false };
+
+  if (qNorm === cNorm) {
+    return { score: 1, tier: 'exact', accepted: true };
+  }
+
+  const qTokens = qNorm.split(' ').filter((t) => t.length > 1);
+  const cTokens = cNorm.split(' ').filter((t) => t.length > 1);
+  if (qTokens.length === 0 || cTokens.length === 0) {
+    return { score: 0, tier: 'unrelated', accepted: false };
+  }
+
+  // Strip common Arabic leading "ال" for comparison only
+  const stripAl = (t: string) => (t.length > 3 && t.startsWith('ال') ? t.slice(2) : t);
+  const qSet = new Set(qTokens.map(stripAl));
+  const cSet = new Set(cTokens.map(stripAl));
+
+  if (qSet.size === cSet.size && [...qSet].every((t) => cSet.has(t))) {
+    return { score: 0.98, tier: 'variant', accepted: true };
+  }
+
+  // Require high coverage of query tokens; reject partial 1-token overlaps for multi-word queries
+  let matchedCount = 0;
+  for (const qt of qSet) {
+    if (cSet.has(qt)) matchedCount += 1;
+  }
+  const recall = matchedCount / qSet.size;
+  const precision = matchedCount / cSet.size;
+  const dice = (2 * matchedCount) / (qSet.size + cSet.size);
+
+  if (qSet.size >= 2 && matchedCount < qSet.size) {
+    // Allow minor spelling difference on ONE token when at least 2 tokens match exactly
+    // and dice similarity stays strong
+    if (matchedCount >= 2 && recall >= 0.66 && dice >= 0.78) {
+      return { score: Number(dice.toFixed(2)), tier: 'variant', accepted: true };
+    }
+    return { score: Number(dice.toFixed(2)), tier: 'unrelated', accepted: false };
+  }
+
+  if (recall === 1 && (qSet.size === 1 ? precision >= 0.5 : dice >= 0.78)) {
+    return { score: Number(Math.max(0.85, dice).toFixed(2)), tier: 'variant', accepted: true };
+  }
+
+  return { score: Number(dice.toFixed(2)), tier: 'unrelated', accepted: false };
 }
 
 /**
@@ -269,6 +397,83 @@ export function matchPoetDuplicate(
     score: bestScore,
     matched: bestScore >= 0.72 ? best : null,
   };
+}
+
+export interface ExistingPoemRef {
+  id: string;
+  title: string;
+  poet_name?: string | null;
+  body_text?: string | null;
+  slug?: string;
+}
+
+/**
+ * Detects duplicate poems by normalized title + poet OR matching opening verses.
+ */
+export function detectDuplicatePoem(
+  title: string,
+  poetName: string,
+  bodyText: string,
+  existingPoems: ExistingPoemRef[]
+): { duplicate: boolean; matched?: ExistingPoemRef; reason?: string } {
+  const normTitle = normalizeForSearchComparison(title);
+  const normPoet = normalizeForSearchComparison(poetName);
+  const normOpening = normalizeForSearchComparison((bodyText || '').split('\n').slice(0, 2).join(' ')).slice(0, 80);
+
+  for (const ex of existingPoems) {
+    const exTitle = normalizeForSearchComparison(ex.title);
+    const exPoet = normalizeForSearchComparison(ex.poet_name || '');
+    const exOpening = normalizeForSearchComparison((ex.body_text || '').split('\n').slice(0, 2).join(' ')).slice(0, 80);
+
+    if (normTitle && exTitle && normTitle === exTitle) {
+      if (!normPoet || !exPoet || scorePoetNameMatch(normPoet, exPoet).accepted) {
+        return {
+          duplicate: true,
+          matched: ex,
+          reason: `قصيدة مطابقة موجودة مسبقاً بعنوان «${ex.title}».`,
+        };
+      }
+    }
+    if (normOpening.length >= 24 && exOpening.length >= 24 && normOpening === exOpening) {
+      if (!normPoet || !exPoet || scorePoetNameMatch(normPoet, exPoet).accepted) {
+        return {
+          duplicate: true,
+          matched: ex,
+          reason: `مطلع الأبيات مطابق لقصيدة موجودة مسبقاً بعنوان «${ex.title}».`,
+        };
+      }
+    }
+  }
+  return { duplicate: false };
+}
+
+/**
+ * Detects attribution mismatch (اختلاف نسب القصيدة) when a poem title or opening verse
+ * already exists in the magazine attributed to a DIFFERENT poet.
+ */
+export function detectPoemAttributionMismatch(
+  title: string,
+  poetName: string,
+  existingPoems: ExistingPoemRef[]
+): { mismatch: boolean; existingPoetName?: string; existingTitle?: string; reason?: string } {
+  const normTitle = normalizeForSearchComparison(title);
+  const normPoet = normalizeForSearchComparison(poetName);
+  if (!normTitle || !normPoet || normPoet === 'شاعر غير محدد') return { mismatch: false };
+
+  for (const ex of existingPoems) {
+    const exTitle = normalizeForSearchComparison(ex.title);
+    const exPoet = normalizeForSearchComparison(ex.poet_name || '');
+    if (!exTitle || !exPoet || exPoet === 'شاعر غير محدد') continue;
+    if (normTitle === exTitle && !scorePoetNameMatch(normPoet, exPoet).accepted) {
+      return {
+        mismatch: true,
+        existingPoetName: ex.poet_name || '',
+        existingTitle: ex.title,
+        reason: `تنبيه اختلاف نسب القصيدة: توجد قصيدة بنفس العنوان «${ex.title}» منسوبة إلى «${ex.poet_name}» بينما الاستيراد ينسبها إلى «${poetName}».`,
+      };
+    }
+  }
+  return { mismatch: false };
 }
 
 const CLASSICAL_ERAS = new Set([

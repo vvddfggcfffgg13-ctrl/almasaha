@@ -131,6 +131,7 @@ export function getActivePipelineLockMeta(): { owner: string; scope: 'ingest' | 
 export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): {
   pendingFresh: NewsItem[];
   activelyProcessing: NewsItem[];
+  stuckJobs: NewsItem[];
   retryQueue: NewsItem[];
   failedJobs: NewsItem[];
   publicationReady: NewsItem[];
@@ -139,6 +140,7 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
 } {
   const pendingFresh: NewsItem[] = [];
   const activelyProcessing: NewsItem[] = [];
+  const stuckJobs: NewsItem[] = [];
   const retryQueue: NewsItem[] = [];
   const failedJobs: NewsItem[] = [];
   const publicationReady: NewsItem[] = [];
@@ -150,6 +152,8 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
       const procStartMs = item.processingStartedAt ? Date.parse(item.processingStartedAt) : NaN;
       const isActivelyProcessing =
         !item.aiProcessed && Number.isFinite(procStartMs) && nowMs - procStartMs < 3 * 60_000;
+      const isStaleLease =
+        !item.aiProcessed && Number.isFinite(procStartMs) && nowMs - procStartMs >= 3 * 60_000;
       const aiFailedHard =
         item.aiAttempts >= MAX_AI_ATTEMPTS ||
         Boolean(item.lastError && !item.nextRetryAt && item.aiAttempts > 0 && !item.aiProcessed);
@@ -157,6 +161,8 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
         activelyProcessing.push(item);
       } else if (aiFailedHard) {
         failedJobs.push(item);
+      } else if (isStaleLease) {
+        stuckJobs.push(item);
       } else if (item.nextRetryAt || item.aiAttempts > 0) {
         retryQueue.push(item);
       } else {
@@ -186,6 +192,7 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
   return {
     pendingFresh,
     activelyProcessing,
+    stuckJobs,
     retryQueue,
     failedJobs,
     publicationReady,
@@ -249,6 +256,7 @@ export interface PipelineRunSummary {
   filteredOut: number;
   duplicatesSkipped: number;
   queuedForAi: number;
+  startedCount?: number;
   processed: number;
   geminiProcessed?: number;
   cloudflareProcessed?: number;
@@ -667,6 +675,7 @@ export async function runNewsPipeline(opts: {
     let filteredOut = 0;
     let duplicatesSkipped = 0;
     let queuedForAi = 0;
+    let startedCount = 0;
     let processed = 0;
     let geminiProcessed = 0;
     let cloudflareProcessed = 0;
@@ -1324,10 +1333,11 @@ export async function runNewsPipeline(opts: {
 
       const pendingCandidatesRaw = queueItems.filter((i) => {
         if (i.status !== 'pending_ai') return false;
-        if (forceRetryAll) return true;
-        if (mode === 'retry_queue' && i.aiAttempts === 0 && !i.nextRetryAt && !i.aiProcessed) return false;
-        if (i.nextRetryAt && Date.parse(i.nextRetryAt) > nowMs) return false;
+        // Never re-send already AI-processed items to avoid wasting tokens or duplicating work
         if (i.aiProcessed) return false;
+        if (forceRetryAll) return true;
+        if (mode === 'retry_queue' && i.aiAttempts === 0 && !i.nextRetryAt) return false;
+        if (i.nextRetryAt && Date.parse(i.nextRetryAt) > nowMs) return false;
         return i.aiAttempts < MAX_AI_ATTEMPTS;
       });
 
@@ -1360,6 +1370,7 @@ export async function runNewsPipeline(opts: {
         const allowedAutoCats = config.autoPublish.allowedAutoPublishCategories;
         const savedCoverTemplates = await readNewsCoverTemplates(env).catch(() => []);
         const workBatch = pendingCandidates.slice(0, budget);
+        startedCount = workBatch.length;
 
         // Shared atomic work queue — guarantees zero duplicate processing across parallel lanes
         const primaryWork: NewsItem[] = [...workBatch];
@@ -1515,6 +1526,10 @@ export async function runNewsPipeline(opts: {
             } else {
               const otherLane: 'gemini' | 'cloudflare' = lane === 'gemini' ? 'cloudflare' : 'gemini';
               const allowInlineFallback = dualLanesActive ? false : allowCrossFallback && !isLanePaused(otherLane);
+              const remainingBudgetMs = getRemainingMs();
+              const dynamicTimeoutMs = Number.isFinite(remainingBudgetMs)
+                ? Math.max(8_000, Math.min(16_000, Math.floor(remainingBudgetMs - 3_000)))
+                : 15_000;
               const draft = await processNewsItemWithGemini(
                 {
                   keys: lane === 'gemini' ? availableGeminiKeys : mergedGeminiKeys,
@@ -1526,6 +1541,7 @@ export async function runNewsPipeline(opts: {
                   preferCloudflare: lane === 'cloudflare',
                   providerLane: lane,
                   autoFallbackProvider: allowInlineFallback,
+                  requestTimeoutMs: dynamicTimeoutMs,
                   sourceName: item.sourceName,
                   sourceUrl: item.sourceUrl,
                   originalTitle: item.originalTitle,
@@ -1909,11 +1925,12 @@ export async function runNewsPipeline(opts: {
               httpStatus === 429 ||
               httpStatus === 401 ||
               httpStatus === 403 ||
+              httpStatus === 404 ||
               httpStatus === 503 ||
               errorKind === 'quota_exceeded' ||
               errorKind === 'invalid_key';
             const tooManyConsecutive =
-              lane === 'gemini' ? geminiConsecutiveFailures >= 3 : cfConsecutiveFailures >= 3;
+              lane === 'gemini' ? geminiConsecutiveFailures >= 2 : cfConsecutiveFailures >= 2;
 
             if (isHardLaneOutage || tooManyConsecutive) {
               markLanePaused(
@@ -2006,7 +2023,7 @@ export async function runNewsPipeline(opts: {
             await Promise.all(Array.from({ length: cfConcurrency }, () => runWorkerLane('cloudflare')));
           }
           // Fallback lane: only process items that Cloudflare could not complete or when CF is paused/unconfigured
-          if (!leaseLost && hasTimeLeft(10_000) && geminiConcurrency > 0 && !geminiLanePaused) {
+          if (!leaseLost && hasTimeLeft(5_000) && geminiConcurrency > 0 && !geminiLanePaused) {
             if (retryForGemini.length > 0 || cfLanePaused || cfConcurrency === 0) {
               await Promise.all(Array.from({ length: geminiConcurrency }, () => runWorkerLane('gemini')));
             }
@@ -2016,7 +2033,7 @@ export async function runNewsPipeline(opts: {
           for (let w = 0; w < geminiConcurrency; w += 1) laneWorkers.push(runWorkerLane('gemini'));
           for (let w = 0; w < cfConcurrency; w += 1) laneWorkers.push(runWorkerLane('cloudflare'));
           if (laneWorkers.length > 0) await Promise.all(laneWorkers);
-          if (!leaseLost && hasTimeLeft(10_000)) {
+          if (!leaseLost && hasTimeLeft(5_000)) {
             if (retryForCloudflare.length > 0 && !cfLanePaused) {
               await runWorkerLane('cloudflare');
             } else if (retryForGemini.length > 0 && !geminiLanePaused) {
@@ -2024,6 +2041,19 @@ export async function runNewsPipeline(opts: {
             }
           }
         }
+      }
+
+      // Persist Phase 2 progress immediately so downstream phases/timeouts never lose completed items
+      if (!leaseLost && (processed > 0 || published > 0 || recoveredStuck > 0 || errors > 0)) {
+        const midIso = new Date().toISOString();
+        await Promise.all([
+          writePublishedNewsItems(env, publishedItems, authCtx).catch(() => undefined),
+          writeNewsQueue(
+            env,
+            { items: queueItems, logs, runHistory: queue.runHistory ?? [], updatedAt: midIso },
+            authCtx
+          ).catch(() => undefined),
+        ]);
       }
     }
 
@@ -2350,6 +2380,7 @@ export async function runNewsPipeline(opts: {
       filteredOut,
       duplicatesSkipped,
       queuedForAi,
+      startedCount,
       processed,
       geminiProcessed,
       cloudflareProcessed,

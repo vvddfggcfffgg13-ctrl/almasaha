@@ -114,6 +114,7 @@ import {
 } from '../lib/poetryConfig';
 import { ArticleEditor } from '../components/admin/ArticleEditor';
 import { PoemEditor } from '../components/admin/PoemEditor';
+import { PoemBatchImporter } from '../components/admin/PoemBatchImporter';
 import { SubmissionsManager } from '../components/admin/SubmissionsManager';
 import { EmailLogsTab } from '../components/admin/EmailLogsTab';
 import { UsersManager } from '../components/admin/UsersManager';
@@ -484,6 +485,7 @@ export function AdminDashboard() {
   const [importingDraftBatch, setImportingDraftBatch] = useState<ImportBatchId | null>(null);
   const [editingArticle, setEditingArticle] = useState<Article | null | 'new'>(null);
   const [editingPoem, setEditingPoem] = useState<Article | null | 'new'>(null);
+  const [poemsSubTab, setPoemsSubTab] = useState<'list' | 'import'>('list');
 
   const deepLinkRefreshAttemptedRef = useRef<string | null>(null);
   useEffect(() => {
@@ -2629,14 +2631,50 @@ export function AdminDashboard() {
                     إدارة مستقلة للشعر الفصيح والشعر الشعبي العراقي — تفتح في محرر الشعر المخصّص.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={openNewPoem}
-                  className="ios-tap min-h-[40px] px-4 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <Feather className="w-3.5 h-3.5" /> قصيدة جديدة
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle">
+                    <button
+                      type="button"
+                      onClick={() => setPoemsSubTab('list')}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        poemsSubTab === 'list' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      سجل القصائد
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPoemsSubTab('import')}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        poemsSubTab === 'import' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      استيراد القصائد
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openNewPoem}
+                    className="ios-tap min-h-[40px] px-4 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Feather className="w-3.5 h-3.5" /> قصيدة جديدة
+                  </button>
+                </div>
               </div>
+
+              {poemsSubTab === 'import' ? (
+                <PoemBatchImporter
+                  existingPoems={onlyPoems}
+                  onOpenPoemInEditor={(article) => {
+                    upsertArticleInState(article);
+                    setEditingPoem(article);
+                  }}
+                  onRefreshPoems={() => {
+                    void refreshArticlesAndStats();
+                  }}
+                />
+              ) : (
+                <>
 
               {/* Poetry Specialty Filter */}
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -2729,6 +2767,8 @@ export function AdminDashboard() {
                 <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
                   {filteredPoems.map(renderContentRow)}
                 </div>
+              )}
+                </>
               )}
             </div>
           ) : effectiveTab === 'reviews' ? (

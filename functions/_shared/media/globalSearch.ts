@@ -385,17 +385,26 @@ export function buildPinterestSearchHandoff(
   primaryTopic: string,
   enQuery: string,
   arQuery: string,
-  hasToken: boolean
+  hasToken: boolean,
+  isRestricted = false
 ): PinterestSearchHandoff {
   const baseQ = (arQuery || primaryTopic || enQuery).trim();
   const safeBase = baseQ.slice(0, 80);
   const safeEn = (enQuery || baseQ).trim().slice(0, 80);
   const pinUrl = (q: string) => `https://www.pinterest.com/search/pins/?q=${encodeURIComponent(q)}`;
+  const apiMode: PinterestSearchHandoff['apiMode'] = !hasToken
+    ? 'unconfigured'
+    : isRestricted
+    ? 'restricted'
+    : 'authorized_pins_only';
 
   return {
-    mode: hasToken ? 'official_api_and_handoff' : 'external_handoff_only',
+    mode: hasToken && !isRestricted ? 'official_api_and_handoff' : 'external_handoff_only',
+    apiMode,
     configured: hasToken,
-    apiStatusNote: hasToken
+    apiStatusNote: isRestricted
+      ? 'رفضت واجهة Pinterest API v5 الوصول (401/403 — قد يكون الرمز منتهياً أو مقيّداً بصلاحيات Trial Access). لم يتم تجاوز أي قيود؛ الروابط أدناه للانتقال المباشر مع إمكانية الرفع اليدوي القانوني.'
+      : hasToken
       ? 'تم تفعيل رمز Pinterest API v5 (Trial Access): يقرأ هذا الوصول الدبابيس المصرّح بها داخل حساب التطبيق فقط (GET /v5/pins)، ولا يتيح بحث الويب العام عبر كل دبابيس Pinterest إلا بعد ترقية Standard/Partnership Access. الروابط أدناه للانتقال المباشر الآمن.'
       : 'واجهة Pinterest API v5 الرسمية (Trial Access) لا تتيح بحث الويب العام عبر كامل Pinterest دون ترقية Standard/Partnership Access وموافقة OAuth. حفاظاً على الامتثال وعدم استخدام Scraping أو نتائج وهمية، وفّرنا انتقالاً مباشراً منظّماً إلى نتائج Pinterest الرسمية.',
     rightsWarning:
@@ -2985,11 +2994,16 @@ export async function runGlobalImageSearch(
     excludeUrls: excludeSet,
   });
 
+  const pinterestStat = statsMap.get('pinterest');
+  const pinterestRestricted = Boolean(
+    pinterestStat && (pinterestStat.httpStatus === 401 || pinterestStat.httpStatus === 403)
+  );
   const pinterestHandoff = buildPinterestSearchHandoff(
     analysis.primaryTopic,
     enQuery,
     arQuery || req.query || analysis.primaryTopic,
-    Boolean((env.PINTEREST_ACCESS_TOKEN || '').trim())
+    Boolean((env.PINTEREST_ACCESS_TOKEN || '').trim()),
+    pinterestRestricted
   );
 
   const finalProviders: GlobalImageProviderStatus[] = catalog.map((p) => {

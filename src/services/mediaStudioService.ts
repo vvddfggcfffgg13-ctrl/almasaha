@@ -185,6 +185,8 @@ export interface MediaImportPayload {
 
 export interface MediaImportResponse {
   ok: boolean;
+  duplicate?: boolean;
+  contentHash?: string;
   storageBucket?: string;
   storagePath?: string;
   publicUrl?: string;

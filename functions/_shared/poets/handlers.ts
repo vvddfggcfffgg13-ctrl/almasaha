@@ -23,22 +23,34 @@ import {
   searchWikipediaArabicPoets,
 } from './aldiwan.ts';
 import {
+  createPoemBatch,
   createPoetBatch,
   createPoetRecord,
   deletePoetRecord,
   getAndUpdatePoetBatch,
+  getPoemBatchById,
   getPoetBatchById,
   getPublicPoetBySlug,
+  inspectPoetsSchema,
+  listExistingPoemsForDedup,
+  listPoemBatches,
   listPoetBatches,
   listPublicPoets,
   listStaffPoets,
+  savePoemDraftToArticles,
+  updatePoemBatch,
   updatePoetRecord,
   type CreatePoetInput,
 } from './store.ts';
 import {
+  classifyPoemRights,
+  detectDuplicatePoem,
+  detectPoemAttributionMismatch,
   matchPoetDuplicate,
   normalizePoetName,
+  parseImportedPoemText,
   slugifyPoetName,
+  type PoemImportBatchLogEntry,
   type PoetImportBatchLogEntry,
   type RightsStatus,
 } from '../../../src/lib/poetsConfig.ts';
@@ -96,11 +108,16 @@ export async function handlePoetsSourceStatusRequest(
 ): Promise<Response> {
   const auth = await verifyStaffRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
 
-  const probe = await probeAldiwanAccess('/');
+  const [probe, schema] = await Promise.all([
+    probeAldiwanAccess('/'),
+    inspectPoetsSchema(env, vaultAuth),
+  ]);
   return json({
     ok: true,
     aldiwan: probe,
+    schema,
     alternatives: [
       {
         id: 'wikipedia_ar',
@@ -126,17 +143,19 @@ export async function handlePoetsSearchRequest(
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
 
-  const body = await readJson<{ query?: string; source?: 'auto' | 'aldiwan' | 'wikipedia_ar' }>(request);
+  const body = await readJson<{ query?: string; source?: 'aldiwan' | 'wikipedia_ar' | 'auto' }>(request);
   const query = (body?.query || '').trim();
   if (!query) return json({ ok: false, error: 'يرجى إدخال اسم الشاعر للبحث.' }, 400);
 
-  const source = body?.source || 'auto';
+  // Strictly separate sources: NEVER silently mix Wikipedia results into an aldiwan search.
+  const selectedSource = body?.source === 'aldiwan' ? 'aldiwan' : 'wikipedia_ar';
   const [aldiwanProbe, wikiRes] = await Promise.all([
-    source === 'wikipedia_ar' ? Promise.resolve(null) : probeAldiwanAccess('/'),
-    source === 'aldiwan' ? Promise.resolve({ ok: true, candidates: [] }) : searchWikipediaArabicPoets(query, 8),
+    selectedSource === 'aldiwan' ? probeAldiwanAccess('/') : Promise.resolve(null),
+    selectedSource === 'wikipedia_ar'
+      ? searchWikipediaArabicPoets(query, 6)
+      : Promise.resolve({ ok: true, candidates: [] }),
   ]);
 
-  // Also flag duplicates against existing DB records when DB is available
   const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
   const existingRes = await listStaffPoets(env, vaultAuth);
   const existingPoets = existingRes.ok ? existingRes.poets : [];
@@ -154,9 +173,16 @@ export async function handlePoetsSearchRequest(
   return json({
     ok: true,
     query,
+    selectedSource,
     aldiwanProbe,
     candidates: enrichedCandidates,
     wikipediaError: wikiRes.ok ? undefined : ('error' in wikiRes ? wikiRes.error : undefined),
+    noExactMatchMessage:
+      selectedSource === 'wikipedia_ar' && enrichedCandidates.length === 0 && wikiRes.ok
+        ? `لم يُعثر على نتيجة مطابقة تماماً للاسم «${query}» في ويكيبيديا العربية. تم استبعاد النتائج غير المطابقة منعاً للخطأ.`
+        : selectedSource === 'aldiwan' && aldiwanProbe?.accessStatus === 'blocked_by_cloudflare'
+        ? aldiwanProbe.messageAr
+        : undefined,
   });
 }
 
@@ -208,14 +234,17 @@ export async function handlePoetsManageListOrCreateRequest(
   const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
 
   if (request.method === 'GET') {
-    const res = await listStaffPoets(env, vaultAuth);
+    const [res, schema] = await Promise.all([
+      listStaffPoets(env, vaultAuth),
+      inspectPoetsSchema(env, vaultAuth),
+    ]);
     if (!res.ok) {
       return json(
-        { ok: false, error: res.error, migrationRequired: res.migrationRequired },
+        { ok: false, error: res.error, migrationRequired: res.migrationRequired, schema },
         res.status
       );
     }
-    return json({ ok: true, poets: res.poets });
+    return json({ ok: true, poets: res.poets, schema });
   }
 
   if (request.method === 'POST') {
@@ -430,6 +459,214 @@ export async function handlePoetsBatchStepRequest(
     succeeded,
     skipped_duplicates: skipped,
     needs_review: needsReview,
+    failed,
+    status: nextStatus,
+    items_log: log.slice(0, 200),
+  });
+  if (!updated.ok) return json({ ok: false, error: updated.error }, updated.status);
+  return json({ ok: true, batch: updated.batch });
+}
+
+/* ==================== POEM BATCH IMPORT (SAVES DRAFTS TO public.articles) ==================== */
+
+export async function handlePoemBatchesRequest(
+  request: Request,
+  env: AiRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyStaffRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
+
+  if (request.method === 'GET') {
+    const res = await listPoemBatches(env, vaultAuth);
+    if (!res.ok) {
+      return json({ ok: false, error: res.error, migrationRequired: res.migrationRequired }, res.status);
+    }
+    return json({ ok: true, batches: res.batches });
+  }
+
+  if (request.method === 'POST') {
+    const body = await readJson<{
+      query?: string;
+      source?: string;
+      batchSize?: number;
+      filters?: Record<string, string>;
+      items?: Array<Record<string, unknown>>;
+    }>(request);
+    const items = Array.isArray(body?.items) ? body.items.slice(0, 200) : [];
+    if (items.length === 0) {
+      return json({ ok: false, error: 'قائمة القصائد للدفعة فارغة.' }, 400);
+    }
+    const existingPoems = await listExistingPoemsForDedup(env, vaultAuth);
+    const annotated = items.map((raw) => {
+      const title = String(raw.title || '').trim();
+      const poetName = String(raw.poetName || raw.poet_name || 'شاعر غير محدد').trim();
+      const rawText = String(raw.rawText || raw.bodyText || '').trim();
+      const parsed = parseImportedPoemText(rawText);
+      const rights = classifyPoemRights({
+        era: typeof raw.era === 'string' ? raw.era : undefined,
+        deathYearGregorian: typeof raw.deathYearGregorian === 'number' ? raw.deathYearGregorian : null,
+        explicitLicense: (raw.explicitLicense as 'public_domain' | 'open_licensed' | 'original' | 'permission_required' | undefined) || undefined,
+      });
+      const dup = detectDuplicatePoem(title, poetName, parsed.versesRaw, existingPoems);
+      const mismatch = detectPoemAttributionMismatch(title, poetName, existingPoems);
+      return {
+        ...raw,
+        title,
+        poetName,
+        rawText: parsed.formattedBody,
+        rightsStatus: rights.status,
+        rightsNote: rights.note,
+        allowFullImport: rights.allowFullImport,
+        duplicateDetected: dup.duplicate,
+        duplicateReason: dup.reason || null,
+        attributionMismatch: mismatch.mismatch,
+        attributionMismatchReason: mismatch.reason || null,
+      };
+    });
+
+    const res = await createPoemBatch(env, vaultAuth, {
+      query: (body?.query || 'دفعة استيراد قصائد').slice(0, 140),
+      source: (body?.source || 'manual_paste').slice(0, 40),
+      batchSize: Number(body?.batchSize || 5),
+      filters: body?.filters || {},
+      itemsQueue: annotated,
+    });
+    if (!res.ok) return json({ ok: false, error: res.error }, res.status);
+    return json({ ok: true, batch: res.batch }, 201);
+  }
+
+  return json({ ok: false, error: 'Method not allowed' }, 405);
+}
+
+export async function handlePoemBatchStepRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  batchId: string
+): Promise<Response> {
+  const auth = await verifyStaffRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
+  const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
+
+  const body = await readJson<{ stepSize?: number; action?: 'step' | 'pause' }>(request);
+  if (body?.action === 'pause') {
+    const paused = await updatePoemBatch(env, vaultAuth, batchId, { status: 'paused' });
+    if (!paused.ok) return json({ ok: false, error: paused.error }, paused.status);
+    return json({ ok: true, batch: paused.batch });
+  }
+
+  const batchRes = await getPoemBatchById(env, vaultAuth, batchId);
+  if (!batchRes.ok) return json({ ok: false, error: batchRes.error }, batchRes.status);
+  const batch = batchRes.batch;
+
+  const existingPoems = await listExistingPoemsForDedup(env, vaultAuth);
+  const poetsRes = await listStaffPoets(env, vaultAuth);
+  const knownPoets = poetsRes.ok ? poetsRes.poets : [];
+
+  const queue = Array.isArray(batch.items_queue) ? batch.items_queue : [];
+  const log: PoemImportBatchLogEntry[] = Array.isArray(batch.items_log) ? [...batch.items_log] : [];
+  const stepSize = Math.min(20, Math.max(1, Number(body?.stepSize || batch.batch_size || 5)));
+
+  let cursor = Number(batch.cursor || 0);
+  let processed = Number(batch.processed || 0);
+  let succeeded = Number(batch.succeeded || 0);
+  let skippedDuplicates = Number(batch.skipped_duplicates || 0);
+  let attributionWarnings = Number(batch.attribution_warnings || 0);
+  let blockedRights = Number(batch.blocked_rights || 0);
+  let failed = Number(batch.failed || 0);
+
+  const end = Math.min(queue.length, cursor + stepSize);
+  for (; cursor < end; cursor++) {
+    const raw = queue[cursor] as Record<string, unknown>;
+    const title = String(raw.title || '').trim();
+    const poetName = String(raw.poetName || raw.poet_name || 'شاعر غير محدد').trim();
+    const rawText = String(raw.rawText || raw.bodyText || '').trim();
+    const now = new Date().toISOString();
+
+    if (!title || !rawText) {
+      failed += 1;
+      processed += 1;
+      log.unshift({ title: title || `عنصر #${cursor + 1}`, poetName, status: 'failed', reason: 'العنوان أو نص القصيدة مفقود.', at: now });
+      continue;
+    }
+
+    const parsed = parseImportedPoemText(rawText);
+    const rights = classifyPoemRights({
+      era: typeof raw.era === 'string' ? raw.era : undefined,
+      deathYearGregorian: typeof raw.deathYearGregorian === 'number' ? raw.deathYearGregorian : null,
+      explicitLicense: (raw.explicitLicense as 'public_domain' | 'open_licensed' | 'original' | 'permission_required' | undefined) || undefined,
+    });
+
+    // Enforce copyright rule: block auto full-text import for permission_required
+    if (!rights.allowFullImport && rights.status === 'permission_required') {
+      blockedRights += 1;
+      processed += 1;
+      log.unshift({ title, poetName, status: 'blocked_rights', reason: rights.note, at: now });
+      continue;
+    }
+
+    const mismatch = detectPoemAttributionMismatch(title, poetName, existingPoems);
+    if (mismatch.mismatch) {
+      attributionWarnings += 1;
+      processed += 1;
+      log.unshift({ title, poetName, status: 'attribution_mismatch', reason: mismatch.reason || 'اختلاف نسب القصيدة يحتاج مراجعة يدوية.', at: now });
+      continue;
+    }
+
+    const dup = detectDuplicatePoem(title, poetName, parsed.versesRaw, existingPoems);
+    if (dup.duplicate) {
+      skippedDuplicates += 1;
+      processed += 1;
+      log.unshift({ title, poetName, status: 'duplicate_skipped', reason: dup.reason || 'قصيدة مكررة.', at: now });
+      continue;
+    }
+
+    // Optional link to matching poet inside independent public.poets table
+    const matchedPoet = matchPoetDuplicate(poetName, knownPoets);
+    const poetId = matchedPoet.matched && (matchedPoet.exact || matchedPoet.score >= 0.85) ? matchedPoet.matched.id : null;
+
+    const saved = await savePoemDraftToArticles(env, vaultAuth, {
+      title,
+      poetName,
+      poetId,
+      bodyText: parsed.formattedBody,
+      era: typeof raw.era === 'string' ? raw.era : undefined,
+      poemType: typeof raw.poemType === 'string' ? raw.poemType : undefined,
+      meter: typeof raw.meter === 'string' && raw.meter.trim() ? raw.meter.trim() : undefined, // Never guess missing meter!
+      theme: typeof raw.theme === 'string' ? raw.theme : undefined,
+      sourceRef: `poem-batch:${normalizePoetName(poetName)}:${normalizePoetName(title)}`.slice(0, 140),
+      sourceUrl: typeof raw.sourceUrl === 'string' ? raw.sourceUrl : undefined,
+      rightsStatus: rights.status,
+      rightsNote: rights.note,
+    });
+
+    processed += 1;
+    if (!saved.ok) {
+      failed += 1;
+      log.unshift({ title, poetName, status: 'failed', reason: saved.error, at: now });
+    } else {
+      succeeded += 1;
+      existingPoems.push({ id: saved.article.id, title: saved.article.title, poet_name: poetName, body_text: parsed.formattedBody, slug: saved.article.slug });
+      log.unshift({
+        title,
+        poetName,
+        status: 'imported',
+        reason: 'حُفظت كمسودة داخل قسم القصائد (public.articles) جاهزة للتحرير والمراجعة.',
+        articleId: saved.article.id,
+        at: now,
+      });
+    }
+  }
+
+  const nextStatus = cursor >= queue.length ? 'completed' : 'running';
+  const updated = await updatePoemBatch(env, vaultAuth, batchId, {
+    cursor,
+    processed,
+    succeeded,
+    skipped_duplicates: skippedDuplicates,
+    attribution_warnings: attributionWarnings,
+    blocked_rights: blockedRights,
     failed,
     status: nextStatus,
     items_log: log.slice(0, 200),

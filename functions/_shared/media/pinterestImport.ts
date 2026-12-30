@@ -17,7 +17,7 @@
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
 import type { GlobalMediaRuntimeEnv } from './globalSearch.ts';
-import { addMediaLibraryItem } from './library.ts';
+import { addMediaLibraryItem, findMediaLibraryItemByHash } from './library.ts';
 import type { FounderMediaLibraryItem, MediaRightsCategory } from '../../../src/lib/mediaStudioTypes.ts';
 
 export const MAX_IMPORT_BYTES = 8 * 1024 * 1024; // 8 MB
@@ -47,6 +47,8 @@ export interface MediaImportRequestPayload {
 
 export interface MediaImportSuccess {
   ok: true;
+  duplicate?: boolean;
+  contentHash?: string;
   storageBucket: string;
   storagePath: string;
   publicUrl: string;
@@ -256,6 +258,16 @@ export function detectImageMagicBytes(bytes: Uint8Array): DetectedImageFormat | 
     return { mime: 'image/gif', ext: 'gif' };
   }
   return null;
+}
+
+export async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
+  const buf = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? (bytes.buffer as ArrayBuffer)
+    : bytes.slice().buffer;
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 async function fetchWithSsrfGuard(
@@ -750,6 +762,27 @@ export async function runRealMediaImport(
     if (!resolvedTitle) resolvedTitle = mode === 'pinterest_pin' ? 'صورة مستوردة من Pinterest' : 'صورة مستوردة من رابط مباشر';
   }
 
+  // Compute SHA-256 contentHash to prevent duplicate uploads & library records
+  const contentHash = await computeSha256Hex(bytes);
+  const existingByHash = await findMediaLibraryItemByHash(env, contentHash, vaultAuth);
+  if (existingByHash && (existingByHash.storagePath || existingByHash.currentUrl.includes(`/storage/v1/object/public/${STORAGE_BUCKET}/`))) {
+    return {
+      ok: true,
+      duplicate: true,
+      contentHash,
+      storageBucket: STORAGE_BUCKET,
+      storagePath: existingByHash.storagePath || '',
+      publicUrl: existingByHash.currentUrl,
+      verifiedReadable: true,
+      bytes: bytes.byteLength,
+      mimeType: format.mime,
+      provider: existingByHash.provider || provider,
+      sourcePageUrl: existingByHash.sourcePageUrl || sourcePageUrl,
+      rightsWarning: 'هذه الصورة موجودة مسبقاً في مكتبة المساحة (مطابقة بصمة SHA-256) — تم إعادة استخدام الملف دون تكرار.',
+      item: existingByHash,
+    };
+  }
+
   // Persist bytes to existing Supabase Storage bucket and verify readability
   const upload = await uploadAndVerifyInSupabaseStorage({
     env,
@@ -789,12 +822,17 @@ export async function runRealMediaImport(
       license: (payload.license || (provider === 'pinterest' ? 'تحقّق من حقوق صاحب Pin الأصلي' : provider === 'manual_upload' ? 'مرفوعة يدوياً — بمسؤولية المحرر' : 'تحقّق من الرخصة')).slice(0, 160),
       attributionText: (payload.attributionText || (sourcePageUrl ? `المصدر: ${sourceName}` : 'رفع يدوي')).slice(0, 220),
       approvalStatus: 'draft',
+      contentHash,
+      storagePath: upload.path,
+      importStatus: 'imported_verified',
     },
     vaultAuth
   );
 
   return {
     ok: true,
+    duplicate: false,
+    contentHash,
     storageBucket: upload.bucket,
     storagePath: upload.path,
     publicUrl: upload.publicUrl,

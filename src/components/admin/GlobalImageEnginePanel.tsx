@@ -28,6 +28,7 @@ import {
   fetchFounderMediaLibrary,
   fetchGlobalMediaProviders,
   generateAiImages,
+  importMediaImage,
   saveToFounderMediaLibrary,
   searchGlobalImages,
   testGlobalMediaProviders,
@@ -35,29 +36,33 @@ import {
 } from '../../services/mediaStudioService';
 import { NonDestructiveImageEditor } from './NonDestructiveImageEditor';
 import { RealMediaImportCard } from './RealMediaImportCard';
-import type {
-  AiGeneratedImageResult,
-  AiImageAspectRatio,
-  AiImageConfigStatus,
-  AiImageModelId,
-  AiImageType,
-  ContentVisualAnalysis,
-  FounderMediaLibraryItem,
-  GlobalImageCandidate,
-  GlobalImageProviderId,
-  GlobalImageProviderStatus,
-  GlobalImageProviderTestResponse,
-  ImageAdjustments,
-  MediaEditorialVerificationStatus,
-  MediaImageTypeFilter,
-  MediaLicenseFilter,
-  MediaOrientationFilter,
-  MediaProviderStatusKind,
-  MediaQualityFilter,
-  MediaRightsCategory,
-  MediaStyleFilter,
-  PinterestSearchHandoff,
-  ResolvedSearchEntity,
+import {
+  MEDIA_FIVE_STATE_META,
+  resolveCandidateFiveState,
+  resolveLibraryItemFiveState,
+  type AiGeneratedImageResult,
+  type AiImageAspectRatio,
+  type AiImageConfigStatus,
+  type AiImageModelId,
+  type AiImageType,
+  type ContentVisualAnalysis,
+  type FounderMediaLibraryItem,
+  type GlobalImageCandidate,
+  type GlobalImageProviderId,
+  type GlobalImageProviderStatus,
+  type GlobalImageProviderTestResponse,
+  type ImageAdjustments,
+  type MediaEditorialVerificationStatus,
+  type MediaFiveStateStatus,
+  type MediaImageTypeFilter,
+  type MediaLicenseFilter,
+  type MediaOrientationFilter,
+  type MediaProviderStatusKind,
+  type MediaQualityFilter,
+  type MediaRightsCategory,
+  type MediaStyleFilter,
+  type PinterestSearchHandoff,
+  type ResolvedSearchEntity,
 } from '../../lib/mediaStudioTypes';
 
 export interface SelectedMediaPayload {
@@ -241,6 +246,10 @@ export function GlobalImageEnginePanel({
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [savingUrl, setSavingUrl] = useState<string | null>(null);
+  const [importingUrl, setImportingUrl] = useState<string | null>(null);
+  const [cardImportState, setCardImportState] = useState<
+    Record<string, { status: MediaFiveStateStatus; message?: string; duplicate?: boolean }>
+  >({});
   const [lightboxItem, setLightboxItem] = useState<GlobalImageCandidate | null>(null);
 
   // Live provider testing state
@@ -477,6 +486,60 @@ export function GlobalImageEnginePanel({
     }
   };
 
+  const importCandidateToStorage = async (item: GlobalImageCandidate) => {
+    setImportingUrl(item.url);
+    try {
+      const isPin = item.provider === 'pinterest' && Boolean(item.originalPageUrl && item.originalPageUrl.includes('pinterest.com/pin/'));
+      const res = await importMediaImage({
+        mode: isPin ? 'pinterest_pin' : 'direct_url',
+        pinUrl: isPin ? item.originalPageUrl : undefined,
+        url: item.url,
+        title: item.title,
+        description: item.caption || item.alt,
+        attributionText: item.attributionText,
+        license: item.license,
+        rightsCategory: item.rightsCategory,
+      });
+      if (res.ok && res.item) {
+        setLibraryItems((prev) => [res.item!, ...prev.filter((i) => i.id !== res.item!.id)]);
+        setCardImportState((prev) => ({
+          ...prev,
+          [item.id]: {
+            status: 'imported_verified',
+            duplicate: res.duplicate,
+            message: res.duplicate
+              ? 'موجودة مسبقاً (SHA-256) — أُعيد استخدامها دون تكرار.'
+              : res.rightsWarning || 'تم استيراد الملف فعلياً إلى تخزين المجلة.',
+          },
+        }));
+        toast(
+          res.duplicate
+            ? 'الصورة موجودة مسبقاً في مكتبة المساحة (مطابقة SHA-256).'
+            : 'تم استيراد الملف فعلياً والتحقق منه في مكتبة المساحة.',
+          'success'
+        );
+      } else {
+        setCardImportState((prev) => ({
+          ...prev,
+          [item.id]: {
+            status: 'import_failed',
+            message: res.error || 'تعذّر استيراد الملف إلى تخزين المجلة.',
+          },
+        }));
+        toast(res.error || 'فشل الاستيراد الفعلي.', 'error');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذّر الاتصال بخدمة الاستيراد.';
+      setCardImportState((prev) => ({
+        ...prev,
+        [item.id]: { status: 'import_failed', message: msg },
+      }));
+      toast(msg, 'error');
+    } finally {
+      setImportingUrl(null);
+    }
+  };
+
   const saveGeneratedToLibrary = async (img: AiGeneratedImageResult) => {
     setSavingUrl(img.id);
     try {
@@ -678,6 +741,13 @@ export function GlobalImageEnginePanel({
     return libraryItems.filter((item) => item.rightsCategory === libraryFilterRights);
   }, [libraryItems, libraryFilterRights]);
 
+  const verifiedStoredCount = useMemo(
+    () =>
+      libraryItems.filter((item) => resolveLibraryItemFiveState(item) === 'imported_verified')
+        .length,
+    [libraryItems]
+  );
+
   const highResCount = useMemo(
     () => searchResults.filter((r) => r.isHighRes).length,
     [searchResults]
@@ -735,7 +805,7 @@ export function GlobalImageEnginePanel({
           [
             { id: 'search', label: 'البحث العالمي', icon: Search },
             { id: 'generate', label: 'توليد صورة (AI)', icon: Wand2 },
-            { id: 'library', label: `مكتبة الصور والحقوق (${libraryItems.length})`, icon: Layers },
+            { id: 'library', label: `مكتبة الصور والحقوق (${libraryItems.length} · ${verifiedStoredCount} مستورد)`, icon: Layers },
             { id: 'sources', label: `حالة المصادر (${providers.length})`, icon: ShieldCheck },
           ] as const
         ).map((t) => {
@@ -1137,10 +1207,14 @@ export function GlobalImageEnginePanel({
             <div className="ios-card p-4 border border-rose-500/20 bg-rose-500/5 space-y-2.5">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="space-y-0.5">
-                  <h3 className="text-xs font-bold text-ink flex items-center gap-1.5">
+                  <h3 className="text-xs font-bold text-ink flex flex-wrap items-center gap-1.5">
                     <span>Pinterest — تكامل Trial API ومرجع بصري آمن</span>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300">
-                      {pinterestHandoff.mode === 'official_api_and_handoff' ? 'Trial Access + انتقال مباشر (مرجع فقط)' : 'انتقال خارجي (لا كشط غير مصرح)'}
+                      {pinterestHandoff.apiMode === 'restricted'
+                        ? 'مقيّد (401/403 — لم يتم التجاوز)'
+                        : pinterestHandoff.apiMode === 'authorized_pins_only'
+                        ? 'دبابيس الحساب المصرّح بها فقط (Trial API)'
+                        : 'غير مهيأ / انتقال خارجي (لا كشط غير مصرح)'}
                     </span>
                   </h3>
                   <p className="text-[11px] text-ink-secondary leading-relaxed">
@@ -1193,6 +1267,9 @@ export function GlobalImageEnginePanel({
                   const vBadge = item.editorialVerificationStatus
                     ? VERIFICATION_LABEL_MAP[item.editorialVerificationStatus]
                     : null;
+                  const importState = cardImportState[item.id];
+                  const fiveStateKey = importState?.status || resolveCandidateFiveState(item);
+                  const fiveStateMeta = MEDIA_FIVE_STATE_META[fiveStateKey];
                   const safeImgUrl = isSafeHttpUrl(item.thumbUrl) ? item.thumbUrl : isSafeHttpUrl(item.url) ? item.url : '';
                   return (
                     <div
@@ -1238,6 +1315,22 @@ export function GlobalImageEnginePanel({
                         </div>
                         <div className="p-3 space-y-1.5">
                           <p className="text-xs font-bold text-ink line-clamp-2">{item.title}</p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${fiveStateMeta.toneClass}`}>
+                              {fiveStateMeta.label}
+                            </span>
+                          </div>
+                          {importState?.message && (
+                            <p
+                              className={`text-[10px] leading-snug ${
+                                importState.status === 'imported_verified'
+                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  : 'text-rose-700 dark:text-rose-300'
+                              }`}
+                            >
+                              {importState.message}
+                            </p>
+                          )}
                           <div className="flex flex-wrap items-center gap-1.5">
                             {isSafeHttpUrl(item.licenseUrl) ? (
                               <a
@@ -1338,17 +1431,31 @@ export function GlobalImageEnginePanel({
                         </button>
                         <button
                           type="button"
+                          disabled={importingUrl === item.url}
+                          onClick={() => void importCandidateToStorage(item)}
+                          className="min-h-[34px] px-2.5 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-900 dark:text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          title="جلب الملف فعلياً إلى تخزين المجلة (Supabase Storage) مع فحص SHA-256"
+                        >
+                          {importingUrl === item.url ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Save className="w-3.5 h-3.5" />
+                          )}
+                          <span>استيراد إلى مكتبة المساحة</span>
+                        </button>
+                        <button
+                          type="button"
                           disabled={savingUrl === item.url}
                           onClick={() => void saveCandidateToLibrary(item)}
                           className="min-h-[34px] px-2.5 rounded-lg bg-surface-subtle hover:bg-accent-soft text-ink hover:text-accent text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                          title="حفظ في مكتبة المؤسس"
+                          title="حفظ مرجع في مكتبة المؤسس"
                         >
                           {savingUrl === item.url ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
                             <Save className="w-3.5 h-3.5" />
                           )}
-                          <span>حفظ</span>
+                          <span>مرجع</span>
                         </button>
                         {isSafeHttpUrl(item.originalPageUrl) && (
                           <a
@@ -1853,7 +1960,7 @@ export function GlobalImageEnginePanel({
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: 'all', label: `الكل (${libraryItems.length})` },
+                  { id: 'all', label: `الكل (${libraryItems.length} سجل · ${verifiedStoredCount} مستورد فعلياً)` },
                   { id: 'reusable_open', label: 'مفتوحة' },
                   { id: 'external_licensed', label: 'مرخّصة' },
                   { id: 'ai_generated', label: 'مولّدة (AI)' },
@@ -1902,6 +2009,7 @@ export function GlobalImageEnginePanel({
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredLibrary.map((item) => {
                 const badge = RIGHTS_LABEL_MAP[item.rightsCategory];
+                const fiveState = MEDIA_FIVE_STATE_META[resolveLibraryItemFiveState(item)];
                 const showHistory = historyItemId === item.id;
                 return (
                   <div key={item.id} className="ios-card overflow-hidden flex flex-col justify-between">
@@ -1928,9 +2036,19 @@ export function GlobalImageEnginePanel({
 
                       <div className="p-3 space-y-1.5">
                         <p className="text-xs font-bold text-ink line-clamp-2">{item.title}</p>
-                        <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${badge.tone}`}>
-                          {badge.label}
-                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${fiveState.toneClass}`}>
+                            {fiveState.label}
+                          </span>
+                          <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${badge.tone}`}>
+                            {badge.label}
+                          </span>
+                        </div>
+                        {item.contentHash && (
+                          <p className="text-[9px] font-mono text-ink-muted" dir="ltr">
+                            SHA-256: {item.contentHash.slice(0, 16)}…
+                          </p>
+                        )}
                         <p className="text-[11px] text-ink-secondary line-clamp-1">
                           المصدر: {item.sourceName}
                           {item.photographer ? ` — ${item.photographer}` : ''}

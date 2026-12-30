@@ -627,7 +627,12 @@ export async function handleNewsAdminOverviewRequest(
         lockOwner: lockMeta?.owner ?? null,
         lockScope: lockMeta?.scope ?? null,
         lockExpiresAt: lockMeta?.expiresAt ?? null,
-        geminiHealthy: Boolean(aiCfg?.hasKey && aiCfg.enabled && (aiCfg.lastTestStatus === 'ok' || geminiActiveKeys > 0)),
+        geminiHealthy: Boolean(
+          aiCfg?.hasKey &&
+            aiCfg.enabled &&
+            (aiCfg.lastTestStatus === 'ok' ||
+              Boolean(safeAllRunHistory.find((r) => (r.geminiProcessed ?? 0) > 0)?.finishedAt))
+        ),
         geminiActiveKeys,
         geminiCooldownKeys,
         newsPrimaryProvider: 'cloudflare',
@@ -1995,13 +2000,18 @@ export async function handleNewsQueuesRequest(
       ok: true,
       counts: {
         pendingFresh: classified.pendingFresh.length,
+        activelyProcessing: classified.activelyProcessing.length,
+        stuckJobs: classified.stuckJobs.length,
         retryQueue: classified.retryQueue.length,
         failedJobs: classified.failedJobs.length,
         publicationReady: classified.publicationReady.length,
+        rejectedOld: classified.rejectedOld.length,
         review: queue.items.filter((i) => i.status === 'review').length,
       },
       queues: {
         pendingFresh: classified.pendingFresh.slice(0, 30),
+        activelyProcessing: classified.activelyProcessing.slice(0, 30),
+        stuckJobs: classified.stuckJobs.slice(0, 30),
         retryQueue: classified.retryQueue.slice(0, 30),
         failedJobs: classified.failedJobs.slice(0, 30),
         publicationReady: classified.publicationReady.slice(0, 30),
@@ -2028,29 +2038,41 @@ export async function handleNewsQueuesRequest(
     const nowIso = new Date().toISOString();
     let requeued = 0;
     const nextItems = queue.items.map((item) => {
-      if (!failedIds.has(item.id)) return item;
+      if (!failedIds.has(item.id) || item.aiProcessed) return item;
       requeued += 1;
       return {
         ...item,
         aiAttempts: 0,
-        nextRetryAt: nowIso,
+        processingStartedAt: null,
+        nextRetryAt: null,
         lastError: null,
         updatedAt: nowIso,
         revisions: appendItemRevision(item, {
           at: nowIso,
           actor: 'editor',
           action: 'requeued',
-          summary: 'إعادة جدولة المهمة المتعثرة للمعالجة مجدداً.',
+          summary: 'إعادة جدولة المهمة المتعثرة للمعالجة الفورية مجدداً.',
         }),
       };
     });
     const logs = appendNewsLog(queue.logs, {
       level: 'info',
       stage: 'queue',
-      message: `تمت إعادة جدولة ${requeued} مهام متعثرة إلى قائمة المعالجة.`,
+      message: `تمت إعادة جدولة ${requeued} مهام متعثرة إلى قائمة المعالجة الفورية.`,
     });
     await writeNewsQueue(env, { ...queue, items: nextItems, logs, updatedAt: nowIso }, vaultAuth);
-    return json({ ok: true, requeued, message: `تمت إعادة جدولة ${requeued} مهام للمعالجة.` });
+    return json({
+      ok: true,
+      requeued,
+      startedCount: requeued,
+      processed: 0,
+      errors: 0,
+      errorMessages: [],
+      message:
+        requeued > 0
+          ? `تمت إعادة ${requeued} مهمة فاشلة إلى قائمة الانتظار الفوري (جاهزة للمعالجة الآن دون حذف أو تكرار).`
+          : 'لا توجد مهام فاشلة قابلة لإعادة الجدولة حالياً.',
+    });
   }
 
   if (action === 'recover_stuck') {
@@ -2091,7 +2113,18 @@ export async function handleNewsQueuesRequest(
       message: `تمت استعادة ${recovered} مهام عالقة لإعادة المعالجة بأمان (دون حذف أي عنصر أو إعادة معالجة المكتمل).`,
     });
     await writeNewsQueue(env, { ...queue, items: nextItems, logs, updatedAt: nowIso }, vaultAuth);
-    return json({ ok: true, recovered, message: `تمت استعادة ${recovered} مهام عالقة.` });
+    return json({
+      ok: true,
+      recovered,
+      startedCount: recovered,
+      processed: 0,
+      errors: 0,
+      errorMessages: [],
+      message:
+        recovered > 0
+          ? `تمت استعادة ${recovered} مهمة عالقة بأمان (لم تُحذف أي بيانات أو تُعد معالجة الأخبار المكتملة).`
+          : 'لا توجد مهام عالقة تتطلب استعادة حالياً.',
+    });
   }
 
   if (action === 'run_process_ai' || action === 'run_retry_queue' || action === 'publish_ready') {
@@ -2101,6 +2134,8 @@ export async function handleNewsQueuesRequest(
       trigger: mode,
       mode,
       forceRetryAll: mode === 'retry_queue',
+      timeBudgetMs: 22_000,
+      backfillLimit: 0,
       geminiCaller,
       authCtx: vaultAuth,
     });
