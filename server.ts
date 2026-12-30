@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
@@ -110,7 +111,157 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = '0.0.0.0';
 const isProd = process.env.NODE_ENV === 'production';
 
+interface LocalNewsLockRecord {
+  owner: string;
+  token: string;
+  trigger: string;
+  scope: 'ingest' | 'ai' | 'publish' | 'full';
+  startedAt: string;
+  heartbeatAt: string;
+  expiresAt: string;
+  leaseVersion: number;
+}
+
+let localNewsLockRecord: LocalNewsLockRecord | null = null;
+let localNewsLockLeaseVersion = 0;
+
+function toPublicLocalLock(rec: LocalNewsLockRecord | null) {
+  if (!rec) return null;
+  return {
+    owner: rec.owner,
+    trigger: rec.trigger,
+    scope: rec.scope,
+    backend: 'durable_object' as const,
+    startedAt: rec.startedAt,
+    heartbeatAt: rec.heartbeatAt,
+    expiresAt: rec.expiresAt,
+    leaseVersion: rec.leaseVersion,
+  };
+}
+
+/**
+ * In-process NEWS_LOCK binding used ONLY by the single-process Node.js/Express
+ * server when NEWS_LOCK_WORKER_URL is not configured (e.g. local preview).
+ * Cloudflare Pages/Workers production keeps its authoritative Durable Object
+ * binding and strict fail-closed behavior untouched.
+ */
+const localNewsLockBinding: NonNullable<NewsRuntimeEnv['NEWS_LOCK']> = {
+  idFromName: (name: string) => name,
+  get: () => ({
+    fetch: async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const req = input instanceof Request ? input : new Request(String(input), init);
+      const url = new URL(req.url);
+      const action = url.pathname.replace(/^\/+/, '');
+      const jsonRes = (data: Record<string, unknown>, status = 200) =>
+        new Response(JSON.stringify(data), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+      const body: Record<string, unknown> =
+        req.method === 'GET' ? {} : ((await req.json().catch(() => ({}))) as Record<string, unknown>);
+      const nowMs =
+        typeof body.nowMs === 'number'
+          ? body.nowMs
+          : Number(url.searchParams.get('nowMs')) || Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+
+      if (action === 'status') {
+        const expMs = localNewsLockRecord ? Date.parse(localNewsLockRecord.expiresAt) : NaN;
+        const expired = Boolean(localNewsLockRecord && Number.isFinite(expMs) && expMs <= nowMs);
+        return jsonRes({
+          locked: Boolean(localNewsLockRecord && !expired),
+          expired,
+          lock: toPublicLocalLock(localNewsLockRecord),
+        });
+      }
+
+      if (action === 'acquire') {
+        const owner = typeof body.owner === 'string' ? body.owner : '';
+        const trigger = typeof body.trigger === 'string' ? body.trigger : 'manual';
+        const scope =
+          body.scope === 'ingest' || body.scope === 'ai' || body.scope === 'publish' || body.scope === 'full'
+            ? body.scope
+            : 'full';
+        const ttlMs = typeof body.ttlMs === 'number' && body.ttlMs > 0 ? body.ttlMs : 2 * 60_000;
+        const reqToken = typeof body.token === 'string' && body.token ? body.token : crypto.randomUUID();
+
+        let recoveredExpired = false;
+        let expiredOwner: string | null = null;
+        let expiredAt: string | null = null;
+
+        if (localNewsLockRecord) {
+          const expMs = Date.parse(localNewsLockRecord.expiresAt);
+          if (Number.isFinite(expMs) && expMs > nowMs) {
+            return jsonRes({ acquired: false, lock: toPublicLocalLock(localNewsLockRecord) }, 409);
+          }
+          recoveredExpired = true;
+          expiredOwner = localNewsLockRecord.owner;
+          expiredAt = localNewsLockRecord.expiresAt;
+        }
+
+        localNewsLockLeaseVersion += 1;
+        localNewsLockRecord = {
+          owner,
+          token: reqToken,
+          trigger,
+          scope,
+          startedAt: nowIso,
+          heartbeatAt: nowIso,
+          expiresAt: new Date(nowMs + ttlMs).toISOString(),
+          leaseVersion: localNewsLockLeaseVersion,
+        };
+        return jsonRes({
+          acquired: true,
+          token: reqToken,
+          recoveredExpired,
+          expiredOwner,
+          expiredAt,
+          lock: toPublicLocalLock(localNewsLockRecord),
+        });
+      }
+
+      if (action === 'heartbeat') {
+        const owner = typeof body.owner === 'string' ? body.owner : '';
+        const token = typeof body.token === 'string' ? body.token : '';
+        const ttlMs = typeof body.ttlMs === 'number' && body.ttlMs > 0 ? body.ttlMs : 2 * 60_000;
+        if (!localNewsLockRecord) return jsonRes({ renewed: false, reason: 'missing' }, 409);
+        const expMs = Date.parse(localNewsLockRecord.expiresAt);
+        if (Number.isFinite(expMs) && expMs <= nowMs) {
+          return jsonRes({ renewed: false, reason: 'expired' }, 409);
+        }
+        if (localNewsLockRecord.owner !== owner || localNewsLockRecord.token !== token) {
+          return jsonRes({ renewed: false, reason: 'token_mismatch' }, 409);
+        }
+        localNewsLockRecord.heartbeatAt = nowIso;
+        localNewsLockRecord.expiresAt = new Date(nowMs + ttlMs).toISOString();
+        return jsonRes({ renewed: true, lock: toPublicLocalLock(localNewsLockRecord) });
+      }
+
+      if (action === 'release') {
+        const owner = typeof body.owner === 'string' ? body.owner : '';
+        const token = typeof body.token === 'string' ? body.token : '';
+        if (!localNewsLockRecord) return jsonRes({ released: true, reason: 'already_absent' });
+        const expMs = Date.parse(localNewsLockRecord.expiresAt);
+        const expired = Number.isFinite(expMs) && expMs <= nowMs;
+        if (localNewsLockRecord.owner === owner && localNewsLockRecord.token === token) {
+          localNewsLockRecord = null;
+          return jsonRes({ released: true, reason: expired ? 'expired_and_cleared' : 'released' });
+        }
+        if (expired) {
+          localNewsLockRecord = null;
+          return jsonRes({ released: false, reason: 'owner_mismatch_expired_cleared' }, 409);
+        }
+        return jsonRes({ released: false, reason: 'token_mismatch' }, 409);
+      }
+
+      return jsonRes({ error: `Unknown NEWS_LOCK action: ${action}` }, 404);
+    },
+  }),
+};
+
 function buildRuntimeEnv(): NewsRuntimeEnv {
+  const remoteLockUrl = (process.env.NEWS_LOCK_WORKER_URL || '').trim();
   return {
     VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL,
     SUPABASE_URL: process.env.SUPABASE_URL,
@@ -135,6 +286,8 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
     AI_KEY_ENCRYPTION_SECRET: process.env.AI_KEY_ENCRYPTION_SECRET,
     NEWS_CRON_SECRET: process.env.NEWS_CRON_SECRET,
+    NEWS_LOCK_WORKER_URL: remoteLockUrl || undefined,
+    ...(remoteLockUrl ? {} : { NEWS_LOCK: localNewsLockBinding }),
   };
 }
 

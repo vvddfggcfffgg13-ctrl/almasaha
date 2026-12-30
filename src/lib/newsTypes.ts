@@ -485,6 +485,12 @@ export interface NewsLastRunMetrics {
   filteredOut: number;
   queuedForAi: number;
   processed: number;
+  geminiProcessed?: number;
+  cloudflareProcessed?: number;
+  geminiErrors?: number;
+  cloudflareErrors?: number;
+  recoveredStuck?: number;
+  waitingForProvider?: number;
   coversPrepared?: number;
   coverErrors?: number;
   published: number;
@@ -525,6 +531,12 @@ export interface NewsRunHistoryEntry {
   duplicates: number;
   queuedForAi: number;
   processed: number;
+  geminiProcessed?: number;
+  cloudflareProcessed?: number;
+  geminiErrors?: number;
+  cloudflareErrors?: number;
+  recoveredStuck?: number;
+  waitingForProvider?: number;
   coversPrepared: number;
   coverErrors: number;
   published: number;

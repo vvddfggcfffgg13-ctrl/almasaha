@@ -229,6 +229,12 @@ export interface PipelineRunSummary {
   duplicatesSkipped: number;
   queuedForAi: number;
   processed: number;
+  geminiProcessed?: number;
+  cloudflareProcessed?: number;
+  geminiErrors?: number;
+  cloudflareErrors?: number;
+  recoveredStuck?: number;
+  waitingForProvider?: number;
   coversPrepared: number;
   coverErrors: number;
   published: number;
@@ -641,6 +647,11 @@ export async function runNewsPipeline(opts: {
     let duplicatesSkipped = 0;
     let queuedForAi = 0;
     let processed = 0;
+    let geminiProcessed = 0;
+    let cloudflareProcessed = 0;
+    let geminiErrors = 0;
+    let cloudflareErrors = 0;
+    let recoveredStuck = 0;
     let coversPrepared = 0;
     let coverErrors = 0;
     let published = 0;
@@ -1234,7 +1245,49 @@ export async function runNewsPipeline(opts: {
             (routing?.textProvider === 'auto' && routing?.defaultProvider === 'cloudflare');
       const allowCrossFallback = routing?.autoFallback !== false;
       const hasAnyGeminiKey = mergedGeminiKeys.length > 0;
+      const availableGeminiKeys = mergedGeminiKeys.filter((k) => !k.inCooldown);
+      const hasHealthyGemini = availableGeminiKeys.length > 0;
       const hasAnyAiProvider = hasAnyGeminiKey || cfCfg.configured;
+
+      // Safe stuck-job recovery: restore timed-out/expired/transiently aborted items
+      // back into active eligibility WITHOUT resetting aiProcessed items or deleting anything.
+      if (config.ai.enabled && (hasHealthyGemini || cfCfg.configured)) {
+        for (const qItem of queueItems) {
+          if (qItem.status !== 'pending_ai' || qItem.aiProcessed) continue;
+          const retryMs = qItem.nextRetryAt ? Date.parse(qItem.nextRetryAt) : NaN;
+          const retryExpired = Number.isFinite(retryMs) && retryMs <= nowMs;
+          const errLower = (qItem.lastError || '').toLowerCase();
+          const isTransientStuckError =
+            errLower.includes('aborted') ||
+            errLower.includes('timeout') ||
+            errLower.includes('مهلة') ||
+            errLower.includes('429') ||
+            errLower.includes('quota') ||
+            errLower.includes('503') ||
+            errLower.includes('504');
+          const stuckTooLong =
+            Boolean(qItem.nextRetryAt) &&
+            isTransientStuckError &&
+            qItem.updatedAt &&
+            nowMs - Date.parse(qItem.updatedAt) >= 2 * 60_000;
+
+          if (retryExpired || stuckTooLong) {
+            qItem.nextRetryAt = null;
+            if (qItem.aiAttempts >= MAX_AI_ATTEMPTS && isTransientStuckError) {
+              qItem.aiAttempts = Math.max(0, MAX_AI_ATTEMPTS - 1);
+            }
+            qItem.updatedAt = nowIso;
+            recoveredStuck += 1;
+          }
+        }
+        if (recoveredStuck > 0) {
+          logs = appendNewsLog(logs, {
+            level: 'info',
+            stage: 'ai',
+            message: `تمت استعادة ${recoveredStuck} خبراً متوقفاً مؤقتاً (انتهاء مهلة/إعادة جدولة) لإعادة معالجتها تلقائياً عبر المزوّدات النشطة.`,
+          });
+        }
+      }
 
       const pendingCandidatesRaw = queueItems.filter((i) => {
         if (i.status !== 'pending_ai') return false;
@@ -1273,23 +1326,40 @@ export async function runNewsPipeline(opts: {
         const budget = Math.max(1, config.autoPublish.maxItemsPerRun || 12);
         const allowedAutoCats = config.autoPublish.allowedAutoPublishCategories;
         const savedCoverTemplates = await readNewsCoverTemplates(env).catch(() => []);
+        const workBatch = pendingCandidates.slice(0, budget);
 
-        let aiLoopIdx = 0;
-        for (const item of pendingCandidates.slice(0, budget)) {
-          if (leaseLost) break;
-          if (!hasTimeLeft(10_000)) {
-            logs = appendNewsLog(logs, {
-              level: 'info',
-              stage: 'ai',
-              message: `توقفت معالجة الذكاء الاصطناعي مؤقتاً ضمن المهلة الزمنية بعد معالجة ${processed} خبر، وحُفظت بقية العناصر بأمان للدورة القادمة.`,
+        // Shared atomic work queue — guarantees zero duplicate processing across parallel lanes
+        const primaryWork: NewsItem[] = [...workBatch];
+        const retryForGemini: NewsItem[] = [];
+        const retryForCloudflare: NewsItem[] = [];
+        const claimedItemIds = new Set<string>();
+        const triedLanesById = new Map<string, Set<'gemini' | 'cloudflare'>>();
+
+        let geminiLanePaused = !hasHealthyGemini;
+        let cfLanePaused = !cfCfg.configured;
+        let geminiConsecutiveFailures = 0;
+        let cfConsecutiveFailures = 0;
+        let lastHeartbeatMs = Date.now();
+        let heartbeatInFlight = false;
+
+        const maybeHeartbeat = async () => {
+          if (bypassLockForTest || !lockToken || leaseLost || heartbeatInFlight) return;
+          if (Date.now() - lastHeartbeatMs < 15_000) return;
+          heartbeatInFlight = true;
+          try {
+            const hb = await heartbeatPersistentNewsLock(env, lockOwner, lockToken, {
+              ttlMs: STALE_LOCK_MS,
+              authCtx,
             });
-            break;
-          }
-          if (!bypassLockForTest && lockToken && aiLoopIdx > 0 && aiLoopIdx % 2 === 0) {
-            const hb = await heartbeatPersistentNewsLock(env, lockOwner, lockToken, { ttlMs: STALE_LOCK_MS, authCtx });
+            lastHeartbeatMs = Date.now();
             if (hb.renewed) {
               lockHeartbeatCount += 1;
-              setLocalLockMirror(trigger, lockScope, lockOwner, new Date(Date.now() + STALE_LOCK_MS).toISOString());
+              setLocalLockMirror(
+                trigger,
+                lockScope,
+                lockOwner,
+                new Date(Date.now() + STALE_LOCK_MS).toISOString()
+              );
             } else {
               leaseLost = true;
               if (hb.expired) lockExpired = true;
@@ -1298,10 +1368,77 @@ export async function runNewsPipeline(opts: {
                 stage: 'health',
                 message: `توقفت معالجة الدفعة مؤقتاً بسبب تعذّر تجديد قفل Durable Object (${hb.reason}) — ستستكمل الدورة القادمة ما تبقى في pending_ai.`,
               });
-              break;
             }
+          } finally {
+            heartbeatInFlight = false;
           }
-          aiLoopIdx += 1;
+        };
+
+        const activeGeminiLane = hasHealthyGemini;
+        const activeCfLane = cfCfg.configured;
+        const dualLanesActive = activeGeminiLane && activeCfLane;
+
+        const claimNextForLane = (lane: 'gemini' | 'cloudflare'): NewsItem | null => {
+          const laneRetry = lane === 'gemini' ? retryForGemini : retryForCloudflare;
+          while (laneRetry.length > 0) {
+            const next = laneRetry.shift()!;
+            if (!queueItems.some((q) => q.id === next.id && q.status === 'pending_ai')) continue;
+            return next;
+          }
+          while (primaryWork.length > 0) {
+            const next = primaryWork.shift()!;
+            if (claimedItemIds.has(next.id)) continue;
+            claimedItemIds.add(next.id);
+            return next;
+          }
+          return null;
+        };
+
+        const isLanePaused = (lane: 'gemini' | 'cloudflare') =>
+          lane === 'gemini' ? geminiLanePaused : cfLanePaused;
+
+        const markLanePaused = (
+          lane: 'gemini' | 'cloudflare',
+          httpStatus: number | null,
+          reason: string
+        ) => {
+          if (lane === 'gemini' && !geminiLanePaused) {
+            geminiLanePaused = true;
+            logs = appendNewsLog(logs, {
+              level: 'warning',
+              stage: 'ai',
+              httpStatus: httpStatus ?? undefined,
+              message: `تم إيقاف مسار Gemini مؤقتاً (${reason})${
+                !cfLanePaused ? ' — يستمر مسار Cloudflare Workers AI في معالجة بقية الأخبار بالتوازي.' : '.'
+              }`,
+              autoAction: !cfLanePaused
+                ? 'تحويل المعالجة المتبقية إلى Cloudflare Workers AI تلقائياً'
+                : 'حُفظت بقية الأخبار دون حذف وستُستأنف فور عودة الخدمة',
+            });
+          } else if (lane === 'cloudflare' && !cfLanePaused) {
+            cfLanePaused = true;
+            logs = appendNewsLog(logs, {
+              level: 'warning',
+              stage: 'ai',
+              httpStatus: httpStatus ?? undefined,
+              message: `تم إيقاف مسار Cloudflare Workers AI مؤقتاً (${reason})${
+                !geminiLanePaused ? ' — يستمر مسار Gemini في معالجة بقية الأخبار.' : '.'
+              }`,
+              autoAction: !geminiLanePaused
+                ? 'تحويل المعالجة المتبقية إلى Gemini تلقائياً'
+                : 'حُفظت بقية الأخبار دون حذف وستُستأنف فور عودة الخدمة',
+            });
+          }
+        };
+
+        const processOneItem = async (item: NewsItem, lane: 'gemini' | 'cloudflare') => {
+          let triedSet = triedLanesById.get(item.id);
+          if (!triedSet) {
+            triedSet = new Set();
+            triedLanesById.set(item.id, triedSet);
+          }
+          triedSet.add(lane);
+
           try {
             // Hard server-side 24h freshness check before spending AI tokens or publishing
             const itemTimeCheck = evaluateIraqPublishTime(item.publishedAt, config.timeFilter, nowMs);
@@ -1320,7 +1457,7 @@ export async function runNewsPipeline(opts: {
                 }),
               });
               rejectedOld += 1;
-              continue;
+              return;
             }
 
             let updated: NewsItem;
@@ -1338,21 +1475,22 @@ export async function runNewsPipeline(opts: {
               item.isSensitive || config.coverage.sensitiveCategories.includes(item.category)
             );
 
-            // Skip redundant AI call when an item already succeeded AI processing and only needs cover retry
             if (item.aiProcessed && !item.coverPrepared) {
               updated = { ...item, updatedAt: new Date().toISOString() };
             } else {
-              if (!hasAnyAiProvider) continue;
+              const otherLane: 'gemini' | 'cloudflare' = lane === 'gemini' ? 'cloudflare' : 'gemini';
+              const allowInlineFallback = dualLanesActive ? false : allowCrossFallback && !isLanePaused(otherLane);
               const draft = await processNewsItemWithGemini(
                 {
-                  keys: mergedGeminiKeys,
+                  keys: lane === 'gemini' ? availableGeminiKeys : mergedGeminiKeys,
                   autoFailover: chain?.autoFailoverEnabled ?? true,
                   model: chain?.model || 'gemini-helium',
                   fallbackModels: chain?.fallbackModels,
                   cloudflareEnv: cfEffectiveEnv,
                   cloudflareTextModel: routing?.cloudflareTextModel,
-                  preferCloudflare,
-                  autoFallbackProvider: allowCrossFallback,
+                  preferCloudflare: lane === 'cloudflare',
+                  providerLane: lane,
+                  autoFallbackProvider: allowInlineFallback,
                   sourceName: item.sourceName,
                   sourceUrl: item.sourceUrl,
                   originalTitle: item.originalTitle,
@@ -1360,7 +1498,7 @@ export async function runNewsPipeline(opts: {
                   sourceCountryCode: item.countryCode || 'GLOBAL',
                   sourceRegion: item.region === 'unknown' ? 'global' : item.region,
                   additionalSources: item.additionalSources,
-                  maxRetriesPerModel,
+                  maxRetriesPerModel: lane === 'gemini' ? 0 : maxRetriesPerModel,
                   baseBackoffMs,
                   onKeyOutcome: async (keyId, outcome) => {
                     await recordNewsKeyOutcome(env, keyId, outcome, authCtx).catch(() => undefined);
@@ -1369,10 +1507,20 @@ export async function runNewsPipeline(opts: {
                 geminiCaller
               );
 
-              const newsAiProvider =
+              const newsAiProvider: 'gemini' | 'cloudflare' =
                 draft.usedProvider === 'cloudflare' || draft.usedKeyId === 'env_cloudflare'
                   ? 'cloudflare'
                   : 'gemini';
+
+              if (newsAiProvider === 'cloudflare') {
+                cloudflareProcessed += 1;
+                cfConsecutiveFailures = 0;
+              } else {
+                geminiProcessed += 1;
+                geminiConsecutiveFailures = 0;
+              }
+              processed += 1;
+
               await recordAiOperation(
                 env,
                 {
@@ -1397,8 +1545,6 @@ export async function runNewsPipeline(opts: {
                 },
                 authCtx
               ).catch(() => undefined);
-
-              processed += 1;
 
               const resolvedRegion =
                 draft.region !== 'unknown'
@@ -1438,7 +1584,6 @@ export async function runNewsPipeline(opts: {
                 nowMs
               );
 
-              // Protect long full-text articles against accidental AI shortening/condensing
               const sourceBodyTrimmed = (item.body || '').trim();
               const draftBodyTrimmed = (draft.body || '').trim();
               const aiShortenedLongArticle =
@@ -1456,7 +1601,6 @@ export async function runNewsPipeline(opts: {
                 ? `معالجة ${providerLabel} عبر ${draft.usedModel} (تبديل تلقائي إلى ${draft.usedKeyLabel}).`
                 : `معالجة ${providerLabel} عبر ${draft.usedModel}.`;
 
-              // CRITICAL: Always preserve ORIGINAL publishedAt, publishedAtIraq, fullText*, video & galleryImages!
               updated = {
                 ...item,
                 title: draft.title,
@@ -1502,12 +1646,10 @@ export async function runNewsPipeline(opts: {
               };
             }
 
-            // Use existing draft flags when AI was skipped for cover retry
             const needsPostCovReject = postCov.decision === 'reject';
 
-            queueItems = queueItems.filter((q) => q.id !== item.id);
-
             if (needsPostCovReject) {
+              queueItems = queueItems.filter((q) => q.id !== item.id);
               updated.status = 'rejected';
               updated.reviewReason = postCov.reason || 'مستبعد وفق قواعد التغطية بعد التحليل.';
               updated.revisions = appendItemRevision(updated, {
@@ -1523,7 +1665,7 @@ export async function runNewsPipeline(opts: {
                 sourceName: updated.sourceName,
                 message: `استُبعد الخبر «${updated.title.slice(0, 48)}» بعد التحليل: ${updated.reviewReason}`,
               });
-              continue;
+              return;
             }
 
             // PHASE 2.5: Opportunistic cover preparation — NEVER blocks publishing if missing/failed!
@@ -1610,6 +1752,9 @@ export async function runNewsPipeline(opts: {
               });
             }
 
+            // Synchronous mutation block after awaits to avoid any race between parallel workers
+            queueItems = queueItems.filter((q) => q.id !== item.id);
+
             const capReached = dailyCap > 0 && publishedTodayCount >= dailyCap;
             const catBlockedAuto =
               Array.isArray(allowedAutoCats) &&
@@ -1633,7 +1778,7 @@ export async function runNewsPipeline(opts: {
               });
               queueItems.unshift(preparedItem);
               rejectedOld += 1;
-              continue;
+              return;
             }
 
             const needsReview =
@@ -1698,14 +1843,31 @@ export async function runNewsPipeline(opts: {
           } catch (err) {
             const httpStatus = err instanceof NewsGeminiError ? err.httpStatus : null;
             const retryable = err instanceof NewsGeminiError ? err.retryable : true;
-            const errMsg = err instanceof Error ? err.message : 'فشلت معالجة الخبر عبر Gemini.';
+            const retryAfterMs = err instanceof NewsGeminiError ? err.retryAfterMs : null;
+            const errorKind = err instanceof NewsGeminiError ? err.errorKind : 'unknown';
+            const errMsg =
+              err instanceof Error
+                ? err.message
+                : lane === 'cloudflare'
+                ? 'فشلت معالجة الخبر عبر Cloudflare Workers AI.'
+                : 'فشلت معالجة الخبر عبر Gemini.';
+
+            if (lane === 'cloudflare') {
+              cloudflareErrors += 1;
+              cfConsecutiveFailures += 1;
+            } else {
+              geminiErrors += 1;
+              geminiConsecutiveFailures += 1;
+            }
+
             await recordAiOperation(
               env,
               {
-                provider: preferCloudflare ? 'cloudflare' : 'gemini',
-                model: preferCloudflare
-                  ? routing?.cloudflareTextModel || '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
-                  : chain?.model || 'gemini-helium',
+                provider: lane,
+                model:
+                  lane === 'cloudflare'
+                    ? routing?.cloudflareTextModel || '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+                    : chain?.model || 'gemini-helium',
                 taskType: 'news',
                 surface: 'newsroom',
                 ok: false,
@@ -1714,16 +1876,58 @@ export async function runNewsPipeline(opts: {
               },
               authCtx
             ).catch(() => undefined);
-            pushErr(`Gemini «${item.originalTitle.slice(0, 32)}»: ${errMsg}`);
+
+            const isHardLaneOutage =
+              httpStatus === 429 ||
+              httpStatus === 401 ||
+              httpStatus === 403 ||
+              httpStatus === 503 ||
+              errorKind === 'quota_exceeded' ||
+              errorKind === 'invalid_key';
+            const tooManyConsecutive =
+              lane === 'gemini' ? geminiConsecutiveFailures >= 3 : cfConsecutiveFailures >= 3;
+
+            if (isHardLaneOutage || tooManyConsecutive) {
+              markLanePaused(
+                lane,
+                httpStatus,
+                httpStatus ? `HTTP ${httpStatus}` : errorKind !== 'unknown' ? errorKind : 'أخطاء متتالية'
+              );
+            }
+
+            // Cross-lane handoff: if the OTHER provider lane is still healthy & has not tried this item,
+            // immediately hand the item off within the SAME cycle instead of stranding it in pending_ai!
+            const otherLane: 'gemini' | 'cloudflare' = lane === 'gemini' ? 'cloudflare' : 'gemini';
+            const otherTried = triedLanesById.get(item.id)?.has(otherLane);
+            if (!isLanePaused(otherLane) && !otherTried) {
+              if (otherLane === 'cloudflare') retryForCloudflare.push(item);
+              else retryForGemini.push(item);
+              logs = appendNewsLog(logs, {
+                level: 'info',
+                stage: 'ai',
+                sourceName: item.sourceName,
+                httpStatus: httpStatus ?? undefined,
+                message: `تعذّر مسار ${lane === 'gemini' ? 'Gemini' : 'Cloudflare Workers AI'} للخبر «${item.originalTitle.slice(0, 42)}» (${errMsg}) — أُحيل فوراً إلى المسار الموازي (${otherLane === 'gemini' ? 'Gemini' : 'Cloudflare Workers AI'}).`,
+              });
+              return;
+            }
+
+            pushErr(`${lane === 'cloudflare' ? 'Cloudflare' : 'Gemini'} «${item.originalTitle.slice(0, 32)}»: ${errMsg}`);
             item.aiAttempts += 1;
             item.lastHttpStatus = httpStatus;
             item.lastError = errMsg;
             item.updatedAt = new Date().toISOString();
-            const expBackoffMs = computeBackoffWithJitterMs(
-              Math.max(0, item.aiAttempts - 1),
-              60_000,
-              30 * 60_000
-            );
+
+            const isTimeoutOrAbort = errorKind === 'timeout' || errorKind === 'aborted';
+            const expBackoffMs = retryAfterMs && retryAfterMs > 0
+              ? Math.min(30 * 60_000, retryAfterMs)
+              : isTimeoutOrAbort
+              ? 60_000
+              : computeBackoffWithJitterMs(
+                  Math.max(0, item.aiAttempts - 1),
+                  60_000,
+                  30 * 60_000
+                );
             item.nextRetryAt = retryable
               ? new Date(Date.now() + expBackoffMs).toISOString()
               : null;
@@ -1734,22 +1938,58 @@ export async function runNewsPipeline(opts: {
               stage: 'ai',
               sourceName: item.sourceName,
               httpStatus: httpStatus ?? undefined,
-              message: `بقي الخبر «${item.originalTitle.slice(0, 55)}» في قائمة انتظار Gemini: ${errMsg}`,
+              message: `بقي الخبر «${item.originalTitle.slice(0, 55)}» في قائمة انتظار المعالجة: ${errMsg}`,
               autoAction: retryable
                 ? `إعادة جدولة تلقائية بعد ${Math.max(1, Math.round(expBackoffMs / 60_000))} دقيقة (محاولة ${item.aiAttempts}/${MAX_AI_ATTEMPTS})`
                 : 'نُقل إلى قائمة المهام المتعثرة للمراجعة اليدوية',
             });
+          }
+        };
 
-            if (httpStatus === 503 || httpStatus === 429 || httpStatus === 401 || httpStatus === 403) {
+        const runWorkerLane = async (lane: 'gemini' | 'cloudflare') => {
+          while (!leaseLost && !isLanePaused(lane)) {
+            if (!hasTimeLeft(10_000)) {
               logs = appendNewsLog(logs, {
-                level: 'warning',
+                level: 'info',
                 stage: 'ai',
-                httpStatus,
-                message: `توقفت معالجة بقية القائمة مؤقتاً بعد استنفاد جميع مزوّدي الذكاء الاصطناعي المتاحين (HTTP ${httpStatus}).`,
-                autoAction: 'حُفظت بقية الأخبار دون حذف وستُستأنف فور عودة الخدمة',
+                message: `توقف مسار ${lane === 'gemini' ? 'Gemini' : 'Cloudflare Workers AI'} مؤقتاً ضمن المهلة الزمنية بعد معالجة ${processed} خبر، وحُفظت بقية العناصر بأمان للدورة القادمة.`,
               });
               break;
             }
+            await maybeHeartbeat();
+            if (leaseLost) break;
+            const nextItem = claimNextForLane(lane);
+            if (!nextItem) break;
+            await processOneItem(nextItem, lane);
+          }
+        };
+
+        // Run Gemini AND Cloudflare Workers AI simultaneously on independent items!
+        const laneWorkers: Array<Promise<void>> = [];
+        const geminiConcurrency = activeGeminiLane
+          ? Math.min(2, Math.max(1, availableGeminiKeys.length))
+          : 0;
+        const cfConcurrency = activeCfLane ? Math.min(2, workBatch.length) : 0;
+
+        if (preferCloudflare) {
+          for (let w = 0; w < cfConcurrency; w += 1) laneWorkers.push(runWorkerLane('cloudflare'));
+          for (let w = 0; w < geminiConcurrency; w += 1) laneWorkers.push(runWorkerLane('gemini'));
+        } else {
+          for (let w = 0; w < geminiConcurrency; w += 1) laneWorkers.push(runWorkerLane('gemini'));
+          for (let w = 0; w < cfConcurrency; w += 1) laneWorkers.push(runWorkerLane('cloudflare'));
+        }
+
+        if (laneWorkers.length > 0) {
+          await Promise.all(laneWorkers);
+        }
+
+        // If one lane had items transferred into the other lane after its workers already drained
+        // primaryWork, run one quick sweep on the still-healthy lane to finish those rescued items.
+        if (!leaseLost && hasTimeLeft(10_000)) {
+          if (retryForCloudflare.length > 0 && !cfLanePaused) {
+            await runWorkerLane('cloudflare');
+          } else if (retryForGemini.length > 0 && !geminiLanePaused) {
+            await runWorkerLane('gemini');
           }
         }
       }
@@ -1888,8 +2128,11 @@ export async function runNewsPipeline(opts: {
     }
 
     const pendingAiTotal = queueItems.filter((i) => i.status === 'pending_ai').length;
+    const waitingForProviderTotal = queueItems.filter(
+      (i) => i.status === 'pending_ai' && !i.aiProcessed && Boolean(i.nextRetryAt)
+    ).length;
     const finishedAtIso = new Date().toISOString();
-    const summaryMsg = `فحص ${sourcesChecked} مصدر (نجح ${sourcesSucceeded} / تعثّر ${sourcesFailed}) · مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · بلا تاريخ ${rejectedNoDate} · مكرر ${duplicatesSkipped} · نصوص كاملة ${fullTextFetched} · فيديوهات ${videosFound} · عولج ${processed} · أغلفة مجهّزة ${coversPrepared} · نُشر ${published} · للمراجعة ${sentToReview} · استكمال وسائط (صور ${backfilledImages} / فيديو ${backfilledVideos}) · في الانتظار ${pendingAiTotal}${errors > 0 ? ` · أخطاء ${errors}` : ''}.`;
+    const summaryMsg = `فحص ${sourcesChecked} مصدر (نجح ${sourcesSucceeded} / تعثّر ${sourcesFailed}) · مكتشف ${discovered} · مقبول زمنياً ${timeAccepted} · مرفوض قديم ${rejectedOld} · بلا تاريخ ${rejectedNoDate} · مكرر ${duplicatesSkipped} · نصوص كاملة ${fullTextFetched} · فيديوهات ${videosFound} · عولج ${processed} (Gemini: ${geminiProcessed} / Cloudflare: ${cloudflareProcessed})${recoveredStuck > 0 ? ` · استعادة عالق ${recoveredStuck}` : ''} · أغلفة مجهّزة ${coversPrepared} · نُشر ${published} · للمراجعة ${sentToReview} · استكمال وسائط (صور ${backfilledImages} / فيديو ${backfilledVideos}) · في الانتظار ${pendingAiTotal}${errors > 0 ? ` · أخطاء ${errors}` : ''}.`;
 
     logs = appendNewsLog(logs, {
       level: errors > 0 ? 'warning' : 'info',
@@ -1913,6 +2156,12 @@ export async function runNewsPipeline(opts: {
       filteredOut,
       queuedForAi,
       processed,
+      geminiProcessed,
+      cloudflareProcessed,
+      geminiErrors,
+      cloudflareErrors,
+      recoveredStuck,
+      waitingForProvider: waitingForProviderTotal,
       coversPrepared,
       coverErrors,
       published,
@@ -1960,6 +2209,12 @@ export async function runNewsPipeline(opts: {
       duplicates: duplicatesSkipped,
       queuedForAi,
       processed,
+      geminiProcessed,
+      cloudflareProcessed,
+      geminiErrors,
+      cloudflareErrors,
+      recoveredStuck,
+      waitingForProvider: waitingForProviderTotal,
       coversPrepared,
       coverErrors,
       published,
@@ -2047,6 +2302,12 @@ export async function runNewsPipeline(opts: {
       duplicatesSkipped,
       queuedForAi,
       processed,
+      geminiProcessed,
+      cloudflareProcessed,
+      geminiErrors,
+      cloudflareErrors,
+      recoveredStuck,
+      waitingForProvider: waitingForProviderTotal,
       coversPrepared,
       coverErrors,
       published,

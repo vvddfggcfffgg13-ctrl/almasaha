@@ -49,9 +49,25 @@ export interface NewsFailoverKey {
   keySource?: NewsAiKeySource;
 }
 
+export type NewsAiErrorKind =
+  | 'quota_exceeded'
+  | 'rate_limited'
+  | 'timeout'
+  | 'aborted'
+  | 'invalid_key'
+  | 'overloaded'
+  | 'network'
+  | 'unknown';
+
 export type NewsKeyOutcomeCallback = (
   keyId: string,
-  outcome: { ok: boolean; httpStatus: number | null; error?: string | null }
+  outcome: {
+    ok: boolean;
+    httpStatus: number | null;
+    error?: string | null;
+    retryAfterMs?: number | null;
+    errorKind?: NewsAiErrorKind;
+  }
 ) => Promise<void> | void;
 
 export class NewsGeminiError extends Error {
@@ -59,10 +75,19 @@ export class NewsGeminiError extends Error {
   readonly retryable: boolean;
   readonly model: string;
   readonly keyId: string | null;
+  readonly retryAfterMs: number | null;
+  readonly errorKind: NewsAiErrorKind;
 
   constructor(
     message: string,
-    opts: { httpStatus?: number | null; retryable?: boolean; model?: string; keyId?: string | null } = {}
+    opts: {
+      httpStatus?: number | null;
+      retryable?: boolean;
+      model?: string;
+      keyId?: string | null;
+      retryAfterMs?: number | null;
+      errorKind?: NewsAiErrorKind;
+    } = {}
   ) {
     super(message);
     this.name = 'NewsGeminiError';
@@ -70,6 +95,8 @@ export class NewsGeminiError extends Error {
     this.retryable = Boolean(opts.retryable);
     this.model = opts.model || 'unknown';
     this.keyId = opts.keyId ?? null;
+    this.retryAfterMs = typeof opts.retryAfterMs === 'number' ? opts.retryAfterMs : null;
+    this.errorKind = opts.errorKind ?? 'unknown';
   }
 }
 
@@ -226,10 +253,37 @@ export const defaultNewsGeminiRestCaller: NewsGeminiCaller = async ({
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       const rawMsg = `HTTP ${res.status}: ${errText}`;
+      const retryAfterRaw = res.headers.get('retry-after');
+      let retryAfterMs: number | null = null;
+      if (retryAfterRaw) {
+        const asSec = Number(retryAfterRaw.trim());
+        if (Number.isFinite(asSec) && asSec > 0) {
+          retryAfterMs = Math.min(60 * 60_000, Math.round(asSec * 1000));
+        } else {
+          const parsedDate = Date.parse(retryAfterRaw);
+          if (Number.isFinite(parsedDate) && parsedDate > Date.now()) {
+            retryAfterMs = Math.min(60 * 60_000, parsedDate - Date.now());
+          }
+        }
+      }
+      const errorKind =
+        res.status === 401 || res.status === 403
+          ? 'invalid_key'
+          : res.status === 429
+          ? /quota|RESOURCE_EXHAUSTED|daily/i.test(errText)
+            ? 'quota_exceeded'
+            : 'rate_limited'
+          : res.status === 503
+          ? 'overloaded'
+          : res.status === 504
+          ? 'timeout'
+          : 'unknown';
       throw new NewsGeminiError(sanitizeAiError(rawMsg, apiKey), {
         httpStatus: res.status,
         retryable: isRetryableGeminiStatus(res.status, rawMsg),
         model,
+        retryAfterMs,
+        errorKind,
       });
     }
 
@@ -269,11 +323,15 @@ export const defaultNewsGeminiRestCaller: NewsGeminiCaller = async ({
   } catch (err) {
     if (err instanceof NewsGeminiError) throw err;
     const rawMsg = err instanceof Error ? err.message : String(err);
-    const httpStatus = extractHttpStatusFromError(err);
+    const isAbort =
+      (err instanceof Error && err.name === 'AbortError') ||
+      /aborted|AbortError|timeout|timed out/i.test(rawMsg);
+    const httpStatus = extractHttpStatusFromError(err) ?? (isAbort ? 504 : null);
     throw new NewsGeminiError(sanitizeAiError(rawMsg, apiKey), {
       httpStatus,
       retryable: isRetryableGeminiStatus(httpStatus, rawMsg),
       model,
+      errorKind: isAbort ? 'timeout' : 'network',
     });
   } finally {
     clearTimeout(timer);
@@ -330,10 +388,15 @@ export async function callGeminiWithRetryAndFallback(opts: {
         const modelUnavailable = isModelUnavailableStatus(status, rawMsg);
         const cleanMsg = sanitizeAiError(rawMsg, opts.apiKey);
 
+        const retryAfterMs = err instanceof NewsGeminiError ? err.retryAfterMs : null;
+        const errorKind = err instanceof NewsGeminiError ? err.errorKind : undefined;
+
         lastError = new NewsGeminiError(cleanMsg, {
           httpStatus: status,
           retryable,
           model,
+          retryAfterMs,
+          errorKind,
         });
 
         // Auth/key errors (401/403): fail immediately so failover switches to next key
@@ -341,8 +404,8 @@ export async function callGeminiWithRetryAndFallback(opts: {
           throw lastError;
         }
 
-        // Quota exceeded (429): fail immediately for this key when multiple keys may be queued
-        if (status === 429 && r >= Math.min(1, maxRetries)) {
+        // Quota/rate limit (429): fail immediately for this key without wasting retries or switching models
+        if (status === 429) {
           throw lastError;
         }
 
@@ -440,17 +503,27 @@ export async function callGeminiWithKeyFailover(opts: {
       const cleanMsg = sanitizeAiError(err instanceof Error ? err.message : String(err), allSecrets);
       const retryable = isRetryableGeminiStatus(httpStatus, cleanMsg);
       totalAttempts += 1;
+      const retryAfterMs = err instanceof NewsGeminiError ? err.retryAfterMs : null;
+      const errorKind = err instanceof NewsGeminiError ? err.errorKind : undefined;
       lastError = new NewsGeminiError(cleanMsg, {
         httpStatus,
         retryable,
         keyId: keyEntry.id,
+        retryAfterMs,
+        errorKind,
       });
       await opts.onKeyOutcome?.(keyEntry.id, {
         ok: false,
         httpStatus,
         error: cleanMsg,
+        retryAfterMs,
+        errorKind,
       });
-      // Continue seamlessly to next backup key for auth/quota/overload/timeout/server errors!
+      // Do not cycle blindly across extra keys when quota exhaustion is project-wide; let caller handle Cloudflare/cooldown
+      if (errorKind === 'quota_exceeded' && retryAfterMs && retryAfterMs > 60_000) {
+        throw lastError;
+      }
+      // Continue seamlessly to next healthy backup key for auth/overload/timeout/rate-limit errors
       continue;
     }
   }
@@ -652,7 +725,10 @@ export async function processNewsItemWithGemini(
     };
     cloudflareTextModel?: string;
     preferCloudflare?: boolean;
+    /** Explicit provider lane ('gemini' | 'cloudflare') when draining independent items in parallel. */
+    providerLane?: 'gemini' | 'cloudflare';
     autoFallbackProvider?: boolean;
+    requestTimeoutMs?: number;
   },
   caller?: NewsGeminiCaller
 ): Promise<ProcessedNewsDraft> {
@@ -725,8 +801,8 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
       expectJson: true,
       maxTokens: 4096,
       temperature: 0.25,
-      timeoutMs: 42_000,
-      maxRetries: 1,
+      timeoutMs: Math.min(25_000, args.requestTimeoutMs ?? 20_000),
+      maxRetries: 0,
     });
     return {
       text: cfRes.text,
@@ -755,9 +831,9 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
       systemInstruction,
       input,
       jsonSchema: NEWS_PROCESS_SCHEMA,
-      timeoutMs: 28_000,
-      maxRetriesPerModel: args.maxRetriesPerModel ?? 1,
-      baseBackoffMs: args.baseBackoffMs ?? 600,
+      timeoutMs: Math.min(20_000, args.requestTimeoutMs ?? 15_000),
+      maxRetriesPerModel: args.maxRetriesPerModel ?? 0,
+      baseBackoffMs: args.baseBackoffMs ?? 450,
       onKeyOutcome: args.onKeyOutcome,
     });
     return {
@@ -770,14 +846,13 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
 
   // Build ordered provider chain exclusively between Gemini and Cloudflare Workers AI
   const providerOrder: Array<'gemini' | 'cloudflare'> = [];
-  if (args.preferCloudflare && cfConfigured) {
-    providerOrder.push('cloudflare');
-    if (allowCrossFallback && hasGeminiKeys) providerOrder.push('gemini');
+  const lanePref = args.providerLane ?? (args.preferCloudflare ? 'cloudflare' : 'gemini');
+  if (lanePref === 'cloudflare') {
+    if (cfConfigured) providerOrder.push('cloudflare');
+    if ((allowCrossFallback || !cfConfigured) && hasGeminiKeys) providerOrder.push('gemini');
   } else {
     if (hasGeminiKeys) providerOrder.push('gemini');
-    if ((allowCrossFallback || !hasGeminiKeys) && cfConfigured) {
-      providerOrder.push('cloudflare');
-    }
+    if ((allowCrossFallback || !hasGeminiKeys) && cfConfigured) providerOrder.push('cloudflare');
   }
 
   if (providerOrder.length === 0) {

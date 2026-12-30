@@ -1995,6 +1995,8 @@ export async function recordNewsKeyOutcome(
     httpStatus: number | null;
     error?: string | null;
     tested?: boolean;
+    retryAfterMs?: number | null;
+    errorKind?: 'quota_exceeded' | 'rate_limited' | 'timeout' | 'aborted' | 'invalid_key' | 'overloaded' | 'network' | 'unknown';
   },
   authCtx?: VaultAuthContext
 ): Promise<void> {
@@ -2033,24 +2035,40 @@ export async function recordNewsKeyOutcome(
     target.consecutiveFailures += 1;
     target.lastError = outcome.error ? outcome.error.slice(0, 300) : 'فشل الاتصال بـ Gemini.';
 
-    if (outcome.httpStatus === 401 || outcome.httpStatus === 403) {
+    if (outcome.httpStatus === 401 || outcome.httpStatus === 403 || outcome.errorKind === 'invalid_key') {
       target.status = 'invalid';
       target.cooldownUntil = null;
-    } else if (outcome.httpStatus === 429) {
+    } else if (outcome.httpStatus === 429 || outcome.errorKind === 'quota_exceeded' || outcome.errorKind === 'rate_limited') {
       target.status = 'quota_exceeded';
-      const minutes = Math.min(30, 3 * Math.pow(2, Math.min(3, target.consecutiveFailures - 1)));
+      const fallbackMinutes =
+        outcome.errorKind === 'rate_limited'
+          ? Math.min(10, 1 * Math.pow(2, Math.min(3, target.consecutiveFailures - 1)))
+          : Math.min(30, 5 * Math.pow(2, Math.min(3, target.consecutiveFailures - 1)));
+      const cooldownMs =
+        typeof outcome.retryAfterMs === 'number' && outcome.retryAfterMs > 0
+          ? Math.min(60 * 60_000, outcome.retryAfterMs)
+          : fallbackMinutes * 60_000;
+      target.cooldownUntil = new Date(now + cooldownMs).toISOString();
+    } else if (
+      outcome.errorKind === 'timeout' ||
+      outcome.errorKind === 'aborted' ||
+      outcome.httpStatus === 504
+    ) {
+      // Transient abort/timeout is NOT a bad key — apply brief cooldown so it auto-recovers quickly
+      target.status = 'cooldown';
+      const minutes = Math.min(5, Math.max(1, target.consecutiveFailures));
       target.cooldownUntil = new Date(now + minutes * 60_000).toISOString();
     } else if (
       outcome.httpStatus === 503 ||
-      outcome.httpStatus === 504 ||
       outcome.httpStatus === 502 ||
-      outcome.httpStatus === 500
+      outcome.httpStatus === 500 ||
+      outcome.errorKind === 'overloaded'
     ) {
       target.status = 'cooldown';
       const minutes = Math.min(15, 2 * Math.pow(2, Math.min(3, target.consecutiveFailures - 1)));
       target.cooldownUntil = new Date(now + minutes * 60_000).toISOString();
     } else {
-      target.status = 'error';
+      target.status = 'cooldown';
       target.cooldownUntil = new Date(now + 2 * 60_000).toISOString();
     }
 

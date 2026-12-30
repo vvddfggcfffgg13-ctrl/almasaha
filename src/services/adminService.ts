@@ -1589,17 +1589,64 @@ export async function updateSiteSettings(
   await logAuditAction(actorId, 'update_site_settings', 'site_settings', key);
 }
 
-export async function fetchAuditLogs(): Promise<AuditLog[]> {
+export const INTERNAL_AUDIT_EXCLUDED_ENTITY_TYPES = [
+  'ai_vault_snapshot',
+  'ai_editor_job',
+  'news_draft_queue',
+  'news_ai_vault_snapshot',
+  'news_archive_restore_state',
+  'news_schedulers_state',
+] as const;
+
+export interface FetchAuditLogsOptions {
+  limit?: number;
+  offset?: number;
+}
+
+export async function fetchAuditLogs(opts: FetchAuditLogsOptions = {}): Promise<AuditLog[]> {
   const client = requireSupabase();
-  const { data, error } = await client
+  const limit = Math.max(10, Math.min(200, Math.floor(opts.limit ?? 50)));
+  const offset = Math.max(0, Math.floor(opts.offset ?? 0));
+  const excludedCsv = `(${INTERNAL_AUDIT_EXCLUDED_ENTITY_TYPES.map((t) => `"${t}"`).join(',')})`;
+
+  const primary = await client
     .from('audit_logs')
-    .select('*')
-    .neq('entity_type', 'ai_vault_snapshot')
-    .neq('entity_type', 'ai_editor_job')
+    .select('id, actor_id, action, entity_type, entity_id, details, created_at')
+    .not('entity_type', 'in', excludedCsv)
     .order('created_at', { ascending: false })
-    .limit(80);
-  if (error) throw error;
-  return (data ?? []) as AuditLog[];
+    .range(offset, offset + limit - 1);
+
+  if (!primary.error) {
+    return (primary.data ?? []) as AuditLog[];
+  }
+
+  const errCode = (primary.error as { code?: string }).code;
+  const errMsg = String(primary.error.message || '').toLowerCase();
+  const isTimeout = errCode === '57014' || errMsg.includes('statement timeout');
+
+  if (isTimeout) {
+    // Fallback projection omitting heavy JSONB details column while keeping the exact same RLS & exclusions
+    const fallback = await client
+      .from('audit_logs')
+      .select('id, actor_id, action, entity_type, entity_id, created_at')
+      .not('entity_type', 'in', excludedCsv)
+      .order('created_at', { ascending: false })
+      .range(offset, offset + limit - 1);
+    if (!fallback.error) {
+      return (fallback.data ?? []).map((row) => ({
+        id: String(row.id ?? ''),
+        actor_id: row.actor_id ?? null,
+        action: String(row.action ?? ''),
+        entity_type: String(row.entity_type ?? ''),
+        entity_id: row.entity_id ?? null,
+        details: {},
+        created_at: String(row.created_at ?? ''),
+      })) as AuditLog[];
+    }
+    throw fallback.error;
+  }
+
+  throw primary.error;
 }
 
 export async function fetchSmartEditorArticleIds(): Promise<Set<string>> {
@@ -1607,10 +1654,11 @@ export async function fetchSmartEditorArticleIds(): Promise<Set<string>> {
   const { data, error } = await client
     .from('audit_logs')
     .select('entity_id')
-    .eq('action', 'create_article')
     .eq('entity_type', 'articles')
+    .eq('action', 'create_article')
     .contains('details', { source: 'smart_editor' })
-    .limit(500);
+    .order('created_at', { ascending: false })
+    .limit(200);
   if (error) return new Set();
   const ids = new Set<string>();
   for (const row of data ?? []) {

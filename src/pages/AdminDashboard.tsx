@@ -4112,7 +4112,13 @@ export function AdminDashboard() {
             !isSectionLoaded('audit-logs') ? (
               <AdminListSkeleton rows={6} />
             ) : (
-              <AuditLogsTab logs={logs} users={users} />
+              <AuditLogsTab
+                logs={logs}
+                users={users}
+                loading={!isSectionLoaded('audit-logs')}
+                error={sectionErrors['audit-logs'] ?? null}
+                onRetry={() => void loadData(true)}
+              />
             )
           ) : effectiveTab === 'smart-editor' && role === 'founder' ? (
             <React.Suspense
