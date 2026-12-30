@@ -39,12 +39,22 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function dispatchMode(baseUrl: string, secret: string, mode: CronMode): Promise<boolean> {
-  const maxAttempts = 2;
+export async function dispatchMode(
+  baseUrl: string,
+  secret: string,
+  mode: CronMode,
+  opts?: { timeoutMs?: number; maxAttempts?: number }
+): Promise<boolean> {
+  const maxAttempts = opts?.maxAttempts ?? 2;
+  const timeoutMs = opts?.timeoutMs ?? 35_000;
   const startedMs = Date.now();
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 35_000);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     try {
       const res = await fetch(`${baseUrl}/api/news/admin/pipeline/cron`, {
         method: 'POST',
@@ -72,8 +82,19 @@ async function dispatchMode(baseUrl: string, secret: string, mode: CronMode): Pr
         await sleep(backoffWithJitter(attempt));
       }
     } catch (err) {
+      const isAbort =
+        timedOut ||
+        (err instanceof Error && err.name === 'AbortError') ||
+        (typeof err === 'object' && err !== null && (err as { name?: string }).name === 'AbortError');
+      const elapsedMs = Date.now() - startedMs;
+      if (isAbort) {
+        console.error(
+          `ALMASAHA News Cron [${mode}] timed out after ${elapsedMs}ms (attempt=${attempt + 1}) — skipping retry to prevent overlapping execution.`
+        );
+        return false;
+      }
       console.error(
-        `ALMASAHA News Cron [${mode}] attempt=${attempt + 1} elapsed=${Date.now() - startedMs}ms error:`,
+        `ALMASAHA News Cron [${mode}] attempt=${attempt + 1} elapsed=${elapsedMs}ms error:`,
         err
       );
       if (attempt < maxAttempts - 1) {

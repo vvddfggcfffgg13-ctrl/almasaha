@@ -103,10 +103,10 @@ async function sha256Hex(text: string, len = 16): Promise<string> {
     .slice(0, len);
 }
 
-// Server-side concurrent-run mutex mirrored with persistent KV/DB lock
+// Server-side concurrent-run mutex paired with single authoritative KV/Supabase/memory lock
 export const MAX_AI_ATTEMPTS = 8;
-const STALE_LOCK_MS = 5 * 60_000;
-let activePipelineLock: { startedAt: number; trigger: string; owner: string; expiresAt: number } | null = null;
+export const STALE_LOCK_MS = 2 * 60_000;
+let activePipelineLock: { startedAt: number; trigger: string; scope: string; owner: string; expiresAt: number } | null = null;
 
 export function isNewsPipelineLocked(nowMs = Date.now()): boolean {
   if (!activePipelineLock) return false;
@@ -117,11 +117,12 @@ export function isNewsPipelineLocked(nowMs = Date.now()): boolean {
   return true;
 }
 
-export function getActivePipelineLockMeta(): { owner: string; expiresAt: string } | null {
+export function getActivePipelineLockMeta(): { owner: string; scope: string; expiresAt: string } | null {
   if (!isNewsPipelineLocked()) return null;
   return activePipelineLock
     ? {
         owner: activePipelineLock.owner,
+        scope: activePipelineLock.scope,
         expiresAt: new Date(activePipelineLock.expiresAt).toISOString(),
       }
     : null;
@@ -174,9 +175,9 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
   return { pendingFresh, retryQueue, failedJobs, publicationReady, reviewOnly };
 }
 
-function tryAcquireLocalLock(trigger: string, owner: string, nowMs = Date.now()): boolean {
+function tryAcquireLocalLock(trigger: string, scope: string, owner: string, nowMs = Date.now()): boolean {
   if (isNewsPipelineLocked(nowMs)) return false;
-  activePipelineLock = { startedAt: nowMs, trigger, owner, expiresAt: nowMs + STALE_LOCK_MS };
+  activePipelineLock = { startedAt: nowMs, trigger, scope, owner, expiresAt: nowMs + STALE_LOCK_MS };
   return true;
 }
 
@@ -379,66 +380,37 @@ export async function runNewsPipeline(opts: {
   } = opts;
 
   const runStartedWallMs = Date.now();
+  const getRemainingMs = (): number => {
+    if (!timeBudgetMs || timeBudgetMs <= 0) return Number.POSITIVE_INFINITY;
+    return Math.max(0, timeBudgetMs - (Date.now() - runStartedWallMs));
+  };
   const hasTimeLeft = (reserveMs: number): boolean => {
     if (!timeBudgetMs || timeBudgetMs <= 0) return true;
-    return Date.now() - runStartedWallMs < timeBudgetMs - reserveMs;
+    return getRemainingMs() > reserveMs;
   };
 
   const iraqNow = getIraqNowInfo(nowMs);
   const config = await readNewsConfig(env);
   const cutoffInfo = resolveCutoffMs(config.timeFilter, nowMs);
 
-  // Guard against overlapping concurrent executions (local + persistent KV/DB lock with stale recovery)
-  const lockOwner = `run-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const lockScope: 'ingest' | 'ai' | 'publish' | 'full' =
+    mode === 'ingest_only'
+      ? 'ingest'
+      : mode === 'publish_ready'
+      ? 'publish'
+      : mode === 'process_ai' || mode === 'retry_queue'
+      ? 'ai'
+      : 'full';
+
+  // Guard against overlapping concurrent executions (local + single authoritative KV/Supabase/memory lock with owner fencing)
+  const lockOwner = `run-${lockScope}-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   let recoveredStaleLock = false;
   if (!bypassLockForTest) {
-    if (!tryAcquireLocalLock(trigger, lockOwner, nowMs)) {
-      return {
-        ok: true,
-        skippedLocked: true,
-        trigger,
-        sourcesChecked: 0,
-      discovered: 0,
-      timeAccepted: 0,
-      rejectedOld: 0,
-      rejectedNoDate: 0,
-      rejectedFuture: 0,
-      itemsFetched: 0,
-      filteredOut: 0,
-      duplicatesSkipped: 0,
-      queuedForAi: 0,
-      processed: 0,
-      coversPrepared: 0,
-      coverErrors: 0,
-      published: 0,
-      sentToReview: 0,
-      pendingAi: 0,
-      errors: 0,
-      fullTextFetched: 0,
-      fullTextFailed: 0,
-      videosFound: 0,
-      videosEmbeddable: 0,
-      imagesAndVideos: 0,
-      mediaFailed: 0,
-      backfillChecked: 0,
-      backfilledImages: 0,
-      backfilledVideos: 0,
-      backfillNoMatch: 0,
-      cutoffDisplay: cutoffInfo.cutoffDisplay,
-      iraqNowDisplay: iraqNow.display,
-        searchFallbackStatus: 'locked',
-        message: 'تم تخطي التشغيل لأن دورة جلب أخرى قيد التنفيذ حالياً.',
-      };
-    }
-    const persistLock = await acquirePersistentNewsLock(env, {
-      owner: lockOwner,
-      trigger,
-      ttlMs: STALE_LOCK_MS,
-      nowMs,
-      authCtx,
-    });
-    if (!persistLock.acquired) {
-      releaseLocalLock(lockOwner);
+    if (!tryAcquireLocalLock(trigger, lockScope, lockOwner, nowMs)) {
+      const holder = getActivePipelineLockMeta();
+      console.warn(
+        `[news-pipeline] skippedLocked (local) mode=${mode} holder=${holder?.owner ?? 'unknown'} scope=${holder?.scope ?? 'unknown'} expiresAt=${holder?.expiresAt ?? 'unknown'}`
+      );
       return {
         ok: true,
         skippedLocked: true,
@@ -473,7 +445,59 @@ export async function runNewsPipeline(opts: {
         cutoffDisplay: cutoffInfo.cutoffDisplay,
         iraqNowDisplay: iraqNow.display,
         searchFallbackStatus: 'locked',
-        message: 'تم تخطي التشغيل لأن قفلاً موزعاً نشطاً يمنع التداخل بين الدورات.',
+        message: 'تم تخطي التشغيل لأن دورة جلب أخرى قيد التنفيذ حالياً.',
+      };
+    }
+    const persistLock = await acquirePersistentNewsLock(env, {
+      owner: lockOwner,
+      trigger,
+      scope: lockScope,
+      ttlMs: STALE_LOCK_MS,
+      nowMs,
+      authCtx,
+    });
+    if (!persistLock.acquired) {
+      releaseLocalLock(lockOwner);
+      console.warn(
+        `[news-pipeline] skippedLocked (${persistLock.backend}) mode=${mode} holder=${persistLock.lock?.owner ?? 'none'} scope=${persistLock.lock?.scope ?? 'unknown'} expiresAt=${persistLock.lock?.expiresAt ?? 'unknown'} error=${persistLock.error ?? 'none'}`
+      );
+      return {
+        ok: true,
+        skippedLocked: true,
+        trigger,
+        sourcesChecked: 0,
+        discovered: 0,
+        timeAccepted: 0,
+        rejectedOld: 0,
+        rejectedNoDate: 0,
+        rejectedFuture: 0,
+        itemsFetched: 0,
+        filteredOut: 0,
+        duplicatesSkipped: 0,
+        queuedForAi: 0,
+        processed: 0,
+        coversPrepared: 0,
+        coverErrors: 0,
+        published: 0,
+        sentToReview: 0,
+        pendingAi: 0,
+        errors: 0,
+        fullTextFetched: 0,
+        fullTextFailed: 0,
+        videosFound: 0,
+        videosEmbeddable: 0,
+        imagesAndVideos: 0,
+        mediaFailed: 0,
+        backfillChecked: 0,
+        backfilledImages: 0,
+        backfilledVideos: 0,
+        backfillNoMatch: 0,
+        cutoffDisplay: cutoffInfo.cutoffDisplay,
+        iraqNowDisplay: iraqNow.display,
+        searchFallbackStatus: 'locked',
+        message: persistLock.error
+          ? `تم تخطي التشغيل مؤقتاً بسبب تعذّر التحقق من القفل (${persistLock.backend}).`
+          : 'تم تخطي التشغيل لأن قفلاً موزعاً نشطاً يمنع التداخل بين الدورات.',
       };
     }
     recoveredStaleLock = persistLock.recoveredStale;
@@ -931,18 +955,31 @@ export async function runNewsPipeline(opts: {
       }
 
       // Enrich newly queued items with full structured text, gallery images & verified article-linked videos.
-      // Batched with small concurrency; video failures NEVER block text/image publishing.
+      // Strictly bounded per run so ALL accepted items remain saved in pending_ai without triggering Worker timeout.
       const ENRICH_BATCH_SIZE = 4;
-      for (let i = 0; i < newlyQueuedItems.length; i += ENRICH_BATCH_SIZE) {
-        if (!hasTimeLeft(6_000)) {
+      const MAX_ENRICH_ITEMS_PER_RUN = timeBudgetMs > 0 ? 8 : 16;
+      const enrichCandidates = newlyQueuedItems.slice(0, MAX_ENRICH_ITEMS_PER_RUN);
+      if (newlyQueuedItems.length > enrichCandidates.length) {
+        logs = appendNewsLog(logs, {
+          level: 'info',
+          stage: 'full_text',
+          message: `تم حصر إثراء النصوص الكاملة في هذه الدورة بـ ${enrichCandidates.length} خبراً لحماية المهلة الزمنية، وبقيت ${newlyQueuedItems.length - enrichCandidates.length} خبراً محفوظة بأمان في pending_ai (بمقتطف RSS) للمعالجة التدريجية.`,
+        });
+      }
+      for (let i = 0; i < enrichCandidates.length; i += ENRICH_BATCH_SIZE) {
+        if (!hasTimeLeft(12_000)) {
           logs = appendNewsLog(logs, {
             level: 'warning',
             stage: 'full_text',
-            message: `توقف إثراء النصوص الكاملة مؤقتاً لحماية المهلة الزمنية (${newlyQueuedItems.length - i} خبر ستُعالج بمقتطف RSS وتُستكمل لاحقاً).`,
+            message: `توقف إثراء النصوص الكاملة مؤقتاً لحماية المهلة الزمنية (${newlyQueuedItems.length - i} خبر محفوظة في pending_ai وستُعالج تدريجياً).`,
           });
           break;
         }
-        const batch = newlyQueuedItems.slice(i, i + ENRICH_BATCH_SIZE);
+        const batchTimeoutMs =
+          timeBudgetMs > 0
+            ? Math.max(2_000, Math.min(6_000, getRemainingMs() - 10_000))
+            : 6_000;
+        const batch = enrichCandidates.slice(i, i + ENRICH_BATCH_SIZE);
         await Promise.allSettled(
           batch.map(async (item) => {
             const rssVideoCandidates =
@@ -950,7 +987,7 @@ export async function runNewsPipeline(opts: {
             try {
               const enriched = await enricherFn(item, {
                 rssVideoCandidates,
-                timeoutMs: 10_000,
+                timeoutMs: batchTimeoutMs,
               });
 
               item.body = enriched.body || item.body;
@@ -1062,16 +1099,21 @@ export async function runNewsPipeline(opts: {
       });
     }
 
-    // Refresh lock heartbeat before Phase 2
-    if (!bypassLockForTest) {
-      await heartbeatPersistentNewsLock(env, lockOwner, { ttlMs: STALE_LOCK_MS, authCtx }).catch(() => undefined);
+    // Refresh lock heartbeat before Phase 2/2.8; stop further mutations if lease was lost to another owner
+    let leaseLost = false;
+    if (!bypassLockForTest && mode !== 'ingest_only') {
+      const renewed = await heartbeatPersistentNewsLock(env, lockOwner, { ttlMs: STALE_LOCK_MS, authCtx });
+      if (!renewed) {
+        leaseLost = true;
+        console.warn(`[news-pipeline] heartbeat failed before Phase 2 owner=${lockOwner} mode=${mode}`);
+      }
     }
 
     /* ==========================================================================
      * PHASE 2: GEMINI PROCESSING QUEUE (Multi-Key Failover + Priority Balancing)
      * Runs independently on 'full' | 'process_ai' | 'retry_queue'
      * ========================================================================== */
-    if (mode === 'full' || mode === 'process_ai' || mode === 'retry_queue') {
+    if (!leaseLost && (mode === 'full' || mode === 'process_ai' || mode === 'retry_queue')) {
       const chain = config.ai.enabled
         ? await resolveNewsGeminiCredentialChain(env, authCtx, { nowMs }).catch(() => null)
         : null;
@@ -1136,8 +1178,10 @@ export async function runNewsPipeline(opts: {
         const allowedAutoCats = config.autoPublish.allowedAutoPublishCategories;
         const savedCoverTemplates = await readNewsCoverTemplates(env).catch(() => []);
 
+        let aiLoopIdx = 0;
         for (const item of pendingCandidates.slice(0, budget)) {
-          if (!hasTimeLeft(8_000)) {
+          if (leaseLost) break;
+          if (!hasTimeLeft(10_000)) {
             logs = appendNewsLog(logs, {
               level: 'info',
               stage: 'ai',
@@ -1145,6 +1189,19 @@ export async function runNewsPipeline(opts: {
             });
             break;
           }
+          if (!bypassLockForTest && aiLoopIdx > 0 && aiLoopIdx % 2 === 0) {
+            const renewed = await heartbeatPersistentNewsLock(env, lockOwner, { ttlMs: STALE_LOCK_MS, authCtx });
+            if (!renewed) {
+              leaseLost = true;
+              logs = appendNewsLog(logs, {
+                level: 'warning',
+                stage: 'health',
+                message: 'توقفت معالجة الدفعة مؤقتاً بسبب تعذّر تجديد القفل — ستستكمل الدورة القادمة ما تبقى في pending_ai.',
+              });
+              break;
+            }
+          }
+          aiLoopIdx += 1;
           try {
             // Hard server-side 24h freshness check before spending AI tokens or publishing
             const itemTimeCheck = evaluateIraqPublishTime(item.publishedAt, config.timeFilter, nowMs);
@@ -1598,7 +1655,7 @@ export async function runNewsPipeline(opts: {
     /* ==========================================================================
      * PHASE 2.8: PUBLISH READY QUEUE (verified complete non-sensitive items)
      * ========================================================================== */
-    if (mode === 'publish_ready' || mode === 'full') {
+    if (!leaseLost && (mode === 'publish_ready' || mode === 'full')) {
       const readyItems = queueItems.filter(
         (i) =>
           i.status === 'review' &&
@@ -1655,7 +1712,7 @@ export async function runNewsPipeline(opts: {
      * PHASE 3: PERIODIC IN-PLACE MEDIA BACKFILL FOR PUBLISHED ITEMS
      * NEVER re-publishes, NEVER duplicates, NEVER edits text, slug, or original date!
      * ========================================================================== */
-    if (backfillLimit > 0 && publishedItems.length > 0 && hasTimeLeft(6_000)) {
+    if (!leaseLost && backfillLimit > 0 && publishedItems.length > 0 && hasTimeLeft(12_000)) {
       const candidatesForBackfill = selectItemsForMediaBackfill(publishedItems, {
         limit: backfillLimit,
         nowMs,
@@ -1834,19 +1891,25 @@ export async function runNewsPipeline(opts: {
     config.lastRunSummary = summaryMsg;
     config.lastRunMetrics = metrics;
 
-    await writeNewsConfig(env, config, authCtx).catch((e) => {
-      console.error('[news-pipeline] final config save failed:', e);
-    });
-    await writePublishedNewsItems(env, publishedItems, authCtx).catch((e) => {
-      console.error('[news-pipeline] final published save failed:', e);
-    });
-    await writeNewsQueue(
-      env,
-      { items: queueItems, logs, runHistory: nextRunHistory, updatedAt: finishedAtIso },
-      authCtx
-    ).catch((e) => {
-      console.error('[news-pipeline] final queue save failed:', e);
-    });
+    if (leaseLost) {
+      console.warn(
+        `[news-pipeline] skipping final config/published/queue writes because lock lease was lost owner=${lockOwner} mode=${mode}`
+      );
+    } else {
+      await writeNewsConfig(env, config, authCtx).catch((e) => {
+        console.error('[news-pipeline] final config save failed:', e);
+      });
+      await writePublishedNewsItems(env, publishedItems, authCtx).catch((e) => {
+        console.error('[news-pipeline] final published save failed:', e);
+      });
+      await writeNewsQueue(
+        env,
+        { items: queueItems, logs, runHistory: nextRunHistory, updatedAt: finishedAtIso },
+        authCtx
+      ).catch((e) => {
+        console.error('[news-pipeline] final queue save failed:', e);
+      });
+    }
 
     return {
       ok: !allSourcesFailed,
@@ -1890,7 +1953,17 @@ export async function runNewsPipeline(opts: {
   } finally {
     if (!bypassLockForTest) {
       releaseLocalLock(lockOwner);
-      await releasePersistentNewsLock(env, lockOwner, authCtx).catch(() => undefined);
+      const releaseRes = await releasePersistentNewsLock(env, lockOwner, authCtx).catch((err) => ({
+        released: false,
+        reason: 'backend_error' as const,
+        backend: 'memory' as const,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+      if (!releaseRes.released && releaseRes.reason !== 'owner_mismatch') {
+        console.error(
+          `[news-pipeline] lock release failed (${releaseRes.backend}) owner=${lockOwner} reason=${releaseRes.reason} error=${releaseRes.error ?? 'unknown'}`
+        );
+      }
     }
   }
 }

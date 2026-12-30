@@ -852,7 +852,7 @@ export async function handleNewsPipelineRunRequest(
     trigger,
     mode,
     forceRetryAll: Boolean(body.forceRetryAll),
-    timeBudgetMs: mode === 'publish_ready' ? undefined : 32_000,
+    timeBudgetMs: mode === 'publish_ready' ? undefined : 30_000,
     geminiCaller,
     authCtx: vaultAuth,
   });
@@ -949,7 +949,7 @@ export async function handleNewsPipelineCronRequest(
     env,
     trigger: 'cron',
     mode,
-    timeBudgetMs: 30_000,
+    timeBudgetMs: mode === 'ingest_only' ? 24_000 : 28_000,
     backfillLimit: mode === 'ingest_only' || mode === 'publish_ready' ? 0 : 2,
     geminiCaller,
   });
