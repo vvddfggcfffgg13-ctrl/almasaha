@@ -139,7 +139,7 @@ export function ContentFilterBar({
   }
 
   return (
-    <div className="ios-card p-3.5 sm:p-4 space-y-3">
+    <div className="admin-glass-panel p-3.5 sm:p-4 space-y-3">
       {/* Primary search + sort + filter toggle row */}
       <div className="flex flex-col md:flex-row md:items-center gap-2.5">
         <div className="relative flex-1 min-w-0">
@@ -149,14 +149,14 @@ export function ContentFilterBar({
             value={value.search}
             onChange={(e) => patch({ search: e.target.value })}
             placeholder={searchPlaceholder}
-            className="w-full min-h-[38px] pr-9 pl-8 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+            className="admin-input w-full min-h-[38px] pr-9 pl-8 text-xs"
           />
           {value.search && (
             <button
               type="button"
               onClick={() => patch({ search: '' })}
               aria-label="مسح البحث"
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-ink-muted hover:text-ink cursor-pointer"
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-ink-muted hover:text-ink cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -164,7 +164,7 @@ export function ContentFilterBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <label className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-canvas hairline text-xs text-ink-secondary">
+          <label className="admin-select inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs text-ink-secondary">
             <ArrowUpDown className="w-3.5 h-3.5 text-ink-muted shrink-0" />
             <span className="sr-only">ترتيب النتائج</span>
             <select
@@ -191,16 +191,16 @@ export function ContentFilterBar({
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
-            className={`ios-tap min-h-[38px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+            className={`ios-tap min-h-[38px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors border ${
               expanded || advancedActiveCount > 0
-                ? 'bg-accent-soft text-accent'
-                : 'bg-surface-subtle text-ink-secondary hover:text-ink'
+                ? 'bg-[var(--brand-accent-soft)] text-[var(--brand-accent)] border-[var(--admin-glass-border-strong)]'
+                : 'admin-glass-subtle-btn text-ink-secondary hover:text-ink'
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>فلاتر</span>
             {advancedActiveCount > 0 && (
-              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-accent text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+              <span className="min-w-[18px] h-[18px] px-1 rounded-md bg-accent text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
                 {advancedActiveCount}
               </span>
             )}
@@ -210,7 +210,7 @@ export function ContentFilterBar({
             <button
               type="button"
               onClick={onReset}
-              className="ios-tap min-h-[38px] px-3 rounded-xl bg-surface-subtle text-xs font-medium text-ink-muted hover:text-ink inline-flex items-center gap-1 cursor-pointer"
+              className="ios-tap min-h-[38px] px-3 rounded-xl admin-glass-subtle-btn text-xs font-medium text-ink-muted hover:text-ink inline-flex items-center gap-1.5 cursor-pointer"
               title="إعادة ضبط الفلاتر"
             >
               <RotateCcw className="w-3.5 h-3.5" />

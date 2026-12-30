@@ -17,6 +17,15 @@ import {
   fetchOwnerWorks,
   updateOwnerWork,
 } from '../../services/encyclopediaService';
+import {
+  AdminButton,
+  AdminIconButton,
+  AdminNotice,
+  AdminPageHeader,
+  AdminStatusLabel,
+  AdminSurface,
+  articleStatusTone,
+} from './ui/AdminUI';
 
 interface OwnerOption {
   id: string;
@@ -180,40 +189,42 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
   };
 
   return (
-    <div className="space-y-6" dir="rtl">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="font-display text-lg font-bold text-ink flex items-center gap-2">
-            <BookOpen className="w-5 h-5 text-accent" />
-            <span>{heading}</span>
-          </h3>
-          <p className="text-xs text-ink-muted">
-            مفصولة بالكامل داخل جدول الأعمال المستقل مع منع التكرار وإخفاء المصادر عن الصفحات العامة.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void loadWorks(selectedOwnerId || undefined)}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-surface hairline text-ink hover:border-accent cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>تحديث</span>
-        </button>
-      </div>
+    <div className="space-y-5" dir="rtl">
+      <AdminPageHeader
+        title={heading}
+        description="مفصولة بالكامل داخل جدول الأعمال المستقل مع منع التكرار وإخفاء المصادر عن الصفحات العامة."
+        icon={<BookOpen className="w-5 h-5" />}
+        actions={
+          <AdminButton
+            variant="secondary"
+            size="sm"
+            loading={loading}
+            icon={<RefreshCw className="w-3.5 h-3.5" />}
+            onClick={() => void loadWorks(selectedOwnerId || undefined)}
+          >
+            تحديث
+          </AdminButton>
+        }
+      />
 
       {migrationRequired && (
-        <div className="p-3 border border-amber-500/40 bg-amber-500/10 text-xs text-amber-900 dark:text-amber-200">
-          يتطلب هذا القسم تطبيق <code>supabase/migrations/015_encyclopedia_separation_works_and_discovery_state.sql</code> في Supabase SQL Editor.
-        </div>
+        <AdminNotice
+          tone="warning"
+          description={
+            <>
+              يتطلب هذا القسم تطبيق <code>supabase/migrations/015_encyclopedia_separation_works_and_discovery_state.sql</code> في Supabase SQL Editor.
+            </>
+          }
+        />
       )}
 
-      {error && <div className="p-3 border border-rose-500/35 bg-rose-500/10 text-xs text-rose-800 dark:text-rose-200">{error}</div>}
-      {notice && <div className="p-3 border border-emerald-500/35 bg-emerald-500/10 text-xs text-emerald-800 dark:text-emerald-200">{notice}</div>}
+      {error && <AdminNotice tone="error" description={error} />}
+      {notice && <AdminNotice tone="success" description={notice} />}
 
       {/* Owner selector + auto discover */}
-      <div className="p-4 border border-[var(--border-hairline)] bg-surface space-y-4">
+      <AdminSurface padding="md" className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-          <label className="md:col-span-2 space-y-1">
+          <label className="md:col-span-2 space-y-1.5">
             <span className="text-xs font-semibold text-ink">اختر {ownerLabel}</span>
             <select
               value={selectedOwnerId}
@@ -221,7 +232,7 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
                 setSelectedOwnerId(e.target.value);
                 setDiscovered([]);
               }}
-              className="w-full min-h-[40px] px-3 bg-surface hairline text-xs text-ink"
+              className="admin-select w-full min-h-[40px] px-3 text-xs"
             >
               <option value="">— عرض الكل أو اختر {ownerLabel} للإضافة والاكتشاف —</option>
               {owners.map((o) => (
@@ -231,31 +242,33 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
               ))}
             </select>
           </label>
-          <button
-            type="button"
-            disabled={!selectedOwner || discovering}
+          <AdminButton
+            variant="primary"
+            size="md"
+            loading={discovering}
+            disabled={!selectedOwner}
+            icon={<Search className="w-4 h-4" />}
+            className="min-h-[40px]"
             onClick={() => void handleDiscover()}
-            className="min-h-[40px] px-4 inline-flex items-center justify-center gap-2 bg-accent text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
           >
-            {discovering ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-            <span>اكتشاف الأعمال من المصادر المفتوحة</span>
-          </button>
+            اكتشاف الأعمال من المصادر المفتوحة
+          </AdminButton>
         </div>
 
         {/* Manual Add Form */}
-        <form onSubmit={(e) => void handleAddManual(e)} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 pt-3 border-t border-[var(--border-hairline)]">
+        <form onSubmit={(e) => void handleAddManual(e)} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 pt-3 border-t admin-glass-divider">
           <input
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="عنوان العمل أو الديوان أو الكتاب..."
-            className="md:col-span-4 min-h-[38px] px-3 bg-surface hairline text-xs text-ink"
+            className="admin-input md:col-span-4 min-h-[38px] px-3 text-xs"
             required
           />
           <select
             value={workType}
             onChange={(e) => setWorkType(e.target.value as WorkType)}
-            className="md:col-span-2 min-h-[38px] px-2 bg-surface hairline text-xs text-ink"
+            className="admin-select md:col-span-2 min-h-[38px] px-2.5 text-xs"
           >
             {workTypes.map((wt) => (
               <option key={wt.id} value={wt.id}>{wt.label}</option>
@@ -266,12 +279,12 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
             value={yearInfo}
             onChange={(e) => setYearInfo(e.target.value)}
             placeholder="السنة"
-            className="md:col-span-1 min-h-[38px] px-2 bg-surface hairline text-xs text-ink"
+            className="admin-input md:col-span-1 min-h-[38px] px-2.5 text-xs tabular-nums"
           />
           <select
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="md:col-span-1 min-h-[38px] px-2 bg-surface hairline text-xs text-ink"
+            className="admin-select md:col-span-1 min-h-[38px] px-2 text-xs"
           >
             <option value="ar">عربي</option>
             <option value="en">EN</option>
@@ -282,48 +295,44 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="وصف موجز (اختياري)"
-            className="md:col-span-2 min-h-[38px] px-3 bg-surface hairline text-xs text-ink"
+            className="admin-input md:col-span-2 min-h-[38px] px-3 text-xs"
           />
-          <button
+          <AdminButton
             type="submit"
-            disabled={saving || !selectedOwnerId}
-            className="md:col-span-2 min-h-[38px] px-3 inline-flex items-center justify-center gap-1.5 bg-ink text-surface text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            variant="poetry"
+            size="md"
+            loading={saving}
+            disabled={!selectedOwnerId}
+            icon={<Plus className="w-3.5 h-3.5" />}
+            className="md:col-span-2"
           >
-            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-            <span>إضافة عمل</span>
-          </button>
+            إضافة عمل
+          </AdminButton>
         </form>
-      </div>
+      </AdminSurface>
 
-      {/* Connector Status Badges (Admin Only) */}
+      {/* Connector Status Labels (Admin Only) */}
       {connectors.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] px-1">
           {connectors.map((c) => (
-            <span
+            <AdminStatusLabel
               key={c.id}
-              className={`px-2 py-1 border ${
-                c.status === 'available'
-                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-                  : c.status === 'needs_key'
-                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-                  : 'border-stone-400/35 bg-surface-subtle text-ink-muted'
-              }`}
-            >
-              {c.name}: {c.status === 'available' ? `${c.count ?? 0} نتيجة` : c.status === 'needs_key' ? 'يتطلب مفتاح' : 'غير متاح مؤقتاً'}
-            </span>
+              tone={c.status === 'available' ? 'success' : c.status === 'needs_key' ? 'warning' : 'neutral'}
+              label={`${c.name}: ${c.status === 'available' ? `${c.count ?? 0} نتيجة` : c.status === 'needs_key' ? 'يتطلب مفتاح' : 'غير متاح مؤقتاً'}`}
+            />
           ))}
         </div>
       )}
 
       {/* Discovered Candidates */}
       {discovered.length > 0 && (
-        <div className="border border-[var(--border-hairline)] bg-surface divide-y divide-[var(--border-hairline)]">
-          <div className="px-4 py-2.5 bg-surface-subtle text-xs font-bold text-ink flex items-center gap-2">
+        <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
+          <div className="px-4 py-3 bg-[var(--admin-subtle-bg)] text-xs font-bold text-ink flex items-center gap-2">
             <Globe className="w-4 h-4 text-accent" />
             <span>نتائج الاكتشاف ({discovered.length}) — المصدر ظاهر للإدارة فقط</span>
           </div>
           {discovered.map((c) => (
-            <div key={`${c.sourceId}-${c.normalizedTitle}`} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div key={`${c.sourceId}-${c.normalizedTitle}`} className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--admin-glass-hover)] transition-colors">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <p className="text-sm font-bold text-ink">{c.title}</p>
                 <p className="text-[11px] text-ink-muted">
@@ -337,69 +346,65 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
                   {c.duplicateReason || 'مسجّل مسبقاً'}
                 </span>
               ) : (
-                <button
-                  type="button"
-                  disabled={importingTitle === c.title}
+                <AdminButton
+                  variant="primary"
+                  size="xs"
+                  loading={importingTitle === c.title}
                   onClick={() => void handleImportCandidate(c)}
-                  className="px-3 py-1.5 bg-accent text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
                 >
-                  {importingTitle === c.title ? 'جارٍ الاستيراد...' : 'استيراد كمسودة'}
-                </button>
+                  استيراد كمسودة
+                </AdminButton>
               )}
             </div>
           ))}
-        </div>
+        </AdminSurface>
       )}
 
       {/* Existing Saved Works */}
-      <div className="border border-[var(--border-hairline)] bg-surface divide-y divide-[var(--border-hairline)]">
-        <div className="px-4 py-2.5 bg-surface-subtle text-xs font-bold text-ink">
+      <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
+        <div className="px-4 py-3 bg-[var(--admin-subtle-bg)] text-xs font-bold text-ink">
           الأعمال المسجّلة ({works.length})
         </div>
         {loading ? (
-          <div className="p-8 flex justify-center text-ink-muted"><Loader2 className="w-5 h-5 animate-spin" /></div>
+          <div className="p-8 flex justify-center text-ink-muted"><Loader2 className="w-5 h-5 animate-spin text-accent" /></div>
         ) : works.length === 0 ? (
-          <div className="p-6 text-center text-xs text-ink-muted">لا توجد أعمال مسجّلة ضمن هذا النطاق بعد.</div>
+          <div className="p-8 text-center text-xs text-ink-muted">لا توجد أعمال مسجّلة ضمن هذا النطاق بعد.</div>
         ) : (
           works.map((w) => (
-            <div key={w.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="text-sm font-bold text-ink">{w.title}</p>
+            <div key={w.id} className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--admin-glass-hover)] transition-colors">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-bold text-ink">{w.title}</p>
+                  <AdminStatusLabel
+                    label={w.status === 'published' ? 'منشور' : w.status === 'in_review' ? 'للمراجعة' : 'مسودة'}
+                    tone={articleStatusTone(w.status)}
+                  />
+                </div>
                 <p className="text-[11px] text-ink-muted">
-                  {[
-                    getWorkTypeLabel(w.work_type),
-                    w.year_info,
-                    w.status === 'published' ? 'منشور' : w.status === 'in_review' ? 'للمراجعة' : 'مسودة',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
+                  {[getWorkTypeLabel(w.work_type), w.year_info].filter(Boolean).join(' · ')}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
+              <div className="flex items-center gap-1.5 shrink-0">
+                <AdminButton
+                  variant={w.status === 'published' ? 'warning' : 'success'}
+                  size="xs"
                   onClick={() => void togglePublish(w)}
-                  className={`px-2.5 py-1 text-[11px] font-semibold border cursor-pointer ${
-                    w.status === 'published'
-                      ? 'border-amber-500/35 text-amber-800 dark:text-amber-200'
-                      : 'border-emerald-500/35 text-emerald-800 dark:text-emerald-200'
-                  }`}
                 >
                   {w.status === 'published' ? 'إرجاع لمسودة' : 'نشر'}
-                </button>
-                <button
-                  type="button"
+                </AdminButton>
+                <AdminIconButton
+                  label="حذف العمل"
+                  variant="danger"
+                  size="sm"
                   onClick={() => void handleDelete(w.id)}
-                  className="p-1.5 text-rose-700 hover:bg-rose-500/10 cursor-pointer"
-                  aria-label="حذف العمل"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                  <Trash2 className="w-3.5 h-3.5" />
+                </AdminIconButton>
               </div>
             </div>
           ))
         )}
-      </div>
+      </AdminSurface>
     </div>
   );
 }

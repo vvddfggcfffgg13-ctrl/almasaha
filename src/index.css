@@ -1180,6 +1180,155 @@ button.admin-glass-stat:hover {
   border-color: var(--admin-glass-divider);
 }
 
+/* Unified iOS segmented control track & active thumb */
+.admin-segmented-track {
+  background-color: var(--admin-subtle-bg);
+  border: 1px solid var(--admin-glass-border);
+}
+
+.admin-segmented-active {
+  background-color: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 4px rgba(15, 58, 125, 0.12), 0 0 0 1px rgba(37, 99, 235, 0.08);
+}
+
+.dark .admin-segmented-active {
+  background-color: rgba(30, 58, 102, 0.92);
+  box-shadow: 0 2px 6px rgba(0, 6, 18, 0.45), 0 0 0 1px rgba(125, 175, 245, 0.22);
+}
+
+/* Unified iOS form inputs inside /admin */
+.admin-glass-shell .admin-input,
+.admin-glass-shell .admin-select,
+.admin-glass-shell .admin-textarea,
+.admin-glass-drawer-tokens .admin-input,
+.admin-glass-drawer-tokens .admin-select,
+.admin-glass-drawer-tokens .admin-textarea {
+  background-color: rgba(255, 255, 255, 0.78);
+  border: 1px solid var(--admin-glass-border);
+  border-radius: 0.75rem;
+  color: var(--text-ink);
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.dark .admin-glass-shell .admin-input,
+.dark .admin-glass-shell .admin-select,
+.dark .admin-glass-shell .admin-textarea,
+.dark .admin-glass-drawer-tokens .admin-input,
+.dark .admin-glass-drawer-tokens .admin-select,
+.dark .admin-glass-drawer-tokens .admin-textarea {
+  background-color: rgba(11, 25, 48, 0.78);
+  border-color: var(--admin-glass-border);
+  color: var(--text-ink);
+}
+
+.admin-glass-shell .admin-input:focus,
+.admin-glass-shell .admin-select:focus,
+.admin-glass-shell .admin-textarea:focus,
+.admin-glass-drawer-tokens .admin-input:focus,
+.admin-glass-drawer-tokens .admin-select:focus,
+.admin-glass-drawer-tokens .admin-textarea:focus {
+  border-color: var(--brand-accent);
+  box-shadow: 0 0 0 3px var(--brand-accent-soft);
+}
+
+/* Clean tabular styling for all admin data tables */
+.admin-glass-shell table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-glass-shell table th {
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.admin-glass-shell table tbody tr {
+  transition: background-color 140ms ease;
+}
+
+.admin-glass-shell table tbody tr:hover {
+  background-color: var(--admin-glass-hover);
+}
+
+/* Consistent smooth scrollbar inside desktop admin sidebar */
+.admin-glass-sidebar::-webkit-scrollbar {
+  width: 5px;
+}
+
+.admin-glass-sidebar::-webkit-scrollbar-thumb {
+  background-color: var(--admin-glass-border-strong);
+  border-radius: 9999px;
+}
+
+/* Soften legacy sharp rectangular panels/buttons strictly inside /admin for iOS cohesion */
+.admin-glass-shell :is(section, form, article, div)[class*="border-line"][class*="bg-surface"],
+.admin-glass-shell :is(section, form, article, div)[class*="border-[var(--border-hairline)]"][class*="bg-surface"] {
+  border-color: var(--admin-glass-border);
+  border-radius: 1rem;
+}
+
+.admin-glass-shell :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.rounded-full) {
+  border-radius: 0.75rem;
+}
+
+.admin-glass-shell button:not(.rounded-full):not(.rounded-none):not([role="tab"]) {
+  border-radius: 0.75rem;
+}
+
+/* Keep light-only pastel alerts readable inside dark admin mode without inverting CTAs */
+.dark .admin-glass-shell .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.28);
+}
+
+.dark .admin-glass-shell .bg-sky-50 {
+  background-color: rgba(14, 165, 233, 0.14);
+  color: #bae6fd;
+  border-color: rgba(14, 165, 233, 0.28);
+}
+
+.dark .admin-glass-shell .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.14);
+  color: #a7f3d0;
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.dark .admin-glass-shell .bg-rose-50 {
+  background-color: rgba(244, 63, 94, 0.14);
+  color: #fecdd3;
+  border-color: rgba(244, 63, 94, 0.28);
+}
+
+.dark .admin-glass-shell .bg-indigo-50 {
+  background-color: rgba(99, 102, 241, 0.15);
+  color: #c7d2fe;
+  border-color: rgba(99, 102, 241, 0.28);
+}
+
+.dark .admin-glass-shell .text-amber-950,
+.dark .admin-glass-shell .text-amber-900 {
+  color: #fde68a;
+}
+
+.dark .admin-glass-shell .text-sky-950,
+.dark .admin-glass-shell .text-sky-900 {
+  color: #bae6fd;
+}
+
+.dark .admin-glass-shell .text-emerald-950,
+.dark .admin-glass-shell .text-emerald-900 {
+  color: #a7f3d0;
+}
+
+.dark .admin-glass-shell .text-rose-950,
+.dark .admin-glass-shell .text-rose-900 {
+  color: #fecdd3;
+}
+
 @keyframes adminDrawerIn {
   from {
     opacity: 0;
@@ -1203,4 +1352,5 @@ button.admin-glass-stat:hover {
     transform: none;
   }
 }
+
 

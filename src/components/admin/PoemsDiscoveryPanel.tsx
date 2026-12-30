@@ -2,6 +2,13 @@ import { useState } from 'react';
 import { CheckCircle2, Feather, Loader2, Search } from 'lucide-react';
 import type { DiscoveredPoemCandidate, SourceConnectorHealth } from '../../lib/encyclopediaConfig';
 import { discoverPoemsApi, importPoemCandidateApi } from '../../services/encyclopediaService';
+import {
+  AdminButton,
+  AdminNotice,
+  AdminPageHeader,
+  AdminStatusLabel,
+  AdminSurface,
+} from './ui/AdminUI';
 
 interface PoetOption {
   id: string;
@@ -87,26 +94,22 @@ export function PoemsDiscoveryPanel({ poets }: PoemsDiscoveryPanelProps) {
 
   return (
     <div className="space-y-5" dir="rtl">
-      <div>
-        <h3 className="font-display text-lg font-bold text-ink flex items-center gap-2">
-          <Feather className="w-5 h-5 text-accent" />
-          <span>اكتشاف واستيراد القصائد (مرتبطة بالشعراء فقط)</span>
-        </h3>
-        <p className="text-xs text-ink-muted">
-          يبحث بالتوازي في ويكي مصدر العربية والإنجليزية وPoetryDB وأرشيف الإنترنت. يُحفظ النص الكامل فقط عند توفره قانونياً ضمن الملكية العامة، وإلا يُسجّل العنصر بحالة «للمراجعة» دون اختلاق أي أبيات.
-        </p>
-      </div>
+      <AdminPageHeader
+        title="اكتشاف واستيراد القصائد (مرتبطة بالشعراء فقط)"
+        description="يبحث بالتوازي في ويكي مصدر العربية والإنجليزية وPoetryDB وأرشيف الإنترنت. يُحفظ النص الكامل فقط عند توفره قانونياً ضمن الملكية العامة، وإلا يُسجّل العنصر بحالة «للمراجعة» دون اختلاق أي أبيات."
+        icon={<Feather className="w-5 h-5" />}
+      />
 
-      {error && <div className="p-3 border border-rose-500/35 bg-rose-500/10 text-xs text-rose-800 dark:text-rose-200">{error}</div>}
-      {notice && <div className="p-3 border border-emerald-500/35 bg-emerald-500/10 text-xs text-emerald-800 dark:text-emerald-200">{notice}</div>}
+      {error && <AdminNotice tone="error" description={error} />}
+      {notice && <AdminNotice tone="success" description={notice} />}
 
-      <form onSubmit={(e) => void handleSearch(e)} className="p-4 border border-[var(--border-hairline)] bg-surface grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-        <label className="md:col-span-4 space-y-1">
+      <form onSubmit={(e) => void handleSearch(e)} className="admin-glass-panel p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+        <label className="md:col-span-4 space-y-1.5">
           <span className="text-xs font-semibold text-ink">اختر الشاعر المسجّل</span>
           <select
             value={selectedPoetId}
             onChange={(e) => setSelectedPoetId(e.target.value)}
-            className="w-full min-h-[40px] px-3 bg-surface hairline text-xs text-ink"
+            className="admin-select w-full min-h-[40px] px-3 text-xs"
           >
             <option value="">— اختر شاعراً للربط المباشر —</option>
             {poets.map((p) => (
@@ -116,32 +119,32 @@ export function PoemsDiscoveryPanel({ poets }: PoemsDiscoveryPanelProps) {
             ))}
           </select>
         </label>
-        <label className="md:col-span-2 space-y-1">
+        <label className="md:col-span-2 space-y-1.5">
           <span className="text-xs font-semibold text-ink">أو اسم حر للبحث</span>
           <input
             type="text"
             value={customPoetName}
             onChange={(e) => setCustomPoetName(e.target.value)}
             placeholder="مثل: المتنبي"
-            className="w-full min-h-[40px] px-3 bg-surface hairline text-xs text-ink"
+            className="admin-input w-full min-h-[40px] px-3 text-xs"
           />
         </label>
-        <label className="md:col-span-2 space-y-1">
+        <label className="md:col-span-2 space-y-1.5">
           <span className="text-xs font-semibold text-ink">عنوان قصيدة</span>
           <input
             type="text"
             value={poemTitle}
             onChange={(e) => setPoemTitle(e.target.value)}
             placeholder="اختياري..."
-            className="w-full min-h-[40px] px-3 bg-surface hairline text-xs text-ink"
+            className="admin-input w-full min-h-[40px] px-3 text-xs"
           />
         </label>
-        <label className="md:col-span-2 space-y-1">
+        <label className="md:col-span-2 space-y-1.5">
           <span className="text-xs font-semibold text-ink">النوع</span>
           <select
             value={poetryStyle}
             onChange={(e) => setPoetryStyle(e.target.value as 'all' | 'fusha' | 'popular_iraqi' | 'global')}
-            className="w-full min-h-[40px] px-2 bg-surface hairline text-xs text-ink"
+            className="admin-select w-full min-h-[40px] px-2.5 text-xs"
           >
             <option value="all">الكل</option>
             <option value="fusha">فصحى</option>
@@ -149,39 +152,36 @@ export function PoemsDiscoveryPanel({ poets }: PoemsDiscoveryPanelProps) {
             <option value="global">عالمي</option>
           </select>
         </label>
-        <button
+        <AdminButton
           type="submit"
-          disabled={searching}
-          className="md:col-span-2 min-h-[40px] px-3 inline-flex items-center justify-center gap-1.5 bg-accent text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+          variant="primary"
+          size="md"
+          loading={searching}
+          icon={<Search className="w-4 h-4" />}
+          className="md:col-span-2 min-h-[40px]"
         >
-          {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-          <span>بحث</span>
-        </button>
+          بحث
+        </AdminButton>
       </form>
 
       {connectors.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] px-1">
           {connectors.map((c) => (
-            <span
+            <AdminStatusLabel
               key={c.id}
-              className={`px-2 py-1 border ${
-                c.status === 'available'
-                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-                  : 'border-stone-400/35 bg-surface-subtle text-ink-muted'
-              }`}
-            >
-              {c.name}: {c.status === 'available' ? `${c.count ?? 0} نتيجة` : 'غير متاح مؤقتاً'}
-            </span>
+              tone={c.status === 'available' ? 'success' : 'neutral'}
+              label={`${c.name}: ${c.status === 'available' ? `${c.count ?? 0} نتيجة` : 'غير متاح مؤقتاً'}`}
+            />
           ))}
         </div>
       )}
 
       {poems.length > 0 && (
-        <div className="border border-[var(--border-hairline)] bg-surface divide-y divide-[var(--border-hairline)]">
+        <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
           {poems.map((p) => {
             const key = p.externalRef || p.normalizedTitle;
             return (
-              <div key={key} className="p-4 space-y-2">
+              <div key={key} className="p-4 space-y-2 hover:bg-[var(--admin-glass-hover)] transition-colors">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
                     <h4 className="font-display text-base font-bold text-ink">{p.title}</h4>
@@ -203,21 +203,26 @@ export function PoemsDiscoveryPanel({ poets }: PoemsDiscoveryPanelProps) {
                       {p.duplicateReason || 'مسجّلة مسبقاً'}
                     </span>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={!selectedPoet || importingRef === key}
+                    <AdminButton
+                      variant={p.hasFullText ? 'primary' : 'warning'}
+                      size="xs"
+                      loading={importingRef === key}
+                      disabled={!selectedPoet}
                       onClick={() => void handleImport(p)}
-                      className="px-3 py-1.5 bg-accent text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
                     >
-                      {importingRef === key ? 'جارٍ الحفظ...' : p.hasFullText ? 'استيراد كمسودة' : 'إضافة للمراجعة'}
-                    </button>
+                      {p.hasFullText ? 'استيراد كمسودة' : 'إضافة للمراجعة'}
+                    </AdminButton>
                   )}
                 </div>
-                {p.excerpt && <p className="text-xs text-ink-secondary line-clamp-2 whitespace-pre-line">{p.excerpt}</p>}
+                {p.excerpt && (
+                  <p className="text-xs text-ink-secondary font-display line-clamp-2 whitespace-pre-line leading-relaxed">
+                    {p.excerpt}
+                  </p>
+                )}
               </div>
             );
           })}
-        </div>
+        </AdminSurface>
       )}
     </div>
   );

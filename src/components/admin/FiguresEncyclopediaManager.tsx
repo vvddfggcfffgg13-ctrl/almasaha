@@ -49,6 +49,19 @@ import { computeFigureCompleteness } from '../../lib/profileCompleteness';
 import { DomainJobsPanel } from './DomainJobsPanel';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
 import { WorksManagerPanel } from './WorksManagerPanel';
+import {
+  AdminAvatar,
+  AdminButton,
+  AdminCompletenessBar,
+  AdminIconButton,
+  AdminNotice,
+  AdminPageHeader,
+  AdminSegmentedControl,
+  AdminStatCard,
+  AdminStatusLabel,
+  AdminSurface,
+  articleStatusTone,
+} from './ui/AdminUI';
 
 type SubTab = 'list' | 'discover' | 'search' | 'works' | 'jobs' | 'portraits' | 'form';
 
@@ -495,106 +508,83 @@ export function FiguresEncyclopediaManager() {
   };
 
   return (
-    <div className="space-y-6" dir="rtl">
+    <div className="space-y-5" dir="rtl">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
-        <div>
-          <h2 className="font-display text-2xl font-bold text-ink">موسوعة الشخصيات المستقلة</h2>
-          <p className="text-xs text-ink-muted mt-1 leading-relaxed">
-            إدارة المفكرين والفلاسفة والعلماء والمؤرخين والفنانين والسياسيين فقط (مع استبعاد الشعراء بالكامل)، وإدارة أعمالهم ومهامهم وصورهم بشكل مستقل تماماً.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            className="ios-tap h-9 px-3 bg-surface hairline text-xs font-semibold text-ink hover:border-accent inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>تحديث</span>
-          </button>
-          <Link
-            to="/figures"
-            className="ios-tap h-9 px-3 bg-surface hairline text-xs font-semibold text-accent hover:border-accent inline-flex items-center gap-1.5"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>عرض موسوعة الشخصيات</span>
-          </Link>
-        </div>
-      </div>
+      <AdminPageHeader
+        title="موسوعة الشخصيات المستقلة"
+        description="إدارة المفكرين والفلاسفة والعلماء والمؤرخين والفنانين والسياسيين فقط (مع استبعاد الشعراء بالكامل)، وإدارة أعمالهم ومهامهم وصورهم بشكل مستقل تماماً."
+        icon={<UserRound className="w-5 h-5" />}
+        actions={
+          <>
+            <AdminButton
+              variant="secondary"
+              size="sm"
+              loading={loading}
+              icon={<RefreshCw className="w-3.5 h-3.5" />}
+              onClick={() => void loadAll()}
+            >
+              تحديث
+            </AdminButton>
+            <Link
+              to="/figures"
+              className="ios-tap h-8 px-3 rounded-xl admin-glass-subtle-btn text-xs font-semibold text-accent inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>عرض الموسوعة</span>
+            </Link>
+          </>
+        }
+      />
 
       {/* Schema Warning Banner */}
       {schema && !schema.ready && (
-        <div className="p-3.5 border border-amber-400/50 bg-amber-500/10 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2.5 leading-relaxed">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-bold">{schema.messageAr}</p>
-            <p className="text-[11px] opacity-85 mt-0.5">
+        <AdminNotice
+          tone="warning"
+          title={schema.messageAr}
+          description={
+            <>
               يمكن تجربة الاكتشاف والبحث الحي مباشرة؛ وللحفظ الدائم والأعمال المستقلة يرجى تطبيق ترحيلات قاعدة البيانات{' '}
               <code dir="ltr">014</code> ثم <code dir="ltr">015</code> في Supabase SQL Editor.
-            </p>
-          </div>
-        </div>
+            </>
+          }
+        />
       )}
 
       {/* Figures-ONLY Stats Panel */}
       {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
-          {[
-            { label: 'إجمالي الشخصيات', value: stats.totalFigures },
-            { label: 'شخصيات عراقية', value: stats.iraqiFigures },
-            { label: 'شخصيات عربية', value: stats.arabFigures },
-            { label: 'شخصيات عالمية', value: stats.globalFigures },
-            { label: 'منشورة', value: stats.publishedFigures },
-            { label: 'مسودات ومراجعة', value: stats.draftFigures + stats.reviewFigures },
-            { label: 'أعمال ومؤلفات', value: stats.figureWorksTotal },
-            { label: 'بلا صورة', value: stats.missingImages },
-            { label: 'صور تحتاج مراجعة', value: stats.imagesNeedingReview },
-            { label: 'تكرارات محتملة', value: stats.duplicatesDetected },
-            { label: 'مهام فاشلة', value: stats.failedJobs },
-          ].map((s) => (
-            <div key={s.label} className="p-2.5 bg-surface hairline space-y-0.5">
-              <p className="text-[10px] text-ink-muted leading-tight">{s.label}</p>
-              <p className="text-base font-bold text-ink tabular-nums">{s.value}</p>
-            </div>
-          ))}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <AdminStatCard label="إجمالي الشخصيات" value={stats.totalFigures} />
+          <AdminStatCard label="عراقية / عربية" value={`${stats.iraqiFigures} / ${stats.arabFigures}`} />
+          <AdminStatCard label="شخصيات عالمية" value={stats.globalFigures} />
+          <AdminStatCard label="منشورة" value={stats.publishedFigures} tone="success" />
+          <AdminStatCard label="مسودات ومراجعة" value={stats.draftFigures + stats.reviewFigures} tone="warning" />
+          <AdminStatCard label="أعمال ومؤلفات" value={stats.figureWorksTotal} tone="accent" />
         </div>
       )}
 
       {/* Sub-tabs */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border-hairline)]">
-        {[
-          { id: 'list' as const, label: 'إدارة الشخصيات' },
-          { id: 'discover' as const, label: 'اكتشاف واستيراد الشخصيات' },
-          { id: 'search' as const, label: 'بحث يدوي عن شخصية' },
-          { id: 'works' as const, label: 'أعمال ومؤلفات الشخصيات' },
-          { id: 'jobs' as const, label: 'سجل مهام الشخصيات' },
-          { id: 'portraits' as const, label: 'فحص وإصلاح صور الشخصيات' },
-          { id: 'form' as const, label: editingId ? 'تعديل شخصية' : 'إضافة شخصية يدوياً' },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => {
-              if (t.id === 'form' && subTab !== 'form') resetForm();
-              setSubTab(t.id);
-            }}
-            className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-              subTab === t.id
-                ? 'border-accent text-accent'
-                : 'border-transparent text-ink-secondary hover:text-ink'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <AdminSegmentedControl
+        ariaLabel="أقسام موسوعة الشخصيات"
+        value={subTab}
+        onChange={(next) => {
+          if (next === 'form' && subTab !== 'form') resetForm();
+          setSubTab(next);
+        }}
+        options={[
+          { id: 'list', label: 'إدارة الشخصيات', count: figures.length },
+          { id: 'discover', label: 'اكتشاف الشخصيات' },
+          { id: 'search', label: 'بحث يدوي' },
+          { id: 'works', label: 'الأعمال والمؤلفات' },
+          { id: 'jobs', label: 'سجل المهام' },
+          { id: 'portraits', label: 'فحص الصور' },
+          { id: 'form', label: editingId ? 'تعديل شخصية' : 'إضافة شخصية' },
+        ]}
+      />
 
       {/* TAB 1: LIST */}
       {subTab === 'list' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <AdminSurface padding="sm" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
             <label className="relative lg:col-span-2 block">
               <Search className="w-4 h-4 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -602,13 +592,13 @@ export function FiguresEncyclopediaManager() {
                 value={filterQ}
                 onChange={(e) => setFilterQ(e.target.value)}
                 placeholder="بحث بالاسم أو المجال أو الجنسية..."
-                className="w-full min-h-[38px] pr-9 pl-3 bg-surface hairline text-xs text-ink"
+                className="admin-input w-full min-h-[38px] pr-9 pl-3 text-xs"
               />
             </label>
             <select
               value={filterScope}
               onChange={(e) => setFilterScope(e.target.value as 'all' | FigureOriginScope)}
-              className="min-h-[38px] px-2.5 bg-surface hairline text-xs text-ink"
+              className="admin-select min-h-[38px] px-2.5 text-xs"
             >
               <option value="all">كل النطاقات</option>
               {FIGURE_ORIGIN_SCOPES.map((s) => (
@@ -618,7 +608,7 @@ export function FiguresEncyclopediaManager() {
             <select
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value as 'all' | FigureCategoryId)}
-              className="min-h-[38px] px-2.5 bg-surface hairline text-xs text-ink"
+              className="admin-select min-h-[38px] px-2.5 text-xs"
             >
               <option value="all">كل المجالات</option>
               {FIGURE_NON_POET_CATEGORIES.map((c) => (
@@ -628,7 +618,7 @@ export function FiguresEncyclopediaManager() {
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value as 'all' | PoetStatus)}
-              className="min-h-[38px] px-2.5 bg-surface hairline text-xs text-ink"
+              className="admin-select min-h-[38px] px-2.5 text-xs"
             >
               <option value="all">كل الحالات</option>
               <option value="draft">مسودة</option>
@@ -639,32 +629,30 @@ export function FiguresEncyclopediaManager() {
             <select
               value={filterQuality}
               onChange={(e) => setFilterQuality(e.target.value as 'all' | 'complete' | 'incomplete' | 'needs_review')}
-              className="min-h-[38px] px-2.5 bg-surface hairline text-xs text-ink sm:col-span-2 lg:col-span-5"
+              className="admin-select min-h-[38px] px-2.5 text-xs"
             >
-              <option value="all">كل مستويات الاكتمال والمراجعة</option>
-              <option value="complete">ملفات مكتملة (75% فأكثر)</option>
-              <option value="incomplete">ملفات ناقصة تحتاج استكمالاً</option>
-              <option value="needs_review">تحتاج مراجعة التصنيف أو في القسم الاحتياطي</option>
+              <option value="all">كل مستويات الاكتمال</option>
+              <option value="complete">مكتملة (75%+)</option>
+              <option value="incomplete">ناقصة</option>
+              <option value="needs_review">تحتاج مراجعة</option>
             </select>
-          </div>
+          </AdminSurface>
 
           {loading ? (
-            <div className="py-12 flex items-center justify-center gap-2 text-xs text-ink-muted">
+            <AdminSurface padding="lg" className="flex items-center justify-center gap-2 text-xs text-ink-muted">
               <Loader2 className="w-4 h-4 animate-spin text-accent" />
               <span>جارٍ تحميل السجل...</span>
-            </div>
+            </AdminSurface>
           ) : loadError ? (
-            <div className="p-4 bg-rose-500/10 border border-rose-500/25 text-xs text-rose-800 dark:text-rose-200">
-              {loadError}
-            </div>
+            <AdminNotice tone="error" description={loadError} />
           ) : filteredFigures.length === 0 ? (
-            <div className="py-12 text-center border border-[var(--border-hairline)] bg-surface space-y-2">
+            <AdminSurface padding="lg" className="text-center space-y-2">
               <UserRound className="w-7 h-7 mx-auto text-ink-muted opacity-50" />
               <p className="text-sm font-bold text-ink">لا توجد شخصيات مسجّلة مطابقة للبحث</p>
-              <p className="text-xs text-ink-muted">استخدم «اكتشاف واستيراد الشخصيات» أو «بحث يدوي عن شخصية» أو «إضافة شخصية يدوياً».</p>
-            </div>
+              <p className="text-xs text-ink-muted">استخدم «اكتشاف الشخصيات» أو «بحث يدوي» أو «إضافة شخصية».</p>
+            </AdminSurface>
           ) : (
-            <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
+            <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
               {filteredFigures.map((f) => {
                 const pMeta = PORTRAIT_STATUS_META[f.portrait_status || (f.avatar_url ? 'existing' : 'not_found')];
                 const nonPoetLabels = (f.categories || [])
@@ -672,136 +660,118 @@ export function FiguresEncyclopediaManager() {
                   .map(getFigureCategoryLabel)
                   .slice(0, 2)
                   .join('، ');
+                const comp = computeFigureCompleteness(f as unknown as Record<string, unknown>, (f.works || []).length);
+                const score = typeof f.completeness_score === 'number' && f.completeness_score > 0 ? f.completeness_score : comp.score;
+                const missing = Array.isArray(f.missing_fields) && f.missing_fields.length > 0 ? f.missing_fields : comp.missingFields;
+                const statusLabel =
+                  f.status === 'published'
+                    ? 'منشور'
+                    : f.status === 'in_review'
+                    ? 'قيد المراجعة'
+                    : f.status === 'archived'
+                    ? 'مؤرشف'
+                    : 'مسودة';
                 return (
-                  <div key={f.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      {f.avatar_url ? (
-                        <img
-                          src={f.avatar_url}
-                          alt={f.full_name}
-                          referrerPolicy="no-referrer"
-                          className="w-11 h-11 rounded-full object-cover hairline shrink-0 bg-surface-subtle"
-                        />
-                      ) : (
-                        <div className="w-11 h-11 rounded-full bg-surface-subtle hairline flex items-center justify-center shrink-0 text-ink-muted">
-                          <UserRound className="w-5 h-5" />
-                        </div>
-                      )}
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-bold text-ink truncate">{f.full_name}</h3>
-                          <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-surface-subtle hairline text-ink-secondary">
+                  <div
+                    key={f.id}
+                    className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[var(--admin-glass-hover)] transition-colors"
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                      <AdminAvatar src={f.avatar_url} name={f.full_name} size="lg" shape="circle" />
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <h3 className="text-sm sm:text-[15px] font-bold text-ink truncate">{f.full_name}</h3>
+                          <AdminStatusLabel label={statusLabel} tone={articleStatusTone(f.status)} />
+                          <span className="text-[11px] font-medium text-ink-muted">
                             {getFigureScopeLabel(f.origin_scope)}
                           </span>
-                          <span className={`px-1.5 py-0.5 text-[10px] font-semibold ${pMeta.toneClass}`}>
-                            {pMeta.label}
+                          <span className="text-[11px] font-medium text-ink-muted">
+                            · {pMeta.label}
                           </span>
                         </div>
-                        <p className="text-[11px] text-ink-muted truncate">
+                        <p className="text-xs text-ink-muted truncate">
                           {[
                             f.primary_category ? getMainCategoryLabel(f.primary_category) : nonPoetLabels,
                             f.primary_role,
                             f.nationality,
-                            f.status === 'published'
-                              ? 'منشور'
-                              : f.status === 'in_review'
-                              ? 'قيد المراجعة'
-                              : f.status === 'archived'
-                              ? 'مؤرشف'
-                              : 'مسودة',
+                            f.birth_info || f.death_info ? `${f.birth_info || '؟'} – ${f.death_info || '؟'}` : '',
+                            Array.isArray(f.works) && f.works.length > 0 ? `${f.works.length} عمل` : '',
                           ]
                             .filter(Boolean)
                             .join(' · ')}
                         </p>
-                        {(() => {
-                          const comp = computeFigureCompleteness(f as unknown as Record<string, unknown>, (f.works || []).length);
-                          const score = typeof f.completeness_score === 'number' && f.completeness_score > 0 ? f.completeness_score : comp.score;
-                          const missing = Array.isArray(f.missing_fields) && f.missing_fields.length > 0 ? f.missing_fields : comp.missingFields;
-                          return (
-                            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px]">
-                              <span
-                                className={`font-semibold tabular-nums ${
-                                  score >= 75 ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'
-                                }`}
-                              >
-                                الاكتمال: {score}%
-                              </span>
-                              {missing.length > 0 && (
-                                <span className="text-ink-muted truncate max-w-xs" title={missing.join('، ')}>
-                                  ناقص: {missing.slice(0, 3).join('، ')}{missing.length > 3 ? ` (+${missing.length - 3})` : ''}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })()}
+                        <AdminCompletenessBar score={score} missingFields={missing} compact />
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
+                      <AdminButton
+                        variant="soft"
+                        size="xs"
+                        loading={enrichBusyKey === `${f.id}:missing_only`}
                         disabled={Boolean(enrichBusyKey)}
                         onClick={() => void handleEnrichFigure(f, 'missing_only')}
-                        className="h-8 px-2.5 text-[11px] font-semibold hairline bg-surface text-accent hover:border-accent cursor-pointer disabled:opacity-50"
                         title="استكمال المعلومات والأعمال الناقصة دون حذف الموجود"
                       >
-                        {enrichBusyKey === `${f.id}:missing_only` ? 'جارٍ...' : 'استكمال النواقص'}
-                      </button>
-                      <button
-                        type="button"
+                        استكمال النواقص
+                      </AdminButton>
+                      <AdminButton
+                        variant="secondary"
+                        size="xs"
+                        loading={enrichBusyKey === `${f.id}:works`}
                         disabled={Boolean(enrichBusyKey)}
                         onClick={() => void handleEnrichFigure(f, 'works')}
-                        className="h-8 px-2.5 text-[11px] font-semibold hairline bg-surface text-ink hover:border-accent cursor-pointer disabled:opacity-50"
                       >
-                        {enrichBusyKey === `${f.id}:works` ? 'جارٍ...' : 'الأعمال'}
-                      </button>
+                        الأعمال
+                      </AdminButton>
                       {(f.classification_status === 'needs_review' || f.classification_status === 'misc_fallback' || f.primary_category === 'misc') && (
-                        <button
-                          type="button"
+                        <AdminButton
+                          variant="warning"
+                          size="xs"
+                          loading={enrichBusyKey === `${f.id}:review`}
                           disabled={Boolean(enrichBusyKey)}
                           onClick={() => void handleApproveReview(f)}
-                          className="h-8 px-2.5 text-[11px] font-semibold hairline bg-amber-500/10 text-amber-800 dark:text-amber-200 border-amber-500/35 cursor-pointer disabled:opacity-50"
                         >
                           اعتماد التصنيف
-                        </button>
+                        </AdminButton>
                       )}
                       {f.status !== 'published' ? (
-                        <button
-                          type="button"
+                        <AdminButton
+                          variant="success"
+                          size="xs"
                           onClick={() => void handleToggleStatus(f, 'published')}
-                          className="h-8 px-2.5 text-[11px] font-bold bg-emerald-600 text-white cursor-pointer"
                         >
                           نشر
-                        </button>
+                        </AdminButton>
                       ) : (
-                        <button
-                          type="button"
+                        <AdminButton
+                          variant="warning"
+                          size="xs"
                           onClick={() => void handleToggleStatus(f, 'draft')}
-                          className="h-8 px-2.5 text-[11px] font-semibold hairline bg-surface-subtle text-ink cursor-pointer"
                         >
                           إلغاء النشر
-                        </button>
+                        </AdminButton>
                       )}
-                      <button
-                        type="button"
+                      <AdminButton
+                        variant="secondary"
+                        size="xs"
                         onClick={() => openEdit(f)}
-                        className="h-8 px-2.5 text-[11px] font-semibold hairline bg-surface text-ink hover:border-accent cursor-pointer"
                       >
                         تعديل
-                      </button>
-                      <button
-                        type="button"
+                      </AdminButton>
+                      <AdminIconButton
+                        label={`حذف ${f.full_name}`}
+                        variant="danger"
+                        size="sm"
                         onClick={() => void handleDelete(f)}
-                        className="h-8 px-2 text-rose-600 hover:bg-rose-500/10 hairline cursor-pointer"
-                        title="حذف"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </AdminIconButton>
                     </div>
                   </div>
                 );
               })}
-            </div>
+            </AdminSurface>
           )}
         </div>
       )}
@@ -809,7 +779,7 @@ export function FiguresEncyclopediaManager() {
       {/* TAB 2: FIGURES-ONLY DISCOVERY */}
       {subTab === 'discover' && (
         <div className="space-y-5">
-          <div className="p-4 bg-surface hairline space-y-4">
+          <AdminSurface padding="md" className="space-y-4">
             <div className="space-y-1">
               <h3 className="text-sm font-bold text-ink flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-accent" />
@@ -922,14 +892,14 @@ export function FiguresEncyclopediaManager() {
                 ))}
               </div>
             )}
-          </div>
+          </AdminSurface>
 
           {discCandidates.length > 0 && (
-            <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
+            <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
               {discCandidates.map((c) => {
                 const isImporting = importingRef === c.sourceRef;
                 return (
-                  <div key={c.sourceRef} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div key={c.sourceRef} className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--admin-glass-hover)] transition-colors">
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <p className="text-sm font-bold text-ink">
                         {c.fullName}{' '}
@@ -962,7 +932,7 @@ export function FiguresEncyclopediaManager() {
                   </div>
                 );
               })}
-            </div>
+            </AdminSurface>
           )}
         </div>
       )}
@@ -1074,7 +1044,7 @@ export function FiguresEncyclopediaManager() {
 
       {/* TAB 7: MANUAL CREATE / EDIT */}
       {subTab === 'form' && (
-        <form onSubmit={handleSaveForm} className="p-5 bg-surface hairline space-y-5">
+        <form onSubmit={handleSaveForm} className="admin-glass-panel p-5 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="text-xs font-semibold text-ink-muted">الاسم العربي الكامل *</label>

@@ -65,6 +65,19 @@ import { PortraitAutoFinder } from './PortraitAutoFinder';
 import { WorksManagerPanel } from './WorksManagerPanel';
 import { PoemsDiscoveryPanel } from './PoemsDiscoveryPanel';
 import { DomainJobsPanel } from './DomainJobsPanel';
+import {
+  AdminAvatar,
+  AdminButton,
+  AdminCompletenessBar,
+  AdminIconButton,
+  AdminNotice,
+  AdminPageHeader,
+  AdminSegmentedControl,
+  AdminStatCard,
+  AdminStatusLabel,
+  AdminSurface,
+  articleStatusTone,
+} from './ui/AdminUI';
 
 const STATUS_LABELS: Record<PoetStatus, string> = {
   draft: 'مسودة',
@@ -498,149 +511,126 @@ export const PoetsManager: React.FC = () => {
   return (
     <div className="space-y-5" dir="rtl">
       {/* Header */}
-      <div className="ios-card p-5 flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="text-lg font-bold text-ink flex items-center gap-2">
-            <Feather className="w-5 h-5 text-accent" />
-            <span>موسوعة الشعراء المستقلة</span>
-          </h2>
-          <p className="text-xs text-ink-muted leading-relaxed">
-            مستقلة تماماً عن قسم الشخصيات (`iraqi-arab-figures`) وعن حسابات الكتّاب المسجلين. جميع الشعراء المستوردون يدخلون بحالة مسودة للمراجعة التحريرية والحقوقية قبل النشر.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link
-            to="/poets"
-            target="_blank"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent"
-          >
-            <span>معاينة الموسوعة</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </Link>
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>تحديث</span>
-          </button>
-        </div>
-      </div>
+      <AdminPageHeader
+        title="موسوعة الشعراء المستقلة"
+        description="مستقلة تماماً عن قسم الشخصيات وعن حسابات الكتّاب المسجلين. جميع الشعراء المستوردون يدخلون بحالة مسودة للمراجعة التحريرية والحقوقية قبل النشر."
+        icon={<Feather className="w-5 h-5" />}
+        actions={
+          <>
+            <Link
+              to="/poets"
+              target="_blank"
+              className="ios-tap h-8 px-3 rounded-xl admin-glass-subtle-btn text-xs font-semibold text-accent inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <span>معاينة الموسوعة</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </Link>
+            <AdminButton
+              variant="secondary"
+              size="sm"
+              loading={loading}
+              icon={<RefreshCw className="w-3.5 h-3.5" />}
+              onClick={() => void loadAll()}
+            >
+              تحديث
+            </AdminButton>
+          </>
+        }
+      />
 
       {(migrationRequired || (schemaDiag && !schemaDiag.ready)) && (
-        <div className="p-4 border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/25 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
-          <p className="font-bold flex items-center gap-1.5">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>مخطط موسوعة الشعراء في قاعدة البيانات غير مكتمل بعد</span>
-          </p>
-          <p className="leading-relaxed">
-            {schemaDiag?.messageAr ||
-              'يرجى تطبيق ملف الترحيل الإضافي الآمن supabase/migrations/013_poets_encyclopedia.sql في Supabase SQL Editor لتفعيل الحفظ الفعلي ودفعات الاستيراد.'}
-          </p>
-          {schemaDiag && (schemaDiag.missingTables.length > 0 || schemaDiag.missingColumns.length > 0) && (
-            <div className="text-[11px] font-mono space-y-0.5 pt-1">
-              {schemaDiag.missingTables.length > 0 && (
-                <div>جداول مفقودة: {schemaDiag.missingTables.join(' , ')}</div>
-              )}
-              {schemaDiag.missingColumns.length > 0 && (
-                <div>أعمدة مفقودة: {schemaDiag.missingColumns.join(' , ')}</div>
+        <AdminNotice
+          tone="warning"
+          title="مخطط موسوعة الشعراء في قاعدة البيانات غير مكتمل بعد"
+          description={
+            <div className="space-y-1">
+              <p>
+                {schemaDiag?.messageAr ||
+                  'يرجى تطبيق ملف الترحيل الإضافي الآمن supabase/migrations/013_poets_encyclopedia.sql في Supabase SQL Editor لتفعيل الحفظ الفعلي ودفعات الاستيراد.'}
+              </p>
+              {schemaDiag && (schemaDiag.missingTables.length > 0 || schemaDiag.missingColumns.length > 0) && (
+                <div className="text-[11px] font-mono space-y-0.5 pt-1">
+                  {schemaDiag.missingTables.length > 0 && (
+                    <div>جداول مفقودة: {schemaDiag.missingTables.join(' , ')}</div>
+                  )}
+                  {schemaDiag.missingColumns.length > 0 && (
+                    <div>أعمدة مفقودة: {schemaDiag.missingColumns.join(' , ')}</div>
+                  )}
+                </div>
               )}
             </div>
-          )}
-        </div>
+          }
+        />
       )}
 
       {/* Honest aldiwan access status banner */}
       {probe && (
-        <div className="p-3.5 border border-[var(--border-hairline)] bg-surface text-xs space-y-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-ink flex items-center gap-1.5">
-              {probe.accessStatus === 'accessible' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              ) : (
-                <ShieldAlert className="w-4 h-4 text-amber-600" />
-              )}
-              <span>
-                حالة مصدر الديوان (aldiwan.net):{' '}
-                {probe.accessStatus === 'accessible'
-                  ? 'متاح (HTTP 200)'
-                  : probe.accessStatus === 'blocked_by_cloudflare'
-                  ? 'محمي بتحدي Cloudflare (HTTP 403 — بدون تجاوز للحماية)'
-                  : `غير متاح (${probe.httpStatus ?? 'اتصال'})`}
-              </span>
+        <AdminNotice
+          tone={probe.accessStatus === 'accessible' ? 'success' : 'info'}
+          title={`حالة مصدر الديوان (aldiwan.net): ${
+            probe.accessStatus === 'accessible'
+              ? 'متاح (HTTP 200)'
+              : probe.accessStatus === 'blocked_by_cloudflare'
+              ? 'محمي بتحدي Cloudflare (HTTP 403 — بدون تجاوز للحماية)'
+              : `غير متاح (${probe.httpStatus ?? 'اتصال'})`
+          }`}
+          description={
+            <span>
+              {probe.messageAr} — <span className="opacity-80">البدائل المصرّحة: ويكيبيديا العربية (CC BY-SA 4.0) · إضافة/لصق يدوي</span>
             </span>
-            <span className="text-[11px] text-ink-muted">البدائل المصرّحة: ويكيبيديا العربية (CC BY-SA 4.0) · إضافة/لصق يدوي</span>
-          </div>
-          <p className="text-[11px] text-ink-muted leading-relaxed">{probe.messageAr}</p>
-        </div>
+          }
+        />
       )}
 
       {/* Independent Poets-Only Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-        {[
-          { label: 'إجمالي الشعراء', value: poetOnlyStats?.totalPoets ?? stats.total },
-          { label: 'منشورون', value: poetOnlyStats?.publishedPoets ?? stats.published },
-          { label: 'شعراء عراقيون', value: poetOnlyStats?.iraqiPoets ?? '—' },
-          { label: 'شعراء عرب / عالميون', value: poetOnlyStats ? `${poetOnlyStats.arabPoets} / ${poetOnlyStats.globalPoets}` : '—' },
-          { label: 'قصائد / أعمال', value: poetOnlyStats ? `${poetOnlyStats.poemsTotal} / ${poetOnlyStats.poetWorksTotal}` : '—' },
-          { label: 'صور ناقصة / فشل مهام', value: poetOnlyStats ? `${poetOnlyStats.missingImages} / ${poetOnlyStats.failedJobs}` : '—' },
-        ].map((st) => (
-          <div key={st.label} className="ios-card p-3">
-            <span className="text-[11px] text-ink-muted block">{st.label}</span>
-            <span className="text-lg font-bold text-ink tabular-nums">{st.value}</span>
-          </div>
-        ))}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <AdminStatCard label="إجمالي الشعراء" value={poetOnlyStats?.totalPoets ?? stats.total} loading={loading && !poetOnlyStats} />
+        <AdminStatCard label="منشورون" value={poetOnlyStats?.publishedPoets ?? stats.published} tone="success" loading={loading && !poetOnlyStats} />
+        <AdminStatCard label="شعراء عراقيون" value={poetOnlyStats?.iraqiPoets ?? '—'} loading={loading && !poetOnlyStats} />
+        <AdminStatCard label="عرب / عالميون" value={poetOnlyStats ? `${poetOnlyStats.arabPoets} / ${poetOnlyStats.globalPoets}` : '—'} loading={loading && !poetOnlyStats} />
+        <AdminStatCard label="قصائد / أعمال" value={poetOnlyStats ? `${poetOnlyStats.poemsTotal} / ${poetOnlyStats.poetWorksTotal}` : '—'} tone="accent" loading={loading && !poetOnlyStats} />
+        <AdminStatCard label="صور ناقصة / فشل" value={poetOnlyStats ? `${poetOnlyStats.missingImages} / ${poetOnlyStats.failedJobs}` : '—'} tone={poetOnlyStats && poetOnlyStats.failedJobs > 0 ? 'warning' : 'default'} loading={loading && !poetOnlyStats} />
       </div>
 
       {/* Sub-navigation */}
-      <div className="flex flex-wrap gap-1.5 border-b border-[var(--border-hairline)] pb-2.5">
-        {(
-          [
-            { id: 'list', label: `إدارة الشعراء (${poets.length})` },
-            { id: 'discover', label: 'اكتشاف واستيراد الشعراء' },
-            { id: 'poems', label: 'اكتشاف واستيراد القصائد' },
-            { id: 'works', label: 'دواوين الشعر والأعمال' },
-            { id: 'search', label: 'بحث يدوي' },
-            { id: 'batch', label: `دفعات JSON (${batches.length})` },
-            { id: 'jobs', label: 'سجل المهام' },
-            { id: 'portraits', label: 'فحص وإصلاح الصور' },
-            { id: 'create', label: editingId ? 'تعديل ملف شاعر' : 'إضافة شاعر يدوياً' },
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => {
-              if (t.id === 'create' && !editingId) resetForm();
-              setSubTab(t.id);
-            }}
-            className={`px-3 py-1.5 text-xs font-bold border cursor-pointer ${
-              subTab === t.id
-                ? 'border-accent bg-accent text-white'
-                : 'border-[var(--border-hairline)] text-ink-secondary hover:text-ink'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <AdminSegmentedControl
+        ariaLabel="أقسام موسوعة الشعراء"
+        value={subTab}
+        onChange={(next) => {
+          if (next === 'create' && !editingId) resetForm();
+          setSubTab(next);
+        }}
+        options={[
+          { id: 'list', label: 'إدارة الشعراء', count: poets.length },
+          { id: 'discover', label: 'اكتشاف الشعراء' },
+          { id: 'poems', label: 'اكتشاف القصائد' },
+          { id: 'works', label: 'الدواوين والأعمال' },
+          { id: 'search', label: 'بحث يدوي' },
+          { id: 'batch', label: 'دفعات JSON', count: batches.length },
+          { id: 'jobs', label: 'سجل المهام' },
+          { id: 'portraits', label: 'فحص الصور' },
+          { id: 'create', label: editingId ? 'تعديل شاعر' : 'إضافة شاعر' },
+        ]}
+      />
 
       {/* TAB: LIST */}
       {subTab === 'list' && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <input
-              type="search"
-              value={listQuery}
-              onChange={(e) => setListQuery(e.target.value)}
-              placeholder="بحث في السجل..."
-              className="flex-1 min-w-[200px] min-h-[38px] px-3 bg-surface hairline text-xs text-ink outline-none focus:border-accent"
-            />
+        <div className="space-y-3.5">
+          <AdminSurface padding="sm" className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-4 h-4 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={listQuery}
+                onChange={(e) => setListQuery(e.target.value)}
+                placeholder="بحث بالاسم أو العصر أو البلد..."
+                className="admin-input w-full min-h-[38px] pr-9 pl-3 text-xs"
+              />
+            </div>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-              className="min-h-[38px] px-3 bg-surface hairline text-xs text-ink"
+              className="admin-select min-h-[38px] px-3 text-xs"
             >
               <option value="all">جميع الحالات</option>
               <option value="draft">مسودة</option>
@@ -648,153 +638,166 @@ export const PoetsManager: React.FC = () => {
               <option value="published">منشور</option>
               <option value="archived">مؤرشف</option>
             </select>
-            <button
-              type="button"
-              disabled={relinkingPoems}
+            <AdminButton
+              variant="secondary"
+              size="md"
+              loading={relinkingPoems}
+              icon={<Link2 className="w-3.5 h-3.5 text-accent" />}
               onClick={() => void handleRelinkPoems()}
-              className="min-h-[38px] px-3.5 bg-surface hairline hover:border-accent text-xs font-semibold text-ink inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               title="فحص القصائد السابقة وربطها تلقائياً بملفات الشعراء عند المطابقة الدقيقة فقط"
             >
-              {relinkingPoems ? <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" /> : <Link2 className="w-3.5 h-3.5 text-accent" />}
-              <span>ربط القصائد المنشورة بالشعراء</span>
-            </button>
-          </div>
+              ربط القصائد بالشعراء
+            </AdminButton>
+          </AdminSurface>
 
           {filteredPoets.length === 0 ? (
-            <div className="ios-card p-8 text-center text-xs text-ink-muted">
-              لا توجد ملفات شعراء مطابقة حالياً. ابدأ من تبويب «بحث واستيراد شاعر» أو «إضافة شاعر يدوياً».
-            </div>
+            <AdminSurface padding="lg" className="text-center space-y-2">
+              <Feather className="w-7 h-7 mx-auto text-ink-muted opacity-50" />
+              <p className="text-sm font-bold text-ink">لا توجد ملفات شعراء مطابقة حالياً</p>
+              <p className="text-xs text-ink-muted">
+                ابدأ من تبويب «بحث يدوي» أو «اكتشاف الشعراء» أو «إضافة شاعر».
+              </p>
+            </AdminSurface>
           ) : (
-            <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface">
-              {filteredPoets.map((p) => (
-                <div key={p.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="space-y-0.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-sm text-ink">{p.full_name}</span>
-                      {(p.english_name || p.extra_info?.englishName) && (
-                        <span className="text-[11px] text-ink-muted" dir="ltr">
-                          ({p.english_name || p.extra_info?.englishName})
-                        </span>
-                      )}
-                      <span className="text-[10px] font-semibold text-accent border border-accent/30 px-1.5 py-0.5">
-                        {STATUS_LABELS[p.status]}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-ink-muted">
-                      {[p.era, p.country, p.poetic_school, p.source_name ? `المصدر الداخلي: ${p.source_name}` : '']
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                    {(() => {
-                      const comp = computePoetCompleteness(
-                        p as unknown as Record<string, unknown>,
-                        (p.notable_works || []).length,
-                        p.published_poems_count || 0
-                      );
-                      const score = typeof p.completeness_score === 'number' && p.completeness_score > 0 ? p.completeness_score : comp.score;
-                      const missing = Array.isArray(p.missing_fields) && p.missing_fields.length > 0 ? p.missing_fields : comp.missingFields;
-                      return (
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px]">
-                          <span
-                            className={`font-semibold tabular-nums ${
-                              score >= 75 ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'
-                            }`}
-                          >
-                            الاكتمال: {score}%
-                          </span>
-                          {missing.length > 0 && (
-                            <span className="text-ink-muted truncate max-w-xs" title={missing.join('، ')}>
-                              ناقص: {missing.slice(0, 3).join('، ')}{missing.length > 3 ? ` (+${missing.length - 3})` : ''}
+            <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
+              {filteredPoets.map((p) => {
+                const comp = computePoetCompleteness(
+                  p as unknown as Record<string, unknown>,
+                  (p.notable_works || []).length,
+                  p.published_poems_count || 0
+                );
+                const score = typeof p.completeness_score === 'number' && p.completeness_score > 0 ? p.completeness_score : comp.score;
+                const missing = Array.isArray(p.missing_fields) && p.missing_fields.length > 0 ? p.missing_fields : comp.missingFields;
+                return (
+                  <div
+                    key={p.id}
+                    className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[var(--admin-glass-hover)] transition-colors"
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                      <AdminAvatar src={p.avatar_url} name={p.full_name} size="lg" shape="circle" />
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <span className="font-bold text-sm sm:text-[15px] text-ink">{p.full_name}</span>
+                          {(p.english_name || p.extra_info?.englishName) && (
+                            <span className="text-[11px] text-ink-muted" dir="ltr">
+                              ({p.english_name || p.extra_info?.englishName})
                             </span>
                           )}
+                          <AdminStatusLabel label={STATUS_LABELS[p.status]} tone={articleStatusTone(p.status)} />
+                          {p.slug && p.status === 'published' && (
+                            <Link
+                              to={`/poet/${p.slug}`}
+                              target="_blank"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent hover:underline"
+                            >
+                              <span>صفحة الشاعر</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </Link>
+                          )}
                         </div>
-                      );
-                    })()}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {(['missing_only', 'works', 'poems'] as EnrichModeClient[]).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        disabled={Boolean(enrichBusyKey)}
-                        onClick={async () => {
-                          setEnrichBusyKey(`${p.id}:${mode}`);
-                          try {
-                            const r = await enrichPoetApi(p.id, mode, mode !== 'poems', mode !== 'works');
-                            if (!r.ok) {
-                              toast(r.error || 'تعذّر استكمال بيانات الشاعر.', 'error');
-                            } else {
-                              toast(
-                                `تم تحديث «${p.full_name}»${r.worksSaved ? ` (+${r.worksSaved} ديوان/عمل)` : ''}${r.poemsSaved ? ` (+${r.poemsSaved} قصيدة)` : ''}${r.completeness ? ` — الاكتمال: ${r.completeness.score}%` : ''}.`,
-                                'success'
-                              );
-                              await loadAll();
+                        <p className="text-xs text-ink-muted">
+                          {[
+                            p.era,
+                            p.country,
+                            p.poetic_school,
+                            typeof p.published_poems_count === 'number' && p.published_poems_count > 0
+                              ? `${p.published_poems_count} قصيدة`
+                              : '',
+                            Array.isArray(p.notable_works) && p.notable_works.length > 0
+                              ? `${p.notable_works.length} عمل`
+                              : '',
+                            p.source_name ? `المصدر الداخلي: ${p.source_name}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                        <AdminCompletenessBar score={score} missingFields={missing} compact />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {(['missing_only', 'works', 'poems'] as EnrichModeClient[]).map((mode) => (
+                        <AdminButton
+                          key={mode}
+                          variant="soft"
+                          size="xs"
+                          loading={enrichBusyKey === `${p.id}:${mode}`}
+                          disabled={Boolean(enrichBusyKey)}
+                          onClick={async () => {
+                            setEnrichBusyKey(`${p.id}:${mode}`);
+                            try {
+                              const r = await enrichPoetApi(p.id, mode, mode !== 'poems', mode !== 'works');
+                              if (!r.ok) {
+                                toast(r.error || 'تعذّر استكمال بيانات الشاعر.', 'error');
+                              } else {
+                                toast(
+                                  `تم تحديث «${p.full_name}»${r.worksSaved ? ` (+${r.worksSaved} ديوان/عمل)` : ''}${r.poemsSaved ? ` (+${r.poemsSaved} قصيدة)` : ''}${r.completeness ? ` — الاكتمال: ${r.completeness.score}%` : ''}.`,
+                                  'success'
+                                );
+                                await loadAll();
+                              }
+                            } finally {
+                              setEnrichBusyKey(null);
                             }
-                          } finally {
-                            setEnrichBusyKey(null);
-                          }
-                        }}
-                        className="px-2 py-1 text-[10px] font-semibold border border-[var(--border-hairline)] text-accent hover:border-accent cursor-pointer disabled:opacity-50"
+                          }}
+                        >
+                          {mode === 'missing_only'
+                            ? 'استكمال النواقص'
+                            : mode === 'works'
+                            ? 'الدواوين'
+                            : 'القصائد'}
+                        </AdminButton>
+                      ))}
+                      {p.status !== 'published' && (
+                        <AdminButton
+                          variant="success"
+                          size="xs"
+                          loading={busyId === p.id}
+                          onClick={() => void handleStatusChange(p, 'published')}
+                        >
+                          نشر
+                        </AdminButton>
+                      )}
+                      {p.status === 'draft' && (
+                        <AdminButton
+                          variant="secondary"
+                          size="xs"
+                          disabled={busyId === p.id}
+                          onClick={() => void handleStatusChange(p, 'in_review')}
+                        >
+                          للمراجعة
+                        </AdminButton>
+                      )}
+                      {p.status === 'published' && (
+                        <AdminButton
+                          variant="warning"
+                          size="xs"
+                          disabled={busyId === p.id}
+                          onClick={() => void handleStatusChange(p, 'draft')}
+                        >
+                          إلغاء النشر
+                        </AdminButton>
+                      )}
+                      <AdminButton
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => handleEditStart(p)}
                       >
-                        {enrichBusyKey === `${p.id}:${mode}`
-                          ? 'جارٍ...'
-                          : mode === 'missing_only'
-                          ? 'استكمال النواقص'
-                          : mode === 'works'
-                          ? 'الدواوين'
-                          : 'القصائد'}
-                      </button>
-                    ))}
-                    {p.status !== 'published' && (
-                      <button
-                        type="button"
+                        تعديل
+                      </AdminButton>
+                      <AdminIconButton
+                        label={`حذف ${p.full_name}`}
+                        variant="danger"
+                        size="sm"
                         disabled={busyId === p.id}
-                        onClick={() => void handleStatusChange(p, 'published')}
-                        className="px-2.5 py-1 text-[11px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                        onClick={() => void handleDelete(p)}
                       >
-                        نشر
-                      </button>
-                    )}
-                    {p.status === 'draft' && (
-                      <button
-                        type="button"
-                        disabled={busyId === p.id}
-                        onClick={() => void handleStatusChange(p, 'in_review')}
-                        className="px-2.5 py-1 text-[11px] font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer"
-                      >
-                        للمراجعة
-                      </button>
-                    )}
-                    {p.status === 'published' && (
-                      <button
-                        type="button"
-                        disabled={busyId === p.id}
-                        onClick={() => void handleStatusChange(p, 'draft')}
-                        className="px-2.5 py-1 text-[11px] font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer"
-                      >
-                        إلغاء نشر
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleEditStart(p)}
-                      className="px-2.5 py-1 text-[11px] font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer"
-                    >
-                      تعديل
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === p.id}
-                      onClick={() => void handleDelete(p)}
-                      className="p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
-                      aria-label={`حذف ${p.full_name}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </AdminIconButton>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                );
+              })}
+            </AdminSurface>
           )}
         </div>
       )}
@@ -802,72 +805,52 @@ export const PoetsManager: React.FC = () => {
       {/* TAB: SEARCH & SINGLE IMPORT */}
       {subTab === 'search' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-ink-muted font-semibold">مصدر البحث (منفصل تماماً بدون خلط):</span>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchSource('wikipedia_ar');
+          <AdminSurface padding="sm" className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-ink-muted font-semibold">مصدر البحث (منفصل تماماً بدون خلط):</span>
+            <AdminSegmentedControl
+              size="sm"
+              ariaLabel="مصدر البحث عن الشعراء"
+              value={searchSource}
+              onChange={(val) => {
+                setSearchSource(val);
                 setCandidates([]);
                 setNoMatchMessage(null);
               }}
-              className={`px-3 py-1 border font-bold cursor-pointer ${
-                searchSource === 'wikipedia_ar'
-                  ? 'border-accent bg-accent text-white'
-                  : 'border-[var(--border-hairline)] text-ink-secondary'
-              }`}
-            >
-              ويكيبيديا العربية (CC BY-SA 4.0)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchSource('aldiwan');
-                setCandidates([]);
-                setNoMatchMessage(null);
-              }}
-              className={`px-3 py-1 border font-bold cursor-pointer ${
-                searchSource === 'aldiwan'
-                  ? 'border-accent bg-accent text-white'
-                  : 'border-[var(--border-hairline)] text-ink-secondary'
-              }`}
-            >
-              الديوان (aldiwan.net)
-            </button>
-          </div>
+              options={[
+                { id: 'wikipedia_ar', label: 'ويكيبيديا العربية (CC BY-SA 4.0)' },
+                { id: 'aldiwan', label: 'الديوان (aldiwan.net)' },
+              ]}
+            />
+          </AdminSurface>
 
-          <form onSubmit={(e) => void handleSearch(e)} className="flex flex-col sm:flex-row gap-2">
+          <form onSubmit={(e) => void handleSearch(e)} className="flex flex-col sm:flex-row gap-2.5">
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="اكتب اسم الشاعر بدقة (مثال: المتنبي، بدر شاكر السياب، نازك الملائكة، الجواهري)..."
-              className="flex-1 min-h-[42px] px-3.5 bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+              className="admin-input flex-1 min-h-[42px] px-3.5 text-sm"
             />
-            <button
+            <AdminButton
               type="submit"
-              disabled={searching || !searchQuery.trim()}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-bold bg-accent text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
+              variant="primary"
+              size="lg"
+              loading={searching}
+              disabled={!searchQuery.trim()}
+              icon={<Search className="w-4 h-4" />}
             >
-              {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-              <span>بحث ومعاينة</span>
-            </button>
+              بحث ومعاينة
+            </AdminButton>
           </form>
 
-          {wikiError && (
-            <div className="p-3 border border-rose-300 dark:border-rose-800 bg-rose-50/60 text-xs text-rose-800 dark:text-rose-200">
-              {wikiError}
-            </div>
-          )}
+          {wikiError && <AdminNotice tone="error" description={wikiError} />}
 
           {noMatchMessage && candidates.length === 0 && (
-            <div className="p-3.5 border border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
-              {noMatchMessage}
-            </div>
+            <AdminNotice tone="warning" description={noMatchMessage} />
           )}
 
           {candidates.length > 0 && (
-            <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
+            <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
               {candidates.map((c) => {
                 const rights = RIGHTS_STATUS_META[c.rightsStatus];
                 const portraitMeta = c.portraitStatus ? PORTRAIT_STATUS_META[c.portraitStatus] : null;
@@ -935,7 +918,7 @@ export const PoetsManager: React.FC = () => {
                           <span className="text-ink-muted">المصدر: {c.portraitSourceName}</span>
                         )}
                         {c.duplicateMatch && !c.duplicateMatch.exact && (
-                          <span className="px-2 py-0.5 border border-amber-300 text-amber-800 bg-amber-50">
+                          <span className="px-2 py-0.5 rounded-lg border border-amber-500/35 text-amber-800 dark:text-amber-200 bg-amber-500/10">
                             تشابه محتمل مع: {c.duplicateMatch.poet.full_name} ({Math.round(c.duplicateMatch.score * 100)}%)
                           </span>
                         )}
@@ -944,7 +927,7 @@ export const PoetsManager: React.FC = () => {
                   </div>
                 );
               })}
-            </div>
+            </AdminSurface>
           )}
         </div>
       )}
@@ -1368,8 +1351,8 @@ export const PoetsManager: React.FC = () => {
       {/* TAB: INDEPENDENT POETS DISCOVERY */}
       {subTab === 'discover' && (
         <div className="space-y-4">
-          <div className="p-4 border border-[var(--border-hairline)] bg-surface space-y-3">
-            <h3 className="font-display text-base font-bold text-ink">محرك اكتشاف الشعراء المستقل (يتخطى المنشورين تلقائياً)</h3>
+          <AdminSurface padding="md" className="space-y-3">
+            <h3 className="text-base font-bold text-ink">محرك اكتشاف الشعراء المستقل (يتخطى المنشورين تلقائياً)</h3>
             <div className="flex flex-wrap gap-2 items-center">
               <select
                 value={discScope}
@@ -1429,10 +1412,10 @@ export const PoetsManager: React.FC = () => {
                 {discConnectors.map((c) => `${c.name} (${c.count ?? 0})`).join(' · ')}
               </p>
             )}
-          </div>
+          </AdminSurface>
 
           {discResults.length > 0 && (
-            <div className="border border-[var(--border-hairline)] bg-surface divide-y divide-[var(--border-hairline)]">
+            <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
               {discResults.map((c) => (
                 <div key={c.sourceRef} className="p-4 flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
@@ -1480,7 +1463,7 @@ export const PoetsManager: React.FC = () => {
                   </button>
                 </div>
               ))}
-            </div>
+            </AdminSurface>
           )}
         </div>
       )}

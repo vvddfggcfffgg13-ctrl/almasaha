@@ -2,6 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, Pause, Play, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import type { EncyclopediaImportJob, FigureOriginScope } from '../../lib/figuresConfig';
 import { createDomainJob, fetchDomainJobs, stepDomainJob } from '../../services/encyclopediaService';
+import {
+  AdminButton,
+  AdminNotice,
+  AdminPageHeader,
+  AdminStatusLabel,
+  AdminSurface,
+} from './ui/AdminUI';
 
 interface DomainJobsPanelProps {
   domain: 'poets' | 'figures';
@@ -82,145 +89,172 @@ export function DomainJobsPanel({ domain, mode = 'jobs' }: DomainJobsPanelProps)
 
   return (
     <div className="space-y-5" dir="rtl">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="font-display text-lg font-bold text-ink">
-            {mode === 'portraits'
-              ? `فحص وإصلاح صور ${domain === 'poets' ? 'الشعراء' : 'الشخصيات'} فقط`
-              : `سجل مهام ${label}`}
-          </h3>
-          <p className="text-xs text-ink-muted">
-            {mode === 'portraits'
-              ? 'يتحقق من صلاحية الصور الحالية دون استبدال أي صورة سليمة، ويصلح المفقودة أو المعطوبة فقط.'
-              : 'مهام مستقلة مع إمكانية الإيقاف المؤقت والاستئناف وإعادة محاولة العناصر الفاشلة فقط.'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void loadJobs()}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-surface hairline text-ink hover:border-accent cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>تحديث</span>
-        </button>
-      </div>
+      <AdminPageHeader
+        title={
+          mode === 'portraits'
+            ? `فحص وإصلاح صور ${domain === 'poets' ? 'الشعراء' : 'الشخصيات'} فقط`
+            : `سجل مهام ${label}`
+        }
+        description={
+          mode === 'portraits'
+            ? 'يتحقق من صلاحية الصور الحالية دون استبدال أي صورة سليمة، ويصلح المفقودة أو المعطوبة فقط.'
+            : 'مهام مستقلة مع إمكانية الإيقاف المؤقت والاستئناف وإعادة محاولة العناصر الفاشلة فقط.'
+        }
+        actions={
+          <AdminButton
+            variant="secondary"
+            size="sm"
+            loading={loading}
+            icon={<RefreshCw className="w-3.5 h-3.5" />}
+            onClick={() => void loadJobs()}
+          >
+            تحديث
+          </AdminButton>
+        }
+      />
 
       {migrationRequired && (
-        <div className="p-3 border border-amber-500/40 bg-amber-500/10 text-xs text-amber-900 dark:text-amber-200">
-          يتطلب سجل المهام تطبيق <code>014</code> ثم <code>015</code> في Supabase SQL Editor.
-        </div>
+        <AdminNotice
+          tone="warning"
+          description={
+            <>
+              يتطلب سجل المهام تطبيق <code>014</code> ثم <code>015</code> في Supabase SQL Editor.
+            </>
+          }
+        />
       )}
-      {error && <div className="p-3 border border-rose-500/35 bg-rose-500/10 text-xs text-rose-800 dark:text-rose-200">{error}</div>}
-      {notice && <div className="p-3 border border-emerald-500/35 bg-emerald-500/10 text-xs text-emerald-800 dark:text-emerald-200">{notice}</div>}
+      {error && <AdminNotice tone="error" description={error} />}
+      {notice && <AdminNotice tone="success" description={notice} />}
 
-      <div className="p-4 border border-[var(--border-hairline)] bg-surface flex flex-wrap items-center gap-3">
+      <AdminSurface padding="sm" className="flex flex-wrap items-center gap-3">
         {mode === 'jobs' ? (
           <>
             <select
               value={scope}
               onChange={(e) => setScope(e.target.value as FigureOriginScope)}
-              className="min-h-[38px] px-3 bg-surface hairline text-xs text-ink"
+              className="admin-select min-h-[38px] px-3 text-xs"
             >
               <option value="iraqi">عراقي</option>
               <option value="arab">عربي</option>
               <option value="global">عالمي</option>
             </select>
-            <label className="inline-flex items-center gap-1.5 text-xs text-ink-secondary">
+            <label className="inline-flex items-center gap-1.5 text-xs text-ink-secondary cursor-pointer">
               <input type="checkbox" checked={autoPortraits} onChange={(e) => setAutoPortraits(e.target.checked)} />
               <span>جلب الصور تلقائياً</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 text-xs text-ink-secondary">
+            <label className="inline-flex items-center gap-1.5 text-xs text-ink-secondary cursor-pointer">
               <input type="checkbox" checked={autoPublish} onChange={(e) => setAutoPublish(e.target.checked)} />
-              <span>نشر التلقائي للملفات الموثوقة</span>
+              <span>نشر تلقائي للملفات الموثوقة</span>
             </label>
-            <button
-              type="button"
-              disabled={creating}
+            <AdminButton
+              variant="primary"
+              size="md"
+              loading={creating}
+              icon={<Sparkles className="w-3.5 h-3.5" />}
               onClick={() => void handleStartJob('discover_import')}
-              className="px-4 py-2 bg-accent text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
-              {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-              <span>إنشاء مهمة اكتشاف جديدة</span>
-            </button>
+              إنشاء مهمة اكتشاف جديدة
+            </AdminButton>
           </>
         ) : (
-          <button
-            type="button"
-            disabled={creating}
+          <AdminButton
+            variant="primary"
+            size="md"
+            loading={creating}
+            icon={<Sparkles className="w-3.5 h-3.5" />}
             onClick={() => void handleStartJob('portrait_backfill')}
-            className="px-4 py-2 bg-accent text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
           >
-            {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            <span>بدء فحص وإصلاح الصور</span>
-          </button>
+            بدء فحص وإصلاح الصور
+          </AdminButton>
         )}
-      </div>
+      </AdminSurface>
 
       <div className="space-y-3">
         {loading ? (
-          <div className="p-8 flex justify-center text-ink-muted"><Loader2 className="w-5 h-5 animate-spin" /></div>
+          <AdminSurface padding="lg" className="flex justify-center text-ink-muted">
+            <Loader2 className="w-5 h-5 animate-spin text-accent" />
+          </AdminSurface>
         ) : displayedJobs.length === 0 ? (
-          <div className="p-6 border border-[var(--border-hairline)] bg-surface text-center text-xs text-ink-muted">
+          <AdminSurface padding="lg" className="text-center text-xs text-ink-muted">
             لا توجد مهام مسجّلة ضمن هذا القسم حتى الآن.
-          </div>
+          </AdminSurface>
         ) : (
-          displayedJobs.map((job) => (
-            <div key={job.id} className="p-4 border border-[var(--border-hairline)] bg-surface space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-sm font-bold text-ink">{job.query || job.job_type}</p>
-                  <p className="text-[11px] text-ink-muted">
-                    الحالة: {job.status} · تمت معالجة {job.processed}/{job.total} · مستورد: {job.imported} · محدث: {job.updated} · مكرر/سليم متخطى: {job.skipped_duplicates} · فشل: {job.failed}
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {job.status !== 'completed' && (
-                    <button
-                      type="button"
-                      disabled={busyId === job.id}
-                      onClick={() => void handleAction(job.id, 'step')}
-                      className="px-3 py-1 bg-accent text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
-                    >
-                      <Play className="w-3 h-3" />
-                      <span>متابعة دفعة</span>
-                    </button>
-                  )}
-                  {job.status === 'running' && (
-                    <button
-                      type="button"
-                      disabled={busyId === job.id}
-                      onClick={() => void handleAction(job.id, 'pause')}
-                      className="px-3 py-1 border border-[var(--border-hairline)] text-xs inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Pause className="w-3 h-3" />
-                      <span>إيقاف مؤقت</span>
-                    </button>
-                  )}
-                  {job.failed > 0 && Array.isArray(job.error_items) && job.error_items.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={busyId === job.id}
-                      onClick={() => void handleAction(job.id, 'retry_failed')}
-                      className="px-3 py-1 border border-amber-500/40 text-amber-800 dark:text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>إعادة الفاشل ({job.error_items.length})</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-              {Array.isArray(job.items_log) && job.items_log.length > 0 && (
-                <div className="max-h-36 overflow-y-auto border-t border-[var(--border-hairline)] pt-2 space-y-1 text-[11px] text-ink-secondary">
-                  {job.items_log.slice(0, 8).map((entry, idx) => (
-                    <div key={idx} className="flex justify-between gap-2">
-                      <span className="font-semibold text-ink">{entry.name}</span>
-                      <span className="truncate">{entry.reason}</span>
+          displayedJobs.map((job) => {
+            const pct = job.total > 0 ? Math.min(100, Math.round((job.processed / job.total) * 100)) : 0;
+            const tone =
+              job.status === 'completed'
+                ? 'success'
+                : job.status === 'running'
+                ? 'info'
+                : job.status === 'paused'
+                ? 'warning'
+                : job.status === 'failed'
+                ? 'danger'
+                : 'neutral';
+            return (
+              <AdminSurface key={job.id} padding="md" className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-ink">{job.query || job.job_type}</p>
+                      <AdminStatusLabel label={job.status} tone={tone} />
                     </div>
-                  ))}
+                    <p className="text-[11px] text-ink-muted tabular-nums">
+                      المعالجة: {job.processed}/{job.total} ({pct}%) · مستورد: {job.imported} · محدث: {job.updated} · متخطى: {job.skipped_duplicates} · فشل: {job.failed}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {job.status !== 'completed' && (
+                      <AdminButton
+                        variant="primary"
+                        size="xs"
+                        loading={busyId === job.id}
+                        icon={<Play className="w-3 h-3" />}
+                        onClick={() => void handleAction(job.id, 'step')}
+                      >
+                        متابعة دفعة
+                      </AdminButton>
+                    )}
+                    {job.status === 'running' && (
+                      <AdminButton
+                        variant="warning"
+                        size="xs"
+                        disabled={busyId === job.id}
+                        icon={<Pause className="w-3 h-3" />}
+                        onClick={() => void handleAction(job.id, 'pause')}
+                      >
+                        إيقاف مؤقت
+                      </AdminButton>
+                    )}
+                    {job.failed > 0 && Array.isArray(job.error_items) && job.error_items.length > 0 && (
+                      <AdminButton
+                        variant="danger"
+                        size="xs"
+                        disabled={busyId === job.id}
+                        icon={<RotateCcw className="w-3 h-3" />}
+                        onClick={() => void handleAction(job.id, 'retry_failed')}
+                      >
+                        إعادة الفاشل ({job.error_items.length})
+                      </AdminButton>
+                    )}
+                  </div>
                 </div>
-              )}
-            </div>
-          ))
+                <div className="h-1.5 w-full rounded-full bg-[var(--admin-subtle-bg)] overflow-hidden">
+                  <div className="h-full rounded-full bg-accent transition-all duration-300" style={{ width: `${pct}%` }} />
+                </div>
+                {Array.isArray(job.items_log) && job.items_log.length > 0 && (
+                  <div className="max-h-36 overflow-y-auto border-t admin-glass-divider pt-2 space-y-1 text-[11px] text-ink-secondary">
+                    {job.items_log.slice(0, 8).map((entry, idx) => (
+                      <div key={idx} className="flex justify-between gap-2">
+                        <span className="font-semibold text-ink">{entry.name}</span>
+                        <span className="truncate">{entry.reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </AdminSurface>
+            );
+          })
         )}
       </div>
     </div>

@@ -156,6 +156,22 @@ import {
   type ImportBatchId,
 } from '../lib/adminContent';
 import { EmptyState } from '../components/ui/EmptyState';
+import {
+  AdminAvatar,
+  AdminButton,
+  AdminIconButton,
+  AdminModal,
+  AdminPageHeader,
+  AdminSegmentedControl,
+  AdminStatCard,
+  AdminStatusLabel,
+  AdminSurface,
+  articleStatusTone,
+} from '../components/admin/ui/AdminUI';
+import { PoemListItem } from '../components/admin/PoemListItem';
+import { BatchEnrichmentPanel } from '../components/admin/BatchEnrichmentPanel';
+import { fetchStaffPoets } from '../services/poetsService';
+import type { PoetRecord } from '../lib/poetsConfig';
 
 const SmartEditorPanel = React.lazy(() =>
   import('../components/admin/SmartEditorPanel').then((m) => ({ default: m.SmartEditorPanel }))
@@ -481,7 +497,8 @@ export function AdminDashboard() {
   const [archiveFilters, setArchiveFilters] = useState<ContentFilterState>(() =>
     createInitialFilterState({ status: 'archived' })
   );
-  const [reviewKindTab, setReviewKindTab] = useState<'articles' | 'poems'>('articles');
+  const [reviewKindTab, setReviewKindTab] = useState<'articles' | 'poems' | 'enrich'>('articles');
+  const [encyclopediaPoets, setEncyclopediaPoets] = useState<PoetRecord[]>([]);
   const [draftKindTab, setDraftKindTab] = useState<'articles' | 'poems'>('articles');
   const [draftSourceTab, setDraftSourceTab] = useState<
     'all' | 'smart_editor' | 'manual' | 'imported'
@@ -602,6 +619,11 @@ export function AdminDashboard() {
     });
     if (isSupabaseConfigured) {
       checkHasFounder().then(setHasFounder);
+      fetchStaffPoets()
+        .then((res) => {
+          if (!res.migrationRequired && Array.isArray(res.poets)) setEncyclopediaPoets(res.poets);
+        })
+        .catch(() => {});
     }
   }, []);
 
@@ -1646,7 +1668,7 @@ export function AdminDashboard() {
     ignoreSource: true,
   });
 
-  const reviewBaseItems = reviewKindTab === 'articles' ? articlesInReview : poemsInReview;
+  const reviewBaseItems = reviewKindTab === 'poems' ? poemsInReview : articlesInReview;
   const filteredReviews = filterAndSortArticles({
     items: reviewBaseItems,
     filters: reviewFilters,
@@ -1714,106 +1736,158 @@ export function AdminDashboard() {
     setEditingPoem('new');
   };
 
+  const poetLookup = React.useMemo(() => {
+    const byId = new Map<string, PoetRecord>();
+    const byName = new Map<string, PoetRecord>();
+    for (const p of encyclopediaPoets) {
+      byId.set(p.id, p);
+      if (p.full_name) byName.set(p.full_name.trim().toLowerCase(), p);
+      if (p.literary_name) byName.set(p.literary_name.trim().toLowerCase(), p);
+    }
+    return { byId, byName };
+  }, [encyclopediaPoets]);
+
+  const resolveLinkedPoet = (art: Article): PoetRecord | null => {
+    if (art.poet_id && poetLookup.byId.has(art.poet_id)) {
+      return poetLookup.byId.get(art.poet_id) ?? null;
+    }
+    const name = resolvePoemPoetName(art)?.trim().toLowerCase();
+    if (name && poetLookup.byName.has(name)) {
+      return poetLookup.byName.get(name) ?? null;
+    }
+    return null;
+  };
+
   const renderContentRow = (art: Article) => {
     const isPoemItem = art.kind === 'poem';
-    const isIraqiItem = isPoemItem ? isIraqiPopularPoem(art) : false;
-    const poemMeta = isPoemItem ? parsePoemMetaSubtitle(art.subtitle) : null;
-    const poemSpecialty = isPoemItem ? inferPoetrySpecialty(art) : null;
-    const displayPoetName = isPoemItem ? resolvePoemPoetName(art) : art.author?.display_name;
-    const displayTypeLabel = isPoemItem
-      ? art.poetry_type
-        ? isIraqiItem
-          ? art.poetry_type
-          : normalizeClassicalPoetryForm(art.poetry_type)
-        : 'قصيدة'
-      : kindLabel(art.kind);
+    if (isPoemItem) {
+      return (
+        <PoemListItem
+          key={art.id}
+          poem={art}
+          linkedPoet={resolveLinkedPoet(art)}
+          isEditorOrHigher={isEditorOrHigher(role)}
+          isAdminOrFounder={isAdminOrFounder(role)}
+          busy={busy}
+          isBusyRow={busyArticleId === art.id}
+          showReviewHints={effectiveTab === 'reviews' || effectiveTab === 'drafts'}
+          onEdit={openEditorFor}
+          onStatusChange={(poem, nextStatus, successMsg, errorFallback, toastType) => {
+            void handleQuickStatusChange(poem, nextStatus, successMsg, errorFallback, toastType);
+          }}
+          onDelete={(poem) =>
+            setConfirmState({
+              title: `حذف قصيدة «${poem.title}»؟`,
+              description: 'سيتم حذف هذه القصيدة نهائياً ولا يمكن التراجع.',
+              confirmLabel: 'حذف نهائياً',
+              destructive: true,
+              onConfirm: async () => {
+                await deleteArticle(poem.id, user.id);
+                toast('تم حذف القصيدة.', 'success');
+                await loadData();
+              },
+            })
+          }
+        />
+      );
+    }
 
+    const displayTypeLabel = kindLabel(art.kind);
     const source = detectContentSource(art, smartEditorArticleIds);
     const wordCount = getArticleWordCount(art);
     const updatedDate = art.updated_at || art.created_at;
+    const reviewMissingHints: string[] = [];
+    if (effectiveTab === 'reviews' || effectiveTab === 'drafts') {
+      if (!art.category_id) reviewMissingHints.push('بدون قسم');
+      if (!art.cover_image_url) reviewMissingHints.push('بدون صورة غلاف');
+      if (!(art.excerpt || '').trim()) reviewMissingHints.push('بدون ملخص');
+      if (wordCount < 80) reviewMissingHints.push('نص قصير جداً');
+    }
 
     return (
       <div
         key={art.id}
-        className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 transition-colors hover:bg-[var(--admin-glass-hover)]/60"
       >
-        <div className="flex items-start gap-3 min-w-0">
-          {art.cover_image_url && (
+        <div className="flex items-start gap-3.5 min-w-0 flex-1">
+          {art.cover_image_url ? (
             <img
               src={art.cover_image_url}
               alt={art.title}
               referrerPolicy="no-referrer"
-              className="w-16 h-12 rounded-lg object-cover shrink-0 bg-surface-subtle"
+              className="w-20 h-14 rounded-xl object-cover shrink-0 bg-[var(--admin-subtle-bg)] ring-1 ring-[var(--admin-glass-border)]"
             />
+          ) : (
+            <div className="w-20 h-14 rounded-xl shrink-0 bg-[var(--admin-subtle-bg)] ring-1 ring-[var(--admin-glass-border)] flex items-center justify-center text-ink-muted">
+              <FileText className="w-5 h-5 opacity-60" />
+            </div>
           )}
-          <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-muted">
-              <span className="font-semibold text-accent">{statusLabel(art.status)}</span>
+          <div className="space-y-1 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-ink-muted">
+              <AdminStatusLabel label={statusLabel(art.status)} tone={articleStatusTone(art.status)} />
               {art.scheduled_at && new Date(art.scheduled_at) > new Date() && <span>· مجدول</span>}
               <span>· {displayTypeLabel}</span>
-              <span
-                className={`px-2 py-0.5 rounded-full font-medium ${
-                  source === 'smart_editor'
-                    ? 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
-                    : source === 'imported'
-                    ? 'bg-amber-500/12 text-amber-800 dark:text-amber-300'
-                    : 'bg-surface-subtle text-ink-secondary'
-                }`}
-              >
-                {contentSourceLabel(source)}
-              </span>
-              {poemSpecialty && (
-                <span className="px-2 py-0.5 rounded-full bg-surface-subtle text-ink-secondary">
-                  {poemSpecialty}
-                </span>
-              )}
-              {poemMeta?.meter && <span>· بحر {poemMeta.meter}</span>}
-              {!isPoemItem && <span>· {art.category?.name_ar || 'بدون قسم'}</span>}
-              {displayPoetName && <span>· {displayPoetName}</span>}
+              <span className="font-medium text-ink-secondary">· {contentSourceLabel(source)}</span>
+              <span>· {art.category?.name_ar || 'بدون قسم'}</span>
+              {art.author?.display_name && <span>· {art.author.display_name}</span>}
             </div>
-            <p className="font-bold text-sm text-ink truncate">{art.title}</p>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-ink-muted tabular-nums">
+            <h3
+              onClick={() => openEditorFor(art)}
+              className="font-bold text-sm sm:text-[15px] text-ink truncate cursor-pointer hover:text-accent transition-colors"
+            >
+              {art.title}
+            </h3>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted tabular-nums">
               <span>{formatNumber(wordCount)} كلمة</span>
               <span>· أُنشئ: {formatArabicDate(art.created_at)}</span>
               {updatedDate && <span>· تحديث: {formatArabicDate(updatedDate)}</span>}
             </div>
+            {reviewMissingHints.length > 0 && (
+              <p className="text-[11px] text-amber-800 dark:text-amber-300 font-medium">
+                نواقص للمراجعة: {reviewMissingHints.join(' · ')}
+              </p>
+            )}
           </div>
         </div>
+
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {art.status === 'published' && (
             <Link
               to={`/article/${art.slug}`}
-              className="p-2 rounded-full bg-surface-subtle text-ink-secondary hover:text-accent"
-              aria-label={isPoemItem ? 'عرض القصيدة' : 'عرض المقال'}
+              className="ios-tap w-8 h-8 rounded-lg admin-glass-subtle-btn inline-flex items-center justify-center text-ink-secondary hover:text-accent"
+              aria-label="عرض المقال"
+              title="عرض المقال في الموقع"
             >
-              <Eye className="w-4 h-4" />
+              <Eye className="w-3.5 h-3.5" />
             </Link>
           )}
           {isEditorOrHigher(role) && art.status === 'in_review' && (
             <>
-              <button
-                type="button"
-                disabled={busy || busyArticleId === art.id}
+              <AdminButton
+                variant="success"
+                size="sm"
+                loading={busyArticleId === art.id}
+                disabled={busy}
+                icon={<Check className="w-3.5 h-3.5" />}
                 onClick={() =>
                   void handleQuickStatusChange(
                     art,
                     'published',
-                    isPoemItem ? 'تم اعتماد القصيدة ونشرها.' : 'تم اعتماد المقال ونشره.',
+                    'تم اعتماد المقال ونشره.',
                     'تعذّر اعتماد المادة.'
                   )
                 }
-                className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                {busyArticleId === art.id ? 'جارٍ النشر...' : 'اعتماد ونشر'}
-              </button>
-              <button
-                type="button"
+                اعتماد ونشر
+              </AdminButton>
+              <AdminButton
+                variant="warning"
+                size="sm"
                 disabled={busy || busyArticleId === art.id}
                 onClick={() => openEditorFor(art)}
-                className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
               >
                 مراجعة بملاحظة
-              </button>
+              </AdminButton>
             </>
           )}
           {(isAdminOrFounder(role)
@@ -1821,60 +1895,54 @@ export function AdminDashboard() {
             : isEditorOrHigher(role) &&
               art.status !== 'in_review' &&
               art.status !== 'archived') && (
-            <button
-              type="button"
-              disabled={busy || busyArticleId === art.id}
+            <AdminButton
+              variant={art.status === 'published' || art.status === 'archived' ? 'secondary' : 'success'}
+              size="sm"
+              loading={busyArticleId === art.id}
+              disabled={busy}
               onClick={() => {
                 const nextStatus: ArticleStatus =
-                  art.status === 'published'
-                    ? 'draft'
-                    : art.status === 'archived'
-                    ? 'draft'
-                    : 'published';
+                  art.status === 'published' || art.status === 'archived' ? 'draft' : 'published';
                 const msg =
                   nextStatus === 'published'
-                    ? isPoemItem
-                      ? 'تم نشر القصيدة.'
-                      : 'تم نشر المقال.'
+                    ? 'تم نشر المقال.'
                     : art.status === 'archived'
                     ? 'تمت استعادة المادة إلى المسودات.'
                     : 'تم إرجاع المادة إلى المسودات.';
                 void handleQuickStatusChange(art, nextStatus, msg, 'تعذّر تحديث الحالة.');
               }}
-              className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer disabled:opacity-50"
             >
-              {busyArticleId === art.id
-                ? art.status === 'published' || art.status === 'archived'
-                  ? 'جارٍ التحديث...'
-                  : 'جارٍ النشر...'
-                : art.status === 'published'
+              {art.status === 'published'
                 ? 'إلغاء النشر'
                 : art.status === 'archived'
                 ? 'استعادة لمسودة'
                 : 'نشر'}
-            </button>
+            </AdminButton>
           )}
           {!isEditorOrHigher(role) && art.status === 'draft' && (
-            <button
-              type="button"
-              disabled={busy || busyArticleId === art.id}
+            <AdminButton
+              variant="primary"
+              size="sm"
+              loading={busyArticleId === art.id}
+              disabled={busy}
               onClick={() =>
                 void handleQuickStatusChange(
                   art,
                   'in_review',
-                  isPoemItem ? 'أُرسلت القصيدة إلى مراجعة الشعر.' : 'أُرسل المقال للمراجعة.',
+                  'أُرسل المقال للمراجعة.',
                   'تعذّر إرسال المادة.'
                 )
               }
-              className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-accent text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
-              {busyArticleId === art.id ? 'جارٍ الإرسال...' : 'إرسال للمراجعة'}
-            </button>
+              إرسال للمراجعة
+            </AdminButton>
           )}
           {isAdminOrFounder(role) && art.status !== 'archived' && (
-            <button
-              type="button"
+            <AdminButton
+              variant="ghost"
+              size="sm"
               disabled={busy || busyArticleId === art.id}
+              icon={<Archive className="w-3.5 h-3.5" />}
               onClick={() =>
                 void handleQuickStatusChange(
                   art,
@@ -1884,41 +1952,39 @@ export function AdminDashboard() {
                   'info'
                 )
               }
-              className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink-muted hover:text-ink cursor-pointer disabled:opacity-50"
             >
-              {busyArticleId === art.id ? 'جارٍ الأرشفة...' : 'أرشفة'}
-            </button>
+              أرشفة
+            </AdminButton>
           )}
-          <button
-            type="button"
+          <AdminButton
+            variant="soft"
+            size="sm"
+            icon={<Edit3 className="w-3.5 h-3.5" />}
             onClick={() => openEditorFor(art)}
-            className="ios-tap min-h-[34px] px-3 py-1.5 rounded-full bg-accent-soft text-accent text-xs font-semibold cursor-pointer"
           >
-            {isPoemItem ? 'تحرير' : 'تعديل'}
-          </button>
+            تعديل
+          </AdminButton>
           {isAdminOrFounder(role) && (
-            <button
-              type="button"
+            <AdminIconButton
+              label={`حذف ${art.title}`}
+              size="sm"
+              variant="danger"
               onClick={() =>
                 setConfirmState({
                   title: `حذف «${art.title}»؟`,
-                  description: isPoemItem
-                    ? 'سيتم حذف هذه القصيدة نهائياً ولا يمكن التراجع.'
-                    : 'سيتم حذف هذه المادة نهائياً مع جميع كتلها النصية ولا يمكن التراجع.',
+                  description: 'سيتم حذف هذه المادة نهائياً مع جميع كتلها النصية ولا يمكن التراجع.',
                   confirmLabel: 'حذف نهائياً',
                   destructive: true,
                   onConfirm: async () => {
                     await deleteArticle(art.id, user.id);
-                    toast(isPoemItem ? 'تم حذف القصيدة.' : 'تم حذف المقال.', 'success');
+                    toast('تم حذف المقال.', 'success');
                     await loadData();
                   },
                 })
               }
-              className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer"
-              aria-label="حذف"
             >
-              <Trash2 className="w-4 h-4" />
-            </button>
+              <Trash2 className="w-3.5 h-3.5" />
+            </AdminIconButton>
           )}
         </div>
       </div>
@@ -1999,17 +2065,18 @@ export function AdminDashboard() {
   return (
     <div className="admin-glass-shell min-h-[calc(100vh-4rem)] overflow-x-clip">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-7 py-5 sm:py-7 space-y-5 animate-soft-enter">
-        {/* Compact Blue Glass Top Header Bar */}
+        {/* Unified iOS Admin Top Header Bar */}
         <header className="admin-glass-panel px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
+            <AdminIconButton
+              label="فتح قائمة أقسام لوحة الإدارة"
+              size="lg"
+              variant="subtle"
+              className="lg:hidden"
               onClick={() => setMobileNavOpen(true)}
-              aria-label="فتح قائمة أقسام لوحة الإدارة"
-              className="lg:hidden ios-tap w-10 h-10 rounded-xl admin-glass-subtle-btn inline-flex items-center justify-center shrink-0 cursor-pointer"
             >
               <Menu className="w-5 h-5" />
-            </button>
+            </AdminIconButton>
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-2 text-xs text-ink-muted min-w-0">
                 <span className="font-semibold text-accent whitespace-nowrap shrink-0">
@@ -2017,12 +2084,12 @@ export function AdminDashboard() {
                 </span>
                 {activeTabMeta && (
                   <>
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate">{activeTabMeta.label}</span>
+                    <span aria-hidden="true">/</span>
+                    <span className="truncate font-medium text-ink-secondary">{activeTabMeta.label}</span>
                   </>
                 )}
               </div>
-              <h1 className="text-xl sm:text-2xl font-bold text-ink truncate">
+              <h1 className="text-lg sm:text-2xl font-bold text-ink truncate tracking-tight">
                 {dashboardTitle}
               </h1>
             </div>
@@ -2031,36 +2098,36 @@ export function AdminDashboard() {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Link
               to="/"
-              className="ios-tap min-h-[38px] px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="ios-tap min-h-[38px] px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <ArrowRight className="w-3.5 h-3.5" />
-              <span>العودة للمجلة</span>
+              <span>المجلة</span>
             </Link>
-            <button
-              type="button"
+            <AdminButton
+              variant="secondary"
+              size="md"
+              loading={loading}
+              icon={<RefreshCw className="w-3.5 h-3.5" />}
               onClick={() => loadData(true)}
-              disabled={loading}
-              className="ios-tap min-h-[38px] px-3.5 rounded-xl admin-glass-subtle-btn text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>تحديث</span>
-            </button>
-            <button
-              type="button"
+              تحديث
+            </AdminButton>
+            <AdminButton
+              variant="primary"
+              size="md"
+              icon={<Plus className="w-4 h-4" />}
               onClick={openNewArticle}
-              className="ios-tap min-h-[38px] px-4 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
-              <span>مقال جديد</span>
-            </button>
-            <button
-              type="button"
+              مقال جديد
+            </AdminButton>
+            <AdminButton
+              variant="poetry"
+              size="md"
+              icon={<Feather className="w-3.5 h-3.5" />}
               onClick={openNewPoem}
-              className="ios-tap min-h-[38px] px-4 rounded-xl bg-blue-900 hover:bg-blue-950 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <Feather className="w-3.5 h-3.5" />
-              <span>قصيدة جديدة</span>
-            </button>
+              قصيدة جديدة
+            </AdminButton>
           </div>
         </header>
 
@@ -2340,45 +2407,43 @@ export function AdminDashboard() {
           ) : effectiveTab === 'overview' ? (
             /* 1. الرئيسية والإحصائيات */
             <div className="space-y-5">
-              <section className="admin-glass-panel p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-                <div className="space-y-1 max-w-xl">
-                  <h2 className="text-base sm:text-lg font-bold text-ink">إدارة التحرير السريعة</h2>
-                  <p className="text-xs text-ink-secondary leading-relaxed">
-                    {isSectionLoaded('categories') && categories.length < EDITORIAL_CATEGORIES.length
-                      ? `يتوفر حالياً ${categories.length} قسماً في قاعدة البيانات. يمكنك تجهيز جميع الأقسام الـ ${EDITORIAL_CATEGORIES.length} بنقرة واحدة.`
-                      : 'اختر نوع العمل لفتحه في محرره المخصّص مباشرة دون خلط بين المقالات والقصائد.'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {isSectionLoaded('categories') && isAdminOrFounder(role) && categories.length < EDITORIAL_CATEGORIES.length && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleEnsureCoreCategories}
-                      className="ios-tap px-4 min-h-[38px] rounded-xl admin-glass-subtle-btn text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>تجهيز الأقسام ({EDITORIAL_CATEGORIES.length})</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={openNewArticle}
-                    className="ios-tap px-4 min-h-[38px] rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>مقال جديد</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={openNewPoem}
-                    className="ios-tap px-4 min-h-[38px] rounded-xl bg-blue-900 hover:bg-blue-950 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Feather className="w-3.5 h-3.5" />
-                    <span>قصيدة جديدة</span>
-                  </button>
-                </div>
-              </section>
+              <AdminPageHeader
+                title="ملخص غرفة التحرير والإدارة"
+                description={
+                  isSectionLoaded('categories') && categories.length < EDITORIAL_CATEGORIES.length
+                    ? `يتوفر حالياً ${categories.length} قسماً في قاعدة البيانات. يمكنك تجهيز جميع الأقسام الـ ${EDITORIAL_CATEGORIES.length} بنقرة واحدة.`
+                    : 'متابعة سريعة للمقالات والقصائد والمراجعات والمسودات وموسوعات الشعراء والشخصيات.'
+                }
+                icon={<LayoutDashboard className="w-5 h-5" />}
+                actions={
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isSectionLoaded('categories') && isAdminOrFounder(role) && categories.length < EDITORIAL_CATEGORIES.length && (
+                      <AdminButton
+                        variant="soft"
+                        size="md"
+                        loading={busy}
+                        icon={<Check className="w-3.5 h-3.5" />}
+                        onClick={handleEnsureCoreCategories}
+                      >
+                        تجهيز الأقسام ({EDITORIAL_CATEGORIES.length})
+                      </AdminButton>
+                    )}
+                    {isEditorOrHigher(role) && (
+                      <AdminButton
+                        variant="secondary"
+                        size="md"
+                        icon={<ClipboardCheck className="w-3.5 h-3.5" />}
+                        onClick={() => {
+                          setReviewKindTab('enrich');
+                          setTab('reviews');
+                        }}
+                      >
+                        استكمال النواقص
+                      </AdminButton>
+                    )}
+                  </div>
+                }
+              />
 
               {/* Editorial Split Counters */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -2562,42 +2627,34 @@ export function AdminDashboard() {
           ) : effectiveTab === 'articles' ? (
             /* 2. قسم المقالات (منفصل تماماً عن القصائد) */
             <div className="space-y-4">
-              <div className="ios-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold text-ink">المقالات</h2>
-                  <p className="text-xs text-ink-muted">
-                    المقالات والحوارات والدراسات والملفات الخاصة فقط — تفتح في محرر المقالات.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={openNewArticle}
-                  className="ios-tap min-h-[40px] px-4 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" /> مقال جديد
-                </button>
-              </div>
+              <AdminPageHeader
+                title="إدارة المقالات"
+                description="المقالات والحوارات والدراسات والملفات الخاصة — تفتح في محرر المقالات المستقل."
+                icon={<FileText className="w-5 h-5" />}
+                actions={
+                  <AdminButton
+                    variant="primary"
+                    size="md"
+                    icon={<Plus className="w-4 h-4" />}
+                    onClick={openNewArticle}
+                  >
+                    مقال جديد
+                  </AdminButton>
+                }
+              />
 
-              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
-                {([
-                  { id: 'all', label: isSectionLoaded('articles') ? `الكل (${onlyArticles.length})` : 'الكل' },
+              <AdminSegmentedControl
+                ariaLabel="تصفية المقالات حسب الحالة"
+                value={articleFilters.status}
+                onChange={(val) => setArticleFilters((prev) => ({ ...prev, status: val }))}
+                options={[
+                  { id: 'all', label: 'الكل', count: isSectionLoaded('articles') ? onlyArticles.length : undefined },
                   { id: 'published', label: 'المنشورة' },
                   { id: 'draft', label: 'المسودات' },
                   { id: 'in_review', label: 'المراجعة' },
                   { id: 'archived', label: 'المؤرشفة' },
-                ] as const).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setArticleFilters((prev) => ({ ...prev, status: f.id }))}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                      articleFilters.status === f.id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
+                ]}
+              />
 
               <ContentFilterBar
                 value={articleFilters}
@@ -2641,43 +2698,33 @@ export function AdminDashboard() {
           ) : effectiveTab === 'poems' ? (
             /* 3. قسم القصائد (منفصل تماماً عن المقالات) */
             <div className="space-y-4">
-              <div className="ios-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold text-ink">القصائد</h2>
-                  <p className="text-xs text-ink-muted">
-                    إدارة مستقلة للشعر الفصيح والشعر الشعبي العراقي — تفتح في محرر الشعر المخصّص.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle">
-                    <button
-                      type="button"
-                      onClick={() => setPoemsSubTab('list')}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                        poemsSubTab === 'list' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
-                      }`}
+              <AdminPageHeader
+                title="إدارة القصائد"
+                description="عرض أدبي منظم للشعر الفصيح والشعر الشعبي العراقي مع ربط مباشر بملفات الشعراء في الموسوعة."
+                icon={<Feather className="w-5 h-5" />}
+                actions={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <AdminSegmentedControl
+                      ariaLabel="عرض قسم القصائد"
+                      size="sm"
+                      value={poemsSubTab}
+                      onChange={setPoemsSubTab}
+                      options={[
+                        { id: 'list', label: 'سجل القصائد', count: isSectionLoaded('articles') ? onlyPoems.length : undefined },
+                        { id: 'import', label: 'استيراد القصائد' },
+                      ]}
+                    />
+                    <AdminButton
+                      variant="poetry"
+                      size="md"
+                      icon={<Feather className="w-3.5 h-3.5" />}
+                      onClick={openNewPoem}
                     >
-                      سجل القصائد
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPoemsSubTab('import')}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                        poemsSubTab === 'import' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
-                      }`}
-                    >
-                      استيراد القصائد
-                    </button>
+                      قصيدة جديدة
+                    </AdminButton>
                   </div>
-                  <button
-                    type="button"
-                    onClick={openNewPoem}
-                    className="ios-tap min-h-[40px] px-4 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <Feather className="w-3.5 h-3.5" /> قصيدة جديدة
-                  </button>
-                </div>
-              </div>
+                }
+              />
 
               {poemsSubTab === 'import' ? (
                 <PoemBatchImporter
@@ -2789,100 +2836,107 @@ export function AdminDashboard() {
               )}
             </div>
           ) : effectiveTab === 'reviews' ? (
-            /* 4. المراجعات (مراجعة المقالات مفصولة عن مراجعة القصائد) */
+            /* 4. المراجعات الموحدة + استكمال النواقص دفعة واحدة */
             <div className="space-y-4">
-              <div className="ios-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold text-ink">المراجعات التحريرية</h2>
-                  <p className="text-xs text-ink-muted">
-                    دورة مراجعة المقالات منفصلة عن دورة مراجعة القصائد لضمان الدقة والوضوح.
-                  </p>
-                </div>
-                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setReviewKindTab('articles')}
-                    className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                      reviewKindTab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                    }`}
-                  >
-                    مراجعة المقالات{isSectionLoaded('articles') ? ` (${articlesInReview.length})` : ''}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReviewKindTab('poems')}
-                    className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                      reviewKindTab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                    }`}
-                  >
-                    مراجعة القصائد{isSectionLoaded('articles') ? ` (${poemsInReview.length})` : ''}
-                  </button>
-                </div>
-              </div>
-
-              <ContentFilterBar
-                value={reviewFilters}
-                onChange={setReviewFilters}
-                onReset={() => setReviewFilters(createInitialFilterState({ status: 'in_review' }))}
-                categories={categories}
-                totalCount={reviewBaseItems.length}
-                filteredCount={filteredReviews.length}
-                searchPlaceholder={
-                  reviewKindTab === 'articles'
-                    ? 'ابحث في مراجعة المقالات بالعنوان أو الكلمات المفتاحية...'
-                    : 'ابحث في مراجعة القصائد بالعنوان أو الشاعر أو الكلمات المفتاحية...'
+              <AdminPageHeader
+                title="المراجعات واستكمال النواقص"
+                description="قائمة موحدة للمحتوى بانتظار المراجعة مع تحديد النواقص بدقة، وأداة استكمال جماعي للشعراء والشخصيات دون نشر تلقائي."
+                icon={<ClipboardCheck className="w-5 h-5" />}
+                actions={
+                  <AdminSegmentedControl
+                    ariaLabel="نوع المراجعة"
+                    value={reviewKindTab}
+                    onChange={setReviewKindTab}
+                    options={[
+                      { id: 'articles', label: 'المقالات', count: isSectionLoaded('articles') ? articlesInReview.length : undefined },
+                      { id: 'poems', label: 'القصائد', count: isSectionLoaded('articles') ? poemsInReview.length : undefined },
+                      ...(isEditorOrHigher(role) ? [{ id: 'enrich' as const, label: 'استكمال النواقص' }] : []),
+                    ]}
+                  />
                 }
-                showKindFilter={reviewKindTab === 'articles'}
-                kindOptions={['article', 'dialogue', 'investigation', 'dossier']}
-                showStatusFilter={false}
-                showSourceFilter={true}
-                showPoetrySpecialtyFilter={reviewKindTab === 'poems'}
-                showPublishedSort={false}
               />
 
-              {!isSectionLoaded('articles') ? (
-                <AdminListSkeleton rows={4} />
-              ) : filteredReviews.length === 0 ? (
-                <EmptyState
-                  icon={<ClipboardCheck className="w-7 h-7" />}
-                  title={
-                    reviewBaseItems.length > 0
-                      ? 'لا توجد مواد مراجعة مطابقة للفلاتر'
-                      : reviewKindTab === 'articles'
-                      ? 'لا توجد مقالات بانتظار المراجعة'
-                      : 'لا توجد قصائد بانتظار المراجعة'
-                  }
-                  description={
-                    reviewBaseItems.length > 0
-                      ? 'جرّب تعديل كلمات البحث أو إعادة ضبط الفلاتر لعرض جميع المواد.'
-                      : reviewKindTab === 'articles'
-                      ? 'جميع المقالات المرسلة للمراجعة تم البت فيها أو لم يُرسل شيء بعد.'
-                      : 'جميع القصائد المرسلة لمراجعة الشعر تم البت فيها أو لم يُرسل شيء بعد.'
-                  }
-                  actionLabel={reviewBaseItems.length > 0 ? 'إعادة ضبط الفلاتر' : undefined}
-                  onAction={
-                    reviewBaseItems.length > 0
-                      ? () => setReviewFilters(createInitialFilterState({ status: 'in_review' }))
-                      : undefined
-                  }
-                />
+              {reviewKindTab === 'enrich' && isEditorOrHigher(role) ? (
+                <BatchEnrichmentPanel />
               ) : (
-                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                  {filteredReviews.map(renderContentRow)}
-                </div>
+                <>
+                  <ContentFilterBar
+                    value={reviewFilters}
+                    onChange={setReviewFilters}
+                    onReset={() => setReviewFilters(createInitialFilterState({ status: 'in_review' }))}
+                    categories={categories}
+                    totalCount={reviewBaseItems.length}
+                    filteredCount={filteredReviews.length}
+                    searchPlaceholder={
+                      reviewKindTab === 'articles'
+                        ? 'ابحث في مراجعة المقالات بالعنوان أو الكلمات المفتاحية...'
+                        : 'ابحث في مراجعة القصائد بالعنوان أو الشاعر أو الكلمات المفتاحية...'
+                    }
+                    showKindFilter={reviewKindTab === 'articles'}
+                    kindOptions={['article', 'dialogue', 'investigation', 'dossier']}
+                    showStatusFilter={false}
+                    showSourceFilter={true}
+                    showPoetrySpecialtyFilter={reviewKindTab === 'poems'}
+                    showPublishedSort={false}
+                  />
+
+                  {!isSectionLoaded('articles') ? (
+                    <AdminListSkeleton rows={4} />
+                  ) : filteredReviews.length === 0 ? (
+                    <EmptyState
+                      icon={<ClipboardCheck className="w-7 h-7" />}
+                      title={
+                        reviewBaseItems.length > 0
+                          ? 'لا توجد مواد مراجعة مطابقة للفلاتر'
+                          : reviewKindTab === 'articles'
+                          ? 'لا توجد مقالات بانتظار المراجعة'
+                          : 'لا توجد قصائد بانتظار المراجعة'
+                      }
+                      description={
+                        reviewBaseItems.length > 0
+                          ? 'جرّب تعديل كلمات البحث أو إعادة ضبط الفلاتر لعرض جميع المواد.'
+                          : reviewKindTab === 'articles'
+                          ? 'جميع المقالات المرسلة للمراجعة تم البت فيها أو لم يُرسل شيء بعد.'
+                          : 'جميع القصائد المرسلة لمراجعة الشعر تم البت فيها أو لم يُرسل شيء بعد.'
+                      }
+                      actionLabel={reviewBaseItems.length > 0 ? 'إعادة ضبط الفلاتر' : undefined}
+                      onAction={
+                        reviewBaseItems.length > 0
+                          ? () => setReviewFilters(createInitialFilterState({ status: 'in_review' }))
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
+                      {filteredReviews.map(renderContentRow)}
+                    </AdminSurface>
+                  )}
+                </>
               )}
             </div>
           ) : effectiveTab === 'drafts' ? (
             /* 5. المسودات (مسودات المقالات مفصولة عن مسودات القصائد + فصل المحرر الذكي عن اليدوي والمستورد) */
             <div className="space-y-4">
-              <div className="ios-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold text-ink">المسودات</h2>
-                  <p className="text-xs text-ink-muted">
-                    تابع مسوداتك وأعمالك قيد الإعداد قبل إرسالها للمراجعة أو نشرها.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <AdminPageHeader
+                title="المسودات"
+                description="تابع مسوداتك وأعمالك قيد الإعداد قبل إرسالها للمراجعة أو نشرها."
+                icon={<FileEdit className="w-5 h-5" />}
+                actions={
+                  <AdminSegmentedControl
+                    ariaLabel="نوع المسودات"
+                    value={draftKindTab}
+                    onChange={setDraftKindTab}
+                    options={[
+                      { id: 'articles', label: 'مسودات المقالات', count: isSectionLoaded('articles') ? articleDrafts.length : undefined },
+                      { id: 'poems', label: 'مسودات القصائد', count: isSectionLoaded('articles') ? poemDrafts.length : undefined },
+                    ]}
+                  />
+                }
+              />
+              {((isEditorOrHigher(role) && draftKindTab === 'articles' && user && (showImportBatchBtn('b1') || showImportBatchBtn('b2') || showImportBatchBtn('b3') || showImportBatchBtn('b4') || showImportBatchBtn('poetry25'))) ||
+                (isEditorOrHigher(role) && draftKindTab === 'poems' && user && showImportBatchBtn('poetry100'))) && (
+                <AdminSurface padding="sm" className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-ink-muted ml-1">استيراد الدفعات الجاهزة:</span>
                   {isEditorOrHigher(role) && draftKindTab === 'articles' && user && (
                     <>
                       {showImportBatchBtn('b1') && (
@@ -3236,65 +3290,23 @@ export function AdminDashboard() {
                         : 'استيراد المكتبة الشعرية (100 قصيدة)'}
                     </button>
                   )}
-                  <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setDraftKindTab('articles')}
-                      className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                        draftKindTab === 'articles' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                      }`}
-                    >
-                      مسودات المقالات{isSectionLoaded('articles') ? ` (${articleDrafts.length})` : ''}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDraftKindTab('poems')}
-                      className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                        draftKindTab === 'poems' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                      }`}
-                    >
-                      مسودات القصائد{isSectionLoaded('articles') ? ` (${poemDrafts.length})` : ''}
-                    </button>
-                  </div>
-                </div>
-              </div>
+                </AdminSurface>
+              )}
 
               {/* Independent separation: Smart Editor drafts vs Manual drafts vs Imported batches */}
               <div className="flex flex-wrap items-center gap-2">
-                {([
-                  { id: 'all', label: 'جميع المسودات', count: draftSourceCounts.all },
-                  { id: 'smart_editor', label: 'مسودات المحرر الذكي', count: draftSourceCounts.smart_editor },
-                  { id: 'manual', label: 'المسودات اليدوية', count: draftSourceCounts.manual },
-                  { id: 'imported', label: 'المسودات المستوردة', count: draftSourceCounts.imported },
-                ] as const).map((group) => {
-                  const active = draftSourceTab === group.id;
-                  return (
-                    <button
-                      key={group.id}
-                      type="button"
-                      onClick={() => setDraftSourceTab(group.id)}
-                      className={`ios-tap min-h-[34px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
-                        active
-                          ? group.id === 'smart_editor'
-                            ? 'bg-indigo-600 text-white border-indigo-600'
-                            : 'bg-accent text-white border-accent'
-                          : 'bg-surface text-ink-secondary border-divider hover:text-ink'
-                      }`}
-                    >
-                      {group.id === 'smart_editor' && <FileEdit className="w-3.5 h-3.5" />}
-                      <span>{group.label}</span>
-                      {isSectionLoaded('articles') && (
-                        <span
-                          className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center tabular-nums ${
-                            active ? 'bg-white/20 text-white' : 'bg-surface-subtle text-ink-muted'
-                          }`}
-                        >
-                          {formatNumber(group.count)}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+                <AdminSegmentedControl
+                  size="sm"
+                  ariaLabel="مصدر المسودات"
+                  value={draftSourceTab}
+                  onChange={setDraftSourceTab}
+                  options={[
+                    { id: 'all', label: 'جميع المسودات', count: isSectionLoaded('articles') ? draftSourceCounts.all : undefined },
+                    { id: 'smart_editor', label: 'المحرر الذكي', count: isSectionLoaded('articles') ? draftSourceCounts.smart_editor : undefined },
+                    { id: 'manual', label: 'اليدوية', count: isSectionLoaded('articles') ? draftSourceCounts.manual : undefined },
+                    { id: 'imported', label: 'المستوردة', count: isSectionLoaded('articles') ? draftSourceCounts.imported : undefined },
+                  ]}
+                />
               </div>
 
               <ContentFilterBar
@@ -3358,40 +3370,31 @@ export function AdminDashboard() {
                   }
                 />
               ) : (
-                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
                   {filteredDrafts.map(renderContentRow)}
-                </div>
+                </AdminSurface>
               )}
             </div>
           ) : effectiveTab === 'archive' ? (
             /* 5.5 الأرشيف الموحّد (مقالات وقصائد مؤرشفة مع كامل البحث والفرز والفلاتر) */
             <div className="space-y-4">
-              <div className="ios-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold text-ink">الأرشيف</h2>
-                  <p className="text-xs text-ink-muted">
-                    جميع المقالات والقصائد المؤرشفة مع إمكانية البحث والاستعادة للمسودات أو التعديل في أي وقت.
-                  </p>
-                </div>
-                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle shrink-0">
-                  {([
-                    { id: 'all', label: `الكل${isSectionLoaded('articles') ? ` (${allArchived.length})` : ''}` },
-                    { id: 'articles', label: `مقالات${isSectionLoaded('articles') ? ` (${archivedArticles.length})` : ''}` },
-                    { id: 'poems', label: `قصائد${isSectionLoaded('articles') ? ` (${archivedPoems.length})` : ''}` },
-                  ] as const).map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setArchiveKindTab(t.id)}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                        archiveKindTab === t.id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <AdminPageHeader
+                title="الأرشيف"
+                description="جميع المقالات والقصائد المؤرشفة مع إمكانية البحث والاستعادة للمسودات أو التعديل في أي وقت."
+                icon={<Archive className="w-5 h-5" />}
+                actions={
+                  <AdminSegmentedControl
+                    ariaLabel="تصفية الأرشيف"
+                    value={archiveKindTab}
+                    onChange={setArchiveKindTab}
+                    options={[
+                      { id: 'all', label: 'الكل', count: isSectionLoaded('articles') ? allArchived.length : undefined },
+                      { id: 'articles', label: 'مقالات', count: isSectionLoaded('articles') ? archivedArticles.length : undefined },
+                      { id: 'poems', label: 'قصائد', count: isSectionLoaded('articles') ? archivedPoems.length : undefined },
+                    ]}
+                  />
+                }
+              />
 
               <ContentFilterBar
                 value={archiveFilters}
@@ -3436,33 +3439,31 @@ export function AdminDashboard() {
                   }
                 />
               ) : (
-                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
                   {filteredArchive.map(renderContentRow)}
-                </div>
+                </AdminSurface>
               )}
             </div>
           ) : effectiveTab === 'categories' ? (
             /* 3. الأقسام */
             <div className="space-y-5">
-              <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold text-ink">إدارة الأقسام التحريرية</h2>
-                  <p className="text-xs text-ink-muted">
-                    يمكنك تجهيز وتفعيل الأقسام التحريرية الـ {EDITORIAL_CATEGORIES.length} المعتمدة بنقرة واحدة بدون أي تكرار أو حذف.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleEnsureCoreCategories}
-                  className="ios-tap px-4 py-2 rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>تجهيز الأقسام التحريرية ({EDITORIAL_CATEGORIES.length})</span>
-                </button>
-              </div>
+              <AdminPageHeader
+                title="إدارة الأقسام التحريرية"
+                description={`يمكنك تجهيز وتفعيل الأقسام التحريرية الـ ${EDITORIAL_CATEGORIES.length} المعتمدة بنقرة واحدة بدون أي تكرار أو حذف.`}
+                actions={
+                  <AdminButton
+                    variant="soft"
+                    size="sm"
+                    disabled={busy}
+                    onClick={handleEnsureCoreCategories}
+                    icon={<Check className="w-3.5 h-3.5" />}
+                  >
+                    تجهيز الأقسام ({EDITORIAL_CATEGORIES.length})
+                  </AdminButton>
+                }
+              />
 
-              <form onSubmit={handleSaveCategory} className="ios-card p-5 space-y-3">
+              <form onSubmit={handleSaveCategory} className="admin-glass-panel p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-bold text-ink">
                     {editingCategoryId ? 'تعديل القسم' : 'إضافة قسم جديد'}
@@ -3520,79 +3521,79 @@ export function AdminDashboard() {
                     />
                     <span>قسم فعّال ومرئي للقرّاء</span>
                   </label>
-                  <button
+                  <AdminButton
                     type="submit"
-                    disabled={busy}
-                    className="ios-tap px-6 py-2 rounded-full bg-accent text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    variant="primary"
+                    size="md"
+                    loading={busy}
                   >
                     {editingCategoryId ? 'حفظ التعديلات' : 'إضافة القسم'}
-                  </button>
+                  </AdminButton>
                 </div>
               </form>
 
-              <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+              <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
                 {!isSectionLoaded('categories') ? (
                   <AdminListSkeleton rows={5} />
                 ) : categories.length === 0 ? (
                   <p className="p-8 text-center text-sm text-ink-muted">لا توجد أقسام مضافة بعد.</p>
                 ) : (
                   categories.map((c) => (
-                    <div key={c.id} className="p-4 flex items-center justify-between gap-4">
+                    <div key={c.id} className="p-4 flex items-center justify-between gap-4 hover:bg-[var(--admin-glass-hover)] transition-colors">
                       <div className="min-w-0 space-y-0.5">
-                        <p className="text-sm font-bold text-ink">
-                          {c.name_ar}{' '}
-                          {!c.is_active && (
-                            <span className="text-xs font-normal text-ink-muted">(مخفي)</span>
-                          )}
-                        </p>
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-bold text-ink">{c.name_ar}</p>
+                          <AdminStatusLabel
+                            label={c.is_active ? 'فعّال' : 'مخفي'}
+                            tone={c.is_active ? 'success' : 'neutral'}
+                          />
+                        </div>
                         <p className="text-xs text-ink-muted truncate">
                           <span dir="ltr">{c.slug}</span>
                           {c.description ? ` · ${c.description}` : ''}
                         </p>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <AdminIconButton
+                          label="تعديل القسم"
+                          variant="subtle"
+                          size="sm"
                           onClick={() => startEditCategory(c)}
-                          className="p-2 rounded-full text-ink-secondary hover:text-accent cursor-pointer"
-                          aria-label="تعديل القسم"
                         >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </AdminIconButton>
+                        <AdminIconButton
+                          label="حذف القسم"
+                          variant="danger"
+                          size="sm"
                           onClick={() => promptDeleteCategory(c)}
-                          className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer"
-                          aria-label="حذف القسم"
                         >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </AdminIconButton>
                       </div>
                     </div>
                   ))
                 )}
-              </div>
+              </AdminSurface>
             </div>
           ) : effectiveTab === 'authors' ? (
             /* 4. الكتّاب والمؤلفون — الانضمام عبر طلبات الانضمام وموافقة الإدارة فقط */
             <div className="space-y-4">
-              <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <h2 className="text-xl font-bold text-ink">
-                    الكتّاب والشعراء{isSectionLoaded('authors') ? ` (${authors.length})` : ''}
-                  </h2>
-                  <p className="text-xs text-ink-muted">
-                    يتم انضمام الكتّاب الجدد حصراً عبر تقديم طلب من صفحة «انضم إلى المساحة» ثم اعتماده وربط حسابه من قسم «الطلبات».
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setTab('submissions')}
-                  className="ios-tap px-4 py-2 rounded-full bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <UserCheck className="w-3.5 h-3.5" /> مراجعة طلبات الانضمام
-                </button>
-              </div>
+              <AdminPageHeader
+                title={`الكتّاب والشعراء${isSectionLoaded('authors') ? ` (${authors.length})` : ''}`}
+                description="يتم انضمام الكتّاب الجدد حصراً عبر تقديم طلب من صفحة «انضم إلى المساحة» ثم اعتماده وربط حسابه من قسم «الطلبات»."
+                icon={<Users className="w-5 h-5" />}
+                actions={
+                  <AdminButton
+                    variant="soft"
+                    size="sm"
+                    icon={<UserCheck className="w-3.5 h-3.5" />}
+                    onClick={() => setTab('submissions')}
+                  >
+                    مراجعة طلبات الانضمام
+                  </AdminButton>
+                }
+              />
               {!isSectionLoaded('authors') ? (
                 <AdminListSkeleton rows={5} />
               ) : authors.length === 0 ? (
@@ -3604,18 +3605,12 @@ export function AdminDashboard() {
                   onAction={() => setTab('submissions')}
                 />
               ) : (
-                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
                   {authors.map((a) => (
-                    <div key={a.id} className="p-4 flex items-center justify-between gap-4">
+                    <div key={a.id} className="p-4 flex items-center justify-between gap-4 hover:bg-[var(--admin-glass-hover)] transition-colors">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-11 h-11 rounded-full bg-surface-subtle overflow-hidden flex items-center justify-center font-bold text-ink shrink-0">
-                          {a.avatar_url ? (
-                            <img src={a.avatar_url} alt={a.display_name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                          ) : (
-                            a.display_name.slice(0, 1)
-                          )}
-                        </div>
-                        <div className="min-w-0">
+                        <AdminAvatar src={a.avatar_url} name={a.display_name} size="md" shape="circle" />
+                        <div className="min-w-0 space-y-0.5">
                           <p className="text-sm font-bold text-ink truncate">{a.display_name}</p>
                           <p className="text-xs text-ink-muted truncate">
                             {a.title}
@@ -3624,16 +3619,18 @@ export function AdminDashboard() {
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <AdminButton
+                          variant="soft"
+                          size="xs"
                           onClick={() => startEditAuthor(a, false)}
-                          className="ios-tap px-3 py-1.5 rounded-full bg-accent-soft text-accent text-xs font-semibold cursor-pointer"
                         >
                           تعديل
-                        </button>
-                        <button
-                          type="button"
+                        </AdminButton>
+                        <AdminIconButton
+                          label="حذف"
+                          variant="danger"
+                          size="sm"
                           onClick={() =>
                             setConfirmState({
                               title: `حذف الكاتب «${a.display_name}»؟`,
@@ -3647,26 +3644,24 @@ export function AdminDashboard() {
                               },
                             })
                           }
-                          className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer"
-                          aria-label="حذف"
                         >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </AdminIconButton>
                       </div>
                     </div>
                   ))}
-                </div>
+                </AdminSurface>
               )}
             </div>
           ) : effectiveTab === 'editorial-board' ? (
             /* 5. هيئة التحرير (تُختار من الكتّاب المعتمدين على نفس جدول authors) */
             <div className="space-y-4">
-              <div className="ios-card p-5 space-y-3">
+              <AdminSurface padding="md" className="space-y-3">
                 <div>
-                  <h2 className="text-xl font-bold text-ink">
+                  <h2 className="text-lg sm:text-xl font-bold text-ink">
                     هيئة التحرير{isSectionLoaded('authors') ? ` (${editorialBoard.length})` : ''}
                   </h2>
-                  <p className="text-xs text-ink-muted">
+                  <p className="text-xs text-ink-muted mt-0.5">
                     رتّب أعضاء هيئة التحرير وعدّل مسمياتهم ونبذهم، أو اختر كاتباً معتمداً لإدراجه ضمن الهيئة.
                   </p>
                 </div>
@@ -3675,7 +3670,7 @@ export function AdminDashboard() {
                     <select
                       value={selectedBoardCandidateId}
                       onChange={(e) => setSelectedBoardCandidateId(e.target.value)}
-                      className="flex-1 min-w-[200px] min-h-[40px] px-3.5 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+                      className="admin-select flex-1 min-w-[200px] min-h-[38px] px-3.5 text-xs"
                     >
                       <option value="">اختر كاتباً معتمداً لإضافته إلى الهيئة...</option>
                       {authors
@@ -3686,14 +3681,15 @@ export function AdminDashboard() {
                           </option>
                         ))}
                     </select>
-                    <button
-                      type="button"
+                    <AdminButton
+                      variant="primary"
+                      size="md"
                       disabled={!selectedBoardCandidateId || busy}
                       onClick={handleAddExistingToBoard}
-                      className="ios-tap min-h-[40px] px-4 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      icon={<Plus className="w-3.5 h-3.5" />}
                     >
-                      <Plus className="w-3.5 h-3.5" /> إدراج في الهيئة
-                    </button>
+                      إدراج في الهيئة
+                    </AdminButton>
                   </div>
                 ) : (
                   <p className="text-[11px] text-ink-muted">
@@ -3708,7 +3704,7 @@ export function AdminDashboard() {
                     .
                   </p>
                 )}
-              </div>
+              </AdminSurface>
               {!isSectionLoaded('authors') ? (
                 <AdminListSkeleton rows={4} />
               ) : editorialBoard.length === 0 ? (
@@ -3720,50 +3716,46 @@ export function AdminDashboard() {
                   onAction={() => setTab('submissions')}
                 />
               ) : (
-                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
                   {editorialBoard.map((m, idx) => (
-                    <div key={m.id} className="p-4 flex items-center justify-between gap-4">
+                    <div key={m.id} className="p-4 flex items-center justify-between gap-4 hover:bg-[var(--admin-glass-hover)] transition-colors">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-12 h-12 rounded-full bg-surface-subtle overflow-hidden flex items-center justify-center font-bold text-ink shrink-0">
-                          {m.avatar_url ? (
-                            <img src={m.avatar_url} alt={m.display_name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                          ) : (
-                            m.display_name.slice(0, 1)
-                          )}
-                        </div>
-                        <div className="min-w-0">
+                        <AdminAvatar src={m.avatar_url} name={m.display_name} size="md" shape="circle" />
+                        <div className="min-w-0 space-y-0.5">
                           <p className="text-sm font-bold text-ink truncate">{m.display_name}</p>
                           <p className="text-xs text-accent truncate">{m.title}</p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <AdminIconButton
+                          label="تحريك للأعلى"
+                          size="sm"
+                          variant="subtle"
                           disabled={idx === 0 || busy}
                           onClick={() => handleReorderBoardMember(m, -1)}
-                          className="p-2 rounded-full bg-surface-subtle text-ink-secondary hover:text-ink cursor-pointer disabled:opacity-30"
-                          aria-label="تحريك للأعلى"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
+                        </AdminIconButton>
+                        <AdminIconButton
+                          label="تحريك للأسفل"
+                          size="sm"
+                          variant="subtle"
                           disabled={idx === editorialBoard.length - 1 || busy}
                           onClick={() => handleReorderBoardMember(m, 1)}
-                          className="p-2 rounded-full bg-surface-subtle text-ink-secondary hover:text-ink cursor-pointer disabled:opacity-30"
-                          aria-label="تحريك للأسفل"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
+                        </AdminIconButton>
+                        <AdminButton
+                          variant="soft"
+                          size="xs"
                           onClick={() => startEditAuthor(m, true)}
-                          className="ios-tap px-3 py-1.5 rounded-full bg-accent-soft text-accent text-xs font-semibold cursor-pointer"
                         >
                           تعديل
-                        </button>
-                        <button
-                          type="button"
+                        </AdminButton>
+                        <AdminIconButton
+                          label="إزالة من هيئة التحرير"
+                          size="sm"
+                          variant="danger"
                           onClick={() =>
                             setConfirmState({
                               title: `إزالة «${m.display_name}» من هيئة التحرير؟`,
@@ -3777,15 +3769,13 @@ export function AdminDashboard() {
                               },
                             })
                           }
-                          className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer"
-                          aria-label="إزالة من هيئة التحرير"
                         >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </AdminIconButton>
                       </div>
                     </div>
                   ))}
-                </div>
+                </AdminSurface>
               )}
             </div>
           ) : effectiveTab === 'users' ? (
@@ -3865,17 +3855,17 @@ export function AdminDashboard() {
             /* 8. التعليقات والبلاغات */
             <div className="space-y-6">
               <section className="space-y-3">
-                <h2 className="text-xl font-bold text-ink">
+                <h2 className="text-lg sm:text-xl font-bold text-ink">
                   التعليقات{isSectionLoaded('comments') ? ` (${comments.length})` : ''}
                 </h2>
-                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
                   {!isSectionLoaded('comments') ? (
                     <AdminListSkeleton rows={4} />
                   ) : comments.length === 0 ? (
                     <p className="p-8 text-center text-sm text-ink-muted">لا توجد تعليقات حالياً.</p>
                   ) : (
                     comments.map((c) => (
-                      <div key={c.id} className="p-4 flex flex-wrap items-start justify-between gap-4">
+                      <div key={c.id} className="p-4 flex flex-wrap items-start justify-between gap-4 hover:bg-[var(--admin-glass-hover)] transition-colors">
                         <div className="space-y-1 flex-1 min-w-[200px]">
                           <p className="text-xs text-ink-muted">
                             {c.profile?.full_name || 'عضو'} · {formatArabicDate(c.created_at)}
@@ -3884,9 +3874,10 @@ export function AdminDashboard() {
                           </p>
                           <p className="text-sm text-ink-secondary leading-relaxed">{c.body}</p>
                         </div>
-                        <div className="flex items-center gap-1.5 text-xs shrink-0">
-                          <button
-                            type="button"
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <AdminButton
+                            variant="secondary"
+                            size="xs"
                             onClick={async () => {
                               try {
                                 await moderateComment(c.id, { is_pinned: !c.is_pinned }, user.id);
@@ -3896,12 +3887,12 @@ export function AdminDashboard() {
                                 toast(formatSupabaseError(err, 'تعذّر تحديث التعليق.'), 'error');
                               }
                             }}
-                            className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle cursor-pointer"
                           >
                             {c.is_pinned ? 'إلغاء التثبيت' : 'تثبيت'}
-                          </button>
-                          <button
-                            type="button"
+                          </AdminButton>
+                          <AdminButton
+                            variant="secondary"
+                            size="xs"
                             onClick={async () => {
                               try {
                                 await moderateComment(c.id, { is_hidden: !c.is_hidden }, user.id);
@@ -3911,12 +3902,13 @@ export function AdminDashboard() {
                                 toast(formatSupabaseError(err, 'تعذّر تحديث التعليق.'), 'error');
                               }
                             }}
-                            className="ios-tap px-3 py-1.5 rounded-full bg-surface-subtle cursor-pointer"
                           >
                             {c.is_hidden ? 'إظهار' : 'إخفاء'}
-                          </button>
-                          <button
-                            type="button"
+                          </AdminButton>
+                          <AdminIconButton
+                            label="حذف التعليق"
+                            variant="danger"
+                            size="sm"
                             onClick={() =>
                               setConfirmState({
                                 title: 'حذف التعليق نهائياً؟',
@@ -3930,38 +3922,38 @@ export function AdminDashboard() {
                                 },
                               })
                             }
-                            className="p-2 rounded-full text-ink-muted hover:text-red-600 cursor-pointer"
-                            aria-label="حذف التعليق"
                           >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </AdminIconButton>
                         </div>
                       </div>
                     ))
                   )}
-                </div>
+                </AdminSurface>
               </section>
 
               <section className="space-y-3">
-                <h2 className="text-xl font-bold text-ink">
+                <h2 className="text-lg sm:text-xl font-bold text-ink">
                   البلاغات{isSectionLoaded('reports') ? ` (${reports.length})` : ''}
                 </h2>
-                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
                   {!isSectionLoaded('reports') ? (
                     <AdminListSkeleton rows={3} />
                   ) : reports.length === 0 ? (
                     <p className="p-8 text-center text-sm text-ink-muted">لا توجد بلاغات مفتوحة.</p>
                   ) : (
                     reports.map((r) => (
-                      <div key={r.id} className="p-4 flex flex-wrap items-center justify-between gap-4">
+                      <div key={r.id} className="p-4 flex flex-wrap items-center justify-between gap-4 hover:bg-[var(--admin-glass-hover)] transition-colors">
                         <div className="space-y-1">
-                          <p className="text-xs font-medium text-accent">
-                            {r.target_type} · {r.status}
-                          </p>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-accent">{r.target_type}</span>
+                            <AdminStatusLabel label={r.status} tone={r.status === 'resolved' ? 'success' : 'warning'} />
+                          </div>
                           <p className="text-sm text-ink-secondary">{r.reason}</p>
                         </div>
-                        <button
-                          type="button"
+                        <AdminButton
+                          variant="soft"
+                          size="xs"
                           onClick={async () => {
                             try {
                               await resolveReport(r.id, 'resolved', 'تمت المراجعة', user.id);
@@ -3971,14 +3963,13 @@ export function AdminDashboard() {
                               toast(formatSupabaseError(err, 'تعذّر معالجة البلاغ.'), 'error');
                             }
                           }}
-                          className="ios-tap px-4 py-1.5 rounded-full bg-surface-subtle text-xs font-medium text-ink cursor-pointer"
                         >
                           تمت المعالجة
-                        </button>
+                        </AdminButton>
                       </div>
                     ))
                   )}
-                </div>
+                </AdminSurface>
               </section>
             </div>
           ) : effectiveTab === 'audio-works' ||
@@ -4076,39 +4067,41 @@ export function AdminDashboard() {
           ) : effectiveTab === 'media' ? (
             /* 9. مكتبة الوسائط */
             <div className="space-y-5">
-              <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-xl font-bold text-ink">
-                  مكتبة الوسائط{isSectionLoaded('media') ? ` (${media.length})` : ''}
-                </h2>
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={uploadBucket}
-                    onChange={(e) => setUploadBucket(e.target.value)}
-                    className="px-3.5 py-2 rounded-full bg-canvas hairline text-xs text-ink"
-                  >
-                    <option value={STORAGE_BUCKETS.articleImages}>صور المقالات</option>
-                    <option value={STORAGE_BUCKETS.articleCovers}>أغلفة المقالات</option>
-                    <option value={STORAGE_BUCKETS.authorAvatars}>صور الكتّاب</option>
-                    <option value={STORAGE_BUCKETS.podcastCovers}>أغلفة بودكاست</option>
-                    <option value={STORAGE_BUCKETS.podcastAudio}>ملفات صوتية</option>
-                    <option value={STORAGE_BUCKETS.videoCovers}>أغلفة فيديو</option>
-                    <option value={STORAGE_BUCKETS.videos}>ملفات فيديو</option>
-                  </select>
-                  <label className="ios-tap px-4 py-2 rounded-full bg-accent text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{busy ? 'جارٍ الرفع...' : 'رفع ملف'}</span>
-                    <input type="file" onChange={handleUploadMedia} disabled={busy} className="sr-only" />
-                  </label>
-                </div>
-              </div>
+              <AdminPageHeader
+                title={`مكتبة الوسائط${isSectionLoaded('media') ? ` (${media.length})` : ''}`}
+                description="إدارة الصور والأغلفة والملفات الصوتية المرفوعة إلى حاويات تخزين المجلة."
+                icon={<Upload className="w-5 h-5" />}
+                actions={
+                  <>
+                    <select
+                      value={uploadBucket}
+                      onChange={(e) => setUploadBucket(e.target.value)}
+                      className="admin-select min-h-[38px] px-3 text-xs"
+                    >
+                      <option value={STORAGE_BUCKETS.articleImages}>صور المقالات</option>
+                      <option value={STORAGE_BUCKETS.articleCovers}>أغلفة المقالات</option>
+                      <option value={STORAGE_BUCKETS.authorAvatars}>صور الكتّاب</option>
+                      <option value={STORAGE_BUCKETS.podcastCovers}>أغلفة بودكاست</option>
+                      <option value={STORAGE_BUCKETS.podcastAudio}>ملفات صوتية</option>
+                      <option value={STORAGE_BUCKETS.videoCovers}>أغلفة فيديو</option>
+                      <option value={STORAGE_BUCKETS.videos}>ملفات فيديو</option>
+                    </select>
+                    <label className="ios-tap min-h-[38px] px-3.5 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{busy ? 'جارٍ الرفع...' : 'رفع ملف'}</span>
+                      <input type="file" onChange={handleUploadMedia} disabled={busy} className="sr-only" />
+                    </label>
+                  </>
+                }
+              />
 
               {!isSectionLoaded('media') ? (
                 <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4" aria-busy="true">
                   {[0, 1, 2, 3, 4, 5].map((i) => (
-                    <div key={i} className="ios-card p-3 space-y-2.5">
+                    <AdminSurface key={i} padding="sm" className="space-y-2.5">
                       <div className="w-full aspect-[4/3] rounded-xl bg-surface-subtle animate-pulse" />
                       <div className="h-3.5 w-2/3 rounded-md bg-surface-subtle animate-pulse" />
-                    </div>
+                    </AdminSurface>
                   ))}
                 </div>
               ) : media.length === 0 ? (
@@ -4120,31 +4113,33 @@ export function AdminDashboard() {
               ) : (
                 <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4">
                   {media.map((m) => (
-                    <div key={m.id} className="ios-card p-3 space-y-2.5">
+                    <AdminSurface key={m.id} padding="sm" className="space-y-2.5 flex flex-col">
                       {m.mime_type.startsWith('image/') && m.public_url && (
                         <img
                           src={m.public_url}
                           alt={m.file_name}
                           referrerPolicy="no-referrer"
-                          className="w-full aspect-[4/3] object-cover rounded-xl bg-surface-subtle"
+                          className="w-full aspect-[4/3] object-cover rounded-xl bg-surface-subtle ring-1 ring-[var(--admin-glass-border)]"
                         />
                       )}
-                      <p className="text-xs font-medium text-ink truncate">{m.file_name}</p>
-                      <div className="flex items-center justify-between text-[11px] text-ink-muted">
+                      <p className="text-xs font-semibold text-ink truncate">{m.file_name}</p>
+                      <div className="flex items-center justify-between text-[11px] text-ink-muted mt-auto pt-1">
                         <span className="truncate">{m.bucket}</span>
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-1 shrink-0">
                           {m.public_url && (
-                            <button
-                              type="button"
+                            <AdminIconButton
+                              label="نسخ الرابط"
+                              size="sm"
+                              variant="accent"
                               onClick={() => handleCopyUrl(m.public_url!)}
-                              className="inline-flex items-center gap-1 text-accent cursor-pointer"
-                              aria-label="نسخ الرابط"
                             >
                               <Copy className="w-3.5 h-3.5" />
-                            </button>
+                            </AdminIconButton>
                           )}
-                          <button
-                            type="button"
+                          <AdminIconButton
+                            label="حذف"
+                            size="sm"
+                            variant="danger"
                             onClick={() =>
                               setConfirmState({
                                 title: 'حذف الملف من التخزين؟',
@@ -4158,14 +4153,12 @@ export function AdminDashboard() {
                                 },
                               })
                             }
-                            className="text-red-600 cursor-pointer"
-                            aria-label="حذف"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          </AdminIconButton>
                         </div>
                       </div>
-                    </div>
+                    </AdminSurface>
                   ))}
                 </div>
               )}
@@ -4267,8 +4260,11 @@ export function AdminDashboard() {
           ) : (
             /* 11. إعدادات المجلة والتواصل والصفحات الرسمية + النشرة البريدية */
             <div className="space-y-5">
-              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
-                {([
+              <AdminSegmentedControl
+                ariaLabel="أقسام الإعدادات"
+                value={settingsTab}
+                onChange={setSettingsTab}
+                options={[
                   { id: 'general', label: 'عام' },
                   { id: 'homepage', label: 'الصفحة الرئيسية' },
                   { id: 'contact', label: 'اتصل بنا' },
@@ -4276,23 +4272,12 @@ export function AdminDashboard() {
                   { id: 'policies', label: 'السياسات' },
                   { id: 'social', label: 'التواصل الاجتماعي' },
                   { id: 'seo', label: 'SEO' },
-                  { id: 'newsletter', label: isSectionLoaded('newsletter') ? `النشرة (${subscribers.length})` : 'النشرة' },
-                ] as const).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setSettingsTab(t.id)}
-                    className={`px-4 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer ${
-                      settingsTab === t.id ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
+                  { id: 'newsletter', label: 'النشرة', count: isSectionLoaded('newsletter') ? subscribers.length : undefined },
+                ]}
+              />
 
               {settingsTab === 'newsletter' ? (
-                <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
                   {!isSectionLoaded('newsletter') ? (
                     <AdminListSkeleton rows={4} />
                   ) : subscribers.length === 0 ? (
@@ -4302,19 +4287,23 @@ export function AdminDashboard() {
                     </div>
                   ) : (
                     subscribers.map((sub) => (
-                      <div key={sub.id} className="p-4 flex items-center justify-between text-xs gap-3">
+                      <div key={sub.id} className="p-4 flex items-center justify-between text-xs gap-3 hover:bg-[var(--admin-glass-hover)] transition-colors">
                         <span dir="ltr" className="text-ink font-medium truncate">
                           {sub.email}
                         </span>
-                        <span className="text-ink-muted shrink-0">
-                          {sub.status === 'active' ? 'فعّال' : 'ملغى'} · {formatArabicDate(sub.subscribed_at)}
+                        <span className="inline-flex items-center gap-2 shrink-0">
+                          <AdminStatusLabel
+                            label={sub.status === 'active' ? 'فعّال' : 'ملغى'}
+                            tone={sub.status === 'active' ? 'success' : 'neutral'}
+                          />
+                          <span className="text-ink-muted">{formatArabicDate(sub.subscribed_at)}</span>
                         </span>
                       </div>
                     ))
                   )}
-                </div>
+                </AdminSurface>
               ) : settings ? (
-                <div className="ios-card p-6 space-y-4">
+                <AdminSurface padding="lg" className="space-y-4">
                   {settingsTab === 'homepage' && (
                     <HomepageMediaSettingsPanel
                       value={settings.homepage_media}
@@ -4524,9 +4513,10 @@ export function AdminDashboard() {
                       ))}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    disabled={busy}
+                  <AdminButton
+                    variant="primary"
+                    size="lg"
+                    loading={busy}
                     onClick={async () => {
                       setBusy(true);
                       try {
@@ -4554,63 +4544,65 @@ export function AdminDashboard() {
                         setBusy(false);
                       }
                     }}
-                    className="ios-tap min-h-[44px] px-7 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
                   >
                     {busy ? 'جارٍ الحفظ...' : 'حفظ الإعدادات'}
-                  </button>
-                </div>
+                  </AdminButton>
+                </AdminSurface>
               ) : !isSectionLoaded('settings') ? (
-                <div className="ios-card p-6 space-y-4" aria-busy="true">
+                <AdminSurface padding="lg" className="space-y-4" aria-busy="true">
                   {[0, 1, 2, 3].map((i) => (
                     <div key={i} className="space-y-2">
                       <div className="h-3.5 w-28 rounded-md bg-surface-subtle animate-pulse" />
                       <div className="h-11 w-full rounded-xl bg-surface-subtle animate-pulse" />
                     </div>
                   ))}
-                </div>
+                </AdminSurface>
               ) : (
-                <div className="ios-card p-6 text-sm text-ink-muted">تعذّر عرض الإعدادات حالياً.</div>
+                <AdminSurface padding="lg" className="text-sm text-ink-muted">تعذّر عرض الإعدادات حالياً.</AdminSurface>
               )}
             </div>
           )}
         </div>
       </div>
 
-      {/* In-Page Confirmation Modal */}
-      {confirmState && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div className="ios-card-lg max-w-sm w-full p-6 space-y-5 text-center animate-soft-enter">
-            <div className="space-y-2">
-              <h3 className="text-lg font-bold text-ink">{confirmState.title}</h3>
-              <p className="text-sm text-ink-secondary leading-relaxed">{confirmState.description}</p>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                disabled={confirmBusy}
-                onClick={runConfirmed}
-                className={`ios-tap flex-1 min-h-[44px] rounded-full text-sm font-semibold text-white cursor-pointer disabled:opacity-50 ${
-                  confirmState.destructive ? 'bg-red-600 hover:bg-red-700' : 'bg-accent hover:bg-accent-hover'
-                }`}
-              >
-                {confirmBusy ? 'جارٍ التنفيذ...' : confirmState.confirmLabel}
-              </button>
-              <button
-                type="button"
-                disabled={confirmBusy}
-                onClick={() => setConfirmState(null)}
-                className="flex-1 min-h-[44px] rounded-full admin-glass-subtle-btn text-sm font-medium cursor-pointer"
-              >
-                إلغاء
-              </button>
-            </div>
+      {/* Unified In-Page Confirmation Modal */}
+      <AdminModal
+        open={Boolean(confirmState)}
+        onClose={() => {
+          if (!confirmBusy) setConfirmState(null);
+        }}
+        title={confirmState?.title || ''}
+        description={confirmState?.description}
+        size="sm"
+        footer={
+          <div className="flex items-center gap-2.5 w-full">
+            <AdminButton
+              variant={confirmState?.destructive ? 'danger' : 'primary'}
+              size="lg"
+              loading={confirmBusy}
+              className="flex-1"
+              onClick={runConfirmed}
+            >
+              {confirmState?.confirmLabel || 'تأكيد'}
+            </AdminButton>
+            <AdminButton
+              variant="secondary"
+              size="lg"
+              disabled={confirmBusy}
+              className="flex-1"
+              onClick={() => setConfirmState(null)}
+            >
+              إلغاء
+            </AdminButton>
           </div>
-        </div>
-      )}
+        }
+      >
+        <p className="text-xs text-ink-muted leading-relaxed">
+          {confirmState?.destructive
+            ? 'يرجى التأكيد قبل المتابعة؛ هذا الإجراء لا يمكن التراجع عنه.'
+            : 'هل ترغب في المتابعة وتنفيذ هذا الإجراء الآن؟'}
+        </p>
+      </AdminModal>
       </div>
     </div>
   );
