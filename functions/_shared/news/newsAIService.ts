@@ -844,9 +844,9 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
     };
   };
 
-  // Build ordered provider chain exclusively between Gemini and Cloudflare Workers AI
+  // Build ordered provider chain exclusively between Cloudflare Workers AI (primary) and Gemini (fallback)
   const providerOrder: Array<'gemini' | 'cloudflare'> = [];
-  const lanePref = args.providerLane ?? (args.preferCloudflare ? 'cloudflare' : 'gemini');
+  const lanePref = args.providerLane ?? (args.preferCloudflare === false ? 'gemini' : 'cloudflare');
   if (lanePref === 'cloudflare') {
     if (cfConfigured) providerOrder.push('cloudflare');
     if ((allowCrossFallback || !cfConfigured) && hasGeminiKeys) providerOrder.push('gemini');

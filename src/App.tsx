@@ -16,6 +16,8 @@ import { ArticlePage } from './pages/ArticlePage';
 import { CategoryPage } from './pages/CategoryPage';
 import { PoetryPage } from './pages/PoetryPage';
 import { IraqiPoetryPage } from './pages/IraqiPoetryPage';
+import { PoetsPage } from './pages/PoetsPage';
+import { PoetProfilePage } from './pages/PoetProfilePage';
 import { SubmitPoemPage } from './pages/SubmitPoemPage';
 import { AuthorsPage } from './pages/AuthorsPage';
 import { AuthorProfilePage } from './pages/AuthorProfilePage';
@@ -106,6 +108,22 @@ export default function App() {
                           element={
                             <SectionGuard controlId="iraqi_poetry" sectionName="الشعر الشعبي العراقي">
                               <IraqiPoetryPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/poets"
+                          element={
+                            <SectionGuard controlId="poets" sectionName="موسوعة الشعراء">
+                              <PoetsPage />
+                            </SectionGuard>
+                          }
+                        />
+                        <Route
+                          path="/poet/:slug"
+                          element={
+                            <SectionGuard controlId="poets" sectionName="موسوعة الشعراء">
+                              <PoetProfilePage />
                             </SectionGuard>
                           }
                         />

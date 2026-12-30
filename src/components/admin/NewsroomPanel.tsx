@@ -332,7 +332,7 @@ export function NewsroomPanel() {
   };
 
   const handleQueueAction = async (
-    action: 'requeue_failed' | 'run_process_ai' | 'run_retry_queue' | 'publish_ready'
+    action: 'requeue_failed' | 'run_process_ai' | 'run_retry_queue' | 'publish_ready' | 'recover_stuck'
   ) => {
     setBusyKey(`q-${action}`);
     try {
@@ -1009,16 +1009,16 @@ export function NewsroomPanel() {
             ))}
           </section>
 
-          {/* Dual-Provider Honest Status Strip */}
+          {/* Primary + Fallback Provider Honest Status Strip */}
           {(() => {
             const m = overview.config.lastRunMetrics;
             const gActive = s.geminiActiveKeys ?? 0;
             const gCooling = s.geminiCooldownKeys ?? 0;
-            const gHealthy = s.geminiHealthy;
             const gErrors = m?.geminiErrors ?? 0;
             const gProcessed = m?.geminiProcessed ?? 0;
             const cfErrors = m?.cloudflareErrors ?? 0;
             const cfProcessed = m?.cloudflareProcessed ?? 0;
+            const cfConfigured = s.cloudflareConfigured;
 
             const isBusyAi =
               busyKey === 'run-process_ai' ||
@@ -1026,73 +1026,121 @@ export function NewsroomPanel() {
               busyKey === 'q-run_retry_queue' ||
               busyKey === 'run-full';
 
-            const geminiStatusLabel = isBusyAi
-              ? 'يعالج'
-              : gActive > 0
-              ? gErrors > 0 && gProcessed === 0
-                ? 'ينتظر استعادة الخدمة'
-                : 'يعمل'
-              : gCooling > 0
-              ? 'حصة مستنفدة'
-              : gHealthy === false
-              ? 'غير مفعّل'
-              : 'غير مفعّل';
-            const geminiTone =
-              geminiStatusLabel === 'يعمل'
-                ? 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400'
-                : geminiStatusLabel === 'يعالج'
-                ? 'border-amber-600/50 text-amber-700 dark:text-amber-300'
-                : geminiStatusLabel === 'حصة مستنفدة' || geminiStatusLabel === 'ينتظر استعادة الخدمة'
-                ? 'border-rose-600/40 text-rose-700 dark:text-rose-400'
-                : 'border-[var(--border-hairline)] text-ink-muted';
-
             const cfStatusLabel = isBusyAi
               ? 'يعالج'
+              : cfConfigured === false
+              ? 'غير مهيّأ'
               : cfProcessed > 0 && cfErrors === 0
               ? 'يعمل'
               : cfErrors > 0 && cfProcessed === 0
               ? 'فشل اتصال'
               : cfProcessed > 0 && cfErrors > 0
-              ? 'يعمل'
-              : 'ينتظر استعادة الخدمة';
-            const cfNeutral = !m || (cfProcessed === 0 && cfErrors === 0);
-            const cfFinalLabel = isBusyAi ? 'يعالج' : cfNeutral ? 'غير مفعّل' : cfStatusLabel;
+              ? 'يعمل جزئياً'
+              : s.cloudflareLastSuccessAt
+              ? 'متاح (بانتظار دورة)'
+              : 'لم يُختبر بعد';
             const cfTone =
-              cfFinalLabel === 'يعمل'
+              cfStatusLabel === 'يعمل' || cfStatusLabel === 'يعمل جزئياً'
                 ? 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400'
-                : cfFinalLabel === 'يعالج'
+                : cfStatusLabel === 'يعالج'
                 ? 'border-amber-600/50 text-amber-700 dark:text-amber-300'
-                : cfFinalLabel === 'فشل اتصال' || cfFinalLabel === 'ينتظر استعادة الخدمة'
+                : cfStatusLabel === 'فشل اتصال'
+                ? 'border-rose-600/40 text-rose-700 dark:text-rose-400'
+                : 'border-[var(--border-hairline)] text-ink-muted';
+
+            const geminiStatusLabel = isBusyAi
+              ? 'احتياطي'
+              : gActive > 0
+              ? gErrors > 0 && gProcessed === 0
+                ? 'ينتظر استعادة الخدمة'
+                : 'يعمل (احتياطي)'
+              : gCooling > 0
+              ? 'حصة مستنفدة / تهدئة'
+              : 'غير مفعّل';
+            const geminiTone =
+              geminiStatusLabel === 'يعمل (احتياطي)'
+                ? 'border-emerald-600/40 text-emerald-700 dark:text-emerald-400'
+                : geminiStatusLabel === 'حصة مستنفدة / تهدئة' || geminiStatusLabel === 'ينتظر استعادة الخدمة'
                 ? 'border-rose-600/40 text-rose-700 dark:text-rose-400'
                 : 'border-[var(--border-hairline)] text-ink-muted';
 
             return (
               <section className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                 <div className="border border-[var(--border-hairline)] bg-surface p-3.5 flex items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <p className="font-bold text-ink">Google Gemini (المسار الموازي 1)</p>
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="font-bold text-ink">Cloudflare Workers AI — المزوّد الأساسي</p>
                     <p className="text-[11px] text-ink-muted tabular-nums">
-                      مفاتيح نشطة: {gActive} · قيد التهدئة: {gCooling} · آخر دورة: عولج {gProcessed} / أخطاء {gErrors}
+                      آخر دورة: عولج {cfProcessed} · أخطاء {cfErrors} · الإجمالي المسجّل: {s.cloudflareProcessedTotal ?? cfProcessed}
+                    </p>
+                    <p className="text-[11px] text-ink-muted tabular-nums">
+                      آخر نجاح فعلي: {s.cloudflareLastSuccessAt ? formatIraqDisplay(s.cloudflareLastSuccessAt) : 'غير مسجّل'}
                     </p>
                   </div>
-                  <span className={`px-2 py-0.5 text-[11px] font-bold border shrink-0 ${geminiTone}`}>
-                    {geminiStatusLabel}
+                  <span className={`px-2 py-0.5 text-[11px] font-bold border shrink-0 whitespace-nowrap ${cfTone}`}>
+                    {cfStatusLabel}
                   </span>
                 </div>
                 <div className="border border-[var(--border-hairline)] bg-surface p-3.5 flex items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <p className="font-bold text-ink">Cloudflare Workers AI (المسار الموازي 2)</p>
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="font-bold text-ink">Google Gemini — المزوّد الاحتياطي</p>
                     <p className="text-[11px] text-ink-muted tabular-nums">
-                      آخر دورة: عولج {cfProcessed} / أخطاء {cfErrors} · عالق مُستعاد: {m?.recoveredStuck ?? 0} · ينتظر مزوّد: {m?.waitingForProvider ?? processingGroups.retryQueue.length}
+                      نشطة: {gActive} · قيد التهدئة: {gCooling} · آخر دورة: عولج {gProcessed} · أخطاء {gErrors}
+                    </p>
+                    <p className="text-[11px] text-ink-muted tabular-nums">
+                      آخر نجاح فعلي: {s.geminiLastSuccessAt ? formatIraqDisplay(s.geminiLastSuccessAt) : 'غير مسجّل'}
                     </p>
                   </div>
-                  <span className={`px-2 py-0.5 text-[11px] font-bold border shrink-0 ${cfTone}`}>
-                    {cfFinalLabel === 'غير مفعّل' ? 'جاهز (بانتظار دورة)' : cfFinalLabel}
+                  <span className={`px-2 py-0.5 text-[11px] font-bold border shrink-0 whitespace-nowrap ${geminiTone}`}>
+                    {geminiStatusLabel}
                   </span>
                 </div>
               </section>
             );
           })()}
+
+          {/* Honest Queue & Latency Breakdown */}
+          <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
+            {[
+              { label: 'بانتظار المعالجة (AI)', value: s.waitingAiCount ?? s.pendingAi },
+              { label: 'قيد المعالجة فعلياً', value: s.activelyProcessingCount ?? 0 },
+              { label: 'مستعادة من التعليق', value: s.recoveredStuckCount ?? overview.config.lastRunMetrics?.recoveredStuck ?? 0 },
+              { label: 'مرفوضة (>24 ساعة)', value: s.rejectedOldCount ?? s.rejectedOld },
+              {
+                label: 'متوسط زمن المعالجة',
+                value:
+                  typeof (s.avgProcessingMs ?? overview.config.lastRunMetrics?.avgProcessingMs) === 'number'
+                    ? `${Math.round(((s.avgProcessingMs ?? overview.config.lastRunMetrics?.avgProcessingMs) || 0) / 100) / 10} ث`
+                    : '—',
+              },
+              {
+                label: 'متوسط زمن النشر',
+                value:
+                  typeof (s.avgPublishMs ?? overview.config.lastRunMetrics?.avgPublishMs) === 'number'
+                    ? `${Math.round(((s.avgPublishMs ?? overview.config.lastRunMetrics?.avgPublishMs) || 0) / 1000)} ث`
+                    : '—',
+              },
+            ].map((cell, idx) => (
+              <div key={idx} className="p-2.5 bg-surface border border-[var(--border-hairline)] space-y-0.5">
+                <span className="text-ink-muted block">{cell.label}</span>
+                <span className="font-bold text-ink tabular-nums text-sm">{cell.value}</span>
+              </div>
+            ))}
+          </section>
+
+          {/* True Failure Reasons Breakdown */}
+          {Array.isArray(s.failureReasons) && s.failureReasons.length > 0 && (
+            <section className="border border-rose-300 dark:border-rose-800 bg-rose-50/60 dark:bg-rose-950/20 p-3.5 text-xs space-y-1.5">
+              <p className="font-bold text-rose-800 dark:text-rose-200">أسباب الفشل الحقيقية في قائمة الانتظار</p>
+              <ul className="space-y-1 text-[11px] text-rose-800 dark:text-rose-200">
+                {s.failureReasons.map((fr, idx) => (
+                  <li key={idx} className="flex items-center justify-between gap-2">
+                    <span className="truncate">{fr.reason}</span>
+                    <span className="font-bold tabular-nums shrink-0">{fr.count}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {/* Last Cycle Telemetry Report */}
           {overview.config.lastRunMetrics && (
@@ -1126,9 +1174,9 @@ export function NewsroomPanel() {
                   </span>
                 </div>
                 <div className="p-2 bg-bg border border-[var(--border-hairline)]">
-                  <span className="text-ink-muted block">معالج (Gemini / Cloudflare)</span>
+                  <span className="text-ink-muted block">معالج (Cloudflare / Gemini)</span>
                   <span className="font-bold text-ink tabular-nums">
-                    {overview.config.lastRunMetrics.processed} ({overview.config.lastRunMetrics.geminiProcessed ?? 0} / {overview.config.lastRunMetrics.cloudflareProcessed ?? 0})
+                    {overview.config.lastRunMetrics.processed} ({overview.config.lastRunMetrics.cloudflareProcessed ?? 0} / {overview.config.lastRunMetrics.geminiProcessed ?? 0})
                   </span>
                 </div>
                 <div className="p-2 bg-bg border border-[var(--border-hairline)]">
@@ -1189,6 +1237,15 @@ export function NewsroomPanel() {
                 <Send className="w-3.5 h-3.5" />
               )}
               <span>نشر الأخبار الجاهزة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleQueueAction('recover_stuck')}
+              disabled={busyKey !== null}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer disabled:opacity-50"
+            >
+              {busyKey === 'q-recover_stuck' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>استعادة الأخبار العالقة</span>
             </button>
             <button
               type="button"

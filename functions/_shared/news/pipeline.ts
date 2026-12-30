@@ -130,23 +130,32 @@ export function getActivePipelineLockMeta(): { owner: string; scope: 'ingest' | 
 
 export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): {
   pendingFresh: NewsItem[];
+  activelyProcessing: NewsItem[];
   retryQueue: NewsItem[];
   failedJobs: NewsItem[];
   publicationReady: NewsItem[];
   reviewOnly: NewsItem[];
+  rejectedOld: NewsItem[];
 } {
   const pendingFresh: NewsItem[] = [];
+  const activelyProcessing: NewsItem[] = [];
   const retryQueue: NewsItem[] = [];
   const failedJobs: NewsItem[] = [];
   const publicationReady: NewsItem[] = [];
   const reviewOnly: NewsItem[] = [];
+  const rejectedOld: NewsItem[] = [];
 
   for (const item of queueItems) {
     if (item.status === 'pending_ai') {
+      const procStartMs = item.processingStartedAt ? Date.parse(item.processingStartedAt) : NaN;
+      const isActivelyProcessing =
+        !item.aiProcessed && Number.isFinite(procStartMs) && nowMs - procStartMs < 3 * 60_000;
       const aiFailedHard =
         item.aiAttempts >= MAX_AI_ATTEMPTS ||
         Boolean(item.lastError && !item.nextRetryAt && item.aiAttempts > 0 && !item.aiProcessed);
-      if (aiFailedHard) {
+      if (isActivelyProcessing) {
+        activelyProcessing.push(item);
+      } else if (aiFailedHard) {
         failedJobs.push(item);
       } else if (item.nextRetryAt || item.aiAttempts > 0) {
         retryQueue.push(item);
@@ -166,11 +175,23 @@ export function classifyNewsQueues(queueItems: NewsItem[], nowMs = Date.now()): 
       } else {
         reviewOnly.push(item);
       }
+    } else if (item.status === 'archived') {
+      const reason = item.reviewReason || '';
+      if (/24|قديم|تاريخ|انتهت|تجاوز|fresh/i.test(reason)) {
+        rejectedOld.push(item);
+      }
     }
-    void nowMs;
   }
 
-  return { pendingFresh, retryQueue, failedJobs, publicationReady, reviewOnly };
+  return {
+    pendingFresh,
+    activelyProcessing,
+    retryQueue,
+    failedJobs,
+    publicationReady,
+    reviewOnly,
+    rejectedOld,
+  };
 }
 
 function setLocalLockMirror(trigger: string, scope: 'ingest' | 'ai' | 'publish' | 'full', owner: string, expiresAtIso: string, nowMs = Date.now()): void {
@@ -657,6 +678,8 @@ export async function runNewsPipeline(opts: {
     let published = 0;
     let sentToReview = 0;
     let errors = 0;
+    const processingDurationsMs: number[] = [];
+    const publishDurationsMs: number[] = [];
     let fullTextFetched = 0;
     let fullTextFailed = 0;
     let videosFound = 0;
@@ -1236,26 +1259,25 @@ export async function runNewsPipeline(opts: {
       const cfCfg = getCloudflareAiConfig(cfEffectiveEnv);
       const routing = await readAiRoutingPrefs(env).catch(() => null);
       const newsRouteProvider = routing?.taskRoutes?.news?.provider;
-      const preferCloudflare =
-        newsRouteProvider === 'cloudflare'
-          ? true
-          : newsRouteProvider === 'gemini'
-          ? false
-          : routing?.textProvider === 'cloudflare' ||
-            (routing?.textProvider === 'auto' && routing?.defaultProvider === 'cloudflare');
+      // Newsroom MUST treat Cloudflare Workers AI as PRIMARY unless Founder explicitly overrides to 'gemini'.
+      // Gemini acts as FALLBACK when Cloudflare is unavailable, paused, or fails on an item.
+      const preferCloudflare = newsRouteProvider !== 'gemini';
       const allowCrossFallback = routing?.autoFallback !== false;
       const hasAnyGeminiKey = mergedGeminiKeys.length > 0;
       const availableGeminiKeys = mergedGeminiKeys.filter((k) => !k.inCooldown);
       const hasHealthyGemini = availableGeminiKeys.length > 0;
       const hasAnyAiProvider = hasAnyGeminiKey || cfCfg.configured;
 
-      // Safe stuck-job recovery: restore timed-out/expired/transiently aborted items
+      // Safe stuck-job recovery: restore timed-out, expired, stale-lease, or transiently failed items
       // back into active eligibility WITHOUT resetting aiProcessed items or deleting anything.
       if (config.ai.enabled && (hasHealthyGemini || cfCfg.configured)) {
         for (const qItem of queueItems) {
           if (qItem.status !== 'pending_ai' || qItem.aiProcessed) continue;
           const retryMs = qItem.nextRetryAt ? Date.parse(qItem.nextRetryAt) : NaN;
           const retryExpired = Number.isFinite(retryMs) && retryMs <= nowMs;
+          const procStartMs = qItem.processingStartedAt ? Date.parse(qItem.processingStartedAt) : NaN;
+          const staleProcessingLease =
+            Number.isFinite(procStartMs) && nowMs - procStartMs >= 3 * 60_000;
           const errLower = (qItem.lastError || '').toLowerCase();
           const isTransientStuckError =
             errLower.includes('aborted') ||
@@ -1263,17 +1285,28 @@ export async function runNewsPipeline(opts: {
             errLower.includes('مهلة') ||
             errLower.includes('429') ||
             errLower.includes('quota') ||
+            errLower.includes('502') ||
             errLower.includes('503') ||
-            errLower.includes('504');
+            errLower.includes('504') ||
+            errLower.includes('fetch') ||
+            errLower.includes('network') ||
+            errLower.includes('انتظار');
+          const stuckNoNextRetry =
+            !qItem.nextRetryAt &&
+            qItem.aiAttempts > 0 &&
+            Boolean(qItem.lastError) &&
+            isTransientStuckError &&
+            (!qItem.updatedAt || nowMs - Date.parse(qItem.updatedAt) >= 2 * 60_000);
           const stuckTooLong =
             Boolean(qItem.nextRetryAt) &&
             isTransientStuckError &&
             qItem.updatedAt &&
             nowMs - Date.parse(qItem.updatedAt) >= 2 * 60_000;
 
-          if (retryExpired || stuckTooLong) {
+          if (staleProcessingLease || retryExpired || stuckTooLong || stuckNoNextRetry) {
+            qItem.processingStartedAt = null;
             qItem.nextRetryAt = null;
-            if (qItem.aiAttempts >= MAX_AI_ATTEMPTS && isTransientStuckError) {
+            if (qItem.aiAttempts >= MAX_AI_ATTEMPTS && (isTransientStuckError || staleProcessingLease)) {
               qItem.aiAttempts = Math.max(0, MAX_AI_ATTEMPTS - 1);
             }
             qItem.updatedAt = nowIso;
@@ -1284,7 +1317,7 @@ export async function runNewsPipeline(opts: {
           logs = appendNewsLog(logs, {
             level: 'info',
             stage: 'ai',
-            message: `تمت استعادة ${recoveredStuck} خبراً متوقفاً مؤقتاً (انتهاء مهلة/إعادة جدولة) لإعادة معالجتها تلقائياً عبر المزوّدات النشطة.`,
+            message: `تمت استعادة ${recoveredStuck} خبراً متوقفاً/عالقاً (انتهاء مهلة/إعادة جدولة/حجز قديم) لإعادة معالجتها تلقائياً دون فقدان أي سجل.`,
           });
         }
       }
@@ -1438,6 +1471,8 @@ export async function runNewsPipeline(opts: {
             triedLanesById.set(item.id, triedSet);
           }
           triedSet.add(lane);
+          const itemProcStartMs = Date.now();
+          item.processingStartedAt = new Date(itemProcStartMs).toISOString();
 
           try {
             // Hard server-side 24h freshness check before spending AI tokens or publishing
@@ -1630,8 +1665,11 @@ export async function runNewsPipeline(opts: {
                 importanceScore,
                 isSensitive: itemIsSensitive,
                 aiProcessed: true,
+                aiProvider: newsAiProvider,
                 aiModel: draft.usedModel,
                 aiAttempts: item.aiAttempts + 1,
+                processingStartedAt: null,
+                processingDurationMs: Math.max(1, Date.now() - itemProcStartMs),
                 lastError: null,
                 lastHttpStatus: 200,
                 nextRetryAt: null,
@@ -1644,6 +1682,7 @@ export async function runNewsPipeline(opts: {
                   summary: aiRevNote,
                 }),
               };
+              processingDurationsMs.push(Math.max(1, Date.now() - itemProcStartMs));
             }
 
             const needsPostCovReject = postCov.decision === 'reject';
@@ -1668,88 +1707,72 @@ export async function runNewsPipeline(opts: {
               return;
             }
 
-            // PHASE 2.5: Opportunistic cover preparation — NEVER blocks publishing if missing/failed!
+            // PHASE 2.5: Non-blocking cover handling — NEVER delays publishing on missing/external covers.
+            // Items without an image/cover publish immediately using ALMASAHA's default typographic design,
+            // and Phase 3 media backfill enriches them in-place afterwards without blocking auto-publish.
             let preparedItem: NewsItem = {
               ...updated,
+              processingStartedAt: null,
               lastError: null,
               nextRetryAt: null,
             };
-            try {
-              const coverRes = await prepareNewsItemCover(updated, env, {
-                savedTemplates: savedCoverTemplates,
-                nowIso: new Date().toISOString(),
-              });
-
-              if (!coverRes.ok) {
+            const canPrepareCoverInline =
+              !config.autoPublish.autoPublishNormal ||
+              Boolean(updated.imageUrl && updated.imageUrl.trim());
+            if (canPrepareCoverInline && hasTimeLeft(12_000)) {
+              try {
+                const coverRes = await prepareNewsItemCover(updated, env, {
+                  savedTemplates: savedCoverTemplates,
+                  nowIso: new Date().toISOString(),
+                });
+                if (!coverRes.ok) {
+                  coverErrors += 1;
+                  const coverErrMsg = coverRes.error || 'تعذّر تجهيز غلاف الخبر.';
+                  preparedItem = {
+                    ...coverRes.item,
+                    coverPrepared: false,
+                    coverError: coverErrMsg,
+                    processingStartedAt: null,
+                    lastError: null,
+                    nextRetryAt: null,
+                    updatedAt: new Date().toISOString(),
+                  };
+                } else {
+                  preparedItem = {
+                    ...coverRes.item,
+                    processingStartedAt: null,
+                    lastError: null,
+                    nextRetryAt: null,
+                  };
+                  coversPrepared += 1;
+                }
+              } catch (coverErr) {
                 coverErrors += 1;
-                const coverErrMsg = coverRes.error || 'تعذّر تجهيز غلاف الخبر.';
+                const coverErrMsg =
+                  coverErr instanceof Error ? coverErr.message : 'تعذّر الاتصال بمصادر الصور.';
                 preparedItem = {
-                  ...coverRes.item,
+                  ...updated,
                   coverPrepared: false,
                   coverError: coverErrMsg,
+                  processingStartedAt: null,
                   lastError: null,
                   nextRetryAt: null,
                   updatedAt: new Date().toISOString(),
-                  revisions: appendItemRevision(coverRes.item, {
-                    actor: 'system',
-                    action: 'cover_skipped',
-                    summary: `متابعة النشر دون غلاف بعد تعذّر البحث/تجهيز الصورة: ${coverErrMsg}`,
-                  }),
                 };
-                logs = appendNewsLog(logs, {
-                  level: 'warning',
-                  stage: 'cover',
-                  sourceName: updated.sourceName,
-                  message: `تعذّر تجهيز غلاف «${updated.title.slice(0, 48)}»: ${coverErrMsg} — سيستمر النشر التلقائي بدون غلاف ويمكن إضافته لاحقاً.`,
-                });
-              } else {
-                preparedItem = {
-                  ...coverRes.item,
-                  lastError: null,
-                  nextRetryAt: null,
-                  revisions: appendItemRevision(coverRes.item, {
-                    actor: 'system',
-                    action: 'cover_prepared',
-                    summary: coverRes.isTypographicFallback
-                      ? 'متابعة النشر بتصميم المساحة الافتراضي (دون صورة غلاف) مع إمكانية إضافة غلاف لاحقاً.'
-                      : coverRes.usedSearchFallback
-                      ? 'تم جلب صورة مناسبة من المصادر المفتوحة وتجهيز الغلاف التحريري.'
-                      : 'تم التحقق من صورة المصدر وتجهيز الغلاف التحريري.',
-                  }),
-                };
-                coversPrepared += 1;
-                if (coverRes.warning) {
-                  logs = appendNewsLog(logs, {
-                    level: 'warning',
-                    stage: 'cover',
-                    sourceName: preparedItem.sourceName,
-                    message: `«${preparedItem.title.slice(0, 42)}»: ${coverRes.warning}`,
-                  });
-                }
               }
-            } catch (coverErr) {
-              coverErrors += 1;
-              const coverErrMsg =
-                coverErr instanceof Error ? coverErr.message : 'تعذّر الاتصال بمصادر الصور.';
+            } else {
               preparedItem = {
                 ...updated,
-                coverPrepared: false,
-                coverError: coverErrMsg,
+                coverPrepared: Boolean(updated.coverUrl),
+                processingStartedAt: null,
                 lastError: null,
                 nextRetryAt: null,
-                updatedAt: new Date().toISOString(),
                 revisions: appendItemRevision(updated, {
                   actor: 'system',
                   action: 'cover_skipped',
-                  summary: `متابعة النشر دون غلاف بسبب تعذّر الاتصال بمصادر الصور: ${coverErrMsg}`,
+                  summary: 'متابعة النشر الفوري بتصميم المساحة الافتراضي دون حجز النشر على تجهيز الغلاف.',
                 }),
               };
-              logs = appendNewsLog(logs, {
-                level: 'warning',
-                stage: 'cover',
-                sourceName: updated.sourceName,
-                message: `تعذّر تجهيز غلاف «${updated.title.slice(0, 48)}»: ${coverErrMsg} — سيستمر النشر التلقائي بدون غلاف.`,
-              });
             }
 
             // Synchronous mutation block after awaits to avoid any race between parallel workers
@@ -1839,8 +1862,13 @@ export async function runNewsPipeline(opts: {
               publishedItems.unshift(preparedItem);
               published += 1;
               publishedTodayCount += 1;
+              const fetchedMs = Date.parse(preparedItem.fetchedAt || '');
+              if (Number.isFinite(fetchedMs) && Date.parse(pubAtIso) >= fetchedMs) {
+                publishDurationsMs.push(Date.parse(pubAtIso) - fetchedMs);
+              }
             }
           } catch (err) {
+            item.processingStartedAt = null;
             const httpStatus = err instanceof NewsGeminiError ? err.httpStatus : null;
             const retryable = err instanceof NewsGeminiError ? err.retryable : true;
             const retryAfterMs = err instanceof NewsGeminiError ? err.retryAfterMs : null;
@@ -1964,32 +1992,36 @@ export async function runNewsPipeline(opts: {
           }
         };
 
-        // Run Gemini AND Cloudflare Workers AI simultaneously on independent items!
-        const laneWorkers: Array<Promise<void>> = [];
+        // Strict priority ordering:
+        // When preferCloudflare (default for Newsroom), Cloudflare Workers AI runs FIRST and drains
+        // the queue independently; Gemini ONLY acts as fallback when Cloudflare is unavailable,
+        // paused, or hands off failed items (so Gemini cooldowns/429s NEVER stall Cloudflare).
+        const cfConcurrency = activeCfLane ? Math.min(2, Math.max(1, workBatch.length)) : 0;
         const geminiConcurrency = activeGeminiLane
           ? Math.min(2, Math.max(1, availableGeminiKeys.length))
           : 0;
-        const cfConcurrency = activeCfLane ? Math.min(2, workBatch.length) : 0;
 
         if (preferCloudflare) {
-          for (let w = 0; w < cfConcurrency; w += 1) laneWorkers.push(runWorkerLane('cloudflare'));
-          for (let w = 0; w < geminiConcurrency; w += 1) laneWorkers.push(runWorkerLane('gemini'));
+          if (cfConcurrency > 0 && !cfLanePaused) {
+            await Promise.all(Array.from({ length: cfConcurrency }, () => runWorkerLane('cloudflare')));
+          }
+          // Fallback lane: only process items that Cloudflare could not complete or when CF is paused/unconfigured
+          if (!leaseLost && hasTimeLeft(10_000) && geminiConcurrency > 0 && !geminiLanePaused) {
+            if (retryForGemini.length > 0 || cfLanePaused || cfConcurrency === 0) {
+              await Promise.all(Array.from({ length: geminiConcurrency }, () => runWorkerLane('gemini')));
+            }
+          }
         } else {
+          const laneWorkers: Array<Promise<void>> = [];
           for (let w = 0; w < geminiConcurrency; w += 1) laneWorkers.push(runWorkerLane('gemini'));
           for (let w = 0; w < cfConcurrency; w += 1) laneWorkers.push(runWorkerLane('cloudflare'));
-        }
-
-        if (laneWorkers.length > 0) {
-          await Promise.all(laneWorkers);
-        }
-
-        // If one lane had items transferred into the other lane after its workers already drained
-        // primaryWork, run one quick sweep on the still-healthy lane to finish those rescued items.
-        if (!leaseLost && hasTimeLeft(10_000)) {
-          if (retryForCloudflare.length > 0 && !cfLanePaused) {
-            await runWorkerLane('cloudflare');
-          } else if (retryForGemini.length > 0 && !geminiLanePaused) {
-            await runWorkerLane('gemini');
+          if (laneWorkers.length > 0) await Promise.all(laneWorkers);
+          if (!leaseLost && hasTimeLeft(10_000)) {
+            if (retryForCloudflare.length > 0 && !cfLanePaused) {
+              await runWorkerLane('cloudflare');
+            } else if (retryForGemini.length > 0 && !geminiLanePaused) {
+              await runWorkerLane('gemini');
+            }
           }
         }
       }
@@ -2005,7 +2037,8 @@ export async function runNewsPipeline(opts: {
           i.aiProcessed &&
           !i.isSensitive &&
           config.autoPublish.autoPublishNormal &&
-          (!i.reviewReason || /الحد اليومي/.test(i.reviewReason)) &&
+          (!i.reviewReason ||
+            /حد اليومي|بانتظار اعتماد المحرر|مسودة محفوظة/.test(i.reviewReason)) &&
           isItemCompleteForAutoPublish(i).ok
       );
       for (const rItem of readyItems) {
@@ -2168,6 +2201,14 @@ export async function runNewsPipeline(opts: {
       sentToReview,
       pendingAi: pendingAiTotal,
       errors,
+      avgProcessingMs:
+        processingDurationsMs.length > 0
+          ? Math.round(processingDurationsMs.reduce((a, b) => a + b, 0) / processingDurationsMs.length)
+          : undefined,
+      avgPublishMs:
+        publishDurationsMs.length > 0
+          ? Math.round(publishDurationsMs.reduce((a, b) => a + b, 0) / publishDurationsMs.length)
+          : undefined,
       fullTextFetched,
       fullTextFailed,
       videosFound,
@@ -2221,6 +2262,14 @@ export async function runNewsPipeline(opts: {
       sentToReview,
       pendingAi: pendingAiTotal,
       errors,
+      avgProcessingMs:
+        processingDurationsMs.length > 0
+          ? Math.round(processingDurationsMs.reduce((a, b) => a + b, 0) / processingDurationsMs.length)
+          : undefined,
+      avgPublishMs:
+        publishDurationsMs.length > 0
+          ? Math.round(publishDurationsMs.reduce((a, b) => a + b, 0) / publishDurationsMs.length)
+          : undefined,
       fullTextFetched,
       fullTextFailed,
       videosFound,

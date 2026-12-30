@@ -122,6 +122,9 @@ import { PodcastsManager } from '../components/admin/PodcastsManager';
 import { AudioWorksManager } from '../components/admin/AudioWorksManager';
 import { PlayerLogosManager } from '../components/admin/PlayerLogosManager';
 import { VideosManager } from '../components/admin/VideosManager';
+const PoetsManager = React.lazy(() =>
+  import('../components/admin/PoetsManager').then((m) => ({ default: m.PoetsManager }))
+);
 import { HomepageMediaSettingsPanel } from '../components/admin/HomepageMediaSettingsPanel';
 import { DEFAULT_HOMEPAGE_MEDIA_SETTINGS } from '../lib/homepageMediaSettings';
 import { ContentFilterBar } from '../components/admin/ContentFilterBar';
@@ -206,6 +209,7 @@ type AdminTab =
   | 'videos-published'
   | 'videos-drafts'
   | 'categories'
+  | 'poets'
   | 'authors'
   | 'editorial-board'
   | 'users'
@@ -243,6 +247,7 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'videos-published',
   'videos-drafts',
   'categories',
+  'poets',
   'authors',
   'editorial-board',
   'users',
@@ -1535,6 +1540,7 @@ export function AdminDashboard() {
       badge: draftVideosCount > 0 ? draftVideosCount : undefined,
     },
     { id: 'categories', label: 'الأقسام', icon: FolderKanban, group: 'structure', adminOnly: true },
+    { id: 'poets', label: 'الشعراء', icon: Feather, group: 'structure', staffOnly: true },
     { id: 'authors', label: 'الكتّاب', icon: Users, group: 'structure', adminOnly: true },
     { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, group: 'structure', adminOnly: true },
     { id: 'users', label: 'المستخدمون', icon: ShieldCheck, group: 'members', adminOnly: true },
@@ -4182,6 +4188,12 @@ export function AdminDashboard() {
               fallback={<AdminListSkeleton rows={4} />}
             >
               <EditorialStudioPanel />
+            </React.Suspense>
+          ) : effectiveTab === 'poets' ? (
+            <React.Suspense
+              fallback={<AdminListSkeleton rows={4} />}
+            >
+              <PoetsManager />
             </React.Suspense>
           ) : (
             /* 11. إعدادات المجلة والتواصل والصفحات الرسمية + النشرة البريدية */

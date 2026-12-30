@@ -168,3 +168,43 @@ export async function deleteMediaLibraryRecord(itemId: string): Promise<void> {
   });
   if (!res.ok) throw new Error('تعذّر حذف الصورة من المكتبة.');
 }
+
+export interface MediaImportPayload {
+  mode: 'pinterest_pin' | 'direct_url' | 'manual_upload';
+  url?: string;
+  pinUrl?: string;
+  title?: string;
+  description?: string;
+  attributionText?: string;
+  license?: string;
+  rightsCategory?: FounderMediaLibraryItem['rightsCategory'];
+  fileName?: string;
+  dataBase64?: string;
+  mimeType?: string;
+}
+
+export interface MediaImportResponse {
+  ok: boolean;
+  storageBucket?: string;
+  storagePath?: string;
+  publicUrl?: string;
+  verifiedReadable?: boolean;
+  bytes?: number;
+  mimeType?: string;
+  provider?: string;
+  sourcePageUrl?: string;
+  rightsWarning?: string;
+  item?: FounderMediaLibraryItem;
+  errorCode?: string;
+  error?: string;
+  fallbackSuggestion?: string;
+}
+
+export async function importMediaImage(payload: MediaImportPayload): Promise<MediaImportResponse> {
+  const res = await fetch('/api/media/import', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return parseJson<MediaImportResponse>(res);
+}

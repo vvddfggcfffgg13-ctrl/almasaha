@@ -131,7 +131,9 @@ export function createDefaultRoutingPrefs(): AiRoutingPrefs {
     cloudflareImageModel: CLOUDFLARE_DEFAULT_IMAGE_MODEL,
     autoFallback: true,
     taskModels: {},
-    taskRoutes: {},
+    taskRoutes: {
+      news: { provider: 'cloudflare' },
+    },
     lastTextOutcome: null,
     lastImageOutcome: null,
     lastCloudflareTest: null,

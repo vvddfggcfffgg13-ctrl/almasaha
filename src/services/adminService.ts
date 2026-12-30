@@ -189,6 +189,11 @@ export interface SaveArticleInput {
   category_id: string | null;
   kind: ContentKind;
   poetry_type?: string | null;
+  poet_id?: string | null;
+  source_ref?: string | null;
+  rights_status?: string | null;
+  rights_note?: string | null;
+  internal_source_url?: string | null;
   body_text?: string;
   status: ArticleStatus;
   is_featured: boolean;
@@ -247,7 +252,7 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
       ? null
       : input.existingPublishedAt ?? null;
 
-  const payload = {
+  const basePayload = {
     title: input.title.trim(),
     subtitle: input.subtitle.trim(),
     excerpt: input.excerpt.trim(),
@@ -270,23 +275,75 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
     seo_description: input.seo_description?.trim() || null,
   };
 
+  const hasPoetMeta =
+    input.poet_id !== undefined ||
+    input.source_ref !== undefined ||
+    input.rights_status !== undefined ||
+    input.rights_note !== undefined ||
+    input.internal_source_url !== undefined;
+
+  const payloadWithPoetMeta = hasPoetMeta
+    ? {
+        ...basePayload,
+        ...(input.poet_id !== undefined ? { poet_id: input.poet_id || null } : {}),
+        ...(input.source_ref !== undefined ? { source_ref: input.source_ref || null } : {}),
+        ...(input.rights_status !== undefined ? { rights_status: input.rights_status || null } : {}),
+        ...(input.rights_note !== undefined ? { rights_note: input.rights_note || null } : {}),
+        ...(input.internal_source_url !== undefined
+          ? { internal_source_url: input.internal_source_url || null }
+          : {}),
+      }
+    : basePayload;
+
+  const isMissingPoetColumn = (err: { code?: string; message?: string } | null | undefined) => {
+    if (!err) return false;
+    const msg = String(err.message || '').toLowerCase();
+    return (
+      err.code === '42703' ||
+      err.code === 'PGRST204' ||
+      msg.includes('poet_id') ||
+      msg.includes('rights_status') ||
+      msg.includes('source_ref') ||
+      msg.includes('internal_source_url')
+    );
+  };
+
   const isUpdate = Boolean(input.id);
   let saved: Article;
   if (isUpdate) {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('articles')
-      .update(payload)
+      .update(payloadWithPoetMeta)
       .eq('id', input.id as string)
       .select('*')
       .single();
+    if (error && hasPoetMeta && isMissingPoetColumn(error)) {
+      const retry = await client
+        .from('articles')
+        .update(basePayload)
+        .eq('id', input.id as string)
+        .select('*')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     saved = data as Article;
   } else {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('articles')
-      .insert({ ...payload, slug, created_by: input.actorId })
+      .insert({ ...payloadWithPoetMeta, slug, created_by: input.actorId })
       .select('*')
       .single();
+    if (error && hasPoetMeta && isMissingPoetColumn(error)) {
+      const retry = await client
+        .from('articles')
+        .insert({ ...basePayload, slug, created_by: input.actorId })
+        .select('*')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     saved = data as Article;
   }

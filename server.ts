@@ -91,7 +91,19 @@ import {
   handleGlobalMediaSearchRequest,
   handleGlobalMediaTestRequest,
   handleGlobalMediaValidateRequest,
+  handleMediaImportRequest,
 } from './functions/_shared/media/handlers.ts';
+import {
+  handlePoetsBatchesRequest,
+  handlePoetsBatchStepRequest,
+  handlePoetsManageItemRequest,
+  handlePoetsManageListOrCreateRequest,
+  handlePoetsPoemPreviewRequest,
+  handlePoetsSearchRequest,
+  handlePoetsSourceStatusRequest,
+  handlePublicPoetDetailRequest,
+  handlePublicPoetsListRequest,
+} from './functions/_shared/poets/handlers.ts';
 import {
   handleEditorialStudioBatchesRequest,
   handleEditorialStudioBatchItemActionRequest,
@@ -525,7 +537,7 @@ async function sendWebResponse(res: express.Response, webRes: Response): Promise
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1228,6 +1240,113 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر تحديث أو حذف عنصر المكتبة.' });
+    }
+  });
+
+  // Founder-only verified real image import (Pinterest API v5 / direct HTTPS / manual upload)
+  app.post('/api/media/import', async (req, res) => {
+    try {
+      const webRes = await handleMediaImportRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تنفيذ الاستيراد الفعلي للصورة.' });
+    }
+  });
+
+  /* ==========================================================================
+   * INDEPENDENT POETS ENCYCLOPEDIA (الشعراء) — SEPARATE FROM FIGURES SECTION
+   * ========================================================================== */
+  app.get('/api/poets', async (req, res) => {
+    try {
+      const webRes = await handlePublicPoetsListRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل موسوعة الشعراء.' });
+    }
+  });
+
+  app.get('/api/poets/status', async (req, res) => {
+    try {
+      const webRes = await handlePoetsSourceStatusRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر فحص حالة مصادر الشعراء.' });
+    }
+  });
+
+  app.post('/api/poets/search', async (req, res) => {
+    try {
+      const webRes = await handlePoetsSearchRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر البحث عن الشعراء.' });
+    }
+  });
+
+  app.post('/api/poets/poems/preview', async (req, res) => {
+    try {
+      const webRes = await handlePoetsPoemPreviewRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت معاينة القصيدة.' });
+    }
+  });
+
+  app.all('/api/poets/manage', async (req, res) => {
+    try {
+      const webRes = await handlePoetsManageListOrCreateRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة ملفات الشعراء.' });
+    }
+  });
+
+  app.all('/api/poets/manage/:id', async (req, res) => {
+    try {
+      const webRes = await handlePoetsManageItemRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث أو حذف ملف الشاعر.' });
+    }
+  });
+
+  app.all('/api/poets/batches', async (req, res) => {
+    try {
+      const webRes = await handlePoetsBatchesRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة دفعات استيراد الشعراء.' });
+    }
+  });
+
+  app.post('/api/poets/batches/:id/step', async (req, res) => {
+    try {
+      const webRes = await handlePoetsBatchStepRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت متابعة دفعة الاستيراد.' });
+    }
+  });
+
+  // Public single poet detail (must remain AFTER all static /api/poets/* routes)
+  app.get('/api/poets/:slug', async (req, res) => {
+    try {
+      const webRes = await handlePublicPoetDetailRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.slug
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحميل صفحة الشاعر.' });
     }
   });
 

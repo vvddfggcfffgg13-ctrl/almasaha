@@ -1,0 +1,895 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ExternalLink,
+  Feather,
+  Loader2,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { useToast } from '../../contexts/ToastContext';
+import {
+  createPoet,
+  createPoetBatch,
+  deletePoet,
+  fetchPoetBatches,
+  fetchPoetsSourceStatus,
+  fetchStaffPoets,
+  searchExternalPoets,
+  stepPoetBatch,
+  updatePoet,
+  type AldiwanProbeStatus,
+} from '../../services/poetsService';
+import {
+  POET_COUNTRIES,
+  POET_ERAS,
+  POET_SCHOOLS,
+  RIGHTS_STATUS_META,
+  type ExternalPoetCandidate,
+  type PoetImportBatch,
+  type PoetRecord,
+  type PoetStatus,
+  type RightsStatus,
+} from '../../lib/poetsConfig';
+
+const STATUS_LABELS: Record<PoetStatus, string> = {
+  draft: 'مسودة',
+  in_review: 'قيد المراجعة',
+  published: 'منشور',
+  archived: 'مؤرشف',
+};
+
+type SearchCandidateWithDup = ExternalPoetCandidate & {
+  duplicateMatch?: {
+    exact: boolean;
+    score: number;
+    poet: { id: string; full_name: string; slug: string };
+  } | null;
+};
+
+export const PoetsManager: React.FC = () => {
+  const { toast } = useToast();
+  const [subTab, setSubTab] = useState<'list' | 'search' | 'batch' | 'create'>('list');
+  const [poets, setPoets] = useState<PoetRecord[]>([]);
+  const [batches, setBatches] = useState<PoetImportBatch[]>([]);
+  const [migrationRequired, setMigrationRequired] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [probe, setProbe] = useState<AldiwanProbeStatus | null>(null);
+  const [listQuery, setListQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | PoetStatus>('all');
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [candidates, setCandidates] = useState<SearchCandidateWithDup[]>([]);
+  const [wikiError, setWikiError] = useState<string | null>(null);
+
+  // Manual Create / Edit state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formShortBio, setFormShortBio] = useState('');
+  const [formBio, setFormBio] = useState('');
+  const [formEra, setFormEra] = useState<string>('العصر العباسي');
+  const [formCountry, setFormCountry] = useState<string>('العراق');
+  const [formBirth, setFormBirth] = useState('');
+  const [formDeath, setFormDeath] = useState('');
+  const [formSchool, setFormSchool] = useState('');
+  const [formWorks, setFormWorks] = useState('');
+  const [formSourceUrl, setFormSourceUrl] = useState('');
+  const [formRights, setFormRights] = useState<RightsStatus>('needs_review');
+  const [formRightsNote, setFormRightsNote] = useState('');
+  const [formStatus, setFormStatus] = useState<PoetStatus>('draft');
+
+  // Batch JSON import state
+  const [batchName, setBatchName] = useState('دفعة شعراء العراق والعرب');
+  const [batchJson, setBatchJson] = useState('');
+  const [batchBusyId, setBatchBusyId] = useState<string | null>(null);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [poetsRes, statusRes] = await Promise.all([
+        fetchStaffPoets(),
+        fetchPoetsSourceStatus().catch(() => null),
+      ]);
+      setPoets(poetsRes.poets);
+      setMigrationRequired(Boolean(poetsRes.migrationRequired));
+      if (statusRes?.aldiwan) setProbe(statusRes.aldiwan);
+      if (!poetsRes.migrationRequired) {
+        const b = await fetchPoetBatches().catch(() => []);
+        setBatches(b);
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحميل موسوعة الشعراء.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setFormName('');
+    setFormShortBio('');
+    setFormBio('');
+    setFormEra('العصر العباسي');
+    setFormCountry('العراق');
+    setFormBirth('');
+    setFormDeath('');
+    setFormSchool('');
+    setFormWorks('');
+    setFormSourceUrl('');
+    setFormRights('needs_review');
+    setFormRightsNote('');
+    setFormStatus('draft');
+  };
+
+  const handleEditStart = (p: PoetRecord) => {
+    setEditingId(p.id);
+    setFormName(p.full_name);
+    setFormShortBio(p.short_bio || '');
+    setFormBio(p.literary_biography || '');
+    setFormEra(p.era || 'غير محدد');
+    setFormCountry(p.country || 'غير محدد');
+    setFormBirth(p.birth_info || '');
+    setFormDeath(p.death_info || '');
+    setFormSchool(p.poetic_school || '');
+    setFormWorks(Array.isArray(p.notable_works) ? p.notable_works.join('\n') : '');
+    setFormSourceUrl(p.source_url || '');
+    setFormRights(p.rights_status || 'needs_review');
+    setFormRightsNote(p.rights_note || '');
+    setFormStatus(p.status || 'draft');
+    setSubTab('create');
+  };
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) return;
+    setSearching(true);
+    setWikiError(null);
+    try {
+      const res = await searchExternalPoets(searchQuery.trim(), 'auto');
+      if (res.aldiwanProbe) setProbe(res.aldiwanProbe);
+      setCandidates(res.candidates || []);
+      if (res.wikipediaError) setWikiError(res.wikipediaError);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر البحث عن الشعراء.', 'error');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleImportCandidate = async (c: SearchCandidateWithDup) => {
+    setBusyId(c.sourceRef);
+    try {
+      const created = await createPoet({
+        full_name: c.fullName,
+        short_bio: c.shortBio,
+        literary_biography: c.literaryBiography,
+        era: c.era,
+        country: c.country,
+        birth_info: c.birthInfo,
+        death_info: c.deathInfo,
+        poetic_school: c.poeticSchool,
+        notable_works: c.notableWorks,
+        extra_info: c.extraInfo,
+        status: 'draft',
+        source_name: c.source,
+        source_url: c.sourceUrl || null,
+        source_ref: c.sourceRef,
+        rights_status: c.rightsStatus,
+        rights_note: c.rightsNote,
+        verified: false,
+      });
+      setPoets((prev) => [created, ...prev]);
+      toast(`تم استيراد "${created.full_name}" كمسودة للمراجعة التحريرية.`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر استيراد الشاعر.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSaveForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formName.trim()) {
+      toast('الاسم الكامل للشاعر مطلوب.', 'error');
+      return;
+    }
+    setBusyId('save-form');
+    try {
+      const payload = {
+        full_name: formName.trim(),
+        short_bio: formShortBio.trim(),
+        literary_biography: formBio.trim(),
+        era: formEra,
+        country: formCountry,
+        birth_info: formBirth.trim(),
+        death_info: formDeath.trim(),
+        poetic_school: formSchool.trim(),
+        notable_works: formWorks
+          .split('\n')
+          .map((w) => w.trim())
+          .filter(Boolean),
+        source_url: formSourceUrl.trim() || null,
+        rights_status: formRights,
+        rights_note: formRightsNote.trim() || null,
+        status: formStatus,
+      };
+      if (editingId) {
+        const updated = await updatePoet(editingId, payload);
+        setPoets((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        toast('تم تحديث ملف الشاعر بنجاح.', 'success');
+      } else {
+        const created = await createPoet({ ...payload, source_name: 'manual' });
+        setPoets((prev) => [created, ...prev]);
+        toast('تم إنشاء ملف الشاعر في الموسوعة.', 'success');
+      }
+      resetForm();
+      setSubTab('list');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر حفظ ملف الشاعر.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleStatusChange = async (poet: PoetRecord, nextStatus: PoetStatus) => {
+    setBusyId(poet.id);
+    try {
+      const updated = await updatePoet(poet.id, { status: nextStatus });
+      setPoets((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      toast(`تم تغيير حالة "${poet.full_name}" إلى: ${STATUS_LABELS[nextStatus]}.`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحديث الحالة.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (poet: PoetRecord) => {
+    setBusyId(poet.id);
+    try {
+      await deletePoet(poet.id);
+      setPoets((prev) => prev.filter((p) => p.id !== poet.id));
+      toast(`تم حذف ملف "${poet.full_name}".`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر حذف الملف.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreateBatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const parsed = JSON.parse(batchJson) as unknown;
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        toast('أدخل مصفوفة JSON غير فارغة من سجلات الشعراء.', 'error');
+        return;
+      }
+      setBatchBusyId('create');
+      const created = await createPoetBatch({
+        query: batchName.trim() || 'دفعة استيراد شعراء',
+        source: 'manual_json',
+        items: parsed as Array<Record<string, unknown>>,
+      });
+      setBatches((prev) => [created, ...prev]);
+      setBatchJson('');
+      toast(`تم إنشاء دفعة (${created.total} شاعر) جاهزة للتنفيذ التدريجي القابل للاستئناف.`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'صيغة JSON غير صالحة.', 'error');
+    } finally {
+      setBatchBusyId(null);
+    }
+  };
+
+  const handleStepBatch = async (batchId: string, action: 'step' | 'pause' = 'step') => {
+    setBatchBusyId(batchId);
+    try {
+      const updated = await stepPoetBatch(batchId, { stepSize: 5, action });
+      setBatches((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+      if (action === 'step') {
+        const refreshed = await fetchStaffPoets().catch(() => null);
+        if (refreshed) setPoets(refreshed.poets);
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تنفيذ خطوة الدفعة.', 'error');
+    } finally {
+      setBatchBusyId(null);
+    }
+  };
+
+  const stats = {
+    total: poets.length,
+    published: poets.filter((p) => p.status === 'published').length,
+    draft: poets.filter((p) => p.status === 'draft').length,
+    inReview: poets.filter((p) => p.status === 'in_review').length,
+  };
+
+  const filteredPoets = poets.filter((p) => {
+    if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+    const q = listQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      p.full_name.toLowerCase().includes(q) ||
+      (p.era || '').toLowerCase().includes(q) ||
+      (p.country || '').toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div className="space-y-5" dir="rtl">
+      {/* Header */}
+      <div className="ios-card p-5 flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-lg font-bold text-ink flex items-center gap-2">
+            <Feather className="w-5 h-5 text-accent" />
+            <span>موسوعة الشعراء المستقلة</span>
+          </h2>
+          <p className="text-xs text-ink-muted leading-relaxed">
+            مستقلة تماماً عن قسم الشخصيات (`iraqi-arab-figures`) وعن حسابات الكتّاب المسجلين. جميع الشعراء المستوردون يدخلون بحالة مسودة للمراجعة التحريرية والحقوقية قبل النشر.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            to="/poets"
+            target="_blank"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent"
+          >
+            <span>معاينة الموسوعة</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>تحديث</span>
+          </button>
+        </div>
+      </div>
+
+      {migrationRequired && (
+        <div className="p-4 border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/25 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+          <p className="font-bold flex items-center gap-1.5">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>جدول موسوعة الشعراء غير مهيّأ بعد في قاعدة البيانات</span>
+          </p>
+          <p className="leading-relaxed">
+            يرجى تطبيق ملف الترحيل الإضافي الآمن{' '}
+            <code className="font-mono">supabase/migrations/013_poets_encyclopedia.sql</code> في Supabase SQL Editor لتفعيل الحفظ الفعلي ودفعات الاستيراد.
+          </p>
+        </div>
+      )}
+
+      {/* Honest aldiwan access status banner */}
+      {probe && (
+        <div className="p-3.5 border border-[var(--border-hairline)] bg-surface text-xs space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-ink flex items-center gap-1.5">
+              {probe.accessStatus === 'accessible' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 text-amber-600" />
+              )}
+              <span>
+                حالة مصدر الديوان (aldiwan.net):{' '}
+                {probe.accessStatus === 'accessible'
+                  ? 'متاح (HTTP 200)'
+                  : probe.accessStatus === 'blocked_by_cloudflare'
+                  ? 'محمي بتحدي Cloudflare (HTTP 403 — بدون تجاوز للحماية)'
+                  : `غير متاح (${probe.httpStatus ?? 'اتصال'})`}
+              </span>
+            </span>
+            <span className="text-[11px] text-ink-muted">البدائل المصرّحة: ويكيبيديا العربية (CC BY-SA 4.0) · إضافة/لصق يدوي</span>
+          </div>
+          <p className="text-[11px] text-ink-muted leading-relaxed">{probe.messageAr}</p>
+        </div>
+      )}
+
+      {/* Stats */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {[
+          { label: 'إجمالي الشعراء', value: stats.total },
+          { label: 'منشورون', value: stats.published },
+          { label: 'قيد المراجعة', value: stats.inReview },
+          { label: 'مسودات', value: stats.draft },
+        ].map((st) => (
+          <div key={st.label} className="ios-card p-3.5">
+            <span className="text-[11px] text-ink-muted block">{st.label}</span>
+            <span className="text-xl font-bold text-ink tabular-nums">{st.value}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap gap-1.5 border-b border-[var(--border-hairline)] pb-2.5">
+        {(
+          [
+            { id: 'list', label: `السجل (${poets.length})` },
+            { id: 'search', label: 'بحث واستيراد شاعر' },
+            { id: 'batch', label: `استيراد دفعات (${batches.length})` },
+            { id: 'create', label: editingId ? 'تعديل ملف شاعر' : 'إضافة شاعر يدوياً' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => {
+              if (t.id === 'create' && !editingId) resetForm();
+              setSubTab(t.id);
+            }}
+            className={`px-3.5 py-1.5 text-xs font-bold border cursor-pointer ${
+              subTab === t.id
+                ? 'border-accent bg-accent text-white'
+                : 'border-[var(--border-hairline)] text-ink-secondary hover:text-ink'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB: LIST */}
+      {subTab === 'list' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="search"
+              value={listQuery}
+              onChange={(e) => setListQuery(e.target.value)}
+              placeholder="بحث في السجل..."
+              className="flex-1 min-w-[200px] min-h-[38px] px-3 bg-surface hairline text-xs text-ink outline-none focus:border-accent"
+            />
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+              className="min-h-[38px] px-3 bg-surface hairline text-xs text-ink"
+            >
+              <option value="all">جميع الحالات</option>
+              <option value="draft">مسودة</option>
+              <option value="in_review">قيد المراجعة</option>
+              <option value="published">منشور</option>
+              <option value="archived">مؤرشف</option>
+            </select>
+          </div>
+
+          {filteredPoets.length === 0 ? (
+            <div className="ios-card p-8 text-center text-xs text-ink-muted">
+              لا توجد ملفات شعراء مطابقة حالياً. ابدأ من تبويب «بحث واستيراد شاعر» أو «إضافة شاعر يدوياً».
+            </div>
+          ) : (
+            <div className="border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] bg-surface">
+              {filteredPoets.map((p) => (
+                <div key={p.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-ink">{p.full_name}</span>
+                      <span className="text-[10px] font-semibold text-accent border border-accent/30 px-1.5 py-0.5">
+                        {STATUS_LABELS[p.status]}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-ink-muted">
+                      {[p.era, p.country, p.poetic_school, p.source_name ? `المصدر: ${p.source_name}` : '']
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {p.status !== 'published' && (
+                      <button
+                        type="button"
+                        disabled={busyId === p.id}
+                        onClick={() => void handleStatusChange(p, 'published')}
+                        className="px-2.5 py-1 text-[11px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                      >
+                        نشر
+                      </button>
+                    )}
+                    {p.status === 'draft' && (
+                      <button
+                        type="button"
+                        disabled={busyId === p.id}
+                        onClick={() => void handleStatusChange(p, 'in_review')}
+                        className="px-2.5 py-1 text-[11px] font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer"
+                      >
+                        للمراجعة
+                      </button>
+                    )}
+                    {p.status === 'published' && (
+                      <button
+                        type="button"
+                        disabled={busyId === p.id}
+                        onClick={() => void handleStatusChange(p, 'draft')}
+                        className="px-2.5 py-1 text-[11px] font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer"
+                      >
+                        إلغاء نشر
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleEditStart(p)}
+                      className="px-2.5 py-1 text-[11px] font-semibold border border-[var(--border-hairline)] text-ink hover:border-accent cursor-pointer"
+                    >
+                      تعديل
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === p.id}
+                      onClick={() => void handleDelete(p)}
+                      className="p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                      aria-label={`حذف ${p.full_name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: SEARCH & SINGLE IMPORT */}
+      {subTab === 'search' && (
+        <div className="space-y-4">
+          <form onSubmit={(e) => void handleSearch(e)} className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="اكتب اسم الشاعر (مثال: المتنبي، بدر شاكر السياب، نازك الملائكة، الجواهري)..."
+              className="flex-1 min-h-[42px] px-3.5 bg-surface hairline text-sm text-ink outline-none focus:border-accent"
+            />
+            <button
+              type="submit"
+              disabled={searching || !searchQuery.trim()}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-bold bg-accent text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
+            >
+              {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+              <span>بحث ومعاينة</span>
+            </button>
+          </form>
+
+          {wikiError && (
+            <div className="p-3 border border-rose-300 dark:border-rose-800 bg-rose-50/60 text-xs text-rose-800 dark:text-rose-200">
+              {wikiError}
+            </div>
+          )}
+
+          {candidates.length > 0 && (
+            <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
+              {candidates.map((c) => {
+                const rights = RIGHTS_STATUS_META[c.rightsStatus];
+                return (
+                  <div key={`${c.source}-${c.sourceRef}`} className="p-4 space-y-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-bold text-sm text-ink">{c.fullName}</h3>
+                        <p className="text-[11px] text-ink-muted">
+                          {[c.sourceLabel, c.era, c.country].filter(Boolean).join(' · ')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === c.sourceRef || Boolean(c.duplicateMatch?.exact)}
+                        onClick={() => void handleImportCandidate(c)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-accent text-white hover:opacity-95 disabled:opacity-45 cursor-pointer"
+                      >
+                        {busyId === c.sourceRef ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="w-3.5 h-3.5" />
+                        )}
+                        <span>{c.duplicateMatch?.exact ? 'مسجّل مسبقاً' : 'استيراد كمسودة'}</span>
+                      </button>
+                    </div>
+                    <p className="text-xs text-ink-secondary leading-relaxed line-clamp-3">
+                      {c.shortBio || c.literaryBiography}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                      <span className={`px-2 py-0.5 border ${rights.tone}`}>{rights.label}</span>
+                      {c.duplicateMatch && !c.duplicateMatch.exact && (
+                        <span className="px-2 py-0.5 border border-amber-300 text-amber-800 bg-amber-50">
+                          تشابه محتمل مع: {c.duplicateMatch.poet.full_name} ({Math.round(c.duplicateMatch.score * 100)}%)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: RESUMABLE BATCH IMPORT */}
+      {subTab === 'batch' && (
+        <div className="space-y-5">
+          <form onSubmit={(e) => void handleCreateBatch(e)} className="ios-card p-4 space-y-3">
+            <h3 className="text-sm font-bold text-ink">إنشاء دفعة استيراد قابلة للاستئناف (JSON)</h3>
+            <p className="text-[11px] text-ink-muted leading-relaxed">
+              تُعالج الدفعات تدريجياً (5 شعراء في كل خطوة) مع كشف التكرار وحفظ التقدم وسجل الأخطاء وإدخال الجميع كمسودات للمراجعة.
+            </p>
+            <input
+              type="text"
+              value={batchName}
+              onChange={(e) => setBatchName(e.target.value)}
+              placeholder="اسم الدفعة"
+              className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+            />
+            <textarea
+              rows={5}
+              dir="ltr"
+              value={batchJson}
+              onChange={(e) => setBatchJson(e.target.value)}
+              placeholder={`[\n  { "full_name": "أبو الطيب المتنبي", "era": "العصر العباسي", "country": "العراق", "short_bio": "...", "rights_status": "public_domain" }\n]`}
+              className="w-full p-3 bg-canvas hairline text-xs font-mono text-ink text-left"
+            />
+            <button
+              type="submit"
+              disabled={batchBusyId === 'create' || !batchJson.trim()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-accent text-white disabled:opacity-50 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>إنشاء دفعة</span>
+            </button>
+          </form>
+
+          {batches.length > 0 && (
+            <div className="space-y-3">
+              {batches.map((b) => {
+                const pct = b.total > 0 ? Math.min(100, Math.round((b.processed / b.total) * 100)) : 0;
+                return (
+                  <div key={b.id} className="ios-card p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-sm text-ink">{b.query}</p>
+                        <p className="text-[11px] text-ink-muted tabular-nums">
+                          التقدم: {b.processed}/{b.total} ({pct}%) · مستورد: {b.succeeded} · مكرر متجاوز:{' '}
+                          {b.skipped_duplicates} · للمراجعة: {b.needs_review} · فشل: {b.failed}
+                        </p>
+                      </div>
+                      {b.status !== 'completed' && (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={batchBusyId === b.id}
+                            onClick={() => void handleStepBatch(b.id, 'step')}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold bg-emerald-600 text-white cursor-pointer disabled:opacity-50"
+                          >
+                            {batchBusyId === b.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5" />
+                            )}
+                            <span>متابعة (5 عناصر)</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={batchBusyId === b.id}
+                            onClick={() => void handleStepBatch(b.id, 'pause')}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold border border-[var(--border-hairline)] text-ink cursor-pointer"
+                          >
+                            <Pause className="w-3.5 h-3.5" />
+                            <span>إيقاف مؤقت</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="h-1.5 w-full bg-surface-subtle overflow-hidden">
+                      <div className="h-full bg-accent transition-all" style={{ width: `${pct}%` }} />
+                    </div>
+                    {Array.isArray(b.items_log) && b.items_log.length > 0 && (
+                      <div className="max-h-32 overflow-y-auto text-[11px] border-t border-[var(--border-hairline)] pt-2 space-y-1">
+                        {b.items_log.slice(0, 10).map((entry, idx) => (
+                          <p key={idx} className="text-ink-secondary">
+                            <span className="font-bold text-ink">{entry.name}</span> — {entry.reason}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: CREATE / EDIT */}
+      {subTab === 'create' && (
+        <form onSubmit={(e) => void handleSaveForm(e)} className="ios-card p-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">الاسم الكامل *</label>
+              <input
+                type="text"
+                required
+                value={formName}
+                onChange={(e) => setFormName(e.target.value)}
+                className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">الحالة</label>
+              <select
+                value={formStatus}
+                onChange={(e) => setFormStatus(e.target.value as PoetStatus)}
+                className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              >
+                <option value="draft">مسودة</option>
+                <option value="in_review">قيد المراجعة</option>
+                <option value="published">منشور</option>
+                <option value="archived">مؤرشف</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">العصر</label>
+              <select
+                value={formEra}
+                onChange={(e) => setFormEra(e.target.value)}
+                className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              >
+                {POET_ERAS.map((e) => (
+                  <option key={e} value={e}>
+                    {e}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">البلد</label>
+              <select
+                value={formCountry}
+                onChange={(e) => setFormCountry(e.target.value)}
+                className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              >
+                {POET_COUNTRIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">الميلاد</label>
+              <input
+                type="text"
+                value={formBirth}
+                onChange={(e) => setFormBirth(e.target.value)}
+                placeholder="مثال: 303 هـ / 915 م — الكوفة"
+                className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">الوفاة</label>
+              <input
+                type="text"
+                value={formDeath}
+                onChange={(e) => setFormDeath(e.target.value)}
+                placeholder="مثال: 354 هـ / 965 م"
+                className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">المدرسة الشعرية</label>
+              <select
+                value={formSchool}
+                onChange={(e) => setFormSchool(e.target.value)}
+                className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              >
+                <option value="">غير محدد</option>
+                {POET_SCHOOLS.filter((s) => s !== 'غير محدد').map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">حالة الحقوق (داخلياً)</label>
+              <select
+                value={formRights}
+                onChange={(e) => setFormRights(e.target.value as RightsStatus)}
+                className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+              >
+                {Object.entries(RIGHTS_STATUS_META).map(([key, meta]) => (
+                  <option key={key} value={key}>
+                    {meta.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-ink-muted">نبذة تعريفية قصيرة</label>
+            <input
+              type="text"
+              value={formShortBio}
+              onChange={(e) => setFormShortBio(e.target.value)}
+              className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-ink-muted">السيرة الأدبية</label>
+            <textarea
+              rows={5}
+              value={formBio}
+              onChange={(e) => setFormBio(e.target.value)}
+              className="w-full p-3 bg-canvas hairline text-xs text-ink leading-relaxed"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink-muted">أبرز الأعمال والدواوين (سطر لكل عمل)</label>
+              <textarea
+                rows={3}
+                value={formWorks}
+                onChange={(e) => setFormWorks(e.target.value)}
+                className="w-full p-3 bg-canvas hairline text-xs text-ink"
+              />
+            </div>
+            <div className="space-y-2">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-ink-muted">رابط المصدر (داخلي فقط)</label>
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={formSourceUrl}
+                  onChange={(e) => setFormSourceUrl(e.target.value)}
+                  className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink text-left"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-ink-muted">ملاحظة الحقوق والتحقيق</label>
+                <input
+                  type="text"
+                  value={formRightsNote}
+                  onChange={(e) => setFormRightsNote(e.target.value)}
+                  className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-2">
+            <button
+              type="submit"
+              disabled={busyId === 'save-form'}
+              className="px-5 py-2 text-xs font-bold bg-accent text-white hover:opacity-95 disabled:opacity-50 cursor-pointer"
+            >
+              {busyId === 'save-form' ? 'جاري الحفظ...' : editingId ? 'حفظ التعديلات' : 'إضافة الشاعر'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                resetForm();
+                setSubTab('list');
+              }}
+              className="px-4 py-2 text-xs font-semibold border border-[var(--border-hairline)] text-ink cursor-pointer"
+            >
+              إلغاء
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+};

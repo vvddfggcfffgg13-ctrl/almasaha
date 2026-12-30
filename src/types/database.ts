@@ -135,6 +135,11 @@ export interface Article {
   category_id: string | null;
   kind: ContentKind;
   poetry_type?: string | null;
+  poet_id?: string | null;
+  source_ref?: string | null;
+  rights_status?: string | null;
+  rights_note?: string | null;
+  internal_source_url?: string | null;
   body_text?: string;
   status: ArticleStatus;
   is_featured: boolean;

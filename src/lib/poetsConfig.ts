@@ -1,0 +1,393 @@
+/**
+ * Shared configuration, domain constants, Arabic normalization, duplicate
+ * matching, rights classification, and verse/hemistich parsing for ALMASAHA's
+ * independent Poets Encyclopedia (`الشعراء`).
+ *
+ * IMPORTANT:
+ * - Strictly independent from the existing Figures (`iraqi-arab-figures`) section.
+ * - Preserves Iraqi & Kurdish-Arabic script letters: گ چ ژ پ
+ */
+
+export const POET_ERAS = [
+  'العصر الجاهلي',
+  'صدر الإسلام',
+  'العصر الأموي',
+  'العصر العباسي',
+  'الأندلس',
+  'العصور اللاحقة',
+  'العصر الحديث',
+  'العصر المعاصر',
+  'غير محدد',
+] as const;
+
+export type PoetEra = (typeof POET_ERAS)[number];
+
+export const POET_COUNTRIES = [
+  'العراق',
+  'سوريا',
+  'لبنان',
+  'فلسطين',
+  'مصر',
+  'الأردن',
+  'السعودية',
+  'اليمن',
+  'الكويت',
+  'البحرين',
+  'الإمارات',
+  'قطر',
+  'عُمان',
+  'المغرب',
+  'تونس',
+  'الجزائر',
+  'ليبيا',
+  'السودان',
+  'موريتانيا',
+  'الأندلس',
+  'شبه الجزيرة العربية',
+  'بلاد الشام',
+  'غير محدد',
+] as const;
+
+export const POET_SCHOOLS = [
+  'القصيدة العمودية الكلاسيكية',
+  'الإحياء والبعث',
+  'مدرسة الديوان',
+  'أبولو',
+  'المهجر',
+  'الشعر الحر / التفعيلة',
+  'قصيدة النثر',
+  'الشعر الشعبي العراقي',
+  'الموشحات الأندلسية',
+  'الشعر الصوفي',
+  'الشعر المعاصر',
+  'غير محدد',
+] as const;
+
+export type PoetStatus = 'draft' | 'in_review' | 'published' | 'archived';
+
+export type RightsStatus =
+  | 'public_domain'
+  | 'open_licensed'
+  | 'needs_review'
+  | 'permission_required'
+  | 'original';
+
+export const RIGHTS_STATUS_META: Record<
+  RightsStatus,
+  { label: string; tone: string; allowFullAutoImport: boolean; description: string }
+> = {
+  public_domain: {
+    label: 'ملكية عامة / تراثي مسموح',
+    tone: 'text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25',
+    allowFullAutoImport: true,
+    description: 'نص تراثي كلاسيكي من عصور قديمة خارج مدة الحماية الفكرية (مع مراجعة التحقيق والإسناد الداخلي).',
+  },
+  open_licensed: {
+    label: 'مرخّص مفتوح (مع إسناد)',
+    tone: 'text-sky-800 dark:text-sky-200 border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/25',
+    allowFullAutoImport: true,
+    description: 'مادة برخصة مفتوحة موثّقة مثل CC BY-SA 4.0 مع حفظ رابط المصدر ونسبتها الداخلي.',
+  },
+  original: {
+    label: 'عمل أصلي / تصريح مباشر',
+    tone: 'text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25',
+    allowFullAutoImport: true,
+    description: 'مادة أصلية أو مرسلة للمجلة بموافقة صاحبها.',
+  },
+  needs_review: {
+    label: 'يحتاج مراجعة حقوق',
+    tone: 'text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25',
+    allowFullAutoImport: false,
+    description: 'غير مؤكد قانونياً (وفاة غير موثقة أو مصدر حديث). يجب التحقق قبل النشر الكامل.',
+  },
+  permission_required: {
+    label: 'يتطلب إذناً (ممنوع الاستيراد التلقائي للنص الكامل)',
+    tone: 'text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/25',
+    allowFullAutoImport: false,
+    description: 'شاعر حديث أو معاصر مشمول بحقوق النشر — يُسمح فقط ببيانات تعريفية أو مقتطف توثيقي قصير دون النص الكامل.',
+  },
+};
+
+export interface PoetRecord {
+  id: string;
+  slug: string;
+  full_name: string;
+  normalized_name: string;
+  short_bio: string;
+  literary_biography: string;
+  era: string;
+  country: string;
+  birth_info: string;
+  death_info: string;
+  poetic_school: string;
+  notable_works: string[];
+  extra_info: Record<string, string>;
+  avatar_url: string | null;
+  status: PoetStatus;
+  source_name: string | null;
+  source_url: string | null;
+  source_ref: string | null;
+  rights_status: RightsStatus;
+  rights_note: string | null;
+  verified: boolean;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+  published_poems_count?: number;
+}
+
+export interface PoetImportBatchLogEntry {
+  name: string;
+  status: 'imported' | 'duplicate_skipped' | 'needs_review' | 'failed';
+  reason: string;
+  poetId?: string;
+  at: string;
+}
+
+export interface PoetImportBatch {
+  id: string;
+  query: string;
+  source: string;
+  total: number;
+  processed: number;
+  succeeded: number;
+  skipped_duplicates: number;
+  needs_review: number;
+  failed: number;
+  cursor: number;
+  status: 'pending' | 'running' | 'paused' | 'completed' | 'failed';
+  items_queue: Array<Record<string, unknown>>;
+  items_log: PoetImportBatchLogEntry[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExternalPoetCandidate {
+  source: 'aldiwan' | 'wikipedia_ar' | 'manual_paste';
+  sourceLabel: string;
+  sourceRef: string;
+  sourceUrl?: string;
+  fullName: string;
+  shortBio: string;
+  literaryBiography: string;
+  era: string;
+  country: string;
+  birthInfo: string;
+  deathInfo: string;
+  poeticSchool: string;
+  notableWorks: string[];
+  extraInfo: Record<string, string>;
+  rightsStatus: RightsStatus;
+  rightsNote: string;
+  license?: string;
+}
+
+export interface ExternalPoemCandidate {
+  source: 'aldiwan' | 'manual_paste';
+  sourceRef: string;
+  sourceUrl?: string;
+  title: string;
+  poetName: string;
+  era?: string;
+  meter?: string;
+  theme?: string;
+  versesRaw: string;
+  hemistichPairs: Array<{ first: string; second: string }>;
+  rightsStatus: RightsStatus;
+  rightsNote: string;
+  allowFullImport: boolean;
+}
+
+/**
+ * Normalizes an Arabic poet name for deduplication & search while preserving
+ * Iraqi/Persian letters (گ چ ژ پ).
+ */
+export function normalizePoetName(raw: string): string {
+  return (raw || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // strip harakat & tatweel
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[ؤئ]/g, 'ء')
+    .replace(/[^\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFFa-zA-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Creates a clean URL slug that supports Arabic and Latin text cleanly.
+ */
+export function slugifyPoetName(name: string): string {
+  const base = (name || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 72);
+  return base || `poet-${Date.now().toString(36)}`;
+}
+
+/**
+ * Checks whether a candidate name matches or closely resembles an existing poet.
+ */
+export function matchPoetDuplicate(
+  candidateName: string,
+  existingPoets: Array<{ id: string; full_name: string; normalized_name?: string; slug: string }>
+): { exact: boolean; score: number; matched: { id: string; full_name: string; slug: string } | null } {
+  const target = normalizePoetName(candidateName);
+  if (!target) return { exact: false, score: 0, matched: null };
+
+  const targetTokens = new Set(target.split(' ').filter((t) => t.length > 1));
+  let bestScore = 0;
+  let best: { id: string; full_name: string; slug: string } | null = null;
+
+  for (const poet of existingPoets) {
+    const norm = poet.normalized_name || normalizePoetName(poet.full_name);
+    if (!norm) continue;
+    if (norm === target) {
+      return { exact: true, score: 1, matched: { id: poet.id, full_name: poet.full_name, slug: poet.slug } };
+    }
+    const tokens = new Set(norm.split(' ').filter((t) => t.length > 1));
+    if (tokens.size === 0 || targetTokens.size === 0) continue;
+    let overlap = 0;
+    for (const t of targetTokens) {
+      if (tokens.has(t)) overlap += 1;
+    }
+    const score = (2 * overlap) / (targetTokens.size + tokens.size);
+    if (score > bestScore) {
+      bestScore = score;
+      best = { id: poet.id, full_name: poet.full_name, slug: poet.slug };
+    }
+  }
+
+  return {
+    exact: false,
+    score: bestScore,
+    matched: bestScore >= 0.72 ? best : null,
+  };
+}
+
+const CLASSICAL_ERAS = new Set([
+  'العصر الجاهلي',
+  'صدر الإسلام',
+  'العصر الأموي',
+  'العصر العباسي',
+  'الأندلس',
+  'العصور اللاحقة',
+]);
+
+/**
+ * Classifies poetry copyright/republishing status conservatively.
+ * Never auto-approves modern or contemporary full texts.
+ */
+export function classifyPoemRights(input: {
+  era?: string;
+  deathYearGregorian?: number | null;
+  explicitLicense?: 'public_domain' | 'open_licensed' | 'original' | 'permission_required';
+}): { status: RightsStatus; note: string; allowFullImport: boolean } {
+  if (input.explicitLicense === 'original') {
+    return {
+      status: 'original',
+      note: 'عمل أصلي أو منشور بتصريح مباشر.',
+      allowFullImport: true,
+    };
+  }
+  if (input.explicitLicense === 'open_licensed') {
+    return {
+      status: 'open_licensed',
+      note: 'مرخّص برخصة مفتوحة موثّقة مع حفظ الإسناد الداخلي.',
+      allowFullImport: true,
+    };
+  }
+  if (input.explicitLicense === 'permission_required') {
+    return {
+      status: 'permission_required',
+      note: 'يتطلب إذناً كتابياً من صاحب الحقوق — يُمنع الاستيراد التلقائي للنص الكامل.',
+      allowFullImport: false,
+    };
+  }
+
+  const currentYear = new Date().getFullYear();
+  if (typeof input.deathYearGregorian === 'number' && Number.isFinite(input.deathYearGregorian)) {
+    // Conservative rule: 70+ years after death for classical public domain
+    if (currentYear - input.deathYearGregorian >= 70) {
+      return {
+        status: 'public_domain',
+        note: `تراث/ملكية عامة (مضى أكثر من 70 عاماً على الوفاة عام ${input.deathYearGregorian}). يُرجى مراجعة التحقيق والإسناد الداخلي.`,
+        allowFullImport: true,
+      };
+    }
+    return {
+      status: 'permission_required',
+      note: `محمي بحقوق النشر (سنة الوفاة: ${input.deathYearGregorian}). يُمنع استيراد النص الكامل تلقائياً دون إذن.`,
+      allowFullImport: false,
+    };
+  }
+
+  const era = (input.era || '').trim();
+  if (CLASSICAL_ERAS.has(era)) {
+    return {
+      status: 'public_domain',
+      note: `نص كلاسيكي من ${era} (ملكية عامة مبدئياً). يُحفظ رابط المصدر داخلياً للمراجعة.`,
+      allowFullImport: true,
+    };
+  }
+
+  if (era === 'العصر المعاصر' || era === 'العصر الحديث') {
+    return {
+      status: 'permission_required',
+      note: `قصيدة من ${era}: قد تكون خاضعة لحقوق النشر. أرفق تصريحاً أو اقتصر على تعريف وتوثيق مقتطف قصير.`,
+      allowFullImport: false,
+    };
+  }
+
+  return {
+    status: 'needs_review',
+    note: 'العصر أو سنة الوفاة غير مؤكدة — يتطلب مراجعة حقوق يدوية قبل اعتماد النص الكامل.',
+    allowFullImport: false,
+  };
+}
+
+/**
+ * Parses pasted/imported poem verses into structured hemistich pairs (`صدر` / `عجز`)
+ * while strictly preserving Iraqi Arabic letters (`گ چ ژ پ`) and diacritics.
+ */
+export function parseImportedPoemText(rawText: string): {
+  versesRaw: string;
+  hemistichPairs: Array<{ first: string; second: string }>;
+  formattedBody: string;
+} {
+  const normalizedLines = (rawText || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  const pairs: Array<{ first: string; second: string }> = [];
+  const formattedLines: string[] = [];
+
+  for (const line of normalizedLines) {
+    // Common Arabic hemistich separators: ***, ..., ||, tabs, double spaces around em-dash/slash
+    const splitMatch = line.split(/\s*(?:\*{2,}|…{1,}|\.{3,}|\|{1,2}|—|–|\t+)\s*/);
+    if (splitMatch.length === 2 && splitMatch[0].trim() && splitMatch[1].trim()) {
+      const first = splitMatch[0].trim();
+      const second = splitMatch[1].trim();
+      pairs.push({ first, second });
+      formattedLines.push(`${first} ... ${second}`);
+    } else {
+      pairs.push({ first: line, second: '' });
+      formattedLines.push(line);
+    }
+  }
+
+  return {
+    versesRaw: normalizedLines.join('\n'),
+    hemistichPairs: pairs,
+    formattedBody: formattedLines.join('\n'),
+  };
+}

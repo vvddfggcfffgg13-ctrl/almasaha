@@ -34,6 +34,7 @@ import {
   updateMediaLibraryRecord,
 } from '../../services/mediaStudioService';
 import { NonDestructiveImageEditor } from './NonDestructiveImageEditor';
+import { RealMediaImportCard } from './RealMediaImportCard';
 import type {
   AiGeneratedImageResult,
   AiImageAspectRatio,
@@ -1843,6 +1844,11 @@ export function GlobalImageEnginePanel({
       {/* ==================== TAB 3: MEDIA & RIGHTS LIBRARY ==================== */}
       {activeTab === 'library' && (
         <div className="space-y-4">
+          <RealMediaImportCard
+            onImported={(item) => {
+              setLibraryItems((prev) => [item, ...prev.filter((i) => i.id !== item.id)]);
+            }}
+          />
           <div className="ios-card p-3.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {(

@@ -32,6 +32,10 @@ import type {
   AiImageGenerationRequest,
   GlobalImageSearchRequest,
 } from '../../../src/lib/mediaStudioTypes.ts';
+import {
+  runRealMediaImport,
+  type MediaImportRequestPayload,
+} from './pinterestImport.ts';
 
 function checkSafeExternalUrl(rawUrl: string): { ok: boolean; reason?: string } {
   try {
@@ -267,4 +271,26 @@ export async function handleFounderMediaLibraryItemRequest(
   }
 
   return json({ ok: false, error: 'Method not allowed' }, 405);
+}
+
+export async function handleMediaImportRequest(
+  request: Request,
+  env: MediaStudioEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
+
+  const body = await readJsonBody<MediaImportRequestPayload>(request);
+  if (!body || !body.mode) {
+    return json({ ok: false, error: 'طلب الاستيراد غير صالح.' }, 400);
+  }
+  const result = await runRealMediaImport(body, env, {
+    userId: auth.session.userId,
+    accessToken: auth.session.token,
+  });
+  if (!result.ok) {
+    return json(result, result.statusCode);
+  }
+  return json(result, 201);
 }

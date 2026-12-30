@@ -116,6 +116,15 @@ export function PoetryPage() {
                 <ArrowLeft className="w-3.5 h-3.5" />
               </Link>
             )}
+            {showButton('poets') && (
+              <Link
+                to="/poets"
+                className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-surface hairline text-xs sm:text-sm font-semibold text-ink hover:border-accent transition-colors whitespace-nowrap"
+              >
+                <Feather className="w-4 h-4 text-accent" />
+                <span>موسوعة الشعراء</span>
+              </Link>
+            )}
           </>
         }
       />

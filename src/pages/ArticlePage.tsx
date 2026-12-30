@@ -38,6 +38,7 @@ import { PoemView } from '../components/articles/PoemView';
 import { PoemCover } from '../components/articles/PoemCover';
 import { CommentsSection } from '../components/articles/CommentsSection';
 import { EditorialCard, EditorialSectionHeader } from '../components/editorial/EditorialCard';
+import { fetchPublicPoets } from '../services/poetsService';
 import { getArticleTemplateSnapshot } from '../services/editorialTemplateService';
 import {
   getTemplateAspectClass,
@@ -73,6 +74,7 @@ export function ArticlePage() {
   const [reportReason, setReportReason] = useState('');
   const [readProgress, setReadProgress] = useState(0);
   const [copiedArticle, setCopiedArticle] = useState(false);
+  const [linkedPoetSlug, setLinkedPoetSlug] = useState<string | null>(null);
 
   useEffect(() => {
     const onScroll = () => {
@@ -103,6 +105,21 @@ export function ArticlePage() {
       .then((art) => {
         if (!active) return;
         setArticle(art);
+        setLinkedPoetSlug(null);
+        if (art && art.kind === 'poem') {
+          const pName = resolvePoemPoetName(art);
+          if (art.poet_id || pName) {
+            fetchPublicPoets(pName ? { q: pName } : undefined)
+              .then((res) => {
+                if (!active) return;
+                const match = art.poet_id
+                  ? res.poets.find((p) => p.id === art.poet_id)
+                  : res.poets.find((p) => p.full_name.trim() === (pName || '').trim());
+                if (match?.slug) setLinkedPoetSlug(match.slug);
+              })
+              .catch(() => {});
+          }
+        }
         if (art) {
           const isPublic = isArticlePubliclyVisible(art);
           const desc =
@@ -770,12 +787,26 @@ export function ArticlePage() {
                   <span className="font-semibold">{resolvedPoetName || article.author.display_name}</span>
                 </Link>
               ) : resolvedPoetName ? (
-                <span className="flex items-center gap-2 text-ink">
-                  <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm">
-                    {resolvedPoetName.slice(0, 1)}
+                linkedPoetSlug ? (
+                  <Link
+                    to={`/poet/${linkedPoetSlug}`}
+                    className="flex items-center gap-2 text-ink hover:text-accent transition-colors"
+                  >
+                    <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm">
+                      {resolvedPoetName.slice(0, 1)}
+                    </span>
+                    <span className="font-semibold underline underline-offset-4 decoration-accent/40">
+                      {resolvedPoetName}
+                    </span>
+                  </Link>
+                ) : (
+                  <span className="flex items-center gap-2 text-ink">
+                    <span className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center font-display text-sm">
+                      {resolvedPoetName.slice(0, 1)}
+                    </span>
+                    <span className="font-semibold">{resolvedPoetName}</span>
                   </span>
-                  <span className="font-semibold">{resolvedPoetName}</span>
-                </span>
+                )
               ) : null}
               {resolvedPoetName && <span aria-hidden="true">·</span>}
               <span className="font-mono tabular-nums">{formatNumber(article.views_count)} قراءة</span>

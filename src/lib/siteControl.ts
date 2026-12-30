@@ -14,6 +14,7 @@ export type SiteControlId =
   | 'categories'
   | 'poetry'
   | 'iraqi_poetry'
+  | 'poets'
   | 'podcasts'
   | 'audio'
   | 'videos'
@@ -112,6 +113,16 @@ export const SITE_CONTROL_ITEMS: readonly SiteControlDefinition[] = [
     description: 'زر وديوان الشعر الشعبي العراقي /iraqi-poetry وبطاقته في الصفحة الرئيسية.',
     group: 'main',
     routes: ['/iraqi-poetry'],
+    hasSection: true,
+    defaultSectionEnabled: true,
+    defaultButtonVisible: true,
+  },
+  {
+    id: 'poets',
+    label: 'موسوعة الشعراء',
+    description: 'القسم المستقل لموسوعة شعراء العرب والعراق /poets وصفحاتهم /poet/:slug (منفصل تماماً عن الشخصيات).',
+    group: 'main',
+    routes: ['/poets', '/poet'],
     hasSection: true,
     defaultSectionEnabled: true,
     defaultButtonVisible: true,

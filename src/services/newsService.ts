@@ -805,10 +805,11 @@ export async function fetchNewsQueues(): Promise<{
 }
 
 export async function performNewsQueueAction(
-  action: 'requeue_failed' | 'run_process_ai' | 'run_retry_queue' | 'publish_ready'
+  action: 'requeue_failed' | 'run_process_ai' | 'run_retry_queue' | 'publish_ready' | 'recover_stuck'
 ): Promise<{
   ok: boolean;
   requeued?: number;
+  recovered?: number;
   processed?: number;
   published?: number;
   sentToReview?: number;

@@ -1,0 +1,238 @@
+/**
+ * Client service for ALMASAHA's independent Poets Encyclopedia (`الشعراء`).
+ */
+
+import { supabase } from '../lib/supabase';
+import type {
+  ExternalPoemCandidate,
+  ExternalPoetCandidate,
+  PoetImportBatch,
+  PoetRecord,
+  PoetStatus,
+  RightsStatus,
+} from '../lib/poetsConfig';
+
+export interface AldiwanProbeStatus {
+  source: 'aldiwan';
+  referenceUrl: string;
+  accessStatus: 'accessible' | 'blocked_by_cloudflare' | 'rate_limited' | 'unreachable';
+  httpStatus: number | null;
+  checkedAt: string;
+  messageAr: string;
+}
+
+export interface PublishedPoemItem {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  excerpt: string;
+  poetry_type: string | null;
+  published_at: string | null;
+  cover_image_url: string | null;
+}
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (supabase) {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+async function parseJson<T>(res: Response, fallbackMsg: string): Promise<T> {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (!ct.includes('application/json')) {
+    throw new Error(res.ok ? fallbackMsg : `HTTP ${res.status} — ${fallbackMsg}`);
+  }
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data?.error || `HTTP ${res.status} — ${fallbackMsg}`);
+  }
+  return data;
+}
+
+/* ==================== PUBLIC ==================== */
+
+export async function fetchPublicPoets(filters?: {
+  q?: string;
+  era?: string;
+  country?: string;
+  school?: string;
+}): Promise<{ poets: PoetRecord[]; schemaReady: boolean }> {
+  const params = new URLSearchParams();
+  if (filters?.q) params.set('q', filters.q);
+  if (filters?.era && filters.era !== 'all') params.set('era', filters.era);
+  if (filters?.country && filters.country !== 'all') params.set('country', filters.country);
+  if (filters?.school && filters.school !== 'all') params.set('school', filters.school);
+  const res = await fetch(`/api/poets?${params.toString()}`, { cache: 'no-store' });
+  const data = await parseJson<{ ok: boolean; poets: PoetRecord[]; schemaReady: boolean }>(
+    res,
+    'تعذّر تحميل موسوعة الشعراء.'
+  );
+  return { poets: data.poets || [], schemaReady: data.schemaReady !== false };
+}
+
+export async function fetchPublicPoetDetail(slug: string): Promise<{
+  poet: PoetRecord;
+  poems: PublishedPoemItem[];
+}> {
+  const res = await fetch(`/api/poets/${encodeURIComponent(slug)}`, { cache: 'no-store' });
+  const data = await parseJson<{ ok: boolean; poet: PoetRecord; poems: PublishedPoemItem[] }>(
+    res,
+    'تعذّر تحميل صفحة الشاعر.'
+  );
+  return { poet: data.poet, poems: data.poems || [] };
+}
+
+/* ==================== STAFF ==================== */
+
+export async function fetchPoetsSourceStatus(): Promise<{
+  aldiwan: AldiwanProbeStatus;
+  alternatives: Array<{ id: string; label: string; license: string; status: string }>;
+}> {
+  const res = await fetch('/api/poets/status', { headers: await getAuthHeaders(), cache: 'no-store' });
+  return parseJson(res, 'تعذّر فحص حالة مصادر الشعراء.');
+}
+
+export async function searchExternalPoets(
+  query: string,
+  source: 'auto' | 'aldiwan' | 'wikipedia_ar' = 'auto'
+): Promise<{
+  aldiwanProbe: AldiwanProbeStatus | null;
+  candidates: Array<
+    ExternalPoetCandidate & {
+      duplicateMatch?: { exact: boolean; score: number; poet: { id: string; full_name: string; slug: string } } | null;
+    }
+  >;
+  wikipediaError?: string;
+}> {
+  const res = await fetch('/api/poets/search', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ query, source }),
+  });
+  return parseJson(res, 'تعذّر البحث عن الشاعر.');
+}
+
+export async function previewImportedPoem(payload: {
+  title: string;
+  poetName: string;
+  rawText: string;
+  era?: string;
+  meter?: string;
+  theme?: string;
+  sourceUrl?: string;
+  deathYearGregorian?: number | null;
+  explicitLicense?: 'public_domain' | 'open_licensed' | 'original' | 'permission_required';
+}): Promise<ExternalPoemCandidate> {
+  const res = await fetch('/api/poets/poems/preview', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJson<{ ok: boolean; candidate: ExternalPoemCandidate }>(
+    res,
+    'تعذّرت معاينة القصيدة.'
+  );
+  return data.candidate;
+}
+
+export async function fetchStaffPoets(): Promise<{ poets: PoetRecord[]; migrationRequired?: boolean }> {
+  const res = await fetch('/api/poets/manage', { headers: await getAuthHeaders(), cache: 'no-store' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (data?.migrationRequired) {
+      return { poets: [], migrationRequired: true };
+    }
+    throw new Error(data?.error || 'تعذّر تحميل سجل الشعراء.');
+  }
+  return { poets: Array.isArray(data.poets) ? data.poets : [], migrationRequired: false };
+}
+
+export async function createPoet(payload: {
+  full_name: string;
+  slug?: string;
+  short_bio?: string;
+  literary_biography?: string;
+  era?: string;
+  country?: string;
+  birth_info?: string;
+  death_info?: string;
+  poetic_school?: string;
+  notable_works?: string[];
+  extra_info?: Record<string, string>;
+  avatar_url?: string | null;
+  status?: PoetStatus;
+  source_name?: string | null;
+  source_url?: string | null;
+  source_ref?: string | null;
+  rights_status?: RightsStatus;
+  rights_note?: string | null;
+  verified?: boolean;
+  forceDuplicate?: boolean;
+}): Promise<PoetRecord> {
+  const res = await fetch('/api/poets/manage', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJson<{ ok: boolean; poet: PoetRecord }>(res, 'تعذّر حفظ الشاعر.');
+  return data.poet;
+}
+
+export async function updatePoet(
+  id: string,
+  patch: Partial<PoetRecord>
+): Promise<PoetRecord> {
+  const res = await fetch(`/api/poets/manage/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(patch),
+  });
+  const data = await parseJson<{ ok: boolean; poet: PoetRecord }>(res, 'تعذّر تحديث ملف الشاعر.');
+  return data.poet;
+}
+
+export async function deletePoet(id: string): Promise<void> {
+  const res = await fetch(`/api/poets/manage/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: await getAuthHeaders(),
+  });
+  await parseJson(res, 'تعذّر حذف ملف الشاعر.');
+}
+
+export async function fetchPoetBatches(): Promise<PoetImportBatch[]> {
+  const res = await fetch('/api/poets/batches', { headers: await getAuthHeaders(), cache: 'no-store' });
+  const data = await parseJson<{ ok: boolean; batches: PoetImportBatch[] }>(res, 'تعذّر تحميل دفعات الاستيراد.');
+  return data.batches || [];
+}
+
+export async function createPoetBatch(payload: {
+  query: string;
+  source: string;
+  items: Array<Record<string, unknown>>;
+}): Promise<PoetImportBatch> {
+  const res = await fetch('/api/poets/batches', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJson<{ ok: boolean; batch: PoetImportBatch }>(res, 'تعذّر إنشاء دفعة الاستيراد.');
+  return data.batch;
+}
+
+export async function stepPoetBatch(
+  batchId: string,
+  options?: { stepSize?: number; action?: 'step' | 'pause' }
+): Promise<PoetImportBatch> {
+  const res = await fetch(`/api/poets/batches/${encodeURIComponent(batchId)}/step`, {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(options || { stepSize: 5 }),
+  });
+  const data = await parseJson<{ ok: boolean; batch: PoetImportBatch }>(res, 'تعذّر متابعة دفعة الاستيراد.');
+  return data.batch;
+}

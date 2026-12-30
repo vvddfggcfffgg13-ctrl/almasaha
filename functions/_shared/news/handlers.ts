@@ -630,6 +630,31 @@ export async function handleNewsAdminOverviewRequest(
         geminiHealthy: Boolean(aiCfg?.hasKey && aiCfg.enabled && (aiCfg.lastTestStatus === 'ok' || geminiActiveKeys > 0)),
         geminiActiveKeys,
         geminiCooldownKeys,
+        newsPrimaryProvider: 'cloudflare',
+        cloudflareConfigured: Boolean(env.CLOUDFLARE_ACCOUNT_ID?.trim() && env.CLOUDFLARE_API_TOKEN?.trim()),
+        cloudflareProcessedTotal: safeAllRunHistory.reduce((acc, r) => acc + (r.cloudflareProcessed ?? 0), 0),
+        geminiProcessedTotal: safeAllRunHistory.reduce((acc, r) => acc + (r.geminiProcessed ?? 0), 0),
+        cloudflareLastSuccessAt:
+          safeAllRunHistory.find((r) => (r.cloudflareProcessed ?? 0) > 0)?.finishedAt ?? null,
+        geminiLastSuccessAt:
+          safeAllRunHistory.find((r) => (r.geminiProcessed ?? 0) > 0)?.finishedAt ?? null,
+        waitingAiCount: queues.pendingFresh.length + queues.retryQueue.length,
+        activelyProcessingCount: queues.activelyProcessing.length,
+        recoveredStuckCount: m?.recoveredStuck ?? 0,
+        rejectedOldCount: queues.rejectedOld.length,
+        avgProcessingMs: m?.avgProcessingMs,
+        avgPublishMs: m?.avgPublishMs,
+        failureReasons: (() => {
+          const map = new Map<string, number>();
+          for (const fi of queues.failedJobs) {
+            const raw = (fi.lastError || 'خطأ غير محدد').trim().slice(0, 90);
+            map.set(raw, (map.get(raw) ?? 0) + 1);
+          }
+          return Array.from(map.entries())
+            .map(([reason, count]) => ({ reason, count }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 6);
+        })(),
         iraqNowIso: iraqNow.iso,
         iraqNowDisplay: iraqNow.display,
         cutoffDisplay: cutoffInfo.cutoffDisplay,
@@ -1388,11 +1413,12 @@ export async function handleNewsItemActionRequest(
     if (qIdx >= 0) queueItems.splice(qIdx, 1);
   } else if (action === 'retry_ai' || action === 'reprocess') {
     const chain = await resolveNewsGeminiCredentialChain(env, vaultAuth, { includeCooldown: true });
-    if (!chain.keys.length) {
+    const cfConfigured = Boolean(env.CLOUDFLARE_ACCOUNT_ID?.trim() && env.CLOUDFLARE_API_TOKEN?.trim());
+    if (!cfConfigured && !chain.keys.length) {
       return json(
         {
           ok: false,
-          error: 'لم يُعثر على مفتاح Gemini مفعّل في خزنة غرفة الأخبار ولا في متغيرات البيئة (NEWS_GEMINI_API_KEY / GEMINI_API_KEY).',
+          error: 'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Cloudflare Workers AI أو Gemini).',
         },
         400
       );
@@ -1404,6 +1430,13 @@ export async function handleNewsItemActionRequest(
           autoFailover: chain.autoFailoverEnabled,
           model: chain.model,
           fallbackModels: chain.fallbackModels,
+          cloudflareEnv: {
+            CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID,
+            CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_API_TOKEN,
+          },
+          preferCloudflare: true,
+          providerLane: cfConfigured ? 'cloudflare' : 'gemini',
+          autoFallbackProvider: true,
           sourceName: item.sourceName,
           sourceUrl: item.sourceUrl,
           originalTitle: item.originalTitle,
@@ -2018,6 +2051,47 @@ export async function handleNewsQueuesRequest(
     });
     await writeNewsQueue(env, { ...queue, items: nextItems, logs, updatedAt: nowIso }, vaultAuth);
     return json({ ok: true, requeued, message: `تمت إعادة جدولة ${requeued} مهام للمعالجة.` });
+  }
+
+  if (action === 'recover_stuck') {
+    const queue = await readNewsQueue(env, vaultAuth);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    let recovered = 0;
+    const nextItems = queue.items.map((item) => {
+      if (item.status !== 'pending_ai' || item.aiProcessed) return item;
+      const procStartMs = item.processingStartedAt ? Date.parse(item.processingStartedAt) : NaN;
+      const staleLease = Number.isFinite(procStartMs) && nowMs - procStartMs >= 3 * 60_000;
+      const retryMs = item.nextRetryAt ? Date.parse(item.nextRetryAt) : NaN;
+      const retryExpiredOrStuck = Number.isFinite(retryMs) && retryMs <= nowMs;
+      const hasTransientError = Boolean(
+        item.lastError && /aborted|timeout|مهلة|429|quota|502|503|504|fetch|network|انتظار/i.test(item.lastError)
+      );
+      if (staleLease || retryExpiredOrStuck || (hasTransientError && !item.nextRetryAt)) {
+        recovered += 1;
+        return {
+          ...item,
+          processingStartedAt: null,
+          nextRetryAt: null,
+          aiAttempts: item.aiAttempts >= 4 ? 3 : item.aiAttempts,
+          updatedAt: nowIso,
+          revisions: appendItemRevision(item, {
+            at: nowIso,
+            actor: 'editor',
+            action: 'requeued',
+            summary: 'استعادة مهمة عالقة بأمان لإعادة معالجتها دون حذف أو تكرار نشر.',
+          }),
+        };
+      }
+      return item;
+    });
+    const logs = appendNewsLog(queue.logs, {
+      level: 'info',
+      stage: 'queue',
+      message: `تمت استعادة ${recovered} مهام عالقة لإعادة المعالجة بأمان (دون حذف أي عنصر أو إعادة معالجة المكتمل).`,
+    });
+    await writeNewsQueue(env, { ...queue, items: nextItems, logs, updatedAt: nowIso }, vaultAuth);
+    return json({ ok: true, recovered, message: `تمت استعادة ${recovered} مهام عالقة.` });
   }
 
   if (action === 'run_process_ai' || action === 'run_retry_queue' || action === 'publish_ready') {

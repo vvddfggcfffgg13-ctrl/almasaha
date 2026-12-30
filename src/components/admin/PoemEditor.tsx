@@ -56,6 +56,9 @@ import { ImageCropModal } from './ImageCropModal';
 import { NonDestructiveImageEditor } from './NonDestructiveImageEditor';
 import { EditorialTemplateStudio } from './EditorialTemplateStudio';
 import { EditorialTemplatePreview } from './EditorialTemplatePreview';
+import { PoemImportModal } from './PoemImportModal';
+import { fetchPublicPoets, fetchStaffPoets } from '../../services/poetsService';
+import type { PoetRecord } from '../../lib/poetsConfig';
 import {
   clearArticleTemplateSnapshot,
   getArticleTemplateSnapshot,
@@ -218,6 +221,13 @@ export function PoemEditor({
   const [poetName, setPoetName] = useState(
     () => initialParsedMeta.poetName ?? initial?.author?.display_name ?? ''
   );
+  const [poetId, setPoetId] = useState(initial?.poet_id ?? '');
+  const [sourceRef, setSourceRef] = useState(initial?.source_ref ?? '');
+  const [rightsStatus, setRightsStatus] = useState(initial?.rights_status ?? '');
+  const [rightsNote, setRightsNote] = useState(initial?.rights_note ?? '');
+  const [internalSourceUrl, setInternalSourceUrl] = useState(initial?.internal_source_url ?? '');
+  const [encyclopediaPoets, setEncyclopediaPoets] = useState<PoetRecord[]>([]);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [authorId, setAuthorId] = useState(initial?.author_id ?? '');
   const [categoryId, setCategoryId] = useState(defaultCategoryId);
   const [status, setStatus] = useState<ArticleStatus>(initial?.status ?? 'draft');
@@ -232,6 +242,21 @@ export function PoemEditor({
   const [isVisibleTouched, setIsVisibleTouched] = useState(false);
   const [allowComments, setAllowComments] = useState(initial?.allow_comments ?? true);
   const [seoDescription, setSeoDescription] = useState(initial?.seo_description ?? '');
+
+  useEffect(() => {
+    let active = true;
+    const loader = canPublish ? fetchStaffPoets() : fetchPublicPoets();
+    loader
+      .then((res) => {
+        if (active && Array.isArray(res.poets)) setEncyclopediaPoets(res.poets);
+      })
+      .catch(() => {
+        // Non-blocking when Migration 013 hasn't been applied yet
+      });
+    return () => {
+      active = false;
+    };
+  }, [canPublish]);
 
   const [reviews, setReviews] = useState<EditorialReview[]>([]);
   const [reviewDecision, setReviewDecision] = useState<EditorialDecision>('approved');
@@ -873,6 +898,11 @@ export function PoemEditor({
         category_id: categoryId || null,
         kind: 'poem',
         poetry_type: effectivePoetryType,
+        poet_id: poetId || null,
+        source_ref: sourceRef || null,
+        rights_status: rightsStatus || null,
+        rights_note: rightsNote || null,
+        internal_source_url: internalSourceUrl || null,
         body_text: bodyText,
         status: effectiveStatus,
         is_featured: canPublish ? isFeatured : false,
@@ -1586,7 +1616,16 @@ export function PoemEditor({
 
               {/* Manual Poet Name (supports classical, historical, and external poets) */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-ink-muted">اسم الشاعر</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-ink-muted">اسم الشاعر</label>
+                  <button
+                    type="button"
+                    onClick={() => setImportModalOpen(true)}
+                    className="text-[11px] font-bold text-accent hover:underline cursor-pointer"
+                  >
+                    بحث / استيراد قصيدة
+                  </button>
+                </div>
                 <input
                   type="text"
                   dir="rtl"
@@ -1601,6 +1640,37 @@ export function PoemEditor({
                 <p className="text-[11px] text-ink-muted leading-relaxed">
                   يُكتب اسم الشاعر بحرية دون الحاجة إلى حساب مسجّل أو ربطه بالمشرف الذي أدخل النص.
                 </p>
+              </div>
+
+              {/* Optional Link to Independent Poets Encyclopedia Record */}
+              <div className="space-y-1.5">
+                <label className="text-xs text-ink-muted">
+                  ربط بملف الشاعر في موسوعة الشعراء (اختياري)
+                </label>
+                <select
+                  value={poetId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setPoetId(nextId);
+                    const picked = encyclopediaPoets.find((p) => p.id === nextId);
+                    if (picked && !poetName.trim()) {
+                      setPoetName(picked.full_name);
+                    }
+                  }}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
+                >
+                  <option value="">بدون ربط بموسوعة الشعراء</option>
+                  {encyclopediaPoets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.full_name} {p.era && p.era !== 'غير محدد' ? `(${p.era})` : ''}
+                    </option>
+                  ))}
+                </select>
+                {rightsStatus && (
+                  <p className="text-[10px] text-ink-muted">
+                    حالة الحقوق المسجّلة داخلياً: {rightsStatus}
+                  </p>
+                )}
               </div>
 
               {/* Optional Linked Registered Author Account */}
@@ -1969,6 +2039,26 @@ export function PoemEditor({
           }
         }}
         onToast={(msg, type) => toast(msg, type ?? 'info')}
+      />
+
+      <PoemImportModal
+        open={importModalOpen}
+        poets={encyclopediaPoets}
+        defaultPoetName={poetName}
+        onClose={() => setImportModalOpen(false)}
+        onApply={(data) => {
+          if (data.title) setTitle(data.title);
+          if (data.poetName) setPoetName(data.poetName);
+          if (data.poetId) setPoetId(data.poetId);
+          setBodyText(data.bodyText);
+          if (data.meter) setMeter(data.meter);
+          if (data.theme) setTheme(data.theme);
+          if (data.sourceRef) setSourceRef(data.sourceRef);
+          setRightsStatus(data.rightsStatus);
+          setRightsNote(data.rightsNote);
+          if (data.internalSourceUrl) setInternalSourceUrl(data.internalSourceUrl);
+          toast('تم إدراج القصيدة وبيانات الحقوق الداخلية في المحرر الحالي.', 'success');
+        }}
       />
     </div>
   );
