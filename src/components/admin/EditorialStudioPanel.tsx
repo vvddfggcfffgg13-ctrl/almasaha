@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Download,
   Edit3,
+  ExternalLink,
   FileText,
   Image as ImageIcon,
   Layers,
@@ -19,6 +20,7 @@ import {
   RotateCcw,
   Save,
   SearchCheck,
+  Send,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -32,11 +34,16 @@ import {
   createStudioBatch,
   deleteStudioSchedule,
   fetchStudioOverview,
+  handoffStudioBatchItem,
   runStudioBatch,
   runStudioBatchItemAction,
   saveStudioSchedule,
   saveStudioSettings,
 } from '../../services/editorialStudioService';
+import {
+  HANDOFF_STATUS_LABELS_AR,
+  type DraftHandoffStatus,
+} from '../../lib/draftHandoff';
 import {
   blocksToPlainText,
   buildDraftBackupJson,
@@ -66,6 +73,29 @@ import {
 
 type StudioTab = 'compose' | 'batches' | 'drafts' | 'schedules' | 'settings';
 type SaveIndicatorState = 'idle' | 'saving' | 'saved' | 'error';
+
+const HANDOFF_BADGE_MAP: Record<DraftHandoffStatus, { label: string; tone: string }> = {
+  producing: {
+    label: HANDOFF_STATUS_LABELS_AR.producing,
+    tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+  },
+  ready: {
+    label: HANDOFF_STATUS_LABELS_AR.ready,
+    tone: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
+  },
+  transferring: {
+    label: HANDOFF_STATUS_LABELS_AR.transferring,
+    tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+  },
+  transferred: {
+    label: HANDOFF_STATUS_LABELS_AR.transferred,
+    tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  },
+  retry_pending: {
+    label: HANDOFF_STATUS_LABELS_AR.retry_pending,
+    tone: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  },
+};
 
 const ITEM_STATUS_MAP: Record<EditorialStudioBatchItem['status'], { label: string; tone: string }> = {
   planned: { label: 'مخطط له', tone: 'bg-surface-subtle text-ink-secondary' },
@@ -166,7 +196,7 @@ export function EditorialStudioPanel() {
   const [schedInterval, setSchedInterval] = useState(180);
   const [schedHour, setSchedHour] = useState(9);
   const [schedCount, setSchedCount] = useState(3);
-  const [schedCap, setSchedCap] = useState(6);
+  const [schedCap, setSchedCap] = useState(0);
   const [schedMinWords, setSchedMinWords] = useState(1000);
   const [schedPrompt, setSchedPrompt] = useState('');
   const [savingSched, setSavingSched] = useState(false);
@@ -419,6 +449,24 @@ export function EditorialStudioPanel() {
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تنفيذ الإجراء.', 'error');
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
+  const handleRetryHandoff = async (batchId: string, itemId: string) => {
+    setBusyItemId(itemId);
+    try {
+      const res = await handoffStudioBatchItem(batchId, itemId);
+      setBatches((prev) => prev.map((b) => (b.id === res.batch.id ? res.batch : b)));
+      await persistBatchToLocalDrafts(res.batch, 'generated');
+      if (res.ok) {
+        toast('نُقل المقال بنجاح إلى المسودات الاعتيادية للمجلة.', 'success');
+      } else {
+        toast(res.error || 'تعذّر النقل مؤقتاً — بقي المقال محفوظاً في IndexedDB لإعادة المحاولة.', 'info');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر إعادة محاولة النقل.', 'error');
     } finally {
       setBusyItemId(null);
     }
@@ -724,8 +772,39 @@ export function EditorialStudioPanel() {
             )}
           </div>
           <p className="text-xs text-ink-muted leading-relaxed">
-            استوديو الإنتاج التحريري الذكي لإعداد دفعات المقالات عبر 16 مجالاً، مع حفظ مستقل وآمن للمسودات الكاملة داخل المتصفح (IndexedDB) دون أي تعديل على قاعدة بيانات Supabase أو جدول articles.
+            استوديو الإنتاج التحريري الذكي لإعداد دفعات المقالات عبر 16 مجالاً، مع نقل تلقائي للمقالات المكتملة إلى المسودات الاعتيادية للمجلة، والاحتفاظ بنسخة احتياطية كاملة في IndexedDB.
           </p>
+          <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+            {(() => {
+              const allItems = batches.flatMap((b) => b.items || []).filter((i) => i.status !== 'excluded');
+              const producing = allItems.filter(
+                (i) => i.status === 'planned' || i.status === 'generating' || i.status === 'searching_media'
+              ).length;
+              const transferred = allItems.filter((i) => i.handoffStatus === 'transferred').length;
+              const retryPending = allItems.filter((i) => i.handoffStatus === 'retry_pending').length;
+              const completed = allItems.filter(
+                (i) => i.status === 'ready_draft' || i.status === 'saved_to_db' || i.status === 'published'
+              ).length;
+              return (
+                <>
+                  <span className="px-2 py-0.5 rounded-lg bg-sky-500/10 text-sky-700 dark:text-sky-300 font-semibold">
+                    قيد الإنتاج: {producing}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-lg bg-surface-subtle text-ink-secondary font-semibold">
+                    مكتمل: {completed}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold">
+                    منقول للمسودات الاعتيادية: {transferred}
+                  </span>
+                  {retryPending > 0 && (
+                    <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold">
+                      بانتظار إعادة المحاولة: {retryPending}
+                    </span>
+                  )}
+                </>
+              );
+            })()}
+          </div>
         </div>
         <button
           type="button"
@@ -1113,6 +1192,14 @@ export function EditorialStudioPanel() {
                                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${st.tone}`}>
                                   {st.label}
                                 </span>
+                                {item.handoffStatus && HANDOFF_BADGE_MAP[item.handoffStatus] && (
+                                  <span
+                                    title={item.handoffError || HANDOFF_BADGE_MAP[item.handoffStatus].label}
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${HANDOFF_BADGE_MAP[item.handoffStatus].tone}`}
+                                  >
+                                    {HANDOFF_BADGE_MAP[item.handoffStatus].label}
+                                  </span>
+                                )}
                               </div>
                               <h4 className="text-sm font-bold text-ink leading-snug">
                                 {item.title || item.plannedTopic}
@@ -1163,7 +1250,43 @@ export function EditorialStudioPanel() {
                             </div>
                           )}
 
+                          {item.handoffError && item.handoffStatus !== 'transferred' && (
+                            <div className="p-2.5 rounded-lg bg-amber-500/10 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-1.5">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                              <span>{item.handoffError}</span>
+                            </div>
+                          )}
+
                           <div className="flex flex-wrap gap-1.5 pt-1">
+                            {item.linkedArticleId && !item.linkedArticleId.startsWith('local_draft_') && (
+                              <a
+                                href={`/admin?tab=drafts&article=${encodeURIComponent(item.linkedArticleId)}`}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>فتح في المحرر الاعتيادي</span>
+                              </a>
+                            )}
+
+                            {item.status !== 'excluded' &&
+                              item.blocks?.length > 0 &&
+                              item.wordCount >= item.targetWordCount &&
+                              item.handoffStatus !== 'transferred' && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleRetryHandoff(activeBatch.id, item.id)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
+                                  <span>
+                                    {item.handoffStatus === 'retry_pending'
+                                      ? 'إعادة محاولة النقل'
+                                      : 'نقل إلى المسودات الاعتيادية'}
+                                  </span>
+                                </button>
+                              )}
+
                             <button
                               type="button"
                               disabled={isBusy || item.status === 'excluded'}
@@ -1363,6 +1486,14 @@ export function EditorialStudioPanel() {
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${st.tone}`}>
                             {st.label}
                           </span>
+                          {draft.handoffStatus && HANDOFF_BADGE_MAP[draft.handoffStatus] && (
+                            <span
+                              title={draft.handoffError || HANDOFF_BADGE_MAP[draft.handoffStatus].label}
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${HANDOFF_BADGE_MAP[draft.handoffStatus].tone}`}
+                            >
+                              {HANDOFF_BADGE_MAP[draft.handoffStatus].label}
+                            </span>
+                          )}
                           {draft.versions?.length > 1 && (
                             <span className="text-[10px] text-ink-muted">
                               {draft.versions.length} نسخ
@@ -1388,6 +1519,15 @@ export function EditorialStudioPanel() {
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 pt-1">
+                      {draft.linkedArticleId && !draft.linkedArticleId.startsWith('local_draft_') && (
+                        <a
+                          href={`/admin?tab=drafts&article=${encodeURIComponent(draft.linkedArticleId)}`}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>فتح في المحرر الاعتيادي</span>
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => openDraftEditor(draft)}
@@ -1518,13 +1658,13 @@ export function EditorialStudioPanel() {
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
-                <span className="text-[10px] text-ink-muted block">الحد اليومي</span>
+                <span className="text-[10px] text-ink-muted block">الحد اليومي (0 = بلا سقف)</span>
                 <input
                   type="number"
-                  min={1}
-                  max={25}
+                  min={0}
+                  max={500}
                   value={schedCap}
-                  onChange={(e) => setSchedCap(Number(e.target.value) || 6)}
+                  onChange={(e) => setSchedCap(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full min-h-[36px] px-2.5 rounded-xl bg-canvas hairline text-xs text-ink"
                 />
               </label>
@@ -1570,7 +1710,7 @@ export function EditorialStudioPanel() {
                     <div>
                       <h4 className="text-sm font-bold text-ink">{s.name}</h4>
                       <p className="text-[11px] text-ink-muted">
-                        {CADENCE_LABELS[s.cadence]} · {s.countPerRun} مواد/دفعة · حد يومي {s.dailyCap} · إجمالي المنتج: {s.totalProduced}
+                        {CADENCE_LABELS[s.cadence]} · {s.countPerRun} مواد/دفعة · {s.dailyCap > 0 ? `حد يومي ${s.dailyCap}` : 'بلا سقف يومي'} · إجمالي المنتج: {s.totalProduced}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">

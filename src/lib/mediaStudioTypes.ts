@@ -580,6 +580,12 @@ export interface EditorialStudioBatchItem {
   };
   savedArticleId?: string;
   savedSlug?: string;
+  handoffStatus?: 'producing' | 'ready' | 'transferring' | 'transferred' | 'retry_pending';
+  handoffError?: string;
+  handoffAttempts?: number;
+  lastHandoffAt?: string;
+  linkedArticleId?: string;
+  linkedSlug?: string;
   status: EditorialStudioItemStatus;
   reviewStatus: 'pending' | 'approved' | 'needs_revision' | 'excluded';
   error?: string;
@@ -597,6 +603,7 @@ export interface EditorialStudioStageReport {
     | 'generate_articles'
     | 'validate_content'
     | 'save_draft'
+    | 'draft_handoff'
     | 'return_report';
   labelAr: string;
   status: 'ok' | 'warning' | 'failed' | 'skipped';

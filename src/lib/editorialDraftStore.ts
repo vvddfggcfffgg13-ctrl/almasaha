@@ -64,6 +64,12 @@ export interface IndependentEditorialDraft {
   duplicateCheck?: DuplicateCheckResult;
   qualityCheck?: EditorialStudioBatchItem['qualityCheck'];
   status: IndependentDraftStatus;
+  handoffStatus?: 'producing' | 'ready' | 'transferring' | 'transferred' | 'retry_pending';
+  handoffError?: string;
+  handoffAttempts?: number;
+  lastHandoffAt?: string;
+  linkedArticleId?: string;
+  linkedSlug?: string;
   error?: string;
   versions: EditorialDraftVersion[];
   createdAt: string;
@@ -204,6 +210,12 @@ export function batchItemToDraft(
     duplicateCheck: item.duplicateCheck || existing?.duplicateCheck,
     qualityCheck: item.qualityCheck || existing?.qualityCheck,
     status,
+    handoffStatus: item.handoffStatus || existing?.handoffStatus || (meetsWordTarget ? 'ready' : 'producing'),
+    handoffError: item.handoffError ?? existing?.handoffError,
+    handoffAttempts: item.handoffAttempts ?? existing?.handoffAttempts ?? 0,
+    lastHandoffAt: item.lastHandoffAt ?? existing?.lastHandoffAt,
+    linkedArticleId: item.linkedArticleId || existing?.linkedArticleId,
+    linkedSlug: item.linkedSlug || existing?.linkedSlug,
     error: item.error,
     versions: prevVersions.slice(0, 10),
     createdAt: existing?.createdAt || item.createdAt || now,
@@ -508,6 +520,12 @@ export async function importDraftsBackup(rawJson: string): Promise<{
       duplicateCheck: r.duplicateCheck,
       qualityCheck: r.qualityCheck,
       status: wordCount >= targetWordCount ? 'draft_saved' : 'incomplete_draft',
+      handoffStatus: r.handoffStatus,
+      handoffError: typeof r.handoffError === 'string' ? r.handoffError : undefined,
+      handoffAttempts: typeof r.handoffAttempts === 'number' ? r.handoffAttempts : 0,
+      lastHandoffAt: typeof r.lastHandoffAt === 'string' ? r.lastHandoffAt : undefined,
+      linkedArticleId: typeof r.linkedArticleId === 'string' ? r.linkedArticleId : undefined,
+      linkedSlug: typeof r.linkedSlug === 'string' ? r.linkedSlug : undefined,
       versions: Array.isArray(r.versions) ? r.versions.slice(0, 10) : [],
       createdAt: typeof r.createdAt === 'string' ? r.createdAt : now,
       updatedAt: now,

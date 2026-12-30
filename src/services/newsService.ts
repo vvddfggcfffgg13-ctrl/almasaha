@@ -4,6 +4,7 @@ import type {
   NewsAdminOverview,
   NewsAiConfigResponse,
   NewsArchiveRestoreState,
+  NewsCategoryId,
   NewsConfig,
   NewsItem,
   NewsSchedulerState,
@@ -655,5 +656,76 @@ export async function updateNewsSchedulerTask(input: {
     body: JSON.stringify(input),
   });
   return parseJson(res, 'تعذّر تحديث إعدادات المهمة المجدولة.');
+}
+
+export interface ScannedOldCoverItem {
+  id: string;
+  title: string;
+  category: NewsCategoryId;
+  status: string;
+  reason: string;
+  coverUrl: string | null;
+  previousCoverUrl: string | null;
+  imageUrl: string | null;
+  coverPrepared: boolean;
+  coverRestoredAt: string | null;
+}
+
+export async function handoffNewsItemToDraft(itemId: string): Promise<{
+  ok: boolean;
+  articleId?: string;
+  slug?: string;
+  retryable?: boolean;
+  error?: string;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/news/admin/items/${encodeURIComponent(itemId)}/handoff`, {
+    method: 'POST',
+    headers,
+  });
+  return parseJson(res, 'تعذّر نقل الخبر إلى المسودات الاعتيادية.');
+}
+
+export async function scanOldNewsCovers(): Promise<{
+  ok: boolean;
+  totalScanned: number;
+  affectedCount: number;
+  items: ScannedOldCoverItem[];
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/news/admin/covers/scan', { headers, cache: 'no-store' });
+  return parseJson(res, 'تعذّر فحص الأغلفة القديمة.');
+}
+
+export async function saveRestoredNewsCover(
+  itemId: string,
+  coverDataUrl: string
+): Promise<{ ok: boolean; error?: string }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/news/admin/items/${encodeURIComponent(itemId)}/action`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      action: 'edit',
+      coverUrl: coverDataUrl,
+      isRestore: true,
+    }),
+  });
+  return parseJson(res, 'تعذّر حفظ الغلاف المستعاد.');
+}
+
+export async function revertPreviousNewsCover(
+  itemId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/news/admin/items/${encodeURIComponent(itemId)}/action`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      action: 'edit',
+      restorePreviousCover: true,
+    }),
+  });
+  return parseJson(res, 'تعذّر التراجع إلى الغلاف السابق.');
 }
 

@@ -781,7 +781,7 @@ ${(args.originalText || args.originalTitle).slice(0, 28_000)}
     isBreaking,
     factAttributions,
     imageSearchQuery,
-    isSensitive: Boolean(parsed.isSensitive || category === 'politics' || category === 'security'),
+    isSensitive: Boolean(parsed.isSensitive || category === 'security'),
     requiresReview: Boolean(parsed.requiresReview || !parsed.factualCheckOk || region === 'unknown'),
     reviewReason:
       typeof parsed.reviewReason === 'string' && parsed.reviewReason.trim()

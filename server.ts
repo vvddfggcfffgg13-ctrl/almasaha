@@ -39,6 +39,8 @@ import {
   handleNewsCoverTemplatesRequest,
   handleNewsHealthRequest,
   handleNewsItemActionRequest,
+  handleNewsItemHandoffRequest,
+  handleNewsCoversScanRequest,
   handleNewsAdminMediaBackfillRequest,
   handleNewsMediaSearchRequest,
   handleNewsMediaValidateRequest,
@@ -63,11 +65,13 @@ import {
   runArchiveMediaRestoreBatch,
   runPublishedImageHealthCheck,
 } from './functions/_shared/news/archiveMediaRestore.ts';
-import { runNewsPipeline } from './functions/_shared/news/pipeline.ts';
+import { isNewsPipelineLocked, runNewsPipeline } from './functions/_shared/news/pipeline.ts';
 import {
+  getPublicNewsAiConfig,
   readArchiveRestoreState,
   readNewsConfig,
   readNewsSchedulerState,
+  writeNewsConfig,
   writeNewsSchedulerState,
   type NewsRuntimeEnv,
 } from './functions/_shared/news/vault.ts';
@@ -87,6 +91,7 @@ import {
   handleEditorialStudioBatchRunRequest,
   handleEditorialStudioConfigRequest,
   handleEditorialStudioDuplicateCheckRequest,
+  handleEditorialStudioItemHandoffRequest,
   handleEditorialStudioOverviewRequest,
   handleEditorialStudioSchedulesRequest,
 } from './functions/_shared/editorialStudio/handlers.ts';
@@ -341,7 +346,7 @@ async function sendWebResponse(res: express.Response, webRes: Response): Promise
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '4mb' }));
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1051,6 +1056,42 @@ async function startServer() {
     }
   });
 
+  app.post('/api/editorial-studio/batches/:id/items/:itemId/handoff', async (req, res) => {
+    try {
+      const webRes = await handleEditorialStudioItemHandoffRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id,
+        req.params.itemId
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر نقل المقال إلى المسودات الاعتيادية.' });
+    }
+  });
+
+  app.post('/api/news/admin/items/:id/handoff', async (req, res) => {
+    try {
+      const webRes = await handleNewsItemHandoffRequest(
+        toWebRequest(req),
+        buildRuntimeEnv(),
+        req.params.id
+      );
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر نقل الخبر إلى المسودات الاعتيادية.' });
+    }
+  });
+
+  app.get('/api/news/admin/covers/scan', async (req, res) => {
+    try {
+      const webRes = await handleNewsCoversScanRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر فحص أغلفة الأخبار القديمة.' });
+    }
+  });
+
   app.all('/api/editorial-studio/schedules', async (req, res) => {
     try {
       const webRes = await handleEditorialStudioSchedulesRequest(
@@ -1280,6 +1321,56 @@ async function startServer() {
           );
         } catch (err) {
           markTaskOutcome('image_health', false, err instanceof Error ? err.message : 'تعذّر فحص سلامة الصور', null);
+        }
+      }
+
+      // 7) Independent source refresh & expired cooldown recovery task
+      const sourceRefreshTask = schedulers.tasks.source_refresh;
+      if (sourceRefreshTask && sourceRefreshTask.enabled && isTaskDue(sourceRefreshTask.lastRunAt, sourceRefreshTask.intervalMinutes, Date.now())) {
+        try {
+          const freshCfg = await readNewsConfig(env);
+          const nowCheck = Date.now();
+          let recovered = 0;
+          const nextSources = (freshCfg.sources || []).map((src) => {
+            if (src.cooldownUntil && Date.parse(src.cooldownUntil) <= nowCheck) {
+              recovered += 1;
+              return { ...src, cooldownUntil: null, consecutiveFailures: 0 };
+            }
+            return src;
+          });
+          if (recovered > 0) {
+            await writeNewsConfig(env, { ...freshCfg, sources: nextSources });
+          }
+          markTaskOutcome(
+            'source_refresh',
+            true,
+            null,
+            recovered > 0 ? `أُعيد تفعيل ${recovered} مصادر بعد انتهاء فترة التهدئة` : 'جميع المصادر ضمن حالة طبيعية'
+          );
+        } catch (err) {
+          markTaskOutcome('source_refresh', false, err instanceof Error ? err.message : 'تعذّر تحديث حالة المصادر', null);
+        }
+      }
+
+      // 8) Independent service & Gemini key pool monitor task (zero raw key exposure)
+      const monitorTask = schedulers.tasks.service_monitor;
+      if (monitorTask && monitorTask.enabled && isTaskDue(monitorTask.lastRunAt, monitorTask.intervalMinutes, Date.now())) {
+        try {
+          const aiInfo = await getPublicNewsAiConfig(env);
+          const activeKeys = (aiInfo.keys || []).filter((k) => k.enabled && k.status === 'active').length;
+          const envFallbackReady = aiInfo.keySource === 'env_news' || aiInfo.keySource === 'env_gemini';
+          const locked = isNewsPipelineLocked();
+          const ok = Boolean(aiInfo.hasKey);
+          markTaskOutcome(
+            'service_monitor',
+            ok,
+            ok ? null : 'لا يوجد مفتاح Gemini نشط حالياً في الخادم.',
+            locked
+              ? 'مسار الأخبار يعمل حالياً بقفل منع التداخل'
+              : `مفاتيح نشطة: ${activeKeys}${envFallbackReady ? ' + مفتاح البيئة' : ''}`
+          );
+        } catch (err) {
+          markTaskOutcome('service_monitor', false, err instanceof Error ? err.message : 'تعذّر فحص حالة الخدمات', null);
         }
       }
 

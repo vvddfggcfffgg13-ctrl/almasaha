@@ -13,6 +13,7 @@ import { checkTopicAgainstArchive } from './dedup.ts';
 import {
   fetchMagazineArchiveDetailed,
   generateSingleBatchItem,
+  handoffSingleStudioBatchItem,
   isEditorialStudioLocked,
   planEditorialBatch,
   readStudioBatches,
@@ -208,7 +209,7 @@ export async function handleEditorialStudioBatchesRequest(
       }
 
       const rawCount = Number(body.count);
-      const count = Number.isFinite(rawCount) ? Math.max(1, Math.min(25, Math.round(rawCount))) : 5;
+      const count = Number.isFinite(rawCount) ? Math.max(1, Math.min(100, Math.round(rawCount))) : 5;
       const rawMinWords = Number(body.minWordCount);
       const minWordCount = Number.isFinite(rawMinWords)
         ? Math.max(400, Math.min(4000, Math.round(rawMinWords)))
@@ -399,8 +400,8 @@ export async function handleEditorialStudioSchedulesRequest(
         cadence: body.cadence || 'daily',
         intervalMinutes: Math.max(15, Number(body.intervalMinutes || 60)),
         runHourBaghdad: Math.max(0, Math.min(23, Number(body.runHourBaghdad ?? 9))),
-        countPerRun: Math.max(1, Math.min(15, Number(body.countPerRun || 3))),
-        dailyCap: Math.max(1, Math.min(25, Number(body.dailyCap || 10))),
+        countPerRun: Math.max(1, Math.min(50, Number(body.countPerRun || 5))),
+        dailyCap: body.dailyCap === 0 ? 0 : Math.max(0, Math.min(500, Number(body.dailyCap ?? 0))),
         domains:
           Array.isArray(body.domains) && body.domains.length > 0
             ? body.domains
@@ -448,6 +449,49 @@ export async function handleEditorialStudioSchedulesRequest(
       {
         ok: false,
         error: `تعذّرت إدارة جداول الإنتاج: ${redactSecretsForLog(
+          err instanceof Error ? err.message : 'خطأ غير متوقع'
+        )}`,
+      },
+      500
+    );
+  }
+}
+
+export async function handleEditorialStudioItemHandoffRequest(
+  request: Request,
+  env: StudioEnv,
+  batchId: string,
+  itemId: string
+): Promise<Response> {
+  try {
+    const auth = await verifyFounderRequest(request, env);
+    if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+    if (request.method !== 'POST') return json({ ok: false, error: 'طريقة الطلب غير مدعومة.' }, 405);
+    const va = { userId: auth.session.userId, accessToken: auth.session.token };
+
+    const res = await handoffSingleStudioBatchItem({
+      env,
+      vaultAuth: va,
+      batchId,
+      itemId,
+    });
+    if (!res.batch) {
+      return json({ ok: false, error: res.error || 'الدفعة أو المادة غير موجودة.' }, 404);
+    }
+    return json(
+      {
+        ok: res.ok,
+        batch: res.batch,
+        item: res.item,
+        error: res.error,
+      },
+      res.ok ? 200 : 200
+    );
+  } catch (err) {
+    return json(
+      {
+        ok: false,
+        error: `تعذّر نقل المادة إلى المسودات الاعتيادية: ${redactSecretsForLog(
           err instanceof Error ? err.message : 'خطأ غير متوقع'
         )}`,
       },

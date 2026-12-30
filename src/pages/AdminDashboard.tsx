@@ -368,6 +368,7 @@ export function AdminDashboard() {
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
   const requestedSubmissionId = searchParams.get('submission');
+  const requestedArticleId = searchParams.get('article');
   const initialTab: AdminTab =
     requestedTab && (VALID_ADMIN_TABS as readonly string[]).includes(requestedTab)
       ? (requestedTab as AdminTab)
@@ -376,6 +377,9 @@ export function AdminDashboard() {
   const [tab, setTab] = useState<AdminTab>(initialTab);
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(
     requestedSubmissionId
+  );
+  const [pendingDeepLinkArticleId, setPendingDeepLinkArticleId] = useState<string | null>(
+    requestedArticleId
   );
   const [selectedUserIdForTab, setSelectedUserIdForTab] = useState<string | null>(null);
 
@@ -386,7 +390,10 @@ export function AdminDashboard() {
     if (requestedSubmissionId) {
       setSelectedSubmissionId(requestedSubmissionId);
     }
-  }, [requestedTab, requestedSubmissionId]);
+    if (requestedArticleId) {
+      setPendingDeepLinkArticleId(requestedArticleId);
+    }
+  }, [requestedTab, requestedSubmissionId, requestedArticleId]);
   const [hasFounder, setHasFounder] = useState<boolean>(true);
   const [claimingFounder, setClaimingFounder] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -472,6 +479,15 @@ export function AdminDashboard() {
   const [importingDraftBatch, setImportingDraftBatch] = useState<ImportBatchId | null>(null);
   const [editingArticle, setEditingArticle] = useState<Article | null | 'new'>(null);
   const [editingPoem, setEditingPoem] = useState<Article | null | 'new'>(null);
+
+  useEffect(() => {
+    if (!pendingDeepLinkArticleId || articles.length === 0) return;
+    const match = articles.find((a) => a.id === pendingDeepLinkArticleId);
+    if (match) {
+      setEditingArticle(match);
+      setPendingDeepLinkArticleId(null);
+    }
+  }, [pendingDeepLinkArticleId, articles]);
 
   const [categories, setCategories] = useState<Category[]>(
     () => initialSnapshot?.categories ?? publicSeedCategories ?? []

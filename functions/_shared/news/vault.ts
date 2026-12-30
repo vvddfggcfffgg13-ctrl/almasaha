@@ -107,10 +107,10 @@ const AUDIT_NEWS_SCHEDULERS_ID = 'news_schedulers_v1';
 const AUDIT_NEWS_SCHEDULERS_ACTION = 'news_schedulers_sync';
 
 const SUPABASE_TIMEOUT_MS = 10_000;
-const MAX_PUBLISHED_ITEMS = 180;
-const MAX_QUEUE_ITEMS = 240;
+const MAX_PUBLISHED_ITEMS = 400;
+const MAX_QUEUE_ITEMS = 600;
 const MAX_LOGS = 200;
-const MAX_RUN_HISTORY = 50;
+const MAX_RUN_HISTORY = 60;
 const MAX_KEYS = 12;
 
 export interface NewsQueuePayload {
@@ -625,8 +625,21 @@ export async function writeNewsQueue(
   payload: NewsQueuePayload,
   authCtx?: VaultAuthContext
 ): Promise<NewsQueuePayload> {
+  // Preserve all active unprocessed items (`pending_ai`, `review`, `published`) before trimming oldest closed records
+  const activeItems = payload.items.filter(
+    (i) => i.status !== 'archived' && i.status !== 'rejected'
+  );
+  const closedItems = payload.items.filter(
+    (i) => i.status === 'archived' || i.status === 'rejected'
+  );
+  const remainingSlots = Math.max(0, MAX_QUEUE_ITEMS - activeItems.length);
+  const trimmedItems =
+    activeItems.length >= MAX_QUEUE_ITEMS
+      ? activeItems
+      : [...activeItems, ...closedItems.slice(0, remainingSlots)];
+
   const normalized: NewsQueuePayload = {
-    items: payload.items.slice(0, MAX_QUEUE_ITEMS),
+    items: trimmedItems,
     logs: payload.logs.slice(0, MAX_LOGS),
     runHistory: (payload.runHistory ?? []).slice(0, MAX_RUN_HISTORY),
     updatedAt: new Date().toISOString(),

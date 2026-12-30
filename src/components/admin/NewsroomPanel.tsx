@@ -37,6 +37,7 @@ import {
   deleteNewsAiKeyById,
   fetchNewsAdminOverview,
   fetchNewsAiConfig,
+  handoffNewsItemToDraft,
   performNewsItemAction,
   performNewsQueueAction,
   rediscoverRejectedPoliticalNews,
@@ -1950,6 +1951,34 @@ export function NewsroomPanel() {
                         <span>إلغاء النشر</span>
                       </button>
                     )}
+                    {item.linkedArticleId ? (
+                      <a
+                        href={`/admin?tab=drafts&article=${encodeURIComponent(item.linkedArticleId)}`}
+                        className="h-7 px-3 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <span>فتح في المحرر الاعتيادي</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await handoffNewsItemToDraft(item.id);
+                            if (res.ok && res.articleId) {
+                              toast('تم نقل الخبر إلى المسودات الاعتيادية للمجلة.', 'success');
+                              await loadAll();
+                            } else {
+                              toast(res.error || 'تعذّر نقل الخبر إلى المسودات الاعتيادية.', 'error');
+                            }
+                          } catch (err) {
+                            toast(err instanceof Error ? err.message : 'تعذّر نقل الخبر.', 'error');
+                          }
+                        }}
+                        className="h-7 px-3 rounded-lg bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <span>إرسال للمسودات الاعتيادية</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openEditModal(item)}
@@ -2074,16 +2103,19 @@ export function NewsroomPanel() {
                 />
               </div>
               <div>
-                <label className="block text-ink-muted mb-1">الحد اليومي للنشر</label>
+                <label className="block text-ink-muted mb-1">الحد اليومي للنشر (0 = بلا سقف)</label>
                 <input
                   type="number"
-                  min={1}
-                  max={500}
-                  value={config.autoPublish.dailyPublishCap ?? 60}
+                  min={0}
+                  max={5000}
+                  value={config.autoPublish.dailyPublishCap ?? 0}
                   onChange={(e) =>
                     setConfig({
                       ...config,
-                      autoPublish: { ...config.autoPublish, dailyPublishCap: Number(e.target.value) || 60 },
+                      autoPublish: {
+                        ...config.autoPublish,
+                        dailyPublishCap: Math.max(0, Number(e.target.value) || 0),
+                      },
                     })
                   }
                   className="w-full h-9 px-3 rounded-lg bg-surface hairline"

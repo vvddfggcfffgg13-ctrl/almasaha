@@ -28,6 +28,11 @@ import type { AiRuntimeEnv } from '../ai/types.ts';
 import { runGlobalImageSearch, type GlobalMediaRuntimeEnv } from '../media/globalSearch.ts';
 import { checkTopicAgainstArchive, type ArchiveReferenceItem } from './dedup.ts';
 import {
+  buildArticlePayloadFromStudioItem,
+  isStudioItemEligibleForHandoff,
+} from '../../../src/lib/draftHandoff.ts';
+import { persistRegularDraftToSupabase } from '../draftHandoff.ts';
+import {
   createDefaultEditorialStudioSettings,
   EDITORIAL_STUDIO_DOMAINS,
   type EditorialStudioBatch,
@@ -597,7 +602,8 @@ export async function planEditorialBatch(params: {
   if (!requestText) {
     throw new Error('يرجى كتابة فكرة الدفعة أو التوجيه التحريري أولاً.');
   }
-  const count = Math.max(1, Math.min(25, Math.round(Number(params.count) || 5)));
+  const rawCount = Math.round(Number(params.count) || 5);
+  const count = Math.max(1, Math.min(100, rawCount));
   const validDomainIds = new Set(EDITORIAL_STUDIO_DOMAINS.map((d) => d.id));
   const cleanedDomains = (Array.isArray(params.domains) ? params.domains : []).filter((d) =>
     validDomainIds.has(d)
@@ -882,25 +888,114 @@ function blocksSnippetForContinuation(blocks: EditorialStudioBatchItem['blocks']
 }
 
 /**
- * Independent draft persistence (ZERO writes to Supabase `articles` table).
- * Marks the item with a local draft identifier so the browser IndexedDB store
- * persists the full article without ever touching database schema or columns.
+ * Automatically hands off a COMPLETED Editorial Studio article into the magazine's
+ * existing regular drafts (`public.articles` + `public.article_blocks`) with:
+ *   - ZERO schema changes (strictly existing columns only)
+ *   - Strict eligibility check (rejects incomplete/generating/failed/low-quality articles)
+ *   - Idempotent updates (no duplicate drafts on retry)
+ *   - Honest failure status (`retry_pending`) while preserving full data in IndexedDB
  */
-async function saveBatchItemToIndependentStudioDraft(
-  _env: StudioEnv,
+async function handoffStudioItemToRegularDraft(
+  env: StudioEnv,
   item: EditorialStudioBatchItem,
-  _vaultAuth?: VaultAuthContext
-): Promise<{ ok: boolean; articleId?: string; slug?: string; error?: string }> {
-  const slug = item.savedSlug || slugifyArabicTitle(item.title || item.plannedTopic);
-  const articleId =
-    item.savedArticleId && item.savedArticleId.startsWith('local_draft_')
-      ? item.savedArticleId
-      : `local_draft_${item.id}`;
+  vaultAuth?: VaultAuthContext
+): Promise<{ ok: boolean; articleId?: string; slug?: string; retryable?: boolean; error?: string }> {
+  const eligibility = isStudioItemEligibleForHandoff(item);
+  if (!eligibility.eligible) {
+    return {
+      ok: false,
+      retryable: false,
+      error: eligibility.reason || 'المقال غير مكتمل ولا يمكن نقله بعد.',
+    };
+  }
+
+  const bundle = buildArticlePayloadFromStudioItem({
+    item,
+    createdBy: vaultAuth?.userId || null,
+  });
+
+  const persistRes = await persistRegularDraftToSupabase(env, bundle, vaultAuth);
+  if (!persistRes.ok) {
+    return {
+      ok: false,
+      retryable: persistRes.retryable,
+      error: persistRes.error || 'تعذّر نقل المقال إلى المسودات الاعتيادية.',
+    };
+  }
+
   return {
     ok: true,
-    articleId,
-    slug,
+    articleId: persistRes.articleId,
+    slug: persistRes.slug,
+    retryable: false,
   };
+}
+
+export async function handoffSingleStudioBatchItem(params: {
+  env: StudioEnv;
+  vaultAuth?: VaultAuthContext;
+  batchId: string;
+  itemId: string;
+  dbSaveFn?: StudioDraftSaver;
+}): Promise<{ ok: boolean; batch?: EditorialStudioBatch; item?: EditorialStudioBatchItem; error?: string }> {
+  const batches = await readStudioBatches(params.env, params.vaultAuth);
+  const bIdx = batches.findIndex((b) => b.id === params.batchId);
+  if (bIdx === -1) return { ok: false, error: 'الدفعة المطلوبة غير موجودة.' };
+  const batch = batches[bIdx];
+  const iIdx = batch.items.findIndex((it) => it.id === params.itemId);
+  if (iIdx === -1) return { ok: false, error: 'المادة المطلوبة غير موجودة.' };
+
+  const item = { ...batch.items[iIdx] };
+  const eligibility = isStudioItemEligibleForHandoff(item);
+  if (!eligibility.eligible) {
+    item.handoffStatus = item.status === 'generating' || item.status === 'planned' ? 'producing' : 'retry_pending';
+    item.handoffError = eligibility.reason;
+    batch.items[iIdx] = item;
+    batches[bIdx] = batch;
+    await writeStudioBatches(params.env, batches, params.vaultAuth);
+    return { ok: false, batch, item, error: eligibility.reason };
+  }
+
+  item.handoffStatus = 'transferring';
+  item.handoffAttempts = (item.handoffAttempts || 0) + 1;
+  const now = new Date().toISOString();
+
+  const saver = params.dbSaveFn ?? handoffStudioItemToRegularDraft;
+  const res = await saver(params.env, item, params.vaultAuth);
+
+  item.lastHandoffAt = now;
+  item.updatedAt = now;
+  if (res.ok && res.articleId) {
+    item.handoffStatus = 'transferred';
+    item.handoffError = undefined;
+    item.linkedArticleId = res.articleId;
+    item.linkedSlug = res.slug;
+    item.savedArticleId = res.articleId;
+    item.savedSlug = res.slug;
+    item.status = 'saved_to_db';
+    batch.logs.unshift({
+      at: now,
+      level: 'info',
+      message: `نُقل المقال «${item.title}» بنجاح إلى المسودات الاعتيادية للمجلة (${res.articleId}).`,
+    });
+  } else {
+    item.handoffStatus = 'retry_pending';
+    item.handoffError = res.error || 'تعذّر النقل مؤقتاً إلى المسودات الاعتيادية.';
+    if (item.status !== 'saved_to_db' && item.status !== 'published') {
+      item.status = 'ready_draft';
+    }
+    batch.logs.unshift({
+      at: now,
+      level: 'warn',
+      message: `تعذّر نقل «${item.title}» تلقائياً وبقي محفوظاً لإعادة المحاولة: ${item.handoffError}`,
+    });
+  }
+
+  batch.items[iIdx] = item;
+  recalcBatchCounters(batch);
+  batches[bIdx] = batch;
+  await writeStudioBatches(params.env, batches, params.vaultAuth);
+  return { ok: res.ok, batch, item, error: res.error };
 }
 
 export async function generateSingleBatchItem(params: {
@@ -938,6 +1033,8 @@ export async function generateSingleBatchItem(params: {
   item.targetWordCount = effectiveTarget;
 
   item.status = 'generating';
+  item.handoffStatus = 'producing';
+  item.handoffError = undefined;
   item.error = undefined;
   item.updatedAt = new Date().toISOString();
   batch.items[iIdx] = item;
@@ -1159,28 +1256,49 @@ export async function generateSingleBatchItem(params: {
       };
     }
 
-    // Stage 8: Independent draft save (NEVER posts to Supabase `articles` table)
-    const saver = params.dbSaveFn ?? saveBatchItemToIndependentStudioDraft;
-    const saveRes = await saver(params.env, item, params.vaultAuth);
-    if (saveRes.ok && saveRes.articleId) {
-      item.savedArticleId = saveRes.articleId;
-      item.savedSlug = saveRes.slug;
-      item.status = validation.meetsTarget ? 'saved_to_db' : 'ready_draft';
+    // Stage 8: Immediate automatic handoff into regular magazine drafts (`public.articles`)
+    // Strictly transfers ONLY completed articles passing validation & quality check.
+    const eligibility = isStudioItemEligibleForHandoff(item);
+    if (!eligibility.eligible) {
+      item.status = 'ready_draft';
+      item.handoffStatus = 'ready';
+      item.handoffError = eligibility.reason;
       batch.logs.unshift({
         at: new Date().toISOString(),
-        level: validation.meetsTarget ? 'info' : 'warn',
-        message: validation.meetsTarget
-          ? `تم حفظ مسودة «${item.title}» (${item.wordCount} كلمة) في نظام المسودات المستقل.`
-          : `حُفظت مسودة ناقصة لـ «${item.title}» (${item.wordCount} من ${effectiveTarget} كلمة) في التخزين المستقل — جاهزة للاستكمال.`,
+        level: 'warn',
+        message: `أُنتجت مسودة «${item.title}» (${item.wordCount} من ${effectiveTarget} كلمة) ولم تُنقل بعد إلى المسودات الاعتيادية: ${eligibility.reason}`,
       });
     } else {
-      item.status = 'ready_draft';
-      item.error = saveRes.error;
-      if (saveRes.error) {
+      item.handoffStatus = 'transferring';
+      item.handoffAttempts = (item.handoffAttempts || 0) + 1;
+      const handoffTime = new Date().toISOString();
+      const saver = params.dbSaveFn ?? handoffStudioItemToRegularDraft;
+      const saveRes = await saver(params.env, item, params.vaultAuth);
+      item.lastHandoffAt = handoffTime;
+
+      if (saveRes.ok && saveRes.articleId) {
+        item.savedArticleId = saveRes.articleId;
+        item.savedSlug = saveRes.slug;
+        item.linkedArticleId = saveRes.articleId;
+        item.linkedSlug = saveRes.slug;
+        item.handoffStatus = 'transferred';
+        item.handoffError = undefined;
+        item.status = 'saved_to_db';
         batch.logs.unshift({
-          at: new Date().toISOString(),
+          at: handoffTime,
+          level: 'info',
+          message: `نُقل المقال «${item.title}» (${item.wordCount} كلمة) تلقائياً إلى المسودات الاعتيادية للمجلة وأصبح جاهزاً للتحرير والنشر.`,
+        });
+      } else {
+        item.status = 'ready_draft';
+        item.handoffStatus = 'retry_pending';
+        item.handoffError = saveRes.error || 'تعذّر النقل مؤقتاً إلى المسودات الاعتيادية.';
+        item.savedArticleId = item.savedArticleId || `local_draft_${item.id}`;
+        item.savedSlug = item.savedSlug || slugifyArabicTitle(item.title || item.plannedTopic);
+        batch.logs.unshift({
+          at: handoffTime,
           level: 'warn',
-          message: `أُنتجت مسودة «${item.title}» وبقيت محفوظة في التخزين المستقل: ${saveRes.error}`,
+          message: `حُفظت مسودة «${item.title}» محلياً في IndexedDB بانتظار إعادة محاولة النقل: ${item.handoffError}`,
         });
       }
     }
@@ -1296,18 +1414,33 @@ export async function runBatchProduction(params: {
         status: finalBatch.failedCount > 0 ? 'warning' : 'ok',
         detail: 'لم تُحفظ أي مادة غير مكتملة كمسودة مكتملة.',
       });
+      const transferredCount = finalBatch.items.filter(
+        (i) => i.status !== 'excluded' && i.handoffStatus === 'transferred'
+      ).length;
+      const retryPendingCount = finalBatch.items.filter(
+        (i) => i.status !== 'excluded' && i.handoffStatus === 'retry_pending'
+      ).length;
       nextStages = upsertStage(nextStages, {
         stage: 'save_draft',
-        labelAr: 'الحفظ كمسودات فقط',
+        labelAr: 'النسخ المحلي الاحتياطي',
+        status: finalBatch.completedCount > 0 ? 'ok' : 'failed',
+        detail: `أُنجزت ${finalBatch.completedCount} مسودة مكتملة محفوظة أيضاً في التخزين المحلي IndexedDB.`,
+      });
+      nextStages = upsertStage(nextStages, {
+        stage: 'draft_handoff',
+        labelAr: 'النقل إلى المسودات الاعتيادية',
         status:
-          finalBatch.savedCount === finalBatch.completedCount && finalBatch.completedCount > 0
+          transferredCount === finalBatch.completedCount && finalBatch.completedCount > 0
             ? 'ok'
-            : finalBatch.savedCount > 0
+            : transferredCount > 0 || retryPendingCount > 0
             ? 'warning'
-            : finalBatch.completedCount > 0
-            ? 'warning'
+            : finalBatch.completedCount === 0
+            ? 'skipped'
             : 'failed',
-        detail: `حُفظت ${finalBatch.savedCount} مسودة في التخزين المستقل دون تعديل جدول articles أو النشر التلقائي.`,
+        detail:
+          retryPendingCount > 0
+            ? `نُقلت ${transferredCount} مقالة إلى المسودات الاعتيادية، وبقيت ${retryPendingCount} بانتظار إعادة المحاولة.`
+            : `نُقلت ${transferredCount} مقالة مكتملة تلقائياً إلى المسودات الاعتيادية للمجلة.`,
       });
       nextStages = upsertStage(nextStages, {
         stage: 'return_report',
@@ -1360,10 +1493,14 @@ export async function runDueEditorialSchedules(env: StudioEnv): Promise<number> 
     executed += 1;
 
     try {
+      const effectiveCount =
+        sched.dailyCap > 0
+          ? Math.max(1, Math.min(sched.countPerRun, sched.dailyCap))
+          : Math.max(1, sched.countPerRun);
       const batch = await planEditorialBatch({
         env,
         requestText: sched.promptTemplate || `دفعة مجدولة تلقائياً: ${sched.name}`,
-        count: Math.min(sched.countPerRun, sched.dailyCap),
+        count: effectiveCount,
         domains: sched.domains,
         minWordCount: sched.minWordCount,
         mode: 'scheduled',

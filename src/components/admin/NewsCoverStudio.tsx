@@ -24,9 +24,13 @@ import {
   deleteCoverTemplate,
   fetchCoverTemplates,
   performNewsItemAction,
+  revertPreviousNewsCover,
   saveCoverTemplate,
+  saveRestoredNewsCover,
+  scanOldNewsCovers,
   searchNewsMedia,
   type NewsMediaCandidate,
+  type ScannedOldCoverItem,
 } from '../../services/newsService';
 
 const COVER_W = 1200;
@@ -163,9 +167,221 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
   const [attaching, setAttaching] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  // Old covers restoration tool state
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [scanningCovers, setScanningCovers] = useState(false);
+  const [scannedCovers, setScannedCovers] = useState<ScannedOldCoverItem[]>([]);
+  const [scanSummary, setScanSummary] = useState<{ total: number; affected: number } | null>(null);
+  const [restorePreviews, setRestorePreviews] = useState<Record<string, string>>({});
+  const [restoreBusyId, setRestoreBusyId] = useState<string | null>(null);
+  const [restoreStatusMap, setRestoreStatusMap] = useState<Record<string, { ok: boolean; msg: string }>>({});
+
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
     window.setTimeout(() => setToast(null), 3500);
+  };
+
+  const ensureArabicFontsLoaded = async (headlineFam: string, secondaryFam: string, sampleText: string, weight: string, sizePx: number) => {
+    if (typeof document === 'undefined' || !document.fonts) return;
+    try {
+      const sample = (sampleText || 'المساحة أخبار عربية').slice(0, 40);
+      await Promise.allSettled([
+        document.fonts.load(`${weight} ${sizePx}px ${headlineFam}`, sample),
+        document.fonts.load(`700 22px ${secondaryFam}`, 'المساحة'),
+        document.fonts.load(`500 18px ${secondaryFam}`, 'أخبار المساحة'),
+      ]);
+      await document.fonts.ready;
+    } catch {
+      // Fallback system Arabic font remains active
+    }
+  };
+
+  const hasVisibleHeadlinePixels = (canvas: HTMLCanvasElement, textRight: number, textWidth: number, startY: number, bandHeight: number): boolean => {
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return true;
+      const sx = Math.max(0, Math.floor(textRight - textWidth));
+      const sy = Math.max(0, Math.floor(startY - 60));
+      const sw = Math.min(canvas.width - sx, Math.max(40, Math.floor(textWidth)));
+      const sh = Math.min(canvas.height - sy, Math.max(60, Math.floor(bandHeight + 70)));
+      const data = ctx.getImageData(sx, sy, sw, sh).data;
+      let minL = 255;
+      let maxL = 0;
+      for (let i = 0; i < data.length; i += 40) {
+        const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+        if (lum < minL) minL = lum;
+        if (lum > maxL) maxL = lum;
+        if (maxL - minL >= 36) return true;
+      }
+      return maxL - minL >= 28;
+    } catch {
+      // CORS-tainted canvas falls back gracefully
+      return true;
+    }
+  };
+
+  const bakeRestoredCoverDataUrl = async (target: ScannedOldCoverItem): Promise<string> => {
+    const off = document.createElement('canvas');
+    off.width = COVER_W;
+    off.height = COVER_H;
+    const ctx = off.getContext('2d');
+    if (!ctx) throw new Error('تعذّر تهيئة محرّك رسم الأغلفة.');
+
+    const headlineFamily = resolveCoverFontFamily(settings.headlineFont || 'cairo');
+    const secondaryFamily = resolveCoverFontFamily('cairo');
+    const headline = (target.title || '').trim() || 'خبر من أخبار المساحة';
+    await ensureArabicFontsLoaded(headlineFamily, secondaryFamily, headline, '800', 54);
+
+    // Background gradient
+    const bgGrad = ctx.createLinearGradient(0, 0, COVER_W, COVER_H);
+    bgGrad.addColorStop(0, '#111827');
+    bgGrad.addColorStop(1, '#1e293b');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, COVER_W, COVER_H);
+
+    // Optional background photo if CORS-safe
+    if (target.imageUrl && /^https?:\/\//i.test(target.imageUrl)) {
+      const bgImg = await loadImgCors(target.imageUrl);
+      if (bgImg) {
+        const scale = Math.max(COVER_W / bgImg.width, COVER_H / bgImg.height);
+        const w = bgImg.width * scale;
+        const h = bgImg.height * scale;
+        ctx.drawImage(bgImg, (COVER_W - w) / 2, (COVER_H - h) / 2, w, h);
+        const scrim = ctx.createLinearGradient(0, 0, COVER_W, COVER_H);
+        scrim.addColorStop(0, 'rgba(11,15,25,0.45)');
+        scrim.addColorStop(0.55, 'rgba(11,15,25,0.78)');
+        scrim.addColorStop(1, 'rgba(11,15,25,0.94)');
+        ctx.fillStyle = scrim;
+        ctx.fillRect(0, 0, COVER_W, COVER_H);
+      }
+    }
+
+    // Editorial frame
+    ctx.strokeStyle = 'rgba(197,155,87,0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(32, 32, COVER_W - 64, COVER_H - 64);
+
+    // RTL Arabic rendering
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'alphabetic';
+
+    // Category badge & brand
+    ctx.fillStyle = '#c59b57';
+    ctx.font = `700 22px ${secondaryFamily}`;
+    ctx.fillText(getNewsCategoryLabel(target.category), COVER_W - 76, 108);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(248,245,239,0.85)';
+    ctx.font = `700 18px Arial, sans-serif`;
+    ctx.fillText('ALMASAHA NEWS', 76, 108);
+
+    // Headline wrapped cleanly inside right text zone
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#c59b57';
+    ctx.fillRect(COVER_W - 152, 224, 76, 4);
+
+    const hSize = headline.length > 90 ? 44 : headline.length > 60 ? 50 : 56;
+    ctx.font = `800 ${hSize}px ${headlineFamily}`;
+    const lines = wrapArabic(ctx, headline, COVER_W - 160, 4);
+    ctx.fillStyle = '#f8f5ef';
+    ctx.shadowColor = 'rgba(0,0,0,0.5)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 3;
+    let y = 296;
+    for (const line of lines) {
+      ctx.fillText(line, COVER_W - 76, y);
+      y += Math.round(hSize * 1.38);
+    }
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+
+    // Footer bar
+    ctx.fillStyle = 'rgba(248,245,239,0.72)';
+    ctx.font = `500 19px ${secondaryFamily}`;
+    ctx.fillText('مجلة المساحة · أخبار مستعادة بنص عربي مدمج', COVER_W - 76, COVER_H - 64);
+
+    if (!hasVisibleHeadlinePixels(off, COVER_W - 76, COVER_W - 160, 296, lines.length * hSize * 1.4)) {
+      throw new Error('لم تظهر بكسلات العنوان العربي بوضوح في الصورة — تم إلغاء التوليد لحماية الغلاف الأصلي.');
+    }
+
+    return off.toDataURL('image/jpeg', 0.86);
+  };
+
+  const handleScanOldCovers = async () => {
+    setRestoreOpen(true);
+    setScanningCovers(true);
+    try {
+      const res = await scanOldNewsCovers();
+      setScannedCovers(res.items || []);
+      setScanSummary({ total: res.totalScanned, affected: res.affectedCount });
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'تعذّر فحص الأغلفة القديمة.');
+    } finally {
+      setScanningCovers(false);
+    }
+  };
+
+  const handleGenerateRestorePreview = async (item: ScannedOldCoverItem) => {
+    setRestoreBusyId(item.id);
+    try {
+      const previewUrl = await bakeRestoredCoverDataUrl(item);
+      setRestorePreviews((prev) => ({ ...prev, [item.id]: previewUrl }));
+    } catch (err) {
+      setRestoreStatusMap((prev) => ({
+        ...prev,
+        [item.id]: { ok: false, msg: err instanceof Error ? err.message : 'تعذّر توليد المعاينة.' },
+      }));
+    } finally {
+      setRestoreBusyId(null);
+    }
+  };
+
+  const handleApproveRestoreCover = async (item: ScannedOldCoverItem) => {
+    const preview = restorePreviews[item.id];
+    if (!preview) return;
+    setRestoreBusyId(item.id);
+    try {
+      const res = await saveRestoredNewsCover(item.id, preview);
+      if (!res.ok) throw new Error(res.error || 'تعذّر حفظ الغلاف المستعاد.');
+      setRestoreStatusMap((prev) => ({
+        ...prev,
+        [item.id]: { ok: true, msg: 'تم حفظ الغلاف العربي الجديد مع الاحتفاظ بالنسخة السابقة.' },
+      }));
+      setScannedCovers((prev) =>
+        prev.map((x) =>
+          x.id === item.id ? { ...x, previousCoverUrl: x.coverUrl, coverUrl: preview, coverRestoredAt: new Date().toISOString() } : x
+        )
+      );
+      onCoverSaved?.();
+    } catch (err) {
+      setRestoreStatusMap((prev) => ({
+        ...prev,
+        [item.id]: { ok: false, msg: err instanceof Error ? err.message : 'تعذّر الحفظ.' },
+      }));
+    } finally {
+      setRestoreBusyId(null);
+    }
+  };
+
+  const handleRevertOldCover = async (itemId: string) => {
+    setRestoreBusyId(itemId);
+    try {
+      const res = await revertPreviousNewsCover(itemId);
+      if (!res.ok) throw new Error(res.error || 'تعذّر التراجع.');
+      setRestoreStatusMap((prev) => ({
+        ...prev,
+        [itemId]: { ok: true, msg: 'تمت استعادة النسخة الاحتياطية السابقة للغلاف.' },
+      }));
+      onCoverSaved?.();
+    } catch (err) {
+      setRestoreStatusMap((prev) => ({
+        ...prev,
+        [itemId]: { ok: false, msg: err instanceof Error ? err.message : 'تعذّر التراجع.' },
+      }));
+    } finally {
+      setRestoreBusyId(null);
+    }
   };
 
   useEffect(() => {
@@ -241,11 +457,15 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    try {
-      await document.fonts.ready;
-    } catch {
-      // ignore
-    }
+    const preloadHeadlineFam = resolveCoverFontFamily(settings.headlineFont);
+    const preloadSecondaryFam = resolveCoverFontFamily('cairo');
+    await ensureArabicFontsLoaded(
+      preloadHeadlineFam,
+      preloadSecondaryFam,
+      settings.headline || settings.categoryLabel,
+      String(settings.headlineWeight || 800),
+      Math.max(32, Math.min(84, settings.headlineSize || 54))
+    );
 
     canvas.width = COVER_W;
     canvas.height = COVER_H;
@@ -530,12 +750,26 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
     if (!canvas) return;
     setAttaching(true);
     try {
+      // Force fresh Arabic font load + re-render right before exporting so text is permanently baked
+      await renderCanvas();
+      if (settings.headline.trim()) {
+        const textVisible = hasVisibleHeadlinePixels(
+          canvas,
+          COVER_W - 60,
+          COVER_W - 140,
+          240,
+          240
+        );
+        if (!textVisible) {
+          throw new Error('لم يظهر النص العربي بوضوح داخل اللوحة — أعد اختيار الخط أو اللون قبل الحفظ.');
+        }
+      }
       const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
       await performNewsItemAction(selectedItemId, 'edit', {
         coverUrl: dataUrl,
         imageIsIllustrative: settings.imageIsIllustrative,
       });
-      showToast('ok', 'تم حفظ الغلاف وربطه بالخبر بنجاح.');
+      showToast('ok', 'تم تثبيت النص العربي داخل الغلاف وحفظه مع نسخة احتياطية من الغلاف السابق.');
       onCoverSaved?.();
     } catch (err) {
       showToast(
@@ -1091,6 +1325,113 @@ export const NewsCoverStudio: React.FC<NewsCoverStudioProps> = ({
             )}
           </div>
         </div>
+      </div>
+
+      {/* ==================== Old Covers Restoration Tool (Founder / Editor-in-Chief) ==================== */}
+      <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-sm font-bold text-stone-900 dark:text-stone-100">
+              استعادة وإصلاح الأغلفة القديمة
+            </h4>
+            <p className="text-xs text-stone-600 dark:text-stone-400">
+              يفحص الأغلفة المفقودة أو التالفة أو بصيغة SVG ويعيد بناء غلاف عربي مدمج مع معاينة مسبقة واحتفاظ تلقائي بالنسخة السابقة كاحتياط.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={scanningCovers}
+            onClick={() => void handleScanOldCovers()}
+            className="rounded-lg bg-amber-600 hover:bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            {scanningCovers ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+            <span>{scanSummary ? 'إعادة فحص الأغلفة' : 'استعادة وإصلاح الأغلفة القديمة'}</span>
+          </button>
+        </div>
+
+        {restoreOpen && scanSummary && (
+          <div className="space-y-3 pt-2 border-t border-amber-500/20">
+            <p className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+              تم فحص {scanSummary.total} خبر · يحتاج إصلاحاً أو تحديثاً: {scanSummary.affected}
+            </p>
+            {scannedCovers.length === 0 ? (
+              <p className="text-xs text-emerald-700 dark:text-emerald-300">
+                جميع الأغلفة الحالية بصيغ سليمة ومدعومة ولا توجد أغلفة مفقودة أو SVG غير مستقرة.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[520px] overflow-y-auto pl-1">
+                {scannedCovers.map((it) => {
+                  const preview = restorePreviews[it.id];
+                  const isBusy = restoreBusyId === it.id;
+                  const statusNote = restoreStatusMap[it.id];
+                  return (
+                    <div
+                      key={it.id}
+                      className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 p-3 space-y-2"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="text-xs font-bold text-stone-900 dark:text-stone-100 line-clamp-2">
+                          {it.title}
+                        </p>
+                        <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                          {it.reason}
+                        </p>
+                      </div>
+
+                      {preview && (
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-semibold text-stone-500">معاينة الغلاف الجديد قبل الاعتماد:</span>
+                          <img
+                            src={preview}
+                            alt={it.title}
+                            className="w-full aspect-[16/9] object-cover rounded-md border border-stone-200 dark:border-stone-700"
+                          />
+                        </div>
+                      )}
+
+                      {statusNote && (
+                        <p className={`text-[11px] font-semibold ${statusNote.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}`}>
+                          {statusNote.msg}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleGenerateRestorePreview(it)}
+                          className="rounded-md border border-stone-300 dark:border-stone-700 px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {isBusy && !preview ? 'جارٍ التوليد...' : preview ? 'إعادة توليد المعاينة' : 'معاينة الغلاف المستعاد'}
+                        </button>
+                        {preview && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleApproveRestoreCover(it)}
+                            className="rounded-md bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                          >
+                            اعتماد وحفظ الغلاف
+                          </button>
+                        )}
+                        {it.previousCoverUrl && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleRevertOldCover(it.id)}
+                            className="rounded-md bg-stone-200 dark:bg-stone-800 px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            تراجع عن الاستعادة
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

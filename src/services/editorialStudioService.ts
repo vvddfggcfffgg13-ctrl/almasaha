@@ -236,3 +236,31 @@ export async function deleteStudioSchedule(id: string): Promise<void> {
     'تعذّر حذف الجدول التلقائي.'
   );
 }
+
+export async function handoffStudioBatchItem(
+  batchId: string,
+  itemId: string
+): Promise<{
+  ok: boolean;
+  batch: EditorialStudioBatch;
+  error?: string;
+}> {
+  const data = await fetchStudioJson<{
+    ok: boolean;
+    batch?: EditorialStudioBatch;
+    error?: string;
+  }>(
+    `/api/editorial-studio/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/handoff`,
+    { method: 'POST' },
+    TIMEOUT_FAST_MS,
+    'تعذّر نقل المقال إلى المسودات الاعتيادية.'
+  );
+  if (!data.batch) {
+    throw new Error(data.error || 'استجابة نقل المقال غير مكتملة من الخادم.');
+  }
+  return {
+    ok: Boolean(data.ok),
+    batch: data.batch,
+    error: data.error,
+  };
+}

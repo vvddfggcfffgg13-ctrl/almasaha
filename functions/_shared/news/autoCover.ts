@@ -352,19 +352,26 @@ export function buildNewsCoverSvg(item: NewsItem): string {
   const bg2 = safeColor(meta.bgColorEnd, '#1f2b3f');
   const accent = safeColor(meta.accentColor, '#c59b57');
   const fg = safeColor(meta.textColor, '#f8f5ef');
-  const fontFam = escapeXml(resolveCoverFontFamily(meta.headlineFont || 'cairo'));
+  const rawFont = resolveCoverFontFamily(meta.headlineFont || 'cairo');
+  const fontFam = escapeXml(
+    `${rawFont}, 'Noto Sans Arabic', 'Segoe UI', Tahoma, Arial, sans-serif`
+  );
 
-  const headlineLines = wrapLines(meta.headline || item.title, 34, 3);
-  const subtitleLines = wrapLines(meta.subtitle || item.summary, 60, 2);
+  const headlineLines = wrapLines(meta.headline || item.title, 32, 3);
+  const subtitleLines = wrapLines(meta.subtitle || item.summary, 56, 2);
+
+  const headlineSize = headlineLines.length >= 3 ? 46 : 52;
+  const headlineLineStep = headlineLines.length >= 3 ? 64 : 72;
+  const headlineStartY = headlineLines.length >= 3 ? 238 : 258;
 
   const headlineTspans = headlineLines
     .map(
       (line, idx) =>
-        `<tspan x="1100" dy="${idx === 0 ? 0 : 72}">${escapeXml(line)}</tspan>`
+        `<tspan x="1100" dy="${idx === 0 ? 0 : headlineLineStep}">${escapeXml(line)}</tspan>`
     )
     .join('');
 
-  const subtitleY = 265 + headlineLines.length * 72 + 24;
+  const subtitleY = Math.min(490, headlineStartY + headlineLines.length * headlineLineStep + 22);
   const subtitleTspans = subtitleLines
     .map(
       (line, idx) =>
@@ -373,7 +380,7 @@ export function buildNewsCoverSvg(item: NewsItem): string {
     .join('');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="${escapeXml(meta.headline)}">
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="ar" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="${escapeXml(meta.headline)}">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="${bg1}" />
@@ -388,19 +395,19 @@ export function buildNewsCoverSvg(item: NewsItem): string {
   <rect width="1200" height="675" fill="url(#glow)" />
   ${meta.showFrame ? `<rect x="38" y="38" width="1124" height="599" rx="18" fill="none" stroke="${accent}" stroke-opacity="0.45" stroke-width="2" />` : ''}
   <rect x="1096" y="100" width="6" height="52" rx="3" fill="${accent}" />
-  <text x="1076" y="136" direction="rtl" text-anchor="end" font-family="${fontFam}" font-size="24" font-weight="700" fill="${accent}">
+  <text x="1076" y="136" direction="rtl" unicode-bidi="plaintext" text-anchor="end" font-family="${fontFam}" font-size="24" font-weight="700" fill="${accent}">
     ${escapeXml(meta.isBreaking ? `عاجل · ${meta.categoryLabel}` : meta.categoryLabel)}
   </text>
   ${meta.showBrandMark ? `<text x="96" y="136" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" letter-spacing="3" fill="${fg}" fill-opacity="0.82">ALMASAHA NEWS</text>` : ''}
-  <text x="1100" y="255" direction="rtl" text-anchor="end" font-family="${fontFam}" font-size="52" font-weight="800" fill="${fg}">
+  <text x="1100" y="${headlineStartY}" direction="rtl" unicode-bidi="plaintext" text-anchor="end" font-family="${fontFam}" font-size="${headlineSize}" font-weight="800" fill="${fg}">
     ${headlineTspans}
   </text>
-  ${subtitleLines.length > 0 ? `<text x="1100" y="${subtitleY}" direction="rtl" text-anchor="end" font-family="${fontFam}" font-size="25" font-weight="400" fill="${fg}" fill-opacity="0.78">${subtitleTspans}</text>` : ''}
+  ${subtitleLines.length > 0 ? `<text x="1100" y="${subtitleY}" direction="rtl" unicode-bidi="plaintext" text-anchor="end" font-family="${fontFam}" font-size="24" font-weight="400" fill="${fg}" fill-opacity="0.8">${subtitleTspans}</text>` : ''}
   <line x1="96" y1="556" x2="1100" y2="556" stroke="${fg}" stroke-opacity="0.18" stroke-width="1.5" />
-  <text x="1100" y="600" direction="rtl" text-anchor="end" font-family="${fontFam}" font-size="22" font-weight="600" fill="${fg}" fill-opacity="0.88">
+  <text x="1100" y="600" direction="rtl" unicode-bidi="plaintext" text-anchor="end" font-family="${fontFam}" font-size="22" font-weight="600" fill="${fg}" fill-opacity="0.88">
     المصدر: ${escapeXml(meta.sourceLabel)}
   </text>
-  <text x="96" y="600" direction="rtl" text-anchor="start" font-family="${fontFam}" font-size="20" fill="${fg}" fill-opacity="0.7">
+  <text x="96" y="600" direction="rtl" unicode-bidi="plaintext" text-anchor="start" font-family="${fontFam}" font-size="20" fill="${fg}" fill-opacity="0.7">
     ${escapeXml(meta.dateLabel)}
   </text>
 </svg>`;

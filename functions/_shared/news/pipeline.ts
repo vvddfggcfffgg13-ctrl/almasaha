@@ -514,7 +514,7 @@ export async function runNewsPipeline(opts: {
     const dailyCap =
       typeof config.autoPublish.dailyPublishCap === 'number' && config.autoPublish.dailyPublishCap > 0
         ? config.autoPublish.dailyPublishCap
-        : 60;
+        : 0; // 0 = بلا سقف يومي مصطنع
 
     // Index existing items for central deduplication
     const allKnownItems = (): NewsItem[] => [...publishedItems, ...queueItems];
@@ -1202,7 +1202,7 @@ export async function runNewsPipeline(opts: {
               });
             }
 
-            const capReached = publishedTodayCount >= dailyCap;
+            const capReached = dailyCap > 0 && publishedTodayCount >= dailyCap;
             const catBlockedAuto =
               Array.isArray(allowedAutoCats) &&
               allowedAutoCats.length > 0 &&
@@ -1316,7 +1316,7 @@ export async function runNewsPipeline(opts: {
           isItemCompleteForAutoPublish(i).ok
       );
       for (const rItem of readyItems) {
-        if (publishedTodayCount >= dailyCap) break;
+        if (dailyCap > 0 && publishedTodayCount >= dailyCap) break;
         if (isDuplicateOfPublished(rItem, publishedItems)) continue;
         queueItems = queueItems.filter((q) => q.id !== rItem.id);
         const pub: NewsItem = {

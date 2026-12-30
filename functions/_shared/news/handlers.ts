@@ -5,6 +5,11 @@
 
 import { verifyFounderRequest } from '../ai/auth.ts';
 import type { VaultAuthContext } from '../ai/vault.ts';
+import {
+  buildArticlePayloadFromNewsItem,
+  sanitizeHttpsOrSafeMediaUrl,
+} from '../../../src/lib/draftHandoff.ts';
+import { persistRegularDraftToSupabase } from '../draftHandoff.ts';
 import type { SavedCoverTemplate } from '../../../src/lib/newsCoverConfig.ts';
 import {
   getIraqDateKey,
@@ -747,6 +752,8 @@ export async function handleNewsItemActionRequest(
     imageLicense?: string | null;
     imageIsIllustrative?: boolean;
     coverUrl?: string | null;
+    restorePreviousCover?: boolean;
+    isRestore?: boolean;
     isBreaking?: boolean;
   };
   try {
@@ -815,7 +822,53 @@ export async function handleNewsItemActionRequest(
     const validCat = NEWS_CATEGORIES.some((c) => c.id === body.category)
       ? (body.category as NewsCategoryId)
       : item.category;
-    const isCoverOnly = body.coverUrl !== undefined && body.title === undefined && body.body === undefined;
+    const isCoverOnly =
+      (body.coverUrl !== undefined || body.restorePreviousCover === true) &&
+      body.title === undefined &&
+      body.body === undefined;
+
+    let nextCoverUrl = item.coverUrl ?? null;
+    let nextPreviousCoverUrl = item.previousCoverUrl ?? null;
+    let nextCoverRestoredAt = item.coverRestoredAt ?? null;
+    let nextCoverPrepared = item.coverPrepared;
+    let nextCoverPreparedAt = item.coverPreparedAt;
+
+    if (body.restorePreviousCover === true) {
+      if (!item.previousCoverUrl) {
+        return json({ ok: false, error: 'لا توجد نسخة احتياطية سابقة للغلاف لهذا الخبر.' }, 400);
+      }
+      nextCoverUrl = item.previousCoverUrl;
+      nextPreviousCoverUrl = item.coverUrl ?? null;
+      nextCoverRestoredAt = nowIso;
+      nextCoverPrepared = true;
+      nextCoverPreparedAt = nowIso;
+    } else if (body.coverUrl !== undefined) {
+      if (body.coverUrl === null || String(body.coverUrl).trim() === '') {
+        nextPreviousCoverUrl = item.coverUrl ?? nextPreviousCoverUrl;
+        nextCoverUrl = null;
+      } else {
+        const safeCover = sanitizeHttpsOrSafeMediaUrl(String(body.coverUrl));
+        if (!safeCover) {
+          return json(
+            {
+              ok: false,
+              error: 'صيغة رابط الغلاف غير صالحة أو حجمه يتجاوز الحد المسموح (يُسمح بـ JPEG/PNG/WebP أو رابط HTTPS).',
+            },
+            400
+          );
+        }
+        if (item.coverUrl && item.coverUrl !== safeCover) {
+          nextPreviousCoverUrl = item.coverUrl;
+        }
+        nextCoverUrl = safeCover;
+        nextCoverPrepared = true;
+        nextCoverPreparedAt = nowIso;
+        if (body.isRestore === true) {
+          nextCoverRestoredAt = nowIso;
+        }
+      }
+    }
+
     const updated = {
       ...item,
       title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 220) : item.title,
@@ -829,14 +882,26 @@ export async function handleNewsItemActionRequest(
       imageLicense: body.imageLicense !== undefined ? body.imageLicense : item.imageLicense,
       imageIsIllustrative:
         typeof body.imageIsIllustrative === 'boolean' ? body.imageIsIllustrative : item.imageIsIllustrative,
-      coverUrl: body.coverUrl !== undefined ? body.coverUrl : item.coverUrl,
+      coverUrl: nextCoverUrl,
+      previousCoverUrl: nextPreviousCoverUrl,
+      coverRestoredAt: nextCoverRestoredAt,
+      coverPrepared: nextCoverPrepared,
+      coverPreparedAt: nextCoverPreparedAt,
+      coverError: nextCoverUrl ? null : item.coverError,
       isBreaking: typeof body.isBreaking === 'boolean' ? body.isBreaking : item.isBreaking,
       updatedAt: nowIso,
       revisions: appendItemRevision(item, {
         at: nowIso,
         actor: 'editor',
         action: isCoverOnly ? 'cover_updated' : 'edited',
-        summary: isCoverOnly ? 'تحديث غلاف الخبر من استوديو الأغلفة.' : 'تعديل يدوي لمحتوى أو بيانات الخبر.',
+        summary:
+          body.restorePreviousCover === true
+            ? 'استعادة النسخة الاحتياطية السابقة للغلاف.'
+            : body.isRestore === true
+            ? 'إعادة توليد وحفظ الغلاف العربي مع الاحتفاظ بالنسخة السابقة كاحتياط.'
+            : isCoverOnly
+            ? 'تحديث غلاف الخبر من استوديو الأغلفة مع حفظ نسخة احتياطية.'
+            : 'تعديل يدوي لمحتوى أو بيانات الخبر.',
       }),
     };
     if (pubIdx >= 0) publishedItems[pubIdx] = updated;
@@ -844,9 +909,12 @@ export async function handleNewsItemActionRequest(
     logs = appendNewsLog(logs, {
       level: 'info',
       stage: isCoverOnly ? 'cover' : 'config',
-      message: isCoverOnly
-        ? `تم حفظ غلاف جديد للخبر: «${updated.title.slice(0, 50)}»`
-        : `تم تعديل الخبر يدوياً: «${updated.title.slice(0, 50)}»`,
+      message:
+        body.restorePreviousCover === true
+          ? `تمت استعادة الغلاف السابق للخبر: «${updated.title.slice(0, 50)}»`
+          : isCoverOnly
+          ? `تم حفظ غلاف جديد للخبر: «${updated.title.slice(0, 50)}»`
+          : `تم تعديل الخبر يدوياً: «${updated.title.slice(0, 50)}»`,
     });
   } else if (action === 'reject') {
     if (pubIdx >= 0) publishedItems.splice(pubIdx, 1);
@@ -1628,5 +1696,160 @@ export async function handleNewsSchedulersRequest(
   }
 
   return json({ ok: false, error: 'Method not allowed' }, 405);
+}
+
+/**
+ * Founder-only handoff of a Newsroom item into the magazine's existing regular
+ * drafts (`public.articles` + `public.article_blocks`) with ZERO schema changes.
+ */
+export async function handleNewsItemHandoffRequest(
+  request: Request,
+  env: NewsRuntimeEnv,
+  itemId: string
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
+  const vaultAuth = toVaultAuth(auth.session);
+
+  const [published, queue] = await Promise.all([
+    readPublishedNewsItems(env),
+    readNewsQueue(env, vaultAuth),
+  ]);
+
+  const pubIdx = published.findIndex((i) => i.id === itemId);
+  const qIdx = queue.items.findIndex((i) => i.id === itemId);
+  const item = pubIdx >= 0 ? published[pubIdx] : qIdx >= 0 ? queue.items[qIdx] : null;
+  if (!item) {
+    return json({ ok: false, error: 'الخبر المطلوب غير موجود.' }, 404);
+  }
+
+  const bundle = buildArticlePayloadFromNewsItem({
+    item,
+    createdBy: auth.session.userId,
+  });
+
+  const persistRes = await persistRegularDraftToSupabase(env, bundle, vaultAuth);
+  if (!persistRes.ok || !persistRes.articleId) {
+    return json(
+      {
+        ok: false,
+        retryable: persistRes.retryable,
+        error: persistRes.error || 'تعذّر نقل الخبر إلى المسودات الاعتيادية.',
+      },
+      200
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const updated = {
+    ...item,
+    linkedArticleId: persistRes.articleId,
+    linkedArticleSlug: persistRes.slug || item.linkedArticleSlug || null,
+    updatedAt: nowIso,
+    revisions: appendItemRevision(item, {
+      at: nowIso,
+      actor: 'editor',
+      action: 'edited',
+      summary: `نُقل إلى المسودات الاعتيادية للمجلة (${persistRes.articleId}).`,
+    }),
+  };
+
+  if (pubIdx >= 0) {
+    published[pubIdx] = updated;
+    await writePublishedNewsItems(env, published, vaultAuth);
+  }
+  if (qIdx >= 0) {
+    queue.items[qIdx] = updated;
+    queue.logs = appendNewsLog(queue.logs, {
+      level: 'info',
+      stage: 'publish',
+      sourceName: updated.sourceName,
+      message: `تم نقل الخبر إلى المسودات الاعتيادية: «${updated.title.slice(0, 50)}»`,
+    });
+    await writeNewsQueue(env, queue, vaultAuth);
+  }
+
+  return json({
+    ok: true,
+    item: updated,
+    articleId: persistRes.articleId,
+    slug: persistRes.slug,
+  });
+}
+
+/**
+ * Founder-only scanner identifying old, missing, damaged, or SVG-only covers
+ * so editors can preview & safely restore baked Arabic covers with backup.
+ */
+export async function handleNewsCoversScanRequest(
+  request: Request,
+  env: NewsRuntimeEnv
+): Promise<Response> {
+  const auth = await verifyFounderRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  if (request.method !== 'GET') return json({ ok: false, error: 'Method not allowed' }, 405);
+  const vaultAuth = toVaultAuth(auth.session);
+
+  const [published, queue] = await Promise.all([
+    readPublishedNewsItems(env),
+    readNewsQueue(env, vaultAuth),
+  ]);
+
+  const seen = new Set<string>();
+  const allItems = [...published, ...queue.items].filter((it) => {
+    if (seen.has(it.id)) return false;
+    seen.add(it.id);
+    return it.status !== 'rejected';
+  });
+
+  const affected: Array<{
+    id: string;
+    title: string;
+    category: NewsCategoryId;
+    status: string;
+    reason: string;
+    coverUrl: string | null;
+    previousCoverUrl: string | null;
+    imageUrl: string | null;
+    coverPrepared: boolean;
+    coverRestoredAt: string | null;
+  }> = [];
+
+  for (const it of allItems) {
+    const cover = String(it.coverUrl || '').trim();
+    let reason: string | null = null;
+    if (!cover) {
+      reason = 'غلاف مفقود';
+    } else if (/\.svg(\?|$)/i.test(cover) || /^\/api\/news\/[^/]+\/cover\.svg/i.test(cover) || /^data:image\/svg\+xml/i.test(cover)) {
+      reason = 'غلاف SVG ديناميكي (قد يختفي النص العربي في بعض المتصفحات)';
+    } else if (it.coverError) {
+      reason = `خطأ في الغلاف: ${it.coverError}`;
+    } else if (!/^https?:\/\//i.test(cover) && !/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(cover)) {
+      reason = 'صيغة غلاف غير مدعومة أو تالفة';
+    }
+
+    if (reason) {
+      affected.push({
+        id: it.id,
+        title: it.title,
+        category: it.category,
+        status: it.status,
+        reason,
+        coverUrl: it.coverUrl ?? null,
+        previousCoverUrl: it.previousCoverUrl ?? null,
+        imageUrl: it.imageUrl ?? null,
+        coverPrepared: Boolean(it.coverPrepared),
+        coverRestoredAt: it.coverRestoredAt ?? null,
+      });
+    }
+  }
+
+  return json({
+    ok: true,
+    totalScanned: allItems.length,
+    affectedCount: affected.length,
+    items: affected,
+  });
 }
 

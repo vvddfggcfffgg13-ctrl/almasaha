@@ -702,11 +702,15 @@ export interface NewsItem {
   imageAttribution?: string | null;
   imageIsIllustrative?: boolean;
   coverUrl?: string | null;
+  previousCoverUrl?: string | null;
+  coverRestoredAt?: string | null;
   coverPrepared?: boolean;
   coverPreparedAt?: string | null;
   coverAttempts?: number;
   coverError?: string | null;
   coverMeta?: NewsCoverMeta | null;
+  linkedArticleId?: string | null;
+  linkedArticleSlug?: string | null;
   video?: NewsVideoInfo | null;
   videos?: NewsVideoInfo[];
   galleryImages?: NewsGalleryImage[];
@@ -992,7 +996,7 @@ export function createDefaultNewsConfig(): NewsConfig {
       serverSchedulerEnabled: true,
       intervalMinutes: 12,
       maxItemsPerRun: 12,
-      dailyPublishCap: 60,
+      dailyPublishCap: 0,
       iraqPriority: true,
       ratioIraq: 50,
       ratioArab: 30,
@@ -1150,9 +1154,9 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
           ? Math.round(auto.maxItemsPerRun)
           : 12,
       dailyPublishCap:
-        typeof auto.dailyPublishCap === 'number' && auto.dailyPublishCap >= 1 && auto.dailyPublishCap <= 500
+        typeof auto.dailyPublishCap === 'number' && auto.dailyPublishCap >= 0 && auto.dailyPublishCap <= 5000
           ? Math.round(auto.dailyPublishCap)
-          : 60,
+          : 0,
       iraqPriority: typeof auto.iraqPriority === 'boolean' ? auto.iraqPriority : true,
       ratioIraq: typeof auto.ratioIraq === 'number' && auto.ratioIraq >= 0 && auto.ratioIraq <= 100 ? Math.round(auto.ratioIraq) : 50,
       ratioArab: typeof auto.ratioArab === 'number' && auto.ratioArab >= 0 && auto.ratioArab <= 100 ? Math.round(auto.ratioArab) : 30,
