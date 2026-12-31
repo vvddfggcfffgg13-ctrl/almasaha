@@ -1,0 +1,11 @@
+{
+  "batch_size": 10,
+  "live_streaming": false,
+  "auto_publish": false,
+  "default_status": "draft",
+  "active_source": "qafiyah",
+  "duplicate_policy": "skip",
+  "min_poem_lines": 2,
+  "min_poem_chars": 25,
+  "request_delay_seconds": 1.8
+}

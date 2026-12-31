@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+termux_poets/data/
+termux_poets/backups/
+termux_poets/logs/
+termux_poets/reports/
+termux_poets/temp/

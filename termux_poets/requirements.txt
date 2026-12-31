@@ -1,0 +1,4 @@
+# ALMASAHA Termux Poetry Engine & Telegram Bot
+# Uses Python standard library + curl for maximum stability on Android Termux.
+# Optional (only if you want extra HTML parsing helpers in future custom adapters):
+# beautifulsoup4>=4.12.0

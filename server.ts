@@ -107,6 +107,14 @@ import {
   handlePublicPoetsListRequest,
   handleRelinkPoemsRequest,
 } from './functions/_shared/poets/handlers.ts';
+import type { BotRuntimeEnv } from './functions/_shared/bot/auth.ts';
+import {
+  handleBotHealthRequest,
+  handleBotImportRequest,
+  handleBotImportValidateRequest,
+  handleBotMediaUploadRequest,
+  handleBotSettingsRequest,
+} from './functions/_shared/bot/handlers.ts';
 import {
   handleEncyclopediaDiscoverRequest,
   handleEncyclopediaImportOneRequest,
@@ -369,6 +377,14 @@ function buildEncyclopediaRuntimeEnv() {
     GOOGLE_BOOKS_API_KEY: process.env.GOOGLE_BOOKS_API_KEY,
     WORLDCAT_API_KEY: process.env.WORLDCAT_API_KEY,
     ENCYCLOPEDIA_CRON_SECRET: process.env.ENCYCLOPEDIA_CRON_SECRET,
+  };
+}
+
+function buildBotRuntimeEnv(): BotRuntimeEnv {
+  return {
+    ...buildRuntimeEnv(),
+    SITE_BOT_SECRET: process.env.SITE_BOT_SECRET,
+    BOT_IMPORT_ENABLED: process.env.BOT_IMPORT_ENABLED,
   };
 }
 
@@ -2035,6 +2051,71 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّرت إدارة جداول الإنتاج.' });
+    }
+  });
+
+  /* ==========================================================================
+   * ALMASAHA Poetry Bot Integration API (`/api/bot/v1/*`)
+   * Isolated from browser sessions; protected by SITE_BOT_SECRET.
+   * ========================================================================== */
+  app.get('/api/bot/v1/health', async (req, res) => {
+    try {
+      const webRes = await handleBotHealthRequest(toWebRequest(req), buildBotRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ success: false, error: 'تعذّر فحص حالة اتصال البوت.' });
+    }
+  });
+
+  app.post('/api/bot/v1/import/validate', async (req, res) => {
+    try {
+      const webRes = await handleBotImportValidateRequest(toWebRequest(req), buildBotRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ success: false, error: 'تعذّر فحص ملف الاستيراد.' });
+    }
+  });
+
+  app.post('/api/bot/v1/import', async (req, res) => {
+    try {
+      const webRes = await handleBotImportRequest(toWebRequest(req), buildBotRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ success: false, error: 'تعذّر تنفيذ استيراد البوت.' });
+    }
+  });
+
+  app.post(
+    '/api/bot/v1/media/upload',
+    express.raw({ type: ['multipart/form-data', 'multipart/*'], limit: '12mb' }),
+    async (req, res) => {
+      try {
+        const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'http';
+        const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || `localhost:${PORT}`;
+        const fullUrl = `${proto}://${host}${req.originalUrl}`;
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(req.headers)) {
+          const lk = k.toLowerCase();
+          if (lk === 'content-length' || lk === 'transfer-encoding' || lk === 'connection' || lk === 'host') continue;
+          if (typeof v === 'string') headers.set(k, v);
+          else if (Array.isArray(v)) headers.set(k, v.join(', '));
+        }
+        const rawBody = Buffer.isBuffer(req.body) ? new Uint8Array(req.body) : undefined;
+        const webReq = new Request(fullUrl, { method: 'POST', headers, body: rawBody });
+        const webRes = await handleBotMediaUploadRequest(webReq, buildBotRuntimeEnv());
+        await sendWebResponse(res, webRes);
+      } catch {
+        res.status(500).json({ success: false, error: 'تعذّر رفع الصورة عبر واجهة البوت.' });
+      }
+    }
+  );
+
+  app.all('/api/bot/v1/settings', async (req, res) => {
+    try {
+      const webRes = await handleBotSettingsRequest(toWebRequest(req), buildBotRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ success: false, error: 'تعذّرت إدارة إعدادات البوت.' });
     }
   });
 

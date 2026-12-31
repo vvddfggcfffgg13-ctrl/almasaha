@@ -1,0 +1,62 @@
+{
+  "active_source": "qafiyah",
+  "sources": [
+    {
+      "id": "qafiyah",
+      "name": "القافية",
+      "url": "https://www.qafiyah.com/",
+      "enabled": true,
+      "adapter": "qafiyah",
+      "access_method": "http_curl",
+      "rate_limit_seconds": 1.8,
+      "timeout_seconds": 25,
+      "max_retries": 3,
+      "retry_backoff_seconds": 2.0,
+      "max_pages": 20,
+      "pagination": {
+        "mode": "query_param",
+        "param": "page",
+        "start": 1,
+        "next_selector": "a[rel='next']"
+      },
+      "selectors": {
+        "search_path": "/poets?q={query}",
+        "poet_link": "a[href*='/poets/']",
+        "poet_name": "h1",
+        "poet_bio": ".bio, .poet-bio, .about",
+        "poem_link": "a[href*='/poems/']",
+        "poem_title": "h1, .poem-title",
+        "poem_container": ".poem-body, .poem-content, article .poem, main article",
+        "verse_line": ".verse, .bayt, .line, p",
+        "meter": ".meter, .bahr, [data-meter]",
+        "category": ".category, .theme, .purpose"
+      },
+      "cleaning_rules": {
+        "drop_tags": ["script", "style", "noscript", "header", "footer", "nav", "aside", "form", "button", "svg", "iframe"],
+        "drop_exact_phrases": [
+          "قصائد مشابهة",
+          "مشاركة",
+          "نسخ القصيدة",
+          "نسخ",
+          "طباعة",
+          "اقرأ أيضاً",
+          "المزيد من القصائد",
+          "سياسة الخصوصية",
+          "اتصل بنا",
+          "الرئيسية",
+          "جميع الحقوق محفوظة"
+        ],
+        "drop_regex_patterns": [
+          "google-analytics",
+          "googletagmanager",
+          "gtag\\(",
+          "adsbygoogle",
+          "ملفات تعريف الارتباط",
+          "cookie\\s*(policy|consent|banner)",
+          "تابعنا\\s+على",
+          "©\\s*\\d{4}"
+        ]
+      }
+    }
+  ]
+}
