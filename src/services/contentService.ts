@@ -953,17 +953,86 @@ export async function fetchVideoBySlug(
   });
 }
 
+export interface SearchPoetItem {
+  id: string;
+  slug: string;
+  full_name: string;
+  english_name?: string | null;
+  era?: string | null;
+  country?: string | null;
+  short_bio?: string | null;
+  avatar_url?: string | null;
+}
+
+export interface SearchFigureItem {
+  id: string;
+  slug: string;
+  full_name: string;
+  english_name?: string | null;
+  primary_role?: string | null;
+  nationality?: string | null;
+  short_bio?: string | null;
+  avatar_url?: string | null;
+}
+
+export interface SearchWorkItem {
+  id: string;
+  title: string;
+  work_type: string;
+  year_info?: string | null;
+  short_description?: string | null;
+  owner_type: 'poet' | 'figure';
+  owner_id: string;
+  owner_name?: string | null;
+  owner_slug?: string | null;
+}
+
 export interface SearchResults {
   articles: Article[];
   poems: Article[];
+  poets: SearchPoetItem[];
+  figures: SearchFigureItem[];
+  works: SearchWorkItem[];
   authors: Author[];
   categories: Category[];
   episodes: PodcastEpisode[];
   videos: VideoItem[];
 }
 
+function normalizeArabicSearch(raw: string): string {
+  return (raw || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function sanitizePostgrestLike(raw: string): string {
+  return (raw || '').replace(/[,()*%"\\]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function scoreArabicRelevance(targetText: string, queryNorm: string, secondaryText = ''): number {
+  if (!queryNorm) return 1;
+  const t = normalizeArabicSearch(targetText);
+  const s = normalizeArabicSearch(secondaryText);
+  if (t === queryNorm) return 100;
+  if (t.startsWith(queryNorm)) return 80;
+  if (t.includes(queryNorm)) return 60;
+  const tokens = queryNorm.split(' ').filter((w) => w.length >= 2);
+  if (tokens.length > 1) {
+    const matchedTitle = tokens.filter((tok) => t.includes(tok)).length;
+    if (matchedTitle === tokens.length) return 55;
+    if (matchedTitle > 0) return 30 + matchedTitle * 5;
+  }
+  if (s.includes(queryNorm)) return 25;
+  return 10;
+}
+
 export function peekSearchAll(query: string, categorySlug?: string): SearchResults | undefined {
-  const key = `pub:search:${query.trim().toLowerCase()}|${categorySlug ?? ''}`;
+  const key = `pub:search:${normalizeArabicSearch(query)}|${categorySlug ?? ''}`;
   return peekCached<SearchResults>(key, false);
 }
 
@@ -975,6 +1044,9 @@ export async function searchAll(
   const empty: SearchResults = {
     articles: [],
     poems: [],
+    poets: [],
+    figures: [],
+    works: [],
     authors: [],
     categories: [],
     episodes: [],
@@ -983,48 +1055,76 @@ export async function searchAll(
   if (!isSupabaseConfigured || !supabase) return empty;
   const client = supabase;
 
-  const q = query.trim();
-  const key = `pub:search:${q.toLowerCase()}|${categorySlug ?? ''}`;
+  const qRaw = sanitizePostgrestLike(query);
+  const qNorm = normalizeArabicSearch(qRaw);
+  const key = `pub:search:${qNorm}|${categorySlug ?? ''}`;
 
   return dedupeFetch(
     key,
     async () => {
-      const pattern = q ? `%${q}%` : '%';
+      const patternRaw = qRaw ? `%${qRaw}%` : '%';
+      const patternNorm = qNorm && qNorm !== qRaw.toLowerCase() ? `%${qNorm}%` : '';
 
-      const [articlesRes, authorsRes, categoriesRes, episodesRes, videosRes] =
+      const orArticles = patternNorm
+        ? `title.ilike.${patternRaw},title.ilike.${patternNorm},normalized_title.ilike.${patternNorm},subtitle.ilike.${patternRaw},excerpt.ilike.${patternRaw},body_text.ilike.${patternRaw},poetry_type.ilike.${patternRaw}`
+        : `title.ilike.${patternRaw},subtitle.ilike.${patternRaw},excerpt.ilike.${patternRaw},body_text.ilike.${patternRaw},poetry_type.ilike.${patternRaw}`;
+
+      const orPoets = patternNorm
+        ? `full_name.ilike.${patternRaw},full_name.ilike.${patternNorm},normalized_name.ilike.${patternNorm},english_name.ilike.${patternRaw},short_bio.ilike.${patternRaw}`
+        : `full_name.ilike.${patternRaw},english_name.ilike.${patternRaw},short_bio.ilike.${patternRaw}`;
+
+      const orFigures = patternNorm
+        ? `full_name.ilike.${patternRaw},full_name.ilike.${patternNorm},normalized_name.ilike.${patternNorm},english_name.ilike.${patternRaw},primary_role.ilike.${patternRaw},short_bio.ilike.${patternRaw}`
+        : `full_name.ilike.${patternRaw},english_name.ilike.${patternRaw},primary_role.ilike.${patternRaw},short_bio.ilike.${patternRaw}`;
+
+      const orWorks = patternNorm
+        ? `title.ilike.${patternRaw},title.ilike.${patternNorm},normalized_title.ilike.${patternNorm},short_description.ilike.${patternRaw}`
+        : `title.ilike.${patternRaw},short_description.ilike.${patternRaw}`;
+
+      const [articlesRes, poetsRes, figuresRes, worksRes, authorsRes, categoriesRes, videosRes] =
         await Promise.allSettled([
           client
             .from('articles')
             .select(ARTICLE_SUMMARY_COLUMNS)
             .eq('status', 'published')
             .eq('is_visible', true)
-            .or(
-              `title.ilike.${pattern},subtitle.ilike.${pattern},excerpt.ilike.${pattern},body_text.ilike.${pattern},poetry_type.ilike.${pattern}`
-            )
+            .or(orArticles)
             .order('published_at', { ascending: false, nullsFirst: false })
-            .limit(40),
+            .limit(45),
+          client
+            .from('poets')
+            .select('id, slug, full_name, english_name, era, country, short_bio, avatar_url')
+            .eq('status', 'published')
+            .or(orPoets)
+            .limit(20),
+          client
+            .from('figures')
+            .select('id, slug, full_name, english_name, primary_role, nationality, short_bio, avatar_url')
+            .eq('status', 'published')
+            .or(orFigures)
+            .limit(20),
+          client
+            .from('encyclopedia_works')
+            .select('id, title, work_type, year_info, short_description, owner_type, owner_id')
+            .eq('status', 'published')
+            .or(orWorks)
+            .limit(24),
           client
             .from('authors')
             .select('*')
-            .or(`display_name.ilike.${pattern},bio.ilike.${pattern},title.ilike.${pattern}`)
+            .or(`display_name.ilike.${patternRaw},bio.ilike.${patternRaw},title.ilike.${patternRaw}`)
             .limit(20),
           client
             .from('categories')
             .select('*')
             .eq('is_active', true)
-            .or(`name_ar.ilike.${pattern},description.ilike.${pattern}`)
-            .limit(20),
-          client
-            .from('podcast_episodes')
-            .select('*, show:podcast_shows(*)')
-            .eq('is_published', true)
-            .or(`title.ilike.${pattern},description.ilike.${pattern}`)
+            .or(`name_ar.ilike.${patternRaw},description.ilike.${patternRaw}`)
             .limit(20),
           client
             .from('videos')
             .select('*')
             .eq('is_published', true)
-            .or(`title.ilike.${pattern},description.ilike.${pattern}`)
+            .or(`title.ilike.${patternRaw},description.ilike.${patternRaw}`)
             .limit(20),
         ]);
 
@@ -1037,9 +1137,83 @@ export async function searchAll(
         arts = arts.filter((a) => a.category?.slug === categorySlug);
       }
 
+      const poets: SearchPoetItem[] =
+        poetsRes.status === 'fulfilled' && !poetsRes.value.error
+          ? ((poetsRes.value.data ?? []) as SearchPoetItem[]).sort(
+              (a, b) =>
+                scoreArabicRelevance(b.full_name, qNorm, `${b.english_name || ''} ${b.short_bio || ''}`) -
+                scoreArabicRelevance(a.full_name, qNorm, `${a.english_name || ''} ${a.short_bio || ''}`)
+            )
+          : [];
+
+      const figures: SearchFigureItem[] =
+        figuresRes.status === 'fulfilled' && !figuresRes.value.error
+          ? ((figuresRes.value.data ?? []) as SearchFigureItem[]).sort(
+              (a, b) =>
+                scoreArabicRelevance(b.full_name, qNorm, `${b.primary_role || ''} ${b.short_bio || ''}`) -
+                scoreArabicRelevance(a.full_name, qNorm, `${a.primary_role || ''} ${a.short_bio || ''}`)
+            )
+          : [];
+
+      const rawWorks: SearchWorkItem[] =
+        worksRes.status === 'fulfilled' && !worksRes.value.error
+          ? ((worksRes.value.data ?? []) as SearchWorkItem[]).sort(
+              (a, b) =>
+                scoreArabicRelevance(b.title, qNorm, b.short_description || '') -
+                scoreArabicRelevance(a.title, qNorm, a.short_description || '')
+            )
+          : [];
+
+      // Attach verified owner name/slug when available inside matched sets (no unverified guessing)
+      const poetById = new Map(poets.map((p) => [p.id, p]));
+      const figureById = new Map(figures.map((f) => [f.id, f]));
+      const missingPoetIds = Array.from(new Set(rawWorks.filter((w) => w.owner_type === 'poet' && !poetById.has(w.owner_id)).map((w) => w.owner_id))).slice(0, 20);
+      const missingFigureIds = Array.from(new Set(rawWorks.filter((w) => w.owner_type === 'figure' && !figureById.has(w.owner_id)).map((w) => w.owner_id))).slice(0, 20);
+
+      if (missingPoetIds.length > 0 || missingFigureIds.length > 0) {
+        const [extraPoets, extraFigures] = await Promise.allSettled([
+          missingPoetIds.length > 0
+            ? client.from('poets').select('id, slug, full_name').eq('status', 'published').in('id', missingPoetIds)
+            : Promise.resolve({ data: [], error: null }),
+          missingFigureIds.length > 0
+            ? client.from('figures').select('id, slug, full_name').eq('status', 'published').in('id', missingFigureIds)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+        if (extraPoets.status === 'fulfilled' && !extraPoets.value.error) {
+          for (const p of (extraPoets.value.data ?? []) as SearchPoetItem[]) poetById.set(p.id, p);
+        }
+        if (extraFigures.status === 'fulfilled' && !extraFigures.value.error) {
+          for (const f of (extraFigures.value.data ?? []) as SearchFigureItem[]) figureById.set(f.id, f);
+        }
+      }
+
+      const works: SearchWorkItem[] = rawWorks.map((w) => {
+        if (w.owner_type === 'poet') {
+          const owner = poetById.get(w.owner_id);
+          return { ...w, owner_name: owner?.full_name ?? null, owner_slug: owner?.slug ?? null };
+        }
+        const owner = figureById.get(w.owner_id);
+        return { ...w, owner_name: owner?.full_name ?? null, owner_slug: owner?.slug ?? null };
+      });
+
       const results: SearchResults = {
-        articles: arts.filter((a) => a.kind !== 'poem'),
-        poems: arts.filter((a) => a.kind === 'poem'),
+        articles: arts
+          .filter((a) => a.kind !== 'poem')
+          .sort(
+            (a, b) =>
+              scoreArabicRelevance(b.title, qNorm, b.excerpt || '') -
+              scoreArabicRelevance(a.title, qNorm, a.excerpt || '')
+          ),
+        poems: arts
+          .filter((a) => a.kind === 'poem')
+          .sort(
+            (a, b) =>
+              scoreArabicRelevance(b.title, qNorm, `${b.subtitle || ''} ${b.excerpt || ''}`) -
+              scoreArabicRelevance(a.title, qNorm, `${a.subtitle || ''} ${a.excerpt || ''}`)
+          ),
+        poets,
+        figures,
+        works,
         authors:
           authorsRes.status === 'fulfilled' && !authorsRes.value.error
             ? ((authorsRes.value.data ?? []) as Author[])
@@ -1048,12 +1222,7 @@ export async function searchAll(
           categoriesRes.status === 'fulfilled' && !categoriesRes.value.error
             ? ((categoriesRes.value.data ?? []) as Category[])
             : [],
-        episodes:
-          episodesRes.status === 'fulfilled' && !episodesRes.value.error
-            ? ((episodesRes.value.data ?? []) as PodcastEpisode[]).filter(
-                (ep) => ep.show?.slug !== AUDIO_WORKS_SHOW_SLUG
-              )
-            : [],
+        episodes: [],
         videos:
           videosRes.status === 'fulfilled' && !videosRes.value.error
             ? ((videosRes.value.data ?? []) as VideoItem[])

@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckSquare, RefreshCw, Send, Square, X } from 'lucide-react';
+import { CheckSquare, RefreshCw, Send, Square, Trash2, X } from 'lucide-react';
 import { AdminButton } from './ui/AdminUI';
 
 interface BulkActionBarProps {
@@ -7,30 +7,36 @@ interface BulkActionBarProps {
   visibleCount: number;
   draftsCount?: number;
   canPublish?: boolean;
+  canDelete?: boolean;
   onSelectAll: () => void;
   onSelectDrafts?: () => void;
   onClearSelection: () => void;
   onBulkPublish?: () => void;
   onBulkUpdate?: () => void;
+  onBulkDelete?: () => void;
   updateLabel?: string;
+  deleteLabel?: string;
   extraActions?: React.ReactNode;
 }
 
 /**
  * Unified iOS-styled bulk selection and action bar shared across:
- * Articles, Poems, Drafts, Poets, Figures, and Works.
+ * Articles, Poems, Drafts, Media, Poets, Figures, and Works.
  */
 export function BulkActionBar({
   selectedCount,
   visibleCount,
   draftsCount = 0,
   canPublish = true,
+  canDelete = true,
   onSelectAll,
   onSelectDrafts,
   onClearSelection,
   onBulkPublish,
   onBulkUpdate,
+  onBulkDelete,
   updateLabel = 'تحديث المحدد',
+  deleteLabel = 'حذف المحدد',
   extraActions,
 }: BulkActionBarProps) {
   const allSelected = visibleCount > 0 && selectedCount >= visibleCount;
@@ -87,6 +93,17 @@ export function BulkActionBar({
             onClick={onBulkPublish}
           >
             نشر المحدد ({selectedCount})
+          </AdminButton>
+        )}
+
+        {selectedCount > 0 && canDelete && onBulkDelete && (
+          <AdminButton
+            size="xs"
+            variant="danger"
+            icon={<Trash2 className="w-3.5 h-3.5" />}
+            onClick={onBulkDelete}
+          >
+            {deleteLabel} ({selectedCount})
           </AdminButton>
         )}
 

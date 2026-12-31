@@ -56,48 +56,22 @@ import {
   type PoetImportBatchLogEntry,
   type RightsStatus,
 } from '../../../src/lib/poetsConfig.ts';
-import { classifyNonPoetryContamination } from '../../../src/lib/factCheckAudit.ts';
-
-const PLACEHOLDER_POEM_TITLE_RE =
-  /^(بدون عنوان|عنوان غير محدد|غير محدد|غير معروف|مسودة جديدة|اختبار|تجربة|test|untitled|n\/a|unknown|placeholder)$/i;
-
-const UNATTRIBUTED_POET_RE =
-  /^(|شاعر غير محدد|غير محدد|غير معروف|مجهول|مجهول المؤلف|بدون مؤلف|unknown|anonymous)$/i;
+import { evaluatePoemImportGate } from '../../../src/lib/poemVerification.ts';
 
 function evaluatePoemImportCandidate(title: string, poetName: string, rawText: string): {
   blocked: boolean;
   reason: string | null;
 } {
-  const cleanTitle = title.trim();
-  const cleanPoet = poetName.trim();
-  if (!cleanTitle || !rawText.trim()) {
-    return { blocked: true, reason: 'العنوان أو نص القصيدة مفقود.' };
-  }
-  if (PLACEHOLDER_POEM_TITLE_RE.test(cleanTitle)) {
-    return { blocked: true, reason: 'عنوان مؤقت أو فارغ غير صالح للاستيراد في ديوان الشعر.' };
-  }
-  const contamination = classifyNonPoetryContamination(`${cleanTitle}\n${cleanPoet}`, rawText);
-  if (contamination) {
-    return { blocked: true, reason: `تم حجب الاستيراد: ${contamination.label}.` };
-  }
-  if (UNATTRIBUTED_POET_RE.test(cleanPoet)) {
-    return {
-      blocked: true,
-      reason: 'اسم الشاعر غير محدد أو مجهول — يجب تحديد النسبة التحريرية يدوياً قبل الاستيراد.',
-    };
-  }
-  const nonEmptyLines = rawText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const compactChars = rawText.replace(/\s+/g, '').length;
-  if (nonEmptyLines.length < 2 || compactChars < 24) {
-    return {
-      blocked: true,
-      reason: 'النص قصير جداً أو مقتطف من سطر واحد — يُمنع استيراده كقصيدة كاملة.',
-    };
-  }
-  return { blocked: false, reason: null };
+  const gate = evaluatePoemImportGate({
+    title,
+    poetName,
+    bodyText: rawText,
+    requireBody: true,
+  });
+  return {
+    blocked: !gate.allowed,
+    reason: gate.allowed ? null : gate.reasons.join(' · '),
+  };
 }
 
 function json(data: unknown, status = 200): Response {

@@ -114,26 +114,38 @@ export const NON_POETRY_CONTAMINATION_RULES: ReadonlyArray<{
   kind: 'unrelated' | 'book_or_study';
 }> = [
   {
+    code: 'dictionary_encyclopedia',
+    pattern: /(?:تاج العروس|لسان العرب|القاموس المحيط|المعجم الوسيط|مختار الصحاح|الصحاح في اللغة|مقاييس اللغة|معجم البلدان|معجم الأدباء|معجم المؤلفين|معجم الشعراء|الموسوعة العربية|دائرة المعارف|الموسوعة الحرة|موسوعة|قاموس|معجم|enc(?:y|i)clop(?:ae|e)dia|dictionary of|lexicon|catholic encyclopedia|britannica|wiktionary)/i,
+    label: 'معجم أو موسوعة أو دائرة معارف (وليس قصيدة أو ديواناً)',
+    kind: 'book_or_study',
+  },
+  {
+    code: 'multi_volume_book_part',
+    pattern: /(?:[/\\]\s*(?:الجزء|المجلد|القسم|الكتاب|باب|فصل|صفحة|ص\s*\d)|(?:^|\s)(?:الجزء|المجلد)\s+(?:الأول|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|الحادي|الثاني|\d+)|\bvol(?:ume)?\.?\s*\d+|\bpart\s+\d+\b|\bchapter\s+\d+\b)/i,
+    label: 'جزء أو مجلد من كتاب أو موسوعة متعددة الأجزاء (وليس قصيدة مفردة)',
+    kind: 'book_or_study',
+  },
+  {
     code: 'quran_tafsir_religious',
-    pattern: /(?:المصحف|تفسير القرآن|تفسير ابن كثير|صحيح البخاري|صحيح مسلم|سنن أبي داود|مسند أحمد|فقه السنة|كتاب الفقه|الحديث الشريف|أصول الفقه|أحكام التلاوة|القرآن الكريم)/i,
+    pattern: /(?:المصحف|تفسير القرآن|تفسير ابن كثير|تفسير الطبري|تفسير القرطبي|صحيح البخاري|صحيح مسلم|سنن أبي داود|سنن الترمذي|مسند أحمد|فقه السنة|كتاب الفقه|الحديث الشريف|أصول الفقه|أحكام التلاوة|القرآن الكريم|سورة\s+\S+)/i,
     label: 'مادة دينية غير شعرية (مصحف / قرآن وتفسير / حديث / فقه)',
     kind: 'unrelated',
   },
   {
     code: 'academic_thesis_study',
-    pattern: /(?:رسالة ماجستير|أطروحة دكتوراه|رسالة دكتوراه|دراسة نقدية|دراسة تحليلية|دراسة أسلوبية|بحث أكاديمي|بحث محكم|قراءة نقدية في شعر|توظيف .* في شعر|الصورة الفنية في شعر|master'?s thesis|ph\.?d\.? dissertation)/i,
+    pattern: /(?:رسالة ماجستير|أطروحة دكتوراه|رسالة دكتوراه|رسالة جامعية|دراسة نقدية|دراسة تحليلية|دراسة أسلوبية|دراسة في شعر|دراسة عن|بحث أكاديمي|بحث محكم|قراءة نقدية|قراءة في شعر|توظيف .* في شعر|الصورة الفنية في شعر|الصورة الشعرية في|البنية الفنية في|دلالات .* في شعر|master'?s thesis|ph\.?d\.? dissertation)/i,
     label: 'رسالة جامعية أو دراسة نقدية أو بحث عن الشاعر (وليس قصيدة/ديواناً)',
     kind: 'book_or_study',
   },
   {
     code: 'library_index_download',
-    pattern: /(?:فهرس المكتبة|فهرس المخطوطات|تحميل كتاب|نسخة pdf|ملف تحميل|فهرس عام|دليل المطبوعات|كشاف الدوريات|library catalog|download pdf)/i,
-    label: 'فهرس مكتبة أو ملف تحميل عام غير مناسب لقسم الشعر',
+    pattern: /(?:فهرس المكتبة|فهرس المخطوطات|تحميل كتاب|نسخة pdf|ملف pdf|\.pdf\b|ملف تحميل|فهرس عام|دليل المطبوعات|كشاف الدوريات|ببليوغرافيا|قائمة الكتب|library catalog|download pdf|full text pdf)/i,
+    label: 'فهرس مكتبة أو ملف PDF/تحميل عام غير مناسب لقسم الشعر',
     kind: 'unrelated',
   },
   {
     code: 'general_history_heritage',
-    pattern: /(?:تاريخ الطبري|تاريخ ابن خلدون|تاريخ بغداد|موسوعة التاريخ العام|مقدمة ابن خلدون|وفيات الأعيان|سير أعلام النبلاء|كتاب الأغاني للأصفهاني)/i,
+    pattern: /(?:تاريخ الطبري|تاريخ ابن خلدون|تاريخ بغداد|تاريخ دمشق|البداية والنهاية|موسوعة التاريخ العام|مقدمة ابن خلدون|وفيات الأعيان|سير أعلام النبلاء|الأعلام للزركلي|كتاب الأغاني للأصفهاني|صبح الأعشى|نهاية الأرب)/i,
     label: 'كتاب تاريخ عام أو تراث عام (ليس ديواناً ولا قصيدة)',
     kind: 'book_or_study',
   },
@@ -186,13 +198,155 @@ export function classifyNonPoetryContamination(
   title: string,
   body = ''
 ): { code: string; label: string; kind: 'unrelated' | 'book_or_study' } | null {
-  const combined = `${title}\n${body.slice(0, 600)}`;
+  const cleanTitle = (title || '').trim();
+  const sampleBody = (body || '').slice(0, 800);
+  // Check title first (strict — catches dictionary titles like «تاج العروس/الجزء التاسع» even with empty body)
   for (const rule of NON_POETRY_CONTAMINATION_RULES) {
-    if (rule.pattern.test(combined)) {
+    if (rule.pattern.test(cleanTitle)) {
       return { code: rule.code, label: rule.label, kind: rule.kind };
     }
   }
+  if (sampleBody) {
+    for (const rule of NON_POETRY_CONTAMINATION_RULES) {
+      if (rule.code === 'multi_volume_book_part') continue; // avoid false positives on verse text mentioning «الجزء»
+      if (rule.pattern.test(sampleBody)) {
+        return { code: rule.code, label: rule.label, kind: rule.kind };
+      }
+    }
+  }
   return null;
+}
+
+export type ImportedContentType =
+  | 'poem'
+  | 'diwan'
+  | 'book'
+  | 'novel'
+  | 'short_story'
+  | 'play'
+  | 'study'
+  | 'thesis'
+  | 'history'
+  | 'dictionary_encyclopedia'
+  | 'pdf_document'
+  | 'article_about'
+  | 'unknown';
+
+export const IMPORTED_CONTENT_TYPE_LABELS: Record<ImportedContentType, string> = {
+  poem: 'قصيدة',
+  diwan: 'ديوان شعري',
+  book: 'كتاب',
+  novel: 'رواية',
+  short_story: 'قصة قصيرة',
+  play: 'مسرحية',
+  study: 'دراسة نقدية',
+  thesis: 'رسالة جامعية / بحث أكاديمي',
+  history: 'كتاب تاريخ أو تراث',
+  dictionary_encyclopedia: 'معجم أو موسوعة',
+  pdf_document: 'ملف PDF أو مستند',
+  article_about: 'مقال يتناول شاعراً/شخصية',
+  unknown: 'نوع غير متحقق',
+};
+
+/**
+ * Classifies an imported title/snippet into its true canonical material type
+ * so books, dictionaries, theses, PDFs, and studies are NEVER mistaken for poems.
+ */
+export function classifyImportedContentType(
+  title: string,
+  meta = '',
+  ownerName = ''
+): ImportedContentType {
+  const t = (title || '').trim();
+  const combined = `${t} ${meta || ''}`.trim();
+  if (/\.pdf\b|ملف\s*pdf|نسخة\s*pdf|download pdf|فهرس المكتبة|فهرس المخطوطات/i.test(combined)) {
+    return 'pdf_document';
+  }
+  if (/(?:تاج العروس|لسان العرب|القاموس المحيط|المعجم الوسيط|مختار الصحاح|الصحاح|مقاييس اللغة|معجم|قاموس|موسوعة|دائرة المعارف|encyclop(?:ae|e)dia|dictionary|lexicon)/i.test(t)) {
+    return 'dictionary_encyclopedia';
+  }
+  if (/(?:رسالة ماجستير|أطروحة دكتوراه|رسالة دكتوراه|رسالة جامعية|بحث أكاديمي|master'?s thesis|dissertation)/i.test(combined)) {
+    return 'thesis';
+  }
+  if (/(?:دراسة نقدية|دراسة تحليلية|دراسة أسلوبية|قراءة نقدية|الصورة الفنية في شعر|الصورة الشعرية في|دراسة في شعر|دراسة عن)/i.test(combined)) {
+    return 'study';
+  }
+  if (/(?:تاريخ الطبري|تاريخ ابن خلدون|تاريخ بغداد|تاريخ دمشق|البداية والنهاية|وفيات الأعيان|سير أعلام النبلاء|الأعلام للزركلي|تاريخ عام)/i.test(t)) {
+    return 'history';
+  }
+  if (/(?:مسرحية|أوبريت|\bplay\b|\bdrama\b)/i.test(t)) {
+    return 'play';
+  }
+  if (/(?:رواية|\bnovel\b)/i.test(t)) {
+    return 'novel';
+  }
+  if (/(?:قصة قصيرة|مجموعة قصصية|قصص قصيرة|\bshort story\b|\bshort stories\b)/i.test(t)) {
+    return 'short_story';
+  }
+  if (/(?:^|\s)(?:ديوان|دواوين|الأعمال الشعرية الكاملة|مجموعة شعرية|\bdiwan\b|\bcollected poems\b)/i.test(t)) {
+    return 'diwan';
+  }
+  if (
+    ownerName &&
+    /(?:حياة|سيرة|شعر\s|أدب\s|دراسة حول|حوار مع|مقال عن|قراءة في)/.test(t) &&
+    t.includes(ownerName.split(' ').slice(-1)[0] || ownerName)
+  ) {
+    return 'article_about';
+  }
+  if (/(?:[/\\]\s*(?:الجزء|المجلد|القسم|الكتاب)|الجزء\s+(?:الأول|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d+)|المجلد\s+\d+|كتاب\s+)/i.test(t)) {
+    return 'book';
+  }
+  if (/(?:قصيدة|\bpoem\b|\bode\b|\bsonnet\b|\belegy\b)/i.test(t)) {
+    return 'poem';
+  }
+  return 'unknown';
+}
+
+/**
+ * Checks whether retrieved text genuinely resembles poetry (short balanced lines / verses)
+ * rather than encyclopedia prose, dictionary entries, footnotes, or scanned tables.
+ */
+export function isLikelyArabicVerseText(rawText: string): { ok: boolean; reason: string | null } {
+  const lines = (rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const compactChars = (rawText || '').replace(/\s+/g, '').length;
+
+  if (lines.length < 2 || compactChars < 24) {
+    return {
+      ok: false,
+      reason: 'النص قصير جداً أو مقتطف من سطر واحد — يُمنع تسجيله كقصيدة مكتملة.',
+    };
+  }
+
+  // Reject dense prose paragraphs (average line length > 155 chars or single giant block)
+  const totalLen = lines.reduce((sum, l) => sum + l.length, 0);
+  const avgLen = totalLen / lines.length;
+  const maxLen = Math.max(...lines.map((l) => l.length));
+  if (avgLen > 155 || (lines.length <= 4 && maxLen > 320)) {
+    return {
+      ok: false,
+      reason: 'بنية النص نثرية طويلة (مقال/معجم/دراسة) وليست أبياتاً أو أسطراً شعرية.',
+    };
+  }
+
+  // Reject encyclopedia/dictionary markers such as ISBN, «المجلد», excessive bracketed citations
+  const citationMatches = (rawText.match(/\[\d{1,3}\]/g) || []).length;
+  if (citationMatches >= 4) {
+    return {
+      ok: false,
+      reason: 'النص يحتوي هوامش ومراجع موسوعية متكررة ولا يطابق بنية قصيدة.',
+    };
+  }
+  if (/\bISBN\b|ردمك|دار النشر|الطبعة الأولى|حقوق الطبع محفوظة|رقم الإيداع/i.test(rawText)) {
+    return {
+      ok: false,
+      reason: 'النص يحتوي بيانات نشر كتاب (ردمك / دار نشر / طبعة) وليس نص قصيدة.',
+    };
+  }
+
+  return { ok: true, reason: null };
 }
 
 const NON_POET_ROLE_RE =

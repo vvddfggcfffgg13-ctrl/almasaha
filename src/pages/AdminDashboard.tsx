@@ -170,6 +170,7 @@ import { BatchEnrichmentPanel } from '../components/admin/BatchEnrichmentPanel';
 import { FactCheckAuditCenter } from '../components/admin/FactCheckAuditCenter';
 import { DraftsResetManager } from '../components/admin/DraftsResetManager';
 import { BulkActionBar } from '../components/admin/BulkActionBar';
+import { BulkDeleteConfirmModal } from '../components/admin/BulkDeleteConfirmModal';
 import { BulkPublishModal } from '../components/admin/BulkPublishModal';
 import { evaluateArticleEligibility } from '../lib/publishEligibility';
 import { fetchStaffPoets } from '../services/poetsService';
@@ -509,6 +510,9 @@ export function AdminDashboard() {
   const [encyclopediaPoets, setEncyclopediaPoets] = useState<PoetRecord[]>([]);
   const [selectedContentIds, setSelectedContentIds] = useState<Set<string>>(new Set());
   const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [selectedMediaIds, setSelectedMediaIds] = useState<Set<string>>(new Set());
+  const [bulkMediaDeleteOpen, setBulkMediaDeleteOpen] = useState(false);
   const [draftsResetOpen, setDraftsResetOpen] = useState(false);
 
   const toggleSelectedContent = (id: string) => {
@@ -2537,6 +2541,8 @@ export function AdminDashboard() {
                       }
                       onClearSelection={() => setSelectedContentIds(new Set())}
                       onBulkPublish={() => setBulkPublishOpen(true)}
+                      onBulkDelete={() => setBulkDeleteOpen(true)}
+                      deleteLabel="نقل للسلة"
                     />
                   )}
                   <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
@@ -2692,6 +2698,8 @@ export function AdminDashboard() {
                       }
                       onClearSelection={() => setSelectedContentIds(new Set())}
                       onBulkPublish={() => setBulkPublishOpen(true)}
+                      onBulkDelete={() => setBulkDeleteOpen(true)}
+                      deleteLabel="نقل للسلة"
                     />
                   )}
                   <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
@@ -3271,6 +3279,8 @@ export function AdminDashboard() {
                       }
                       onClearSelection={() => setSelectedContentIds(new Set())}
                       onBulkPublish={() => setBulkPublishOpen(true)}
+                      onBulkDelete={() => setBulkDeleteOpen(true)}
+                      deleteLabel="نقل للسلة"
                     />
                   )}
                   <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
@@ -3951,55 +3961,92 @@ export function AdminDashboard() {
                   description="ارفع الصور والأغلفة والملفات الصوتية إلى حاويات Supabase Storage لاستخدامها داخل المقالات."
                 />
               ) : (
-                <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4">
-                  {media.map((m) => (
-                    <AdminSurface key={m.id} padding="sm" className="space-y-2.5 flex flex-col">
-                      {m.mime_type.startsWith('image/') && m.public_url && (
-                        <img
-                          src={m.public_url}
-                          alt={m.file_name}
-                          referrerPolicy="no-referrer"
-                          className="w-full aspect-[4/3] object-cover rounded-xl bg-surface-subtle ring-1 ring-[var(--admin-glass-border)]"
-                        />
-                      )}
-                      <p className="text-xs font-semibold text-ink truncate">{m.file_name}</p>
-                      <div className="flex items-center justify-between text-[11px] text-ink-muted mt-auto pt-1">
-                        <span className="truncate">{m.bucket}</span>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {m.public_url && (
-                            <AdminIconButton
-                              label="نسخ الرابط"
-                              size="sm"
-                              variant="accent"
-                              onClick={() => handleCopyUrl(m.public_url!)}
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </AdminIconButton>
+                <div className="space-y-4">
+                  <BulkActionBar
+                    selectedCount={media.filter((m) => selectedMediaIds.has(m.id)).length}
+                    visibleCount={media.length}
+                    canPublish={false}
+                    onSelectAll={() => setSelectedMediaIds(new Set(media.map((m) => m.id)))}
+                    onClearSelection={() => setSelectedMediaIds(new Set())}
+                    onBulkDelete={() => setBulkMediaDeleteOpen(true)}
+                    deleteLabel="حذف المحدد"
+                  />
+                  <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4">
+                    {media.map((m) => {
+                      const isSelected = selectedMediaIds.has(m.id);
+                      return (
+                        <AdminSurface
+                          key={m.id}
+                          padding="sm"
+                          className={`space-y-2.5 flex flex-col transition-colors ${
+                            isSelected ? 'ring-2 ring-[var(--brand-accent)] bg-[var(--brand-accent-soft)]/30' : ''
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-ink-muted cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() =>
+                                  setSelectedMediaIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(m.id)) next.delete(m.id);
+                                    else next.add(m.id);
+                                    return next;
+                                  })
+                                }
+                                className="w-4 h-4 accent-[var(--brand-accent)] cursor-pointer"
+                                aria-label={`تحديد ${m.file_name}`}
+                              />
+                              <span>تحديد</span>
+                            </label>
+                            <span className="text-[10px] text-ink-muted truncate">{m.bucket}</span>
+                          </div>
+                          {m.mime_type.startsWith('image/') && m.public_url && (
+                            <img
+                              src={m.public_url}
+                              alt={m.file_name}
+                              referrerPolicy="no-referrer"
+                              className="w-full aspect-[4/3] object-cover rounded-xl bg-surface-subtle ring-1 ring-[var(--admin-glass-border)]"
+                            />
                           )}
-                          <AdminIconButton
-                            label="حذف"
-                            size="sm"
-                            variant="danger"
-                            onClick={() =>
-                              setConfirmState({
-                                title: 'حذف الملف من التخزين؟',
-                                description: `سيتم حذف «${m.file_name}» نهائياً من Supabase Storage.`,
-                                confirmLabel: 'حذف الملف',
-                                destructive: true,
-                                onConfirm: async () => {
-                                  await deleteMediaAsset(m, user.id);
-                                  toast('تم حذف الملف.', 'success');
-                                  await loadData();
-                                },
-                              })
-                            }
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </AdminIconButton>
-                        </div>
-                      </div>
-                    </AdminSurface>
-                  ))}
+                          <p className="text-xs font-semibold text-ink truncate">{m.file_name}</p>
+                          <div className="flex items-center justify-end gap-1 mt-auto pt-1">
+                            {m.public_url && (
+                              <AdminIconButton
+                                label="نسخ الرابط"
+                                size="sm"
+                                variant="accent"
+                                onClick={() => handleCopyUrl(m.public_url!)}
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </AdminIconButton>
+                            )}
+                            <AdminIconButton
+                              label="حذف"
+                              size="sm"
+                              variant="danger"
+                              onClick={() =>
+                                setConfirmState({
+                                  title: 'حذف الملف من التخزين؟',
+                                  description: `سيتم حذف «${m.file_name}» نهائياً من Supabase Storage بعد التأكد من عدم ارتباطه بأي مقال أو شاعر أو شخصية أو فيديو.`,
+                                  confirmLabel: 'حذف الملف',
+                                  destructive: true,
+                                  onConfirm: async () => {
+                                    await deleteMediaAsset(m, user.id);
+                                    toast('تم حذف الملف.', 'success');
+                                    await loadData();
+                                  },
+                                })
+                              }
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </AdminIconButton>
+                          </div>
+                        </AdminSurface>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
@@ -4474,6 +4521,93 @@ export function AdminDashboard() {
           setSelectedContentIds(new Set());
           await loadData();
           return { published, failed, errors };
+        }}
+      />
+
+      <BulkDeleteConfirmModal
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title={
+          effectiveTab === 'poems'
+            ? 'نقل القصائد المحددة إلى سلة المحذوفات'
+            : effectiveTab === 'drafts'
+            ? draftKindTab === 'poems'
+              ? 'نقل مسودات القصائد المحددة إلى سلة المحذوفات'
+              : 'نقل مسودات المقالات المحددة إلى سلة المحذوفات'
+            : 'نقل المقالات المحددة إلى سلة المحذوفات'
+        }
+        description="تُحفظ العناصر المنقولة في سلة المحذوفات (الأرشيف) مع تسجيل العملية في سجل التدقيق، ويمكن استعادتها لاحقاً."
+        mode="archive"
+        items={articles
+          .filter((a) => selectedContentIds.has(a.id))
+          .map((a) => ({
+            id: a.id,
+            label: a.title,
+            meta: statusLabel(a.status),
+          }))}
+        onConfirmDelete={async (ids, onProgress) => {
+          let succeeded = 0;
+          let failed = 0;
+          const errors: string[] = [];
+          for (let i = 0; i < ids.length; i++) {
+            const id = ids[i];
+            const art = articles.find((a) => a.id === id);
+            if (!art) {
+              onProgress(i + 1, ids.length);
+              continue;
+            }
+            try {
+              await updateArticleStatus(art, 'archived', user.id);
+              succeeded++;
+            } catch (err) {
+              failed++;
+              errors.push(`${art.title}: ${err instanceof Error ? err.message : 'تعذّر النقل للأرشيف.'}`);
+            }
+            onProgress(i + 1, ids.length);
+          }
+          setSelectedContentIds(new Set());
+          await loadData();
+          return { succeeded, failed, errors };
+        }}
+      />
+
+      <BulkDeleteConfirmModal
+        open={bulkMediaDeleteOpen}
+        onClose={() => setBulkMediaDeleteOpen(false)}
+        title="حذف الملفات المحددة من مكتبة الوسائط"
+        description="سيتم فحص كل ملف قبل حذفه؛ أي ملف مستخدم في مقال أو قصيدة أو شاعر أو شخصية أو فيديو سيُحتفظ به تلقائياً ولن يُحذف."
+        mode="permanent"
+        requirePhrase="حذف"
+        items={media
+          .filter((m) => selectedMediaIds.has(m.id))
+          .map((m) => ({
+            id: m.id,
+            label: m.file_name,
+            meta: m.bucket,
+          }))}
+        onConfirmDelete={async (ids, onProgress) => {
+          let succeeded = 0;
+          let failed = 0;
+          const errors: string[] = [];
+          for (let i = 0; i < ids.length; i++) {
+            const id = ids[i];
+            const asset = media.find((m) => m.id === id);
+            if (!asset) {
+              onProgress(i + 1, ids.length);
+              continue;
+            }
+            try {
+              await deleteMediaAsset(asset, user.id);
+              succeeded++;
+            } catch (err) {
+              failed++;
+              errors.push(err instanceof Error ? err.message : `تعذّر حذف «${asset.file_name}».`);
+            }
+            onProgress(i + 1, ids.length);
+          }
+          setSelectedMediaIds(new Set());
+          await loadData();
+          return { succeeded, failed, errors };
         }}
       />
 

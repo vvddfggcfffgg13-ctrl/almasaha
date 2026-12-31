@@ -28,7 +28,7 @@ import {
   RIGHTS_STATUS_META,
   type PoemImportBatch,
 } from '../../lib/poetsConfig';
-import { classifyNonPoetryContamination } from '../../lib/factCheckAudit';
+import { evaluatePoemImportGate } from '../../lib/poemVerification';
 import {
   createPoemBatch,
   fetchPoemBatches,
@@ -37,40 +37,20 @@ import {
   type AldiwanProbeStatus,
 } from '../../services/poetsService';
 
-const PLACEHOLDER_TITLE_RE =
-  /^(بدون عنوان|عنوان غير محدد|غير محدد|غير معروف|مسودة جديدة|اختبار|تجربة|test|untitled|n\/a|unknown|placeholder)$/i;
-
-const UNATTRIBUTED_POET_RE =
-  /^(|شاعر غير محدد|غير محدد|غير معروف|مجهول|مجهول المؤلف|بدون مؤلف|unknown|anonymous)$/i;
-
 function evaluateCandidateGuard(title: string, poetName: string, rawText: string): {
   blocked: boolean;
   reason: string | null;
 } {
-  const cleanTitle = title.trim();
-  const cleanPoet = poetName.trim();
-  if (!cleanTitle || !rawText.trim()) {
-    return { blocked: true, reason: 'العنوان أو نص القصيدة مفقود.' };
-  }
-  if (PLACEHOLDER_TITLE_RE.test(cleanTitle)) {
-    return { blocked: true, reason: 'عنوان مؤقت أو فارغ غير صالح للاستيراد في ديوان الشعر.' };
-  }
-  const contamination = classifyNonPoetryContamination(`${cleanTitle}\n${cleanPoet}`, rawText);
-  if (contamination) {
-    return { blocked: true, reason: `محجوب: ${contamination.label}` };
-  }
-  if (UNATTRIBUTED_POET_RE.test(cleanPoet)) {
-    return { blocked: true, reason: 'يجب تحديد اسم الشاعر (يُمنع الاستيراد باسم «شاعر غير محدد» أو مجهول).' };
-  }
-  const nonEmptyLines = rawText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const compactChars = rawText.replace(/\s+/g, '').length;
-  if (nonEmptyLines.length < 2 || compactChars < 24) {
-    return { blocked: true, reason: 'النص قصير جداً أو مقتطف من سطر واحد — لا يُقبل كقصيدة كاملة.' };
-  }
-  return { blocked: false, reason: null };
+  const gate = evaluatePoemImportGate({
+    title,
+    poetName,
+    bodyText: rawText,
+    requireBody: true,
+  });
+  return {
+    blocked: !gate.allowed,
+    reason: gate.allowed ? null : gate.reasons.join(' · '),
+  };
 }
 
 interface PoemCandidateRow {

@@ -19,6 +19,7 @@ import {
 } from '../../services/encyclopediaService';
 import { evaluateWorkEligibility } from '../../lib/publishEligibility';
 import { BulkActionBar } from './BulkActionBar';
+import { BulkDeleteConfirmModal } from './BulkDeleteConfirmModal';
 import { BulkPublishModal } from './BulkPublishModal';
 import {
   AdminButton,
@@ -70,6 +71,7 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
   // Bulk selection & manual publish modal
   const [selectedWorkIds, setSelectedWorkIds] = useState<Set<string>>(new Set());
   const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   const selectedOwner = owners.find((o) => o.id === selectedOwnerId) || null;
 
@@ -379,6 +381,7 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
           }
           onClearSelection={() => setSelectedWorkIds(new Set())}
           onBulkPublish={() => setBulkPublishOpen(true)}
+          onBulkDelete={() => setBulkDeleteOpen(true)}
         />
       )}
 
@@ -476,6 +479,41 @@ export function WorksManagerPanel({ ownerType, owners }: WorksManagerPanelProps)
           setSelectedWorkIds(new Set());
           await loadWorks(selectedOwnerId || undefined);
           return { published, failed, errors };
+        }}
+      />
+
+      <BulkDeleteConfirmModal
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title={ownerType === 'poet' ? 'حذف الدواوين والأعمال المحددة' : 'حذف الأعمال والمؤلفات المحددة'}
+        description="سيتم حذف السجلات المحددة من سجل الأعمال نهائياً."
+        mode="permanent"
+        requirePhrase="حذف"
+        items={works
+          .filter((w) => selectedWorkIds.has(w.id))
+          .map((w) => ({
+            id: w.id,
+            label: w.title,
+            meta: getWorkTypeLabel(w.work_type),
+          }))}
+        onConfirmDelete={async (ids, onProgress) => {
+          let succeeded = 0;
+          let failed = 0;
+          const errors: string[] = [];
+          for (let i = 0; i < ids.length; i++) {
+            const id = ids[i];
+            const work = works.find((w) => w.id === id);
+            const res = await deleteOwnerWork(ownerType, id);
+            if (res.ok) succeeded++;
+            else {
+              failed++;
+              errors.push(`${work?.title || id}: ${res.error || 'تعذّر الحذف.'}`);
+            }
+            onProgress(i + 1, ids.length);
+          }
+          setSelectedWorkIds(new Set());
+          await loadWorks(selectedOwnerId || undefined);
+          return { succeeded, failed, errors };
         }}
       />
     </div>

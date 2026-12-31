@@ -9,7 +9,7 @@
  */
 
 import { normalizeEncyclopediaKey, type EncyclopediaWorkRecord } from './encyclopediaConfig.ts';
-import { arePoemTextsDuplicate } from './poemVerification.ts';
+import { arePoemTextsDuplicate, evaluatePoemImportGate } from './poemVerification.ts';
 import { resolvePoemPoetName } from './poetryConfig.ts';
 import type { FigureRecord } from './figuresConfig.ts';
 import type { PoetRecord } from './poetsConfig.ts';
@@ -68,6 +68,18 @@ export function evaluateArticleEligibility(
     }
     if (body.length < 25) {
       blockers.push('النص الشعري فارغ أو غير مكتمل.');
+    }
+    const gate = evaluatePoemImportGate({
+      title: article.title || '',
+      poetName: poetName || '',
+      bodyText: body,
+      metaText: `${article.subtitle || ''} ${article.excerpt || ''}`,
+      requireBody: false,
+    });
+    if (!gate.allowed) {
+      for (const r of gate.reasons) {
+        if (!blockers.includes(r)) blockers.push(r);
+      }
     }
     const rights = (article as unknown as { rights_status?: string }).rights_status;
     if (isRestrictedRights(rights)) {

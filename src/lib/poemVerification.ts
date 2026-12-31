@@ -11,6 +11,13 @@
  */
 
 import { normalizeEncyclopediaKey } from './encyclopediaConfig.ts';
+import {
+  classifyImportedContentType,
+  classifyNonPoetryContamination,
+  IMPORTED_CONTENT_TYPE_LABELS,
+  isLikelyArabicVerseText,
+  type ImportedContentType,
+} from './factCheckAudit.ts';
 
 export type AttributionConfidence = 'high' | 'medium' | 'low';
 
@@ -139,6 +146,7 @@ export function verifyPoemAttribution(params: {
   fullText?: string | null;
   hasFullText: boolean;
   rightsStatus?: string;
+  requireExplicitAuthorMatch?: boolean;
 }): PoemAttributionResult {
   const reasons: string[] = [];
   const aliases = [params.englishName || '', ...(params.aliases || [])].filter(Boolean);
@@ -146,47 +154,59 @@ export function verifyPoemAttribution(params: {
   if (!params.title || params.title.trim().length < 2) {
     reasons.push('عنوان القصيدة غير مكتمل.');
   }
-  if (!params.poetName || params.poetName.trim().length < 2 || params.poetName === 'غير محدد') {
+  if (!params.poetName || params.poetName.trim().length < 2 || params.poetName === 'غير محدد' || params.poetName === 'شاعر غير محدد') {
     reasons.push('اسم الشاعر الحقيقي غير محدد.');
+  }
+
+  // Contamination & content-type check (rejects dictionaries like «تاج العروس/الجزء التاسع», studies, PDFs)
+  const contamination = classifyNonPoetryContamination(params.title || '', params.fullText || params.sourceSnippet || '');
+  if (contamination) {
+    reasons.push(`محتوى غير شعري: ${contamination.label}`);
   }
 
   let authorMatched = false;
   let attributionMismatch = false;
 
-  if (params.sourceAuthor && params.poetName && params.poetName !== 'غير محدد') {
+  if (params.sourceAuthor && params.poetName && params.poetName !== 'غير محدد' && params.poetName !== 'شاعر غير محدد') {
     if (authorNamesMatch(params.poetName, params.sourceAuthor, aliases)) {
       authorMatched = true;
     } else {
       attributionMismatch = true;
       reasons.push(`اسم الشاعر في المصدر («${params.sourceAuthor}») لا يطابق الشاعر المحدد («${params.poetName}»).`);
     }
-  } else if (params.poetName && params.poetName !== 'غير محدد') {
-    const context = [params.sourceTitle || '', params.sourceSnippet || '', (params.fullText || '').slice(0, 600)].join(' ');
-    if (authorNamesMatch(params.poetName, context, aliases)) {
+  } else if (params.poetName && params.poetName !== 'غير محدد' && params.poetName !== 'شاعر غير محدد') {
+    // STRICT: Never treat a casual mention inside a book/dictionary body as proof of authorship!
+    // Require the author's name explicitly in the source title (when no structured sourceAuthor field exists).
+    if (!params.requireExplicitAuthorMatch && authorNamesMatch(params.poetName, params.sourceTitle || '', aliases)) {
       authorMatched = true;
     } else {
-      reasons.push('لم يظهر اسم الشاعر بوضوح داخل عنوان المصدر أو نص القصيدة للتحقق من النسبة.');
+      reasons.push('لا يوجد دليل موثّق على نسبة القصيدة للشاعر (وجود الاسم عرضاً في النص لا يكفي).');
     }
   }
 
-  if (!params.hasFullText || !params.fullText || params.fullText.trim().length < 30) {
-    reasons.push('لا يتوفر نص كامل موثّق قانونياً — تُحفظ للمراجعة دون اختلاق أبيات.');
+  if (!params.hasFullText || !params.fullText || params.fullText.trim().length < 24) {
+    reasons.push('لا يتوفر نص شعري كامل موثّق — تُرفض من قسم القصائد المكتملة.');
+  } else {
+    const verseCheck = isLikelyArabicVerseText(params.fullText);
+    if (!verseCheck.ok && verseCheck.reason) {
+      reasons.push(verseCheck.reason);
+    }
   }
 
-  if (params.rightsStatus === 'copyrighted' || params.rightsStatus === 'restricted') {
+  if (params.rightsStatus === 'copyrighted' || params.rightsStatus === 'restricted' || params.rightsStatus === 'permission_required') {
     reasons.push('حالة حقوق النشر مقيدة — يتطلب مراجعة قانونية قبل النشر.');
   }
 
   let confidence: AttributionConfidence = 'low';
-  if (!attributionMismatch && authorMatched && params.hasFullText && reasons.length === 0) {
+  if (!contamination && !attributionMismatch && authorMatched && params.hasFullText && reasons.length === 0) {
     confidence = 'high';
-  } else if (!attributionMismatch && (authorMatched || params.hasFullText)) {
+  } else if (!contamination && !attributionMismatch && authorMatched && params.hasFullText) {
     confidence = 'medium';
   }
 
-  const verified = confidence === 'high' && !attributionMismatch;
-  const suggestedStatus: 'draft' | 'in_review' =
-    verified || (confidence === 'medium' && params.hasFullText && !attributionMismatch) ? 'draft' : 'in_review';
+  const verified = confidence === 'high' && !attributionMismatch && !contamination;
+  // Never promote unverified, contaminated, or incomplete items to `draft`
+  const suggestedStatus: 'draft' | 'in_review' = verified ? 'draft' : 'in_review';
 
   return {
     verified,
@@ -194,6 +214,76 @@ export function verifyPoemAttribution(params: {
     attributionMismatch,
     reasons,
     suggestedStatus,
+  };
+}
+
+export interface PoemImportGateResult {
+  allowed: boolean;
+  detectedType: ImportedContentType;
+  detectedTypeLabel: string;
+  reasons: string[];
+}
+
+const PLACEHOLDER_POEM_TITLE_RE =
+  /^(بدون عنوان|عنوان غير محدد|غير محدد|غير معروف|مسودة جديدة|اختبار|تجربة|test|untitled|n\/a|unknown|placeholder)$/i;
+
+const UNATTRIBUTED_POET_RE =
+  /^(|شاعر غير محدد|غير محدد|غير معروف|مجهول|مجهول المؤلف|بدون مؤلف|unknown|anonymous)$/i;
+
+/**
+ * Single authoritative Zero-Mixing Gate for ALL poem imports (manual, JSON batch,
+ * multi-source discovery, and autonomous runner).
+ * Rejects dictionaries, encyclopedias, multi-volume books, PDFs, studies, theses,
+ * unattributed items, placeholder titles, and non-verse prose/fragments.
+ */
+export function evaluatePoemImportGate(params: {
+  title: string;
+  poetName: string;
+  bodyText: string;
+  metaText?: string;
+  requireBody?: boolean;
+}): PoemImportGateResult {
+  const cleanTitle = (params.title || '').trim();
+  const cleanPoet = (params.poetName || '').trim();
+  const cleanBody = (params.bodyText || '').trim();
+  const requireBody = params.requireBody !== false;
+  const reasons: string[] = [];
+
+  const detectedType = classifyImportedContentType(cleanTitle, params.metaText || '', cleanPoet);
+  const detectedTypeLabel = IMPORTED_CONTENT_TYPE_LABELS[detectedType];
+
+  if (!cleanTitle || cleanTitle.length < 2) {
+    reasons.push('عنوان القصيدة مفقود أو قصير جداً.');
+  } else if (PLACEHOLDER_POEM_TITLE_RE.test(cleanTitle)) {
+    reasons.push('عنوان مؤقت أو فارغ غير صالح للاستيراد في ديوان الشعر.');
+  }
+
+  if (UNATTRIBUTED_POET_RE.test(cleanPoet)) {
+    reasons.push('اسم الشاعر غير محدد أو مجهول — يجب إثبات النسبة التحريرية قبل الاستيراد.');
+  }
+
+  // Hard-reject any non-poem content type (diwans/books/novels/studies/theses/dictionaries/PDFs/history)
+  if (detectedType !== 'poem' && detectedType !== 'unknown') {
+    reasons.push(`تم التصنيف كمادة غير مفردة للقصائد (${detectedTypeLabel}) — يُمنع إدخالها في قسم القصائد.`);
+  }
+
+  const contamination = classifyNonPoetryContamination(`${cleanTitle}\n${cleanPoet}`, cleanBody || params.metaText || '');
+  if (contamination) {
+    reasons.push(`تم الحجب: ${contamination.label}`);
+  }
+
+  if (requireBody) {
+    const verseCheck = isLikelyArabicVerseText(cleanBody);
+    if (!verseCheck.ok && verseCheck.reason) {
+      reasons.push(verseCheck.reason);
+    }
+  }
+
+  return {
+    allowed: reasons.length === 0,
+    detectedType,
+    detectedTypeLabel,
+    reasons,
   };
 }
 

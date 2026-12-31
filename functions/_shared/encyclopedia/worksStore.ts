@@ -28,7 +28,7 @@ import {
   type WorkType,
 } from '../../../src/lib/encyclopediaConfig.ts';
 import { inferOriginScope, type FigureRecord } from '../../../src/lib/figuresConfig.ts';
-import { arePoemTextsDuplicate } from '../../../src/lib/poemVerification.ts';
+import { arePoemTextsDuplicate, evaluatePoemImportGate } from '../../../src/lib/poemVerification.ts';
 import { slugifyPoetName, type PoetRecord, type PoetStatus, type RightsStatus } from '../../../src/lib/poetsConfig.ts';
 import { listStaffPoets } from '../poets/store.ts';
 import { listStaffFigures } from './store.ts';
@@ -405,6 +405,29 @@ export async function importDiscoveredPoemToArticles(
   const title = (c.title || '').trim();
   const poetId = (input.poetId || '').trim();
   if (!title || !poetId) return { ok: false, statusCode: 400, error: 'عنوان القصيدة ومعرّف الشاعر مطلوبان.' };
+
+  // HARD ZERO-MIXING GATE: never insert dictionaries, books, studies, PDFs, or unverified textless hits as poems
+  if (c.attributionMismatch) {
+    return {
+      ok: false,
+      statusCode: 422,
+      error: 'رُفض الاستيراد: اسم الشاعر في المصدر لا يطابق الشاعر المحدد.',
+    };
+  }
+  const gate = evaluatePoemImportGate({
+    title,
+    poetName: input.poetName || c.poetName || '',
+    bodyText: c.fullText || '',
+    metaText: c.excerpt || '',
+    requireBody: true,
+  });
+  if (!gate.allowed) {
+    return {
+      ok: false,
+      statusCode: 422,
+      error: `رُفض الاستيراد لمنع خلط المحتوى: ${gate.reasons.join(' · ')}`,
+    };
+  }
 
   const normalizedTitle = normalizeEncyclopediaKey(title);
   const headers = buildHeaders(env, vaultAuth);

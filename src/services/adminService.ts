@@ -1607,8 +1607,106 @@ export async function fetchMediaLibrary(): Promise<MediaAsset[]> {
   return (data ?? []) as MediaAsset[];
 }
 
+function escapePostgrestLikeValue(input: string): string {
+  return input.replace(/[%_,()"'\\]/g, (ch) => `\\${ch}`);
+}
+
+export async function findMediaAssetReferences(asset: MediaAsset): Promise<string[]> {
+  const url = (asset.public_url || '').trim();
+  if (!url) return [];
+  const client = requireSupabase();
+  const refs: string[] = [];
+
+  // 1) Articles cover image or embedded in body_text
+  const { data: artCovers, error: artCoverErr } = await client
+    .from('articles')
+    .select('id, title')
+    .eq('cover_image_url', url)
+    .limit(5);
+  if (artCoverErr) {
+    throw new Error(`تعذّر التحقق من ارتباط الملف بالمقالات: ${artCoverErr.message}`);
+  }
+  for (const row of artCovers ?? []) {
+    refs.push(`مقال/قصيدة (غلاف): ${row.title}`);
+  }
+
+  const safePattern = `%${escapePostgrestLikeValue(url)}%`;
+  const { data: artBodies, error: artBodyErr } = await client
+    .from('articles')
+    .select('id, title')
+    .ilike('body_text', safePattern)
+    .limit(5);
+  if (artBodyErr) {
+    throw new Error(`تعذّر التحقق من ارتباط الملف بنصوص المقالات: ${artBodyErr.message}`);
+  }
+  for (const row of artBodies ?? []) {
+    const label = `مقال/قصيدة (داخل النص): ${row.title}`;
+    if (!refs.some((r) => r.endsWith(`: ${row.title}`))) {
+      refs.push(label);
+    }
+  }
+
+  // 2) Authors avatars
+  const { data: authorRows, error: authorErr } = await client
+    .from('authors')
+    .select('id, full_name')
+    .eq('avatar_url', url)
+    .limit(5);
+  if (!authorErr) {
+    for (const row of authorRows ?? []) {
+      refs.push(`كاتب: ${row.full_name}`);
+    }
+  }
+
+  // 3) Videos cover images
+  const { data: videoRows, error: videoErr } = await client
+    .from('videos')
+    .select('id, title')
+    .eq('cover_image_url', url)
+    .limit(5);
+  if (!videoErr) {
+    for (const row of videoRows ?? []) {
+      refs.push(`فيديو: ${row.title}`);
+    }
+  }
+
+  // 4) Poets portraits (optional encyclopedia table)
+  const { data: poetRows, error: poetErr } = await client
+    .from('poets')
+    .select('id, full_name')
+    .eq('avatar_url', url)
+    .limit(5);
+  if (!poetErr) {
+    for (const row of poetRows ?? []) {
+      refs.push(`شاعر: ${row.full_name}`);
+    }
+  }
+
+  // 5) Figures portraits (optional encyclopedia table)
+  const { data: figureRows, error: figureErr } = await client
+    .from('figures')
+    .select('id, full_name')
+    .eq('avatar_url', url)
+    .limit(5);
+  if (!figureErr) {
+    for (const row of figureRows ?? []) {
+      refs.push(`شخصية: ${row.full_name}`);
+    }
+  }
+
+  return refs;
+}
+
 export async function deleteMediaAsset(asset: MediaAsset, actorId: string): Promise<void> {
   const client = requireSupabase();
+  const refs = await findMediaAssetReferences(asset);
+  if (refs.length > 0) {
+    const preview = refs.slice(0, 3).join('، ');
+    const more = refs.length > 3 ? ` و+${refs.length - 3} عناصر أخرى` : '';
+    throw new Error(
+      `لا يمكن حذف «${asset.file_name}» لأنه ما يزال مستخدماً في: ${preview}${more}. أزل ارتباطه أولاً حمايةً للمحتوى المنشور.`
+    );
+  }
   const { error: storageErr } = await client.storage.from(asset.bucket).remove([asset.storage_path]);
   if (storageErr) {
     throw new Error(`تعذّر حذف الملف من التخزين: ${storageErr.message}`);

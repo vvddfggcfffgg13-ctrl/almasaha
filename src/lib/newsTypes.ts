@@ -1055,7 +1055,7 @@ export function createDefaultNewsConfig(): NewsConfig {
     },
     autoPublish: {
       enabled: true,
-      serverSchedulerEnabled: true,
+      serverSchedulerEnabled: false,
       intervalMinutes: 5,
       maxItemsPerRun: 12,
       dailyPublishCap: 0,
@@ -1203,7 +1203,7 @@ export function normalizeNewsConfig(raw: unknown): NewsConfig {
     },
     autoPublish: {
       enabled: typeof auto.enabled === 'boolean' ? auto.enabled : true,
-      serverSchedulerEnabled: typeof auto.serverSchedulerEnabled === 'boolean' ? auto.serverSchedulerEnabled : true,
+      serverSchedulerEnabled: typeof auto.serverSchedulerEnabled === 'boolean' ? auto.serverSchedulerEnabled : false,
       intervalMinutes:
         typeof auto.intervalMinutes === 'number' && auto.intervalMinutes >= 5 && auto.intervalMinutes <= 180
           ? Math.round(auto.intervalMinutes)

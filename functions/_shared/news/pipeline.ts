@@ -435,6 +435,66 @@ export async function runNewsPipeline(opts: {
   const config = await readNewsConfig(env);
   const cutoffInfo = resolveCutoffMs(config.timeFilter, nowMs);
 
+  // Fast preflight for background cron runs: never acquire the lock or crawl 100+ RSS feeds
+  // if AI processing is enabled yet zero Gemini or Cloudflare Workers AI credentials exist.
+  if (
+    trigger === 'cron' &&
+    config.ai.enabled &&
+    (mode === 'full' || mode === 'process_ai' || mode === 'retry_queue')
+  ) {
+    const [preChain, preUnified] = await Promise.all([
+      resolveNewsGeminiCredentialChain(env, authCtx, { nowMs, includeCooldown: true }).catch(() => null),
+      resolveCredentialChain(env, authCtx, { taskKey: 'news' }).catch(() => null),
+    ]);
+    const hasPreGemini =
+      (preChain?.keys?.length ?? 0) > 0 ||
+      Boolean(preUnified?.chain?.some((c) => c.provider === 'gemini' && c.apiKey?.trim()));
+    const preUnifiedCf = preUnified?.chain?.find((c) => c.provider === 'cloudflare' && c.apiKey?.trim());
+    const preCfCfg = getCloudflareAiConfig({
+      CLOUDFLARE_ACCOUNT_ID: preUnifiedCf?.cloudflareAccountId || env.CLOUDFLARE_ACCOUNT_ID,
+      CLOUDFLARE_API_TOKEN: preUnifiedCf?.apiKey || env.CLOUDFLARE_API_TOKEN,
+      AI: (env as { AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> } }).AI,
+    });
+    if (!hasPreGemini && !preCfCfg.configured) {
+      return {
+        ok: true,
+        trigger,
+        sourcesChecked: 0,
+        discovered: 0,
+        timeAccepted: 0,
+        rejectedOld: 0,
+        rejectedNoDate: 0,
+        rejectedFuture: 0,
+        itemsFetched: 0,
+        filteredOut: 0,
+        duplicatesSkipped: 0,
+        queuedForAi: 0,
+        processed: 0,
+        coversPrepared: 0,
+        coverErrors: 0,
+        published: 0,
+        sentToReview: 0,
+        pendingAi: 0,
+        errors: 0,
+        fullTextFetched: 0,
+        fullTextFailed: 0,
+        videosFound: 0,
+        videosEmbeddable: 0,
+        imagesAndVideos: 0,
+        mediaFailed: 0,
+        backfillChecked: 0,
+        backfilledImages: 0,
+        backfilledVideos: 0,
+        backfillNoMatch: 0,
+        cutoffDisplay: cutoffInfo.cutoffDisplay,
+        iraqNowDisplay: iraqNow.display,
+        searchFallbackStatus: 'skipped_no_ai_provider',
+        message:
+          'تم تأجيل الدورة التلقائية مؤقتاً لعدم توفر مزوّد ذكاء اصطناعي (Gemini أو Cloudflare Workers AI) على الخادم.',
+      };
+    }
+  }
+
   const lockScope: 'ingest' | 'ai' | 'publish' | 'full' =
     mode === 'ingest_only'
       ? 'ingest'
@@ -1365,16 +1425,13 @@ export async function runNewsPipeline(opts: {
         });
       } else if (!hasAnyAiProvider && pendingCandidates.some((c) => !c.aiProcessed)) {
         const msg =
-          'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو Cloudflare Workers AI). أضف مفتاح GEMINI_API_KEY أو إعدادات Cloudflare Workers AI على الخادم؛ بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار.';
-        errors += 1;
-        pushErr(msg);
-        logs = appendNewsLog(logs, { level: 'error', stage: 'ai', message: msg });
-        for (const item of pendingCandidates) {
-          if (!item.lastError && !item.aiProcessed) {
-            item.lastError = msg;
-            item.updatedAt = nowIso;
-          }
-        }
+          'لا يوجد أي مزوّد ذكاء اصطناعي متاح حالياً (Gemini أو Cloudflare Workers AI). أضف مفتاح GEMINI_API_KEY أو إعدادات Cloudflare Workers AI على الخادم؛ بقيت الأخبار محفوظة بأمان داخل قائمة الانتظار وستُستأنف تلقائياً فور توفر مزوّد.';
+        logs = appendNewsLog(logs, {
+          level: 'warning',
+          stage: 'ai',
+          message: msg,
+          autoAction: 'إيقاف مؤقت للمعالجة لحين تهيئة مزوّد ذكاء اصطناعي دون احتسابها خطأ تشغيلياً',
+        });
       } else if (!hasHealthyGemini && !cfCfg.configured && coolingGeminiKeys.length > 0 && pendingCandidates.some((c) => !c.aiProcessed)) {
         const earliestMs = coolingGeminiKeys
           .map((k) => (k.cooldownUntil ? Date.parse(k.cooldownUntil) : NaN))
@@ -2480,21 +2537,29 @@ export async function runNewsPipeline(opts: {
           })
         );
       } else {
-        console.log(
-          JSON.stringify({
-            event: 'news_pipeline_lock_cycle_complete',
-            lockBackend: 'durable_object',
-            lockOwner,
-            lockScope,
-            lockAcquired,
-            lockHeartbeatCount,
-            lockReleased,
-            lockExpired,
-            lockRecovered,
-            durationMs: Date.now() - runStartedWallMs,
-            ...(cycleStats ?? {}),
-          })
-        );
+        const statsObj = (cycleStats ?? {}) as Record<string, unknown>;
+        const hadIssues =
+          Number(statsObj.errors ?? 0) > 0 ||
+          Number(statsObj.sourcesFailed ?? 0) > 0 ||
+          lockExpired ||
+          lockRecovered;
+        if (hadIssues) {
+          console.log(
+            JSON.stringify({
+              event: 'news_pipeline_lock_cycle_complete',
+              lockBackend: 'durable_object',
+              lockOwner,
+              lockScope,
+              lockAcquired,
+              lockHeartbeatCount,
+              lockReleased,
+              lockExpired,
+              lockRecovered,
+              durationMs: Date.now() - runStartedWallMs,
+              ...statsObj,
+            })
+          );
+        }
       }
     }
   }

@@ -48,6 +48,7 @@ import { getMainCategoryLabel } from '../../lib/figuresTaxonomy';
 import { computeFigureCompleteness } from '../../lib/profileCompleteness';
 import { evaluateFigureEligibility } from '../../lib/publishEligibility';
 import { BulkActionBar } from './BulkActionBar';
+import { BulkDeleteConfirmModal } from './BulkDeleteConfirmModal';
 import { BulkPublishModal } from './BulkPublishModal';
 import { DomainJobsPanel } from './DomainJobsPanel';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
@@ -86,6 +87,7 @@ export function FiguresEncyclopediaManager() {
   const [enrichBusyKey, setEnrichBusyKey] = useState<string | null>(null);
   const [selectedFigureIds, setSelectedFigureIds] = useState<Set<string>>(new Set());
   const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   // Auto-discover tab (Figures ONLY — poets hard-excluded)
   const [discScope, setDiscScope] = useState<FigureOriginScope>('iraqi');
@@ -654,6 +656,7 @@ export function FiguresEncyclopediaManager() {
               }
               onClearSelection={() => setSelectedFigureIds(new Set())}
               onBulkPublish={() => setBulkPublishOpen(true)}
+              onBulkDelete={() => setBulkDeleteOpen(true)}
             />
           )}
 
@@ -1379,6 +1382,41 @@ export function FiguresEncyclopediaManager() {
           setSelectedFigureIds(new Set());
           await loadAll();
           return { published, failed, errors };
+        }}
+      />
+
+      <BulkDeleteConfirmModal
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title="حذف الشخصيات المحددة"
+        description="سيتم حذف ملفات الشخصيات المحددة نهائياً من قاعدة البيانات."
+        mode="permanent"
+        requirePhrase="حذف"
+        items={figures
+          .filter((f) => selectedFigureIds.has(f.id))
+          .map((f) => ({
+            id: f.id,
+            label: f.full_name,
+            meta: f.status === 'published' ? 'منشور' : f.status === 'in_review' ? 'للمراجعة' : 'مسودة',
+          }))}
+        onConfirmDelete={async (ids, onProgress) => {
+          let succeeded = 0;
+          let failed = 0;
+          const errors: string[] = [];
+          for (let i = 0; i < ids.length; i++) {
+            const id = ids[i];
+            const fig = figures.find((f) => f.id === id);
+            const res = await deleteStaffFigure(id);
+            if (res.ok) succeeded++;
+            else {
+              failed++;
+              errors.push(`${fig?.full_name || id}: ${res.error || 'تعذّر الحذف.'}`);
+            }
+            onProgress(i + 1, ids.length);
+          }
+          setSelectedFigureIds(new Set());
+          await loadAll();
+          return { succeeded, failed, errors };
         }}
       />
     </div>

@@ -63,6 +63,7 @@ import {
 import { computePoetCompleteness } from '../../lib/profileCompleteness';
 import { evaluatePoetEligibility } from '../../lib/publishEligibility';
 import { BulkActionBar } from './BulkActionBar';
+import { BulkDeleteConfirmModal } from './BulkDeleteConfirmModal';
 import { BulkPublishModal } from './BulkPublishModal';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
 import { WorksManagerPanel } from './WorksManagerPanel';
@@ -123,6 +124,7 @@ export const PoetsManager: React.FC = () => {
   const [enrichBusyKey, setEnrichBusyKey] = useState<string | null>(null);
   const [selectedPoetIds, setSelectedPoetIds] = useState<Set<string>>(new Set());
   const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -666,6 +668,7 @@ export const PoetsManager: React.FC = () => {
               }
               onClearSelection={() => setSelectedPoetIds(new Set())}
               onBulkPublish={() => setBulkPublishOpen(true)}
+              onBulkDelete={() => setBulkDeleteOpen(true)}
             />
           )}
 
@@ -1548,6 +1551,42 @@ export const PoetsManager: React.FC = () => {
           setSelectedPoetIds(new Set());
           await loadAll();
           return { published, failed, errors };
+        }}
+      />
+
+      <BulkDeleteConfirmModal
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title="حذف الشعراء المحددين"
+        description="سيتم حذف ملفات الشعراء المحددين نهائياً من قاعدة البيانات."
+        mode="permanent"
+        requirePhrase="حذف"
+        items={poets
+          .filter((p) => selectedPoetIds.has(p.id))
+          .map((p) => ({
+            id: p.id,
+            label: p.full_name,
+            meta: STATUS_LABELS[p.status],
+          }))}
+        onConfirmDelete={async (ids, onProgress) => {
+          let succeeded = 0;
+          let failed = 0;
+          const errors: string[] = [];
+          for (let i = 0; i < ids.length; i++) {
+            const id = ids[i];
+            const poet = poets.find((p) => p.id === id);
+            try {
+              await deletePoet(id);
+              succeeded++;
+            } catch (err) {
+              failed++;
+              errors.push(`${poet?.full_name || id}: ${err instanceof Error ? err.message : 'تعذّر الحذف.'}`);
+            }
+            onProgress(i + 1, ids.length);
+          }
+          setSelectedPoetIds(new Set());
+          await loadAll();
+          return { succeeded, failed, errors };
         }}
       />
     </div>

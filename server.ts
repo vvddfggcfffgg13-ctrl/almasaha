@@ -2054,6 +2054,22 @@ async function startServer() {
         return;
       }
 
+      const hasEnvAiProvider = Boolean(
+        (env.GEMINI_API_KEY || '').trim() ||
+        (env.NEWS_GEMINI_API_KEY || '').trim() ||
+        ((env.CLOUDFLARE_ACCOUNT_ID || '').trim() && (env.CLOUDFLARE_API_TOKEN || '').trim())
+      );
+      const hasSupabaseVault = Boolean(
+        (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim() &&
+        (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim()
+      );
+      if (cfg.ai.enabled && !hasEnvAiProvider && !hasSupabaseVault) {
+        nextNewsAutoRunIso = null;
+        newsSchedulerAlert =
+          'بانتظار تهيئة مزوّد ذكاء اصطناعي (GEMINI_API_KEY أو Cloudflare Workers AI) على الخادم قبل تشغيل دورة الأخبار.';
+        return;
+      }
+
       const intervalMin = Math.max(5, Math.min(180, cfg.autoPublish.intervalMinutes || 5));
       const intervalMs = intervalMin * 60_000;
       const now = Date.now();

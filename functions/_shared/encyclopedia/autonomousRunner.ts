@@ -26,6 +26,7 @@ import {
 import { normalizeEncyclopediaKey, type PoetOriginScope, type WorkType } from '../../../src/lib/encyclopediaConfig.ts';
 import { inferOriginScope, type FigureOriginScope } from '../../../src/lib/figuresConfig.ts';
 import { slugifyPoetName } from '../../../src/lib/poetsConfig.ts';
+import { evaluatePoemImportGate } from '../../../src/lib/poemVerification.ts';
 import {
   computeFigureCompleteness,
   computePoetCompleteness,
@@ -511,8 +512,29 @@ export async function executeEngineBatch(params: {
             result.duplicatesSkippedCount += 1;
             continue;
           }
-          const hasText = Boolean(poem.hasFullText && poem.fullText && poem.fullText.trim().length >= 30);
-          const stage: ReviewStage = dup.uncertain || !hasText ? 'needs_verification' : 'ready_for_review';
+          const hasText = Boolean(poem.hasFullText && poem.fullText && poem.fullText.trim().length >= 24);
+          const gate = evaluatePoemImportGate({
+            title: poem.title,
+            poetName: poem.poetName || poetName,
+            bodyText: poem.fullText || '',
+            metaText: poem.excerpt || '',
+            requireBody: true,
+          });
+          // HARD REJECT: never save dictionaries, books, PDFs, studies, mismatched attribution, or textless stubs
+          if (!gate.allowed || poem.attributionMismatch || !hasText) {
+            result.failedCount += 1;
+            errors.push({
+              at: new Date().toISOString(),
+              item: poem.title,
+              error: poem.attributionMismatch
+                ? 'تم الرفض: نسبة القصيدة لا تطابق الشاعر.'
+                : !hasText
+                  ? 'تم الرفض: لا يتوفر نص شعري كامل موثّق.'
+                  : gate.reasons.join(' · '),
+            });
+            continue;
+          }
+          const stage: ReviewStage = dup.uncertain || !poem.attributionVerified ? 'needs_verification' : 'ready_for_review';
 
           if (dryRun) {
             result.discoveredCount += 1;
