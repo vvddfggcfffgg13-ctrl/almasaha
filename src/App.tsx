@@ -9,33 +9,94 @@ import { AiStatusProvider } from './contexts/AiStatusContext';
 import { MainLayout } from './components/layout/MainLayout';
 import { SectionGuard } from './components/layout/SectionGuard';
 import { HomePage } from './pages/HomePage';
-import { CategoriesPage } from './pages/CategoriesPage';
-import { ArticlePage } from './pages/ArticlePage';
-import { CategoryPage } from './pages/CategoryPage';
-import { PoetryPage } from './pages/PoetryPage';
-import { IraqiPoetryPage } from './pages/IraqiPoetryPage';
-import { PoetsPage } from './pages/PoetsPage';
-import { PoetProfilePage } from './pages/PoetProfilePage';
-import { FiguresPage } from './pages/FiguresPage';
-import { FigureProfilePage } from './pages/FigureProfilePage';
-import { WorkDetailPage } from './pages/WorkDetailPage';
-import { SubmitPoemPage } from './pages/SubmitPoemPage';
-import { AuthorsPage } from './pages/AuthorsPage';
-import { AuthorProfilePage } from './pages/AuthorProfilePage';
-import { VideosPage } from './pages/VideosPage';
-import { VideoDetailPage } from './pages/VideoDetailPage';
-import { SearchPage } from './pages/SearchPage';
-import { AuthPage } from './pages/AuthPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { LibraryPage } from './pages/LibraryPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { JoinWritersPage } from './pages/JoinWritersPage';
-import { ContactPage } from './pages/ContactPage';
-import { AdminDashboard } from './pages/AdminDashboard';
-import { FounderPage } from './pages/FounderPage';
-import { NotFoundPage, StaticPage } from './pages/StaticPages';
 
+const CategoriesPage = React.lazy(() =>
+  import('./pages/CategoriesPage').then((m) => ({ default: m.CategoriesPage }))
+);
+const ArticlePage = React.lazy(() =>
+  import('./pages/ArticlePage').then((m) => ({ default: m.ArticlePage }))
+);
+const CategoryPage = React.lazy(() =>
+  import('./pages/CategoryPage').then((m) => ({ default: m.CategoryPage }))
+);
+const PoetryPage = React.lazy(() =>
+  import('./pages/PoetryPage').then((m) => ({ default: m.PoetryPage }))
+);
+const IraqiPoetryPage = React.lazy(() =>
+  import('./pages/IraqiPoetryPage').then((m) => ({ default: m.IraqiPoetryPage }))
+);
+const PoetsPage = React.lazy(() =>
+  import('./pages/PoetsPage').then((m) => ({ default: m.PoetsPage }))
+);
+const PoetProfilePage = React.lazy(() =>
+  import('./pages/PoetProfilePage').then((m) => ({ default: m.PoetProfilePage }))
+);
+const FiguresPage = React.lazy(() =>
+  import('./pages/FiguresPage').then((m) => ({ default: m.FiguresPage }))
+);
+const FigureProfilePage = React.lazy(() =>
+  import('./pages/FigureProfilePage').then((m) => ({ default: m.FigureProfilePage }))
+);
+const WorkDetailPage = React.lazy(() =>
+  import('./pages/WorkDetailPage').then((m) => ({ default: m.WorkDetailPage }))
+);
+const SubmitPoemPage = React.lazy(() =>
+  import('./pages/SubmitPoemPage').then((m) => ({ default: m.SubmitPoemPage }))
+);
+const AuthorsPage = React.lazy(() =>
+  import('./pages/AuthorsPage').then((m) => ({ default: m.AuthorsPage }))
+);
+const AuthorProfilePage = React.lazy(() =>
+  import('./pages/AuthorProfilePage').then((m) => ({ default: m.AuthorProfilePage }))
+);
+const VideosPage = React.lazy(() =>
+  import('./pages/VideosPage').then((m) => ({ default: m.VideosPage }))
+);
+const VideoDetailPage = React.lazy(() =>
+  import('./pages/VideoDetailPage').then((m) => ({ default: m.VideoDetailPage }))
+);
+const SearchPage = React.lazy(() =>
+  import('./pages/SearchPage').then((m) => ({ default: m.SearchPage }))
+);
+const AuthPage = React.lazy(() =>
+  import('./pages/AuthPage').then((m) => ({ default: m.AuthPage }))
+);
+const ProfilePage = React.lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
+const LibraryPage = React.lazy(() =>
+  import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage }))
+);
+const NotificationsPage = React.lazy(() =>
+  import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
+);
+const JoinWritersPage = React.lazy(() =>
+  import('./pages/JoinWritersPage').then((m) => ({ default: m.JoinWritersPage }))
+);
+const ContactPage = React.lazy(() =>
+  import('./pages/ContactPage').then((m) => ({ default: m.ContactPage }))
+);
+const AdminDashboard = React.lazy(() =>
+  import('./pages/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const FounderPage = React.lazy(() =>
+  import('./pages/FounderPage').then((m) => ({ default: m.FounderPage }))
+);
+const StaticPage = React.lazy(() =>
+  import('./pages/StaticPages').then((m) => ({ default: m.StaticPage }))
+);
+const NotFoundPage = React.lazy(() =>
+  import('./pages/StaticPages').then((m) => ({ default: m.NotFoundPage }))
+);
 const AskAlmasahaPage = React.lazy(() => import('./pages/AskAlmasahaPage'));
+
+function RouteLoadingFallback() {
+  return (
+    <div className="min-h-[40vh] flex items-center justify-center px-4 py-12 text-center text-sm text-ink-muted">
+      جارٍ تحميل الصفحة...
+    </div>
+  );
+}
 
 export default function App() {
   return (
@@ -47,8 +108,9 @@ export default function App() {
               <AiStatusProvider>
                 <BrowserRouter>
                   <MainLayout>
-                    <Routes>
-                      <Route path="/" element={<HomePage />} />
+                    <React.Suspense fallback={<RouteLoadingFallback />}>
+                      <Routes>
+                        <Route path="/" element={<HomePage />} />
                       <Route path="/news" element={<Navigate to="/" replace />} />
                       <Route path="/news/*" element={<Navigate to="/" replace />} />
                         <Route
@@ -302,7 +364,8 @@ export default function App() {
                         />
                         <Route path="*" element={<NotFoundPage />} />
                       </Routes>
-                    </MainLayout>
+                    </React.Suspense>
+                  </MainLayout>
                   </BrowserRouter>
                 </AiStatusProvider>
             </SiteControlProvider>

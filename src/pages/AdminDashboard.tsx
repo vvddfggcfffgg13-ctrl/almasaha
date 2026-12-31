@@ -113,14 +113,30 @@ import {
   POETRY_SPECIALTIES,
   resolvePoemPoetName,
 } from '../lib/poetryConfig';
-import { ArticleEditor } from '../components/admin/ArticleEditor';
-import { PoemEditor } from '../components/admin/PoemEditor';
-import { PoemBatchImporter } from '../components/admin/PoemBatchImporter';
-import { SubmissionsManager } from '../components/admin/SubmissionsManager';
-import { EmailLogsTab } from '../components/admin/EmailLogsTab';
-import { UsersManager } from '../components/admin/UsersManager';
-import { AuditLogsTab } from '../components/admin/AuditLogsTab';
-import { VideosManager } from '../components/admin/VideosManager';
+const ArticleEditor = React.lazy(() =>
+  import('../components/admin/ArticleEditor').then((m) => ({ default: m.ArticleEditor }))
+);
+const PoemEditor = React.lazy(() =>
+  import('../components/admin/PoemEditor').then((m) => ({ default: m.PoemEditor }))
+);
+const PoemBatchImporter = React.lazy(() =>
+  import('../components/admin/PoemBatchImporter').then((m) => ({ default: m.PoemBatchImporter }))
+);
+const SubmissionsManager = React.lazy(() =>
+  import('../components/admin/SubmissionsManager').then((m) => ({ default: m.SubmissionsManager }))
+);
+const EmailLogsTab = React.lazy(() =>
+  import('../components/admin/EmailLogsTab').then((m) => ({ default: m.EmailLogsTab }))
+);
+const UsersManager = React.lazy(() =>
+  import('../components/admin/UsersManager').then((m) => ({ default: m.UsersManager }))
+);
+const AuditLogsTab = React.lazy(() =>
+  import('../components/admin/AuditLogsTab').then((m) => ({ default: m.AuditLogsTab }))
+);
+const VideosManager = React.lazy(() =>
+  import('../components/admin/VideosManager').then((m) => ({ default: m.VideosManager }))
+);
 const PoetsManager = React.lazy(() =>
   import('../components/admin/PoetsManager').then((m) => ({ default: m.PoetsManager }))
 );
@@ -134,7 +150,11 @@ const AutonomousDiscoveryCenter = React.lazy(() =>
     default: m.AutonomousDiscoveryCenter,
   }))
 );
-import { HomepageMediaSettingsPanel } from '../components/admin/HomepageMediaSettingsPanel';
+const HomepageMediaSettingsPanel = React.lazy(() =>
+  import('../components/admin/HomepageMediaSettingsPanel').then((m) => ({
+    default: m.HomepageMediaSettingsPanel,
+  }))
+);
 import { DEFAULT_HOMEPAGE_MEDIA_SETTINGS } from '../lib/homepageMediaSettings';
 import { ContentFilterBar } from '../components/admin/ContentFilterBar';
 import {
@@ -166,12 +186,32 @@ import {
   articleStatusTone,
 } from '../components/admin/ui/AdminUI';
 import { PoemListItem } from '../components/admin/PoemListItem';
-import { BatchEnrichmentPanel } from '../components/admin/BatchEnrichmentPanel';
-import { FactCheckAuditCenter } from '../components/admin/FactCheckAuditCenter';
-import { DraftsResetManager } from '../components/admin/DraftsResetManager';
+const BatchEnrichmentPanel = React.lazy(() =>
+  import('../components/admin/BatchEnrichmentPanel').then((m) => ({
+    default: m.BatchEnrichmentPanel,
+  }))
+);
+const FactCheckAuditCenter = React.lazy(() =>
+  import('../components/admin/FactCheckAuditCenter').then((m) => ({
+    default: m.FactCheckAuditCenter,
+  }))
+);
+const DraftsResetManager = React.lazy(() =>
+  import('../components/admin/DraftsResetManager').then((m) => ({
+    default: m.DraftsResetManager,
+  }))
+);
 import { BulkActionBar } from '../components/admin/BulkActionBar';
-import { BulkDeleteConfirmModal } from '../components/admin/BulkDeleteConfirmModal';
-import { BulkPublishModal } from '../components/admin/BulkPublishModal';
+const BulkDeleteConfirmModal = React.lazy(() =>
+  import('../components/admin/BulkDeleteConfirmModal').then((m) => ({
+    default: m.BulkDeleteConfirmModal,
+  }))
+);
+const BulkPublishModal = React.lazy(() =>
+  import('../components/admin/BulkPublishModal').then((m) => ({
+    default: m.BulkPublishModal,
+  }))
+);
 import { evaluateArticleEligibility } from '../lib/publishEligibility';
 import { fetchStaffPoets } from '../services/poetsService';
 import type { PoetRecord } from '../lib/poetsConfig';
@@ -515,14 +555,25 @@ export function AdminDashboard() {
   const [bulkMediaDeleteOpen, setBulkMediaDeleteOpen] = useState(false);
   const [draftsResetOpen, setDraftsResetOpen] = useState(false);
 
-  const toggleSelectedContent = (id: string) => {
+  const [visibleLimits, setVisibleLimits] = useState({
+    articles: 40,
+    poems: 40,
+    drafts: 40,
+    reviews: 40,
+    archive: 40,
+  });
+  const showMoreRows = React.useCallback((key: keyof typeof visibleLimits) => {
+    setVisibleLimits((prev) => ({ ...prev, [key]: prev[key] + 40 }));
+  }, []);
+
+  const toggleSelectedContent = React.useCallback((id: string) => {
     setSelectedContentIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
   const [draftKindTab, setDraftKindTab] = useState<'articles' | 'poems'>('articles');
   const [draftSourceTab, setDraftSourceTab] = useState<
     'all' | 'smart_editor' | 'manual' | 'imported'
@@ -629,6 +680,7 @@ export function AdminDashboard() {
   const [busyArticleId, setBusyArticleId] = useState<string | null>(null);
   const busyArticleRef = useRef<Set<string>>(new Set());
   const loadSeqRef = useRef(0);
+  const inFlightLoadRef = useRef(false);
   const articlesRefreshSeqRef = useRef(0);
   const articlesRef = useRef<Article[]>(articles);
   useEffect(() => {
@@ -687,8 +739,10 @@ export function AdminDashboard() {
    */
   const loadData = async (forceRefresh = false) => {
     if (!isSupabaseConfigured || !user || !canAccessAdmin(role)) return;
-    const seq = ++loadSeqRef.current;
     const shouldForce = forceRefresh === true;
+    if (!shouldForce && inFlightLoadRef.current) return;
+    inFlightLoadRef.current = true;
+    const seq = ++loadSeqRef.current;
     const cacheKey = adminSnapshotKey(user.id, role);
     const cached = peekCached<AdminDashboardSnapshot>(cacheKey);
     if ((!cached && !hasLoaded) || shouldForce) {
@@ -936,6 +990,7 @@ export function AdminDashboard() {
 
     await Promise.allSettled(tasks);
     if (seq !== loadSeqRef.current) return;
+    inFlightLoadRef.current = false;
 
     setCached(cacheKey, nextSnapshot, { maxAgeMs: ADMIN_CACHE_TTL_MS });
     setSectionErrors(errors);
@@ -1086,6 +1141,157 @@ export function AdminDashboard() {
     loadData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, role]);
+
+  const onlyArticles = React.useMemo(() => articles.filter((a) => a.kind !== 'poem'), [articles]);
+  const onlyPoems = React.useMemo(() => articles.filter((a) => a.kind === 'poem'), [articles]);
+  const articlesInReview = React.useMemo(
+    () => onlyArticles.filter((a) => a.status === 'in_review'),
+    [onlyArticles]
+  );
+  const poemsInReview = React.useMemo(
+    () => onlyPoems.filter((a) => a.status === 'in_review'),
+    [onlyPoems]
+  );
+  const articleDrafts = React.useMemo(
+    () => onlyArticles.filter((a) => a.status === 'draft'),
+    [onlyArticles]
+  );
+  const poemDrafts = React.useMemo(
+    () => onlyPoems.filter((a) => a.status === 'draft'),
+    [onlyPoems]
+  );
+  const archivedArticles = React.useMemo(
+    () => onlyArticles.filter((a) => a.status === 'archived'),
+    [onlyArticles]
+  );
+  const archivedPoems = React.useMemo(
+    () => onlyPoems.filter((a) => a.status === 'archived'),
+    [onlyPoems]
+  );
+  const allArchived = React.useMemo(
+    () => articles.filter((a) => a.status === 'archived'),
+    [articles]
+  );
+
+  const userNameById = React.useMemo(
+    () => new Map(users.map((u) => [u.id, u.full_name || u.username || u.id.slice(0, 8)])),
+    [users]
+  );
+
+  const filteredArticles = React.useMemo(
+    () =>
+      filterAndSortArticles({
+        items: onlyArticles,
+        filters: articleFilters,
+        smartEditorIds: smartEditorArticleIds,
+      }),
+    [onlyArticles, articleFilters, smartEditorArticleIds]
+  );
+
+  const filteredPoems = React.useMemo(
+    () =>
+      filterAndSortArticles({
+        items: onlyPoems,
+        filters: poemFilters,
+        smartEditorIds: smartEditorArticleIds,
+      }),
+    [onlyPoems, poemFilters, smartEditorArticleIds]
+  );
+
+  const draftBaseItems = draftKindTab === 'articles' ? articleDrafts : poemDrafts;
+  const draftSourceCounts = React.useMemo(() => {
+    let smart_editor = 0;
+    let manual = 0;
+    let imported = 0;
+    for (const item of draftBaseItems) {
+      const src = detectContentSource(item, smartEditorArticleIds);
+      if (src === 'smart_editor') smart_editor++;
+      else if (src === 'manual') manual++;
+      else if (src === 'imported') imported++;
+    }
+    return { all: draftBaseItems.length, smart_editor, manual, imported };
+  }, [draftBaseItems, smartEditorArticleIds]);
+
+  const draftSourceFilteredItems = React.useMemo(
+    () =>
+      draftSourceTab === 'all'
+        ? draftBaseItems
+        : draftBaseItems.filter(
+            (item) => detectContentSource(item, smartEditorArticleIds) === draftSourceTab
+          ),
+    [draftBaseItems, draftSourceTab, smartEditorArticleIds]
+  );
+
+  const filteredDrafts = React.useMemo(
+    () =>
+      filterAndSortArticles({
+        items: draftSourceFilteredItems,
+        filters: draftFilters,
+        smartEditorIds: smartEditorArticleIds,
+        ignoreStatus: true,
+        ignoreSource: true,
+      }),
+    [draftSourceFilteredItems, draftFilters, smartEditorArticleIds]
+  );
+
+  const reviewBaseItems = reviewKindTab === 'poems' ? poemsInReview : articlesInReview;
+  const filteredReviews = React.useMemo(
+    () =>
+      filterAndSortArticles({
+        items: reviewBaseItems,
+        filters: reviewFilters,
+        smartEditorIds: smartEditorArticleIds,
+        ignoreStatus: true,
+      }),
+    [reviewBaseItems, reviewFilters, smartEditorArticleIds]
+  );
+
+  const archiveBaseItems =
+    archiveKindTab === 'articles'
+      ? archivedArticles
+      : archiveKindTab === 'poems'
+      ? archivedPoems
+      : allArchived;
+  const filteredArchive = React.useMemo(
+    () =>
+      filterAndSortArticles({
+        items: archiveBaseItems,
+        filters: archiveFilters,
+        smartEditorIds: smartEditorArticleIds,
+        ignoreStatus: true,
+      }),
+    [archiveBaseItems, archiveFilters, smartEditorArticleIds]
+  );
+
+  const editorialBoard = React.useMemo(
+    () =>
+      authors
+        .filter((a) => a.is_editorial_board)
+        .sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b)),
+    [authors]
+  );
+
+  const poetLookup = React.useMemo(() => {
+    const byId = new Map<string, PoetRecord>();
+    const byName = new Map<string, PoetRecord>();
+    for (const p of encyclopediaPoets) {
+      byId.set(p.id, p);
+      if (p.full_name) byName.set(p.full_name.trim().toLowerCase(), p);
+      if (p.literary_name) byName.set(p.literary_name.trim().toLowerCase(), p);
+    }
+    return { byId, byName };
+  }, [encyclopediaPoets]);
+
+  const openEditorFor = React.useCallback((art: Article) => {
+    setEditingAuthor(null);
+    if (art.kind === 'poem') {
+      setEditingArticle(null);
+      setEditingPoem(art);
+    } else {
+      setEditingPoem(null);
+      setEditingArticle(art);
+    }
+  }, []);
 
   const handleClaimFounder = async () => {
     setClaimingFounder(true);
@@ -1468,16 +1674,6 @@ export function AdminDashboard() {
 
   /* ========== تعريف التبويبات ========== */
 
-  const onlyArticles = articles.filter((a) => a.kind !== 'poem');
-  const onlyPoems = articles.filter((a) => a.kind === 'poem');
-  const articlesInReview = onlyArticles.filter((a) => a.status === 'in_review');
-  const poemsInReview = onlyPoems.filter((a) => a.status === 'in_review');
-  const articleDrafts = onlyArticles.filter((a) => a.status === 'draft');
-  const poemDrafts = onlyPoems.filter((a) => a.status === 'draft');
-  const archivedArticles = onlyArticles.filter((a) => a.status === 'archived');
-  const archivedPoems = onlyPoems.filter((a) => a.status === 'archived');
-  const allArchived = articles.filter((a) => a.status === 'archived');
-
   const totalInReview = articlesInReview.length + poemsInReview.length;
   const totalDrafts = articleDrafts.length + poemDrafts.length;
   const totalArchived = allArchived.length;
@@ -1606,78 +1802,11 @@ export function AdminDashboard() {
   );
   const effectiveTab: AdminTab = visibleTabs.some((t) => t.id === tab) ? tab : 'overview';
   const activeTabMeta = visibleTabs.find((t) => t.id === effectiveTab);
-  const userNameById = new Map(
-    users.map((u) => [u.id, u.full_name || u.username || u.id.slice(0, 8)])
-  );
-
-  const filteredArticles = filterAndSortArticles({
-    items: onlyArticles,
-    filters: articleFilters,
-    smartEditorIds: smartEditorArticleIds,
-  });
-
-  const filteredPoems = filterAndSortArticles({
-    items: onlyPoems,
-    filters: poemFilters,
-    smartEditorIds: smartEditorArticleIds,
-  });
-
-  const draftBaseItems = draftKindTab === 'articles' ? articleDrafts : poemDrafts;
-  const draftSourceCounts = {
-    all: draftBaseItems.length,
-    smart_editor: draftBaseItems.filter(
-      (item) => detectContentSource(item, smartEditorArticleIds) === 'smart_editor'
-    ).length,
-    manual: draftBaseItems.filter(
-      (item) => detectContentSource(item, smartEditorArticleIds) === 'manual'
-    ).length,
-    imported: draftBaseItems.filter(
-      (item) => detectContentSource(item, smartEditorArticleIds) === 'imported'
-    ).length,
-  };
-  const draftSourceFilteredItems =
-    draftSourceTab === 'all'
-      ? draftBaseItems
-      : draftBaseItems.filter(
-          (item) => detectContentSource(item, smartEditorArticleIds) === draftSourceTab
-        );
-  const filteredDrafts = filterAndSortArticles({
-    items: draftSourceFilteredItems,
-    filters: draftFilters,
-    smartEditorIds: smartEditorArticleIds,
-    ignoreStatus: true,
-    ignoreSource: true,
-  });
-
-  const reviewBaseItems = reviewKindTab === 'poems' ? poemsInReview : articlesInReview;
-  const filteredReviews = filterAndSortArticles({
-    items: reviewBaseItems,
-    filters: reviewFilters,
-    smartEditorIds: smartEditorArticleIds,
-    ignoreStatus: true,
-  });
-
-  const archiveBaseItems =
-    archiveKindTab === 'articles'
-      ? archivedArticles
-      : archiveKindTab === 'poems'
-      ? archivedPoems
-      : allArchived;
-  const filteredArchive = filterAndSortArticles({
-    items: archiveBaseItems,
-    filters: archiveFilters,
-    smartEditorIds: smartEditorArticleIds,
-    ignoreStatus: true,
-  });
 
   const showImportBatchBtn = (batchId: ImportBatchId): boolean => {
     if (!isSectionLoaded('articles')) return false;
     return !getImportBatchStatus(batchId, articles, completedBatches).isComplete;
   };
-
-  const editorialBoard = authors
-    .filter((a) => a.is_editorial_board)
-    .sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
   const activeTabError =
     effectiveTab === 'poems' ||
     effectiveTab === 'reviews' ||
@@ -1692,17 +1821,6 @@ export function AdminDashboard() {
       ? 'لوحة الكاتب'
       : 'لوحة التحرير والإدارة';
 
-  const openEditorFor = (art: Article) => {
-    setEditingAuthor(null);
-    if (art.kind === 'poem') {
-      setEditingArticle(null);
-      setEditingPoem(art);
-    } else {
-      setEditingPoem(null);
-      setEditingArticle(art);
-    }
-  };
-
   const openNewArticle = () => {
     setEditingPoem(null);
     setEditingAuthor(null);
@@ -1716,17 +1834,6 @@ export function AdminDashboard() {
     setTab('poems');
     setEditingPoem('new');
   };
-
-  const poetLookup = React.useMemo(() => {
-    const byId = new Map<string, PoetRecord>();
-    const byName = new Map<string, PoetRecord>();
-    for (const p of encyclopediaPoets) {
-      byId.set(p.id, p);
-      if (p.full_name) byName.set(p.full_name.trim().toLowerCase(), p);
-      if (p.literary_name) byName.set(p.literary_name.trim().toLowerCase(), p);
-    }
-    return { byId, byName };
-  }, [encyclopediaPoets]);
 
   const resolveLinkedPoet = (art: Article): PoetRecord | null => {
     if (art.poet_id && poetLookup.byId.has(art.poet_id)) {
@@ -2205,32 +2312,36 @@ export function AdminDashboard() {
 
           {/* محرر القصائد المستقل */}
           {editingPoem ? (
-            <PoemEditor
-              key={editingPoem === 'new' ? 'poem-new' : editingPoem.id}
-              initial={editingPoem === 'new' ? null : editingPoem}
-              categories={categories}
-              authors={authors}
-              onClose={() => setEditingPoem(null)}
-              onSaved={(saved) => {
-                upsertArticleInState(saved);
-                setEditingPoem(null);
-                void refreshArticlesAndStats();
-              }}
-            />
+            <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+              <PoemEditor
+                key={editingPoem === 'new' ? 'poem-new' : editingPoem.id}
+                initial={editingPoem === 'new' ? null : editingPoem}
+                categories={categories}
+                authors={authors}
+                onClose={() => setEditingPoem(null)}
+                onSaved={(saved) => {
+                  upsertArticleInState(saved);
+                  setEditingPoem(null);
+                  void refreshArticlesAndStats();
+                }}
+              />
+            </React.Suspense>
           ) : editingArticle ? (
             /* محرر المقالات المستقل */
-            <ArticleEditor
-              key={editingArticle === 'new' ? 'article-new' : editingArticle.id}
-              initial={editingArticle === 'new' ? null : editingArticle}
-              categories={categories}
-              authors={authors}
-              onClose={() => setEditingArticle(null)}
-              onSaved={(saved) => {
-                upsertArticleInState(saved);
-                setEditingArticle(null);
-                void refreshArticlesAndStats();
-              }}
-            />
+            <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+              <ArticleEditor
+                key={editingArticle === 'new' ? 'article-new' : editingArticle.id}
+                initial={editingArticle === 'new' ? null : editingArticle}
+                categories={categories}
+                authors={authors}
+                onClose={() => setEditingArticle(null)}
+                onSaved={(saved) => {
+                  upsertArticleInState(saved);
+                  setEditingArticle(null);
+                  void refreshArticlesAndStats();
+                }}
+              />
+            </React.Suspense>
           ) : editingAuthor?.id ? (
             /* محرر الكاتب / عضو هيئة التحرير (تعديل السجلات المعتمدة فقط) */
             <form onSubmit={handleSaveAuthor} className="ios-card-lg p-6 sm:p-8 space-y-6 animate-soft-enter">
@@ -2450,16 +2561,18 @@ export function AdminDashboard() {
                 description="استيراد القصائد والتحقق منها ومنع التكرار والتلوث قبل حفظها كمسودات."
                 icon={<Upload className="w-5 h-5" />}
               />
-              <PoemBatchImporter
-                existingPoems={onlyPoems}
-                onOpenPoemInEditor={(article) => {
-                  upsertArticleInState(article);
-                  setEditingPoem(article);
-                }}
-                onRefreshPoems={() => {
-                  void refreshArticlesAndStats();
-                }}
-              />
+              <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+                <PoemBatchImporter
+                  existingPoems={onlyPoems}
+                  onOpenPoemInEditor={(article) => {
+                    upsertArticleInState(article);
+                    setEditingPoem(article);
+                  }}
+                  onRefreshPoems={() => {
+                    void refreshArticlesAndStats();
+                  }}
+                />
+              </React.Suspense>
             </div>
           ) : effectiveTab === 'articles' ? (
             /* 2. قسم المقالات (منفصل تماماً عن القصائد) */
@@ -2546,8 +2659,15 @@ export function AdminDashboard() {
                     />
                   )}
                   <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                    {filteredArticles.map(renderContentRow)}
+                    {filteredArticles.slice(0, visibleLimits.articles).map(renderContentRow)}
                   </div>
+                  {filteredArticles.length > visibleLimits.articles && (
+                    <div className="flex justify-center pt-2">
+                      <AdminButton variant="soft" size="sm" onClick={() => showMoreRows('articles')}>
+                        عرض المزيد ({formatNumber(filteredArticles.length - visibleLimits.articles)} متبقية)
+                      </AdminButton>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -2583,16 +2703,18 @@ export function AdminDashboard() {
               />
 
               {poemsSubTab === 'import' ? (
-                <PoemBatchImporter
-                  existingPoems={onlyPoems}
-                  onOpenPoemInEditor={(article) => {
-                    upsertArticleInState(article);
-                    setEditingPoem(article);
-                  }}
-                  onRefreshPoems={() => {
-                    void refreshArticlesAndStats();
-                  }}
-                />
+                <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+                  <PoemBatchImporter
+                    existingPoems={onlyPoems}
+                    onOpenPoemInEditor={(article) => {
+                      upsertArticleInState(article);
+                      setEditingPoem(article);
+                    }}
+                    onRefreshPoems={() => {
+                      void refreshArticlesAndStats();
+                    }}
+                  />
+                </React.Suspense>
               ) : (
                 <>
 
@@ -2703,8 +2825,15 @@ export function AdminDashboard() {
                     />
                   )}
                   <div className="ios-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                    {filteredPoems.map(renderContentRow)}
+                    {filteredPoems.slice(0, visibleLimits.poems).map(renderContentRow)}
                   </div>
+                  {filteredPoems.length > visibleLimits.poems && (
+                    <div className="flex justify-center pt-2">
+                      <AdminButton variant="soft" size="sm" onClick={() => showMoreRows('poems')}>
+                        عرض المزيد ({formatNumber(filteredPoems.length - visibleLimits.poems)} متبقية)
+                      </AdminButton>
+                    </div>
+                  )}
                 </>
               )}
                 </>
@@ -2733,14 +2862,18 @@ export function AdminDashboard() {
               />
 
               {reviewKindTab === 'enrich' && isEditorOrHigher(role) ? (
-                <BatchEnrichmentPanel />
+                <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+                  <BatchEnrichmentPanel />
+                </React.Suspense>
               ) : reviewKindTab === 'audit' && isEditorOrHigher(role) ? (
-                <FactCheckAuditCenter
-                  articles={articles}
-                  onNavigateTab={(target) => {
-                    setTab(target);
-                  }}
-                />
+                <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+                  <FactCheckAuditCenter
+                    articles={articles}
+                    onNavigateTab={(target) => {
+                      setTab(target);
+                    }}
+                  />
+                </React.Suspense>
               ) : (
                 <>
                   <ContentFilterBar
@@ -2790,9 +2923,18 @@ export function AdminDashboard() {
                       }
                     />
                   ) : (
-                    <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
-                      {filteredReviews.map(renderContentRow)}
-                    </AdminSurface>
+                    <>
+                      <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
+                        {filteredReviews.slice(0, visibleLimits.reviews).map(renderContentRow)}
+                      </AdminSurface>
+                      {filteredReviews.length > visibleLimits.reviews && (
+                        <div className="flex justify-center pt-2">
+                          <AdminButton variant="soft" size="sm" onClick={() => showMoreRows('reviews')}>
+                            عرض المزيد ({formatNumber(filteredReviews.length - visibleLimits.reviews)} متبقية)
+                          </AdminButton>
+                        </div>
+                      )}
+                    </>
                   )}
                 </>
               )}
@@ -3284,8 +3426,15 @@ export function AdminDashboard() {
                     />
                   )}
                   <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
-                    {filteredDrafts.map(renderContentRow)}
+                    {filteredDrafts.slice(0, visibleLimits.drafts).map(renderContentRow)}
                   </AdminSurface>
+                  {filteredDrafts.length > visibleLimits.drafts && (
+                    <div className="flex justify-center pt-2">
+                      <AdminButton variant="soft" size="sm" onClick={() => showMoreRows('drafts')}>
+                        عرض المزيد ({formatNumber(filteredDrafts.length - visibleLimits.drafts)} متبقية)
+                      </AdminButton>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -3353,9 +3502,18 @@ export function AdminDashboard() {
                   }
                 />
               ) : (
-                <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
-                  {filteredArchive.map(renderContentRow)}
-                </AdminSurface>
+                <>
+                  <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
+                    {filteredArchive.slice(0, visibleLimits.archive).map(renderContentRow)}
+                  </AdminSurface>
+                  {filteredArchive.length > visibleLimits.archive && (
+                    <div className="flex justify-center pt-2">
+                      <AdminButton variant="soft" size="sm" onClick={() => showMoreRows('archive')}>
+                        عرض المزيد ({formatNumber(filteredArchive.length - visibleLimits.archive)} متبقية)
+                      </AdminButton>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           ) : effectiveTab === 'categories' ? (
@@ -3697,73 +3855,79 @@ export function AdminDashboard() {
             !isSectionLoaded('users') ? (
               <AdminListSkeleton rows={6} />
             ) : (
-              <UsersManager
-                users={users}
-                currentUserId={user.id}
-                currentRole={role}
-                initialUserId={selectedUserIdForTab}
-                onRefresh={() => loadData(true)}
-                onConfirm={(cfg) => setConfirmState(cfg)}
-              />
+              <React.Suspense fallback={<AdminListSkeleton rows={6} />}>
+                <UsersManager
+                  users={users}
+                  currentUserId={user.id}
+                  currentRole={role}
+                  initialUserId={selectedUserIdForTab}
+                  onRefresh={() => loadData(true)}
+                  onConfirm={(cfg) => setConfirmState(cfg)}
+                />
+              </React.Suspense>
             )
           ) : effectiveTab === 'submissions' ? (
             /* 7. طلبات الانضمام */
             !isSectionLoaded('submissions') ? (
               <AdminListSkeleton rows={5} />
             ) : (
-              <SubmissionsManager
-                submissions={submissions}
-                emailLogs={emailLogs}
-                emailMigrationMissing={emailMigrationMissing}
-                sendEmailOnArchive={sendEmailOnArchive}
-                logs={logs}
-                currentUserId={user.id}
-                currentRole={role}
-                initialSubmissionId={selectedSubmissionId}
-                onRefresh={() => loadData(true)}
-                onToggleArchiveEmail={async (enabled) => {
-                  try {
-                    await updateArchiveEmailSetting(enabled, user.id);
-                    setSendEmailOnArchive(enabled);
-                    toast(enabled ? 'تم تفعيل بريد الأرشفة.' : 'تم إيقاف بريد الأرشفة.', 'success');
-                  } catch (err) {
-                    toast(formatSupabaseError(err, 'تعذّر تحديث إعداد بريد الأرشفة.'), 'error');
-                  }
-                }}
-                onOpenUsersTab={(targetUserId) => {
-                  if (targetUserId) setSelectedUserIdForTab(targetUserId);
-                  setTab('users');
-                }}
-                onConfirm={(cfg) => setConfirmState(cfg)}
-              />
+              <React.Suspense fallback={<AdminListSkeleton rows={5} />}>
+                <SubmissionsManager
+                  submissions={submissions}
+                  emailLogs={emailLogs}
+                  emailMigrationMissing={emailMigrationMissing}
+                  sendEmailOnArchive={sendEmailOnArchive}
+                  logs={logs}
+                  currentUserId={user.id}
+                  currentRole={role}
+                  initialSubmissionId={selectedSubmissionId}
+                  onRefresh={() => loadData(true)}
+                  onToggleArchiveEmail={async (enabled) => {
+                    try {
+                      await updateArchiveEmailSetting(enabled, user.id);
+                      setSendEmailOnArchive(enabled);
+                      toast(enabled ? 'تم تفعيل بريد الأرشفة.' : 'تم إيقاف بريد الأرشفة.', 'success');
+                    } catch (err) {
+                      toast(formatSupabaseError(err, 'تعذّر تحديث إعداد بريد الأرشفة.'), 'error');
+                    }
+                  }}
+                  onOpenUsersTab={(targetUserId) => {
+                    if (targetUserId) setSelectedUserIdForTab(targetUserId);
+                    setTab('users');
+                  }}
+                  onConfirm={(cfg) => setConfirmState(cfg)}
+                />
+              </React.Suspense>
             )
           ) : effectiveTab === 'emails' ? (
             /* 7.5 سجل المراسلات البريدية */
             !isSectionLoaded('emails') ? (
               <AdminListSkeleton rows={5} />
             ) : (
-              <EmailLogsTab
-                logs={emailLogs}
-                submissions={submissions}
-                migrationMissing={emailMigrationMissing}
-                sendEmailOnArchive={sendEmailOnArchive}
-                currentRole={role}
-                onRefresh={() => loadData(true)}
-                onToggleArchiveEmail={async (enabled) => {
-                  try {
-                    await updateArchiveEmailSetting(enabled, user.id);
-                    setSendEmailOnArchive(enabled);
-                    toast(enabled ? 'تم تفعيل بريد الأرشفة.' : 'تم إيقاف بريد الأرشفة.', 'success');
-                  } catch (err) {
-                    toast(formatSupabaseError(err, 'تعذّر تحديث إعداد بريد الأرشفة.'), 'error');
-                  }
-                }}
-                onOpenSubmission={(subId) => {
-                  setSelectedSubmissionId(subId);
-                  setTab('submissions');
-                }}
-                onConfirm={(cfg) => setConfirmState(cfg)}
-              />
+              <React.Suspense fallback={<AdminListSkeleton rows={5} />}>
+                <EmailLogsTab
+                  logs={emailLogs}
+                  submissions={submissions}
+                  migrationMissing={emailMigrationMissing}
+                  sendEmailOnArchive={sendEmailOnArchive}
+                  currentRole={role}
+                  onRefresh={() => loadData(true)}
+                  onToggleArchiveEmail={async (enabled) => {
+                    try {
+                      await updateArchiveEmailSetting(enabled, user.id);
+                      setSendEmailOnArchive(enabled);
+                      toast(enabled ? 'تم تفعيل بريد الأرشفة.' : 'تم إيقاف بريد الأرشفة.', 'success');
+                    } catch (err) {
+                      toast(formatSupabaseError(err, 'تعذّر تحديث إعداد بريد الأرشفة.'), 'error');
+                    }
+                  }}
+                  onOpenSubmission={(subId) => {
+                    setSelectedSubmissionId(subId);
+                    setTab('submissions');
+                  }}
+                  onConfirm={(cfg) => setConfirmState(cfg)}
+                />
+              </React.Suspense>
             )
           ) : effectiveTab === 'comments' ? (
             /* 8. التعليقات والبلاغات */
@@ -3893,28 +4057,30 @@ export function AdminDashboard() {
             !isSectionLoaded('videos') && effectiveTab !== 'video-new' ? (
               <AdminListSkeleton rows={5} />
             ) : (
-              <VideosManager
-                mode={
-                  effectiveTab === 'video-new'
-                    ? 'create'
-                    : effectiveTab === 'videos-published'
-                    ? 'published'
-                    : effectiveTab === 'videos-drafts'
-                    ? 'drafts'
-                    : 'all'
-                }
-                videos={adminVideos}
-                categories={categories}
-                actorId={user.id}
-                loadError={sectionErrors.videos}
-                onRefresh={() => loadData(true)}
-                onModeChange={(nextMode) => {
-                  if (nextMode === 'published') setTab('videos-published');
-                  else if (nextMode === 'drafts') setTab('videos-drafts');
-                  else if (nextMode === 'create') setTab('video-new');
-                  else setTab('videos');
-                }}
-              />
+              <React.Suspense fallback={<AdminListSkeleton rows={5} />}>
+                <VideosManager
+                  mode={
+                    effectiveTab === 'video-new'
+                      ? 'create'
+                      : effectiveTab === 'videos-published'
+                      ? 'published'
+                      : effectiveTab === 'videos-drafts'
+                      ? 'drafts'
+                      : 'all'
+                  }
+                  videos={adminVideos}
+                  categories={categories}
+                  actorId={user.id}
+                  loadError={sectionErrors.videos}
+                  onRefresh={() => loadData(true)}
+                  onModeChange={(nextMode) => {
+                    if (nextMode === 'published') setTab('videos-published');
+                    else if (nextMode === 'drafts') setTab('videos-drafts');
+                    else if (nextMode === 'create') setTab('video-new');
+                    else setTab('videos');
+                  }}
+                />
+              </React.Suspense>
             )
           ) : effectiveTab === 'media' ? (
             /* 9. مكتبة الوسائط */
@@ -4006,6 +4172,8 @@ export function AdminDashboard() {
                             <img
                               src={m.public_url}
                               alt={m.file_name}
+                              loading="lazy"
+                              decoding="async"
                               referrerPolicy="no-referrer"
                               className="w-full aspect-[4/3] object-cover rounded-xl bg-surface-subtle ring-1 ring-[var(--admin-glass-border)]"
                             />
@@ -4055,13 +4223,15 @@ export function AdminDashboard() {
             !isSectionLoaded('audit-logs') ? (
               <AdminListSkeleton rows={6} />
             ) : (
-              <AuditLogsTab
-                logs={logs}
-                users={users}
-                loading={!isSectionLoaded('audit-logs')}
-                error={sectionErrors['audit-logs'] ?? null}
-                onRetry={() => void loadData(true)}
-              />
+              <React.Suspense fallback={<AdminListSkeleton rows={6} />}>
+                <AuditLogsTab
+                  logs={logs}
+                  users={users}
+                  loading={!isSectionLoaded('audit-logs')}
+                  error={sectionErrors['audit-logs'] ?? null}
+                  onRetry={() => void loadData(true)}
+                />
+              </React.Suspense>
             )
           ) : effectiveTab === 'smart-editor' && role === 'founder' ? (
             <React.Suspense
@@ -4186,11 +4356,13 @@ export function AdminDashboard() {
               ) : settings ? (
                 <AdminSurface padding="lg" className="space-y-4">
                   {settingsTab === 'homepage' && (
-                    <HomepageMediaSettingsPanel
-                      value={settings.homepage_media}
-                      onChange={(next) => setSettings({ ...settings, homepage_media: next })}
-                      videos={adminVideos}
-                    />
+                    <React.Suspense fallback={<AdminListSkeleton rows={3} />}>
+                      <HomepageMediaSettingsPanel
+                        value={settings.homepage_media}
+                        onChange={(next) => setSettings({ ...settings, homepage_media: next })}
+                        videos={adminVideos}
+                      />
+                    </React.Suspense>
                   )}
                   {settingsTab === 'general' && (
                     <>
@@ -4483,145 +4655,159 @@ export function AdminDashboard() {
         </p>
       </AdminModal>
 
-      <BulkPublishModal
-        open={bulkPublishOpen}
-        onClose={() => setBulkPublishOpen(false)}
-        sectionTitle={
-          effectiveTab === 'poems'
-            ? 'القصائد'
-            : effectiveTab === 'drafts'
-            ? draftKindTab === 'poems'
-              ? 'مسودات القصائد'
-              : 'مسودات المقالات'
-            : 'المقالات'
-        }
-        results={articles
-          .filter((a) => selectedContentIds.has(a.id))
-          .map((a) => evaluateArticleEligibility(a, articles))}
-        onConfirmPublish={async (eligibleIds, onProgress) => {
-          let published = 0;
-          let failed = 0;
-          const errors: string[] = [];
-          for (let i = 0; i < eligibleIds.length; i++) {
-            const id = eligibleIds[i];
-            const art = articles.find((a) => a.id === id);
-            if (!art) {
-              onProgress(i + 1, eligibleIds.length);
-              continue;
+      {bulkPublishOpen && (
+        <React.Suspense fallback={null}>
+          <BulkPublishModal
+            open={bulkPublishOpen}
+            onClose={() => setBulkPublishOpen(false)}
+            sectionTitle={
+              effectiveTab === 'poems'
+                ? 'القصائد'
+                : effectiveTab === 'drafts'
+                ? draftKindTab === 'poems'
+                  ? 'مسودات القصائد'
+                  : 'مسودات المقالات'
+                : 'المقالات'
             }
-            try {
-              await updateArticleStatus(art, 'published', user.id);
-              published++;
-            } catch (err) {
-              failed++;
-              errors.push(err instanceof Error ? err.message : 'تعذّر نشر العنصر.');
-            }
-            onProgress(i + 1, eligibleIds.length);
-          }
-          setSelectedContentIds(new Set());
-          await loadData();
-          return { published, failed, errors };
-        }}
-      />
+            results={articles
+              .filter((a) => selectedContentIds.has(a.id))
+              .map((a) => evaluateArticleEligibility(a, articles))}
+            onConfirmPublish={async (eligibleIds, onProgress) => {
+              let published = 0;
+              let failed = 0;
+              const errors: string[] = [];
+              for (let i = 0; i < eligibleIds.length; i++) {
+                const id = eligibleIds[i];
+                const art = articles.find((a) => a.id === id);
+                if (!art) {
+                  onProgress(i + 1, eligibleIds.length);
+                  continue;
+                }
+                try {
+                  await updateArticleStatus(art, 'published', user.id);
+                  published++;
+                } catch (err) {
+                  failed++;
+                  errors.push(err instanceof Error ? err.message : 'تعذّر نشر العنصر.');
+                }
+                onProgress(i + 1, eligibleIds.length);
+              }
+              setSelectedContentIds(new Set());
+              await loadData();
+              return { published, failed, errors };
+            }}
+          />
+        </React.Suspense>
+      )}
 
-      <BulkDeleteConfirmModal
-        open={bulkDeleteOpen}
-        onClose={() => setBulkDeleteOpen(false)}
-        title={
-          effectiveTab === 'poems'
-            ? 'نقل القصائد المحددة إلى سلة المحذوفات'
-            : effectiveTab === 'drafts'
-            ? draftKindTab === 'poems'
-              ? 'نقل مسودات القصائد المحددة إلى سلة المحذوفات'
-              : 'نقل مسودات المقالات المحددة إلى سلة المحذوفات'
-            : 'نقل المقالات المحددة إلى سلة المحذوفات'
-        }
-        description="تُحفظ العناصر المنقولة في سلة المحذوفات (الأرشيف) مع تسجيل العملية في سجل التدقيق، ويمكن استعادتها لاحقاً."
-        mode="archive"
-        items={articles
-          .filter((a) => selectedContentIds.has(a.id))
-          .map((a) => ({
-            id: a.id,
-            label: a.title,
-            meta: statusLabel(a.status),
-          }))}
-        onConfirmDelete={async (ids, onProgress) => {
-          let succeeded = 0;
-          let failed = 0;
-          const errors: string[] = [];
-          for (let i = 0; i < ids.length; i++) {
-            const id = ids[i];
-            const art = articles.find((a) => a.id === id);
-            if (!art) {
-              onProgress(i + 1, ids.length);
-              continue;
+      {bulkDeleteOpen && (
+        <React.Suspense fallback={null}>
+          <BulkDeleteConfirmModal
+            open={bulkDeleteOpen}
+            onClose={() => setBulkDeleteOpen(false)}
+            title={
+              effectiveTab === 'poems'
+                ? 'نقل القصائد المحددة إلى سلة المحذوفات'
+                : effectiveTab === 'drafts'
+                ? draftKindTab === 'poems'
+                  ? 'نقل مسودات القصائد المحددة إلى سلة المحذوفات'
+                  : 'نقل مسودات المقالات المحددة إلى سلة المحذوفات'
+                : 'نقل المقالات المحددة إلى سلة المحذوفات'
             }
-            try {
-              await updateArticleStatus(art, 'archived', user.id);
-              succeeded++;
-            } catch (err) {
-              failed++;
-              errors.push(`${art.title}: ${err instanceof Error ? err.message : 'تعذّر النقل للأرشيف.'}`);
-            }
-            onProgress(i + 1, ids.length);
-          }
-          setSelectedContentIds(new Set());
-          await loadData();
-          return { succeeded, failed, errors };
-        }}
-      />
+            description="تُحفظ العناصر المنقولة في سلة المحذوفات (الأرشيف) مع تسجيل العملية في سجل التدقيق، ويمكن استعادتها لاحقاً."
+            mode="archive"
+            items={articles
+              .filter((a) => selectedContentIds.has(a.id))
+              .map((a) => ({
+                id: a.id,
+                label: a.title,
+                meta: statusLabel(a.status),
+              }))}
+            onConfirmDelete={async (ids, onProgress) => {
+              let succeeded = 0;
+              let failed = 0;
+              const errors: string[] = [];
+              for (let i = 0; i < ids.length; i++) {
+                const id = ids[i];
+                const art = articles.find((a) => a.id === id);
+                if (!art) {
+                  onProgress(i + 1, ids.length);
+                  continue;
+                }
+                try {
+                  await updateArticleStatus(art, 'archived', user.id);
+                  succeeded++;
+                } catch (err) {
+                  failed++;
+                  errors.push(`${art.title}: ${err instanceof Error ? err.message : 'تعذّر النقل للأرشيف.'}`);
+                }
+                onProgress(i + 1, ids.length);
+              }
+              setSelectedContentIds(new Set());
+              await loadData();
+              return { succeeded, failed, errors };
+            }}
+          />
+        </React.Suspense>
+      )}
 
-      <BulkDeleteConfirmModal
-        open={bulkMediaDeleteOpen}
-        onClose={() => setBulkMediaDeleteOpen(false)}
-        title="حذف الملفات المحددة من مكتبة الوسائط"
-        description="سيتم فحص كل ملف قبل حذفه؛ أي ملف مستخدم في مقال أو قصيدة أو شاعر أو شخصية أو فيديو سيُحتفظ به تلقائياً ولن يُحذف."
-        mode="permanent"
-        requirePhrase="حذف"
-        items={media
-          .filter((m) => selectedMediaIds.has(m.id))
-          .map((m) => ({
-            id: m.id,
-            label: m.file_name,
-            meta: m.bucket,
-          }))}
-        onConfirmDelete={async (ids, onProgress) => {
-          let succeeded = 0;
-          let failed = 0;
-          const errors: string[] = [];
-          for (let i = 0; i < ids.length; i++) {
-            const id = ids[i];
-            const asset = media.find((m) => m.id === id);
-            if (!asset) {
-              onProgress(i + 1, ids.length);
-              continue;
-            }
-            try {
-              await deleteMediaAsset(asset, user.id);
-              succeeded++;
-            } catch (err) {
-              failed++;
-              errors.push(err instanceof Error ? err.message : `تعذّر حذف «${asset.file_name}».`);
-            }
-            onProgress(i + 1, ids.length);
-          }
-          setSelectedMediaIds(new Set());
-          await loadData();
-          return { succeeded, failed, errors };
-        }}
-      />
+      {bulkMediaDeleteOpen && (
+        <React.Suspense fallback={null}>
+          <BulkDeleteConfirmModal
+            open={bulkMediaDeleteOpen}
+            onClose={() => setBulkMediaDeleteOpen(false)}
+            title="حذف الملفات المحددة من مكتبة الوسائط"
+            description="سيتم فحص كل ملف قبل حذفه؛ أي ملف مستخدم في مقال أو قصيدة أو شاعر أو شخصية أو فيديو سيُحتفظ به تلقائياً ولن يُحذف."
+            mode="permanent"
+            requirePhrase="حذف"
+            items={media
+              .filter((m) => selectedMediaIds.has(m.id))
+              .map((m) => ({
+                id: m.id,
+                label: m.file_name,
+                meta: m.bucket,
+              }))}
+            onConfirmDelete={async (ids, onProgress) => {
+              let succeeded = 0;
+              let failed = 0;
+              const errors: string[] = [];
+              for (let i = 0; i < ids.length; i++) {
+                const id = ids[i];
+                const asset = media.find((m) => m.id === id);
+                if (!asset) {
+                  onProgress(i + 1, ids.length);
+                  continue;
+                }
+                try {
+                  await deleteMediaAsset(asset, user.id);
+                  succeeded++;
+                } catch (err) {
+                  failed++;
+                  errors.push(err instanceof Error ? err.message : `تعذّر حذف «${asset.file_name}».`);
+                }
+                onProgress(i + 1, ids.length);
+              }
+              setSelectedMediaIds(new Set());
+              await loadData();
+              return { succeeded, failed, errors };
+            }}
+          />
+        </React.Suspense>
+      )}
 
-      {isAdminOrFounder(role) && (
-        <DraftsResetManager
-          open={draftsResetOpen}
-          onClose={() => setDraftsResetOpen(false)}
-          actorId={user.id}
-          articles={articles}
-          onResetComplete={async () => {
-            await loadData();
-            toast('تم تحديث لوحة المسودات بعد تنفيذ عملية التصفير الآمنة.', 'success');
-          }}
-        />
+      {isAdminOrFounder(role) && draftsResetOpen && (
+        <React.Suspense fallback={null}>
+          <DraftsResetManager
+            open={draftsResetOpen}
+            onClose={() => setDraftsResetOpen(false)}
+            actorId={user.id}
+            articles={articles}
+            onResetComplete={async () => {
+              await loadData();
+              toast('تم تحديث لوحة المسودات بعد تنفيذ عملية التصفير الآمنة.', 'success');
+            }}
+          />
+        </React.Suspense>
       )}
       </div>
     </div>

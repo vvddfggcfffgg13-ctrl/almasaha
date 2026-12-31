@@ -396,23 +396,27 @@ export function SmartEditorPanel({
     [categories]
   );
 
-  // Persist non-secret recovery state scoped by user ID (NEVER keys or tokens)
+  // Persist non-secret recovery state scoped by user ID (NEVER keys or tokens), debounced to keep typing responsive
   useEffect(() => {
     if (role !== 'founder' || !user?.id) return;
     if (!prompt.trim() && !draft && !activeJobIdRef.current) {
       return;
     }
-    writeLocalRecovery(user.id, {
-      activeJobId: activeJobIdRef.current,
-      taskType,
-      prompt,
-      length,
-      preferredCategorySlug,
-      toneNote,
-      draft: savedDraftArticle ? null : draft,
-      versionHistory: versionHistory.slice(0, MAX_VERSION_SNAPSHOTS),
-      updatedAt: new Date().toISOString(),
-    });
+    const uid = user.id;
+    const timer = window.setTimeout(() => {
+      writeLocalRecovery(uid, {
+        activeJobId: activeJobIdRef.current,
+        taskType,
+        prompt,
+        length,
+        preferredCategorySlug,
+        toneNote,
+        draft: savedDraftArticle ? null : draft,
+        versionHistory: versionHistory.slice(0, MAX_VERSION_SNAPSHOTS),
+        updatedAt: new Date().toISOString(),
+      });
+    }, 400);
+    return () => window.clearTimeout(timer);
   }, [role, user?.id, taskType, prompt, length, preferredCategorySlug, toneNote, draft, savedDraftArticle, versionHistory]);
 
   const hydrateAndNotifySavedDraft = useCallback(

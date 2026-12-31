@@ -77,7 +77,7 @@ function getPoemMissingHints(poem: Article, linkedPoet?: PoetRecord | null): str
   return hints;
 }
 
-export function PoemListItem({
+export const PoemListItem = React.memo(function PoemListItem({
   poem,
   linkedPoet,
   isEditorOrHigher,
@@ -369,4 +369,4 @@ export function PoemListItem({
       </div>
     </article>
   );
-}
+});

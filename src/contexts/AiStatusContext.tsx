@@ -1,5 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { fetchPublicAiStatus } from '../services/aiService';
+
+const FOCUS_REFRESH_THROTTLE_MS = 30_000;
 
 interface AiStatusContextValue {
   /** Controls ONLY «اسأل المساحة» visibility/access for public visitors. Never affects Smart Editor. */
@@ -24,17 +26,27 @@ export function AiStatusProvider({ children }: { children: React.ReactNode }) {
   const [askAlmasahaEnabled, setAskAlmasahaEnabled] = useState(false);
   const [showAiBadge] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const inFlightRef = useRef<Promise<void> | null>(null);
+  const lastFetchedAtRef = useRef<number>(0);
 
   const refreshStatus = useCallback(async () => {
-    try {
-      const data = await fetchPublicAiStatus();
-      setAskAlmasahaEnabled(data.askAlmasahaEnabled);
-    } catch {
-      // Fail closed for public visitor assistant if status endpoint is unreachable
-      setAskAlmasahaEnabled(false);
-    } finally {
-      setLoaded(true);
-    }
+    if (inFlightRef.current) return inFlightRef.current;
+    const task = (async () => {
+      try {
+        const data = await fetchPublicAiStatus();
+        setAskAlmasahaEnabled(data.askAlmasahaEnabled);
+        lastFetchedAtRef.current = Date.now();
+      } catch {
+        // Fail closed for public visitor assistant if status endpoint is unreachable
+        setAskAlmasahaEnabled(false);
+        lastFetchedAtRef.current = Date.now();
+      } finally {
+        setLoaded(true);
+        inFlightRef.current = null;
+      }
+    })();
+    inFlightRef.current = task;
+    return task;
   }, []);
 
   const applyLocalStatus = useCallback(
@@ -50,20 +62,17 @@ export function AiStatusProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void refreshStatus();
 
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshStatus();
-      }
-    };
-    const onFocus = () => {
+    const maybeRefresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastFetchedAtRef.current < FOCUS_REFRESH_THROTTLE_MS) return;
       void refreshStatus();
     };
 
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', maybeRefresh);
+    document.addEventListener('visibilitychange', maybeRefresh);
     return () => {
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', maybeRefresh);
+      document.removeEventListener('visibilitychange', maybeRefresh);
     };
   }, [refreshStatus]);
 

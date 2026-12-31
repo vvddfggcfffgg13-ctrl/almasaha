@@ -167,14 +167,23 @@ export async function fetchDashboardStats(): Promise<DashboardStats> {
 
 /* ========================= المقالات ========================= */
 
+let inFlightAdminArticles: Promise<Article[]> | null = null;
+
 export async function fetchAdminArticles(): Promise<Article[]> {
-  const client = requireSupabase();
-  const { data, error } = await client
-    .from('articles')
-    .select('*')
-    .order('updated_at', { ascending: false });
-  if (error) throw error;
-  return hydrateArticles((data ?? []) as Article[]);
+  if (inFlightAdminArticles) return inFlightAdminArticles;
+  const task = (async () => {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('articles')
+      .select('*')
+      .order('updated_at', { ascending: false });
+    if (error) throw error;
+    return hydrateArticles((data ?? []) as Article[]);
+  })().finally(() => {
+    inFlightAdminArticles = null;
+  });
+  inFlightAdminArticles = task;
+  return task;
 }
 
 export interface SaveArticleInput {
