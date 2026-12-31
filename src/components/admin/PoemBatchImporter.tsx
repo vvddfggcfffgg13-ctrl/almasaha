@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   FileEdit,
+  FileJson,
   Feather,
   Loader2,
   Pause,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
 import type { Article } from '../../types/database';
+import { BulkPoetryLibraryImporterModal } from './BulkPoetryLibraryImporterModal';
 import {
   classifyPoemRights,
   detectDuplicatePoem,
@@ -136,6 +138,7 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
   const [jsonPoetSummary, setJsonPoetSummary] = useState<JsonPoetMeta[]>([]);
   const [jsonParseErrors, setJsonParseErrors] = useState<string[]>([]);
   const [jsonFormatLabel, setJsonFormatLabel] = useState<string | null>(null);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -542,14 +545,25 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
               قائمة نصية صافية على طراز الدواوين الكلاسيكية — تُحفظ جميع القصائد كمسودات في محرر الشعر المعتمد مع الحفاظ التام على التشكيل والحروف العراقية (گ، چ، ژ، پ).
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold hairline text-ink hover:border-accent cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>تحديث</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setBulkModalOpen(true)}
+              aria-label="استيراد جماعي للشعراء والقصائد"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold bg-accent text-white hover:opacity-95 cursor-pointer"
+            >
+              <FileJson className="w-3.5 h-3.5" />
+              <span>استيراد JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold hairline text-ink hover:border-accent cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>تحديث</span>
+            </button>
+          </div>
         </div>
 
         {/* Clean search inputs */}
@@ -1240,6 +1254,16 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
           })}
         </section>
       )}
+
+      <BulkPoetryLibraryImporterModal
+        open={bulkModalOpen}
+        onClose={() => setBulkModalOpen(false)}
+        existingPoems={existingPoems}
+        onCompleted={() => {
+          onRefreshPoems();
+          void loadData();
+        }}
+      />
     </div>
   );
 };
