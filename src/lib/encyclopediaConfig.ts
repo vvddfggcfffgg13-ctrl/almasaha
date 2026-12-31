@@ -121,7 +121,15 @@ export interface DiscoveredPoemCandidate {
   rightsNote: string;
   suggestedStatus: 'draft' | 'in_review';
   poemTheme?: string;
+  poemMeter?: string;
+  poemRhyme?: string;
+  poemPurpose?: string;
   diwanTitle?: string;
+  matchedPoetId?: string | null;
+  matchedPoetName?: string | null;
+  ambiguousPoets?: Array<{ id: string; full_name: string }>;
+  rightsOwner?: string;
+  rightsEvidenceUrl?: string;
   duplicate?: boolean;
   duplicateReason?: string;
   attributionConfidence?: 'high' | 'medium' | 'low';

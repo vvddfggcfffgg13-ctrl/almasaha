@@ -230,6 +230,7 @@ export async function searchWorksMultiSource(params: {
   ownerType: 'poet' | 'figure';
   limit?: number;
   env?: MultiSourceEnv;
+  enabledSourceIds?: Set<string>;
 }): Promise<{
   works: DiscoveredWorkCandidate[];
   connectors: SourceConnectorHealth[];
@@ -240,6 +241,7 @@ export async function searchWorksMultiSource(params: {
   const altQuery = queryEn || queryName;
   const limit = Math.max(4, Math.min(30, params.limit || 16));
   const env = params.env || {};
+  const isEnabled = (id: string) => !params.enabledSourceIds || params.enabledSourceIds.has(id);
 
   const connectors: SourceConnectorHealth[] = [];
   const rawWorks: DiscoveredWorkCandidate[] = [];
@@ -252,6 +254,7 @@ export async function searchWorksMultiSource(params: {
   await Promise.allSettled([
     // 1. Open Library (real author/book search)
     (async () => {
+      if (!isEnabled('openlibrary')) return;
       const url = `https://openlibrary.org/search.json?author=${encodeURIComponent(altQuery)}&limit=10&fields=key,title,author_name,first_publish_year,subject,language`;
       const r = await fetchJsonSafe<{
         docs?: Array<{ key?: string; title?: string; author_name?: string[]; first_publish_year?: number; subject?: string[]; language?: string[] }>;
@@ -294,6 +297,7 @@ export async function searchWorksMultiSource(params: {
 
     // 2. Internet Archive (books & diwans)
     (async () => {
+      if (!isEnabled('internet_archive')) return;
       const q = `creator:("${primaryQuery}") AND mediatype:(texts)`;
       const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}&fl[]=identifier,title,creator,year,subject,language,description&rows=8&output=json`;
       const r = await fetchJsonSafe<{
@@ -340,6 +344,7 @@ export async function searchWorksMultiSource(params: {
 
     // 3. Google Books API
     (async () => {
+      if (!isEnabled('google_books')) return;
       const apiKey = (env.GOOGLE_BOOKS_API_KEY || '').trim();
       const q = `inauthor:"${primaryQuery}"`;
       const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=8${apiKey ? `&key=${encodeURIComponent(apiKey)}` : ''}`;
@@ -385,6 +390,7 @@ export async function searchWorksMultiSource(params: {
 
     // 4. Wikidata Notable Works (P800)
     (async () => {
+      if (!isEnabled('wikidata')) return;
       const safeName = (queryName || queryEn).replace(/"/g, '\\"');
       const sparql = `SELECT DISTINCT ?work ?workLabel ?year WHERE {
         ?person wdt:P31 wd:Q5 .
@@ -429,7 +435,7 @@ export async function searchWorksMultiSource(params: {
 
     // 5. Gutendex (Project Gutenberg public-domain works)
     (async () => {
-      if (!queryEn) return;
+      if (!isEnabled('gutendex') || !queryEn) return;
       const url = `https://gutendex.com/books/?search=${encodeURIComponent(queryEn)}`;
       const r = await fetchJsonSafe<{
         results?: Array<{ id?: number; title?: string; subjects?: string[]; languages?: string[]; authors?: Array<{ name?: string }> }>;
@@ -467,6 +473,7 @@ export async function searchWorksMultiSource(params: {
 
     // 6. Library of Congress JSON API
     (async () => {
+      if (!isEnabled('loc')) return;
       const q = altQuery;
       const url = `https://www.loc.gov/books/?q=${encodeURIComponent(q)}&fo=json&c=5`;
       const r = await fetchJsonSafe<{
@@ -502,6 +509,7 @@ export async function searchWorksMultiSource(params: {
 
     // 7. Gallica (BnF) SRU API
     (async () => {
+      if (!isEnabled('gallica')) return;
       const q = `dc.creator all "${altQuery.replace(/"/g, '')}"`;
       const url = `https://gallica.bnf.fr/SRU?version=1.2&operation=searchRetrieve&query=${encodeURIComponent(q)}&maximumRecords=4`;
       const r = await fetchTextSafe(url, 8000);
@@ -588,6 +596,7 @@ export async function searchPoemsMultiSource(params: {
   poetryStyle?: 'all' | 'fusha' | 'popular_iraqi' | 'global';
   allowPublicDomainFullText?: boolean;
   limit?: number;
+  enabledSourceIds?: Set<string>;
 }): Promise<{
   poems: DiscoveredPoemCandidate[];
   connectors: SourceConnectorHealth[];
@@ -598,6 +607,7 @@ export async function searchPoemsMultiSource(params: {
   const limit = Math.max(4, Math.min(25, params.limit || 12));
   const style = params.poetryStyle || 'all';
   const fetchFull = params.allowPublicDomainFullText !== false;
+  const isEnabled = (id: string) => !params.enabledSourceIds || params.enabledSourceIds.has(id);
 
   const connectors: SourceConnectorHealth[] = [];
   const rawPoems: DiscoveredPoemCandidate[] = [];
@@ -605,10 +615,11 @@ export async function searchPoemsMultiSource(params: {
   await Promise.allSettled([
     // 1. Arabic Wikisource — real public-domain Arabic poems + full text
     (async () => {
-      if (style === 'global' && !poetName) return;
+      if (!isEnabled('wikisource_ar')) return;
+      if (style === 'global' && !poetName && !poemTitle) return;
       const searchStr = [poetName, poemTitle].filter(Boolean).join(' ').trim();
       if (!searchStr || !/[\u0600-\u06FF]/.test(searchStr)) return;
-      const url = `https://ar.wikisource.org/w/api.php?action=query&format=json&origin=*&list=search&srnamespace=0&srlimit=10&srsearch=${encodeURIComponent(searchStr)}`;
+      const url = `https://ar.wikisource.org/w/api.php?action=query&format=json&origin=*&list=search&srnamespace=0&srlimit=12&srsearch=${encodeURIComponent(searchStr)}`;
       const r = await fetchJsonSafe<{
         query?: { search?: Array<{ pageid: number; title: string; snippet?: string }> };
       }>(url, 8500);
@@ -686,6 +697,14 @@ export async function searchPoemsMultiSource(params: {
             return;
           }
 
+          // Extract structured optional Arabic poetry metadata from templates (never guessed!)
+          const meterMatch = rawWiki.match(/\|\s*(?:بحر|البحر|meter)\s*=\s*([^\n|}]+)/i);
+          const rhymeMatch = rawWiki.match(/\|\s*(?:قافية|القافية|الروي|rhyme)\s*=\s*([^\n|}]+)/i);
+          const purposeMatch = rawWiki.match(/\|\s*(?:غرض|الغرض|theme|purpose)\s*=\s*([^\n|}]+)/i);
+          const extractedMeter = meterMatch ? stripTags(meterMatch[1].replace(/\[\[|\]\]/g, '')).trim().slice(0, 60) : '';
+          const extractedRhyme = rhymeMatch ? stripTags(rhymeMatch[1].replace(/\[\[|\]\]/g, '')).trim().slice(0, 40) : '';
+          const extractedPurpose = purposeMatch ? stripTags(purposeMatch[1].replace(/\[\[|\]\]/g, '')).trim().slice(0, 60) : '';
+
           fetchedCount += 1;
           const isPopular = style === 'popular_iraqi' || /شعبي|ابوذية|دارمي|حسجة|موال|زهيري/.test(`${h.title} ${h.snippet || ''}`);
           rawPoems.push({
@@ -698,6 +717,9 @@ export async function searchPoemsMultiSource(params: {
             fullText: fetchFull ? cleaned : null,
             excerpt: cleaned.slice(0, 180),
             hasFullText: fetchFull,
+            poemMeter: extractedMeter || undefined,
+            poemRhyme: extractedRhyme || undefined,
+            poemPurpose: extractedPurpose || undefined,
             sourceId: 'wikisource_ar',
             sourceName: 'ويكي مصدر العربية',
             sourceUrl: `https://ar.wikisource.org/wiki/${encodeURIComponent(h.title.replace(/\s+/g, '_'))}`,
@@ -726,6 +748,7 @@ export async function searchPoemsMultiSource(params: {
 
     // 2. PoetryDB — real public-domain full-text global poems (structured author field)
     (async () => {
+      if (!isEnabled('poetrydb')) return;
       const targetAuthor = englishName || (!/[\u0600-\u06FF]/.test(poetName) ? poetName : '');
       const targetTitle = !/[\u0600-\u06FF]/.test(poemTitle) ? poemTitle : '';
       if (!targetAuthor && !targetTitle) return;
@@ -790,6 +813,7 @@ export async function searchPoemsMultiSource(params: {
 
     // 3. English Wikisource — strict verified full-text only (zero encyclopedia/dictionary stubs)
     (async () => {
+      if (!isEnabled('wikisource_en')) return;
       if (style === 'fusha' || style === 'popular_iraqi') return;
       const searchStr = [englishName || (!/[\u0600-\u06FF]/.test(poetName) ? poetName : ''), !/[\u0600-\u06FF]/.test(poemTitle) ? poemTitle : '']
         .filter(Boolean)

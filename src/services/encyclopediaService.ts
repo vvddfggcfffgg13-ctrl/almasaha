@@ -32,6 +32,11 @@ import type {
   WorkType,
 } from '../lib/encyclopediaConfig';
 import type { PoetStatus, RightsStatus } from '../lib/poetsConfig';
+import type {
+  PoetrySourceDefinition,
+  PoetrySourceHealthResult,
+  PoetrySourcesPrefsMap,
+} from '../lib/poetrySourcesRegistry';
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
   if (!supabase) {
@@ -641,13 +646,15 @@ export async function discoverPoemsApi(params: {
 }
 
 export async function importPoemCandidateApi(params: {
-  poetId: string;
-  poetName: string;
+  poetId?: string | null;
+  poetName?: string;
   candidate: DiscoveredPoemCandidate;
+  allowMetadataDraft?: boolean;
 }): Promise<{
   ok: boolean;
   status?: 'draft' | 'in_review';
   article?: { id: string; slug: string; title: string };
+  needsPoetLinking?: boolean;
   duplicate?: boolean;
   error?: string;
 }> {
@@ -660,6 +667,7 @@ export async function importPoemCandidateApi(params: {
     ok?: boolean;
     status?: 'draft' | 'in_review';
     article?: { id: string; slug: string; title: string };
+    needsPoetLinking?: boolean;
     duplicate?: boolean;
     error?: string;
   }>(res);
@@ -667,6 +675,7 @@ export async function importPoemCandidateApi(params: {
     ok: Boolean(res.ok && data.ok),
     status: data.status,
     article: data.article,
+    needsPoetLinking: data.needsPoetLinking,
     duplicate: data.duplicate,
     error: data.error,
   };
@@ -1309,3 +1318,194 @@ export async function executeReviewAction(payload: {
     error: data.error,
   };
 }
+
+/* ==================== UNIFIED POETRY SOURCES & POET COMPARISON ==================== */
+
+export interface PoetrySourcesSummary {
+  totalUnique: number;
+  mergedDuplicatesCount: number;
+  openApis: number;
+  poetrySites: number;
+  librariesArchives: number;
+  pendingVerification: number;
+  protectedNoApi: number;
+}
+
+export async function fetchPoetrySourcesApi(): Promise<{
+  ok: boolean;
+  sources: PoetrySourceDefinition[];
+  prefs: PoetrySourcesPrefsMap;
+  backend?: string;
+  summary?: PoetrySourcesSummary;
+  error?: string;
+}> {
+  const res = await fetch('/api/poets/sources', {
+    headers: await getAuthHeaders(),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    sources?: PoetrySourceDefinition[];
+    prefs?: PoetrySourcesPrefsMap;
+    backend?: string;
+    summary?: PoetrySourcesSummary;
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    sources: Array.isArray(data.sources) ? data.sources : [],
+    prefs: data.prefs || {},
+    backend: data.backend,
+    summary: data.summary,
+    error: data.error,
+  };
+}
+
+export async function savePoetrySourcesPrefsApi(
+  prefs: PoetrySourcesPrefsMap
+): Promise<{
+  ok: boolean;
+  prefs?: PoetrySourcesPrefsMap;
+  backend?: string;
+  warnings?: string[];
+  error?: string;
+}> {
+  const res = await fetch('/api/poets/sources', {
+    method: 'PUT',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ prefs }),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    prefs?: PoetrySourcesPrefsMap;
+    backend?: string;
+    warnings?: string[];
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    prefs: data.prefs,
+    backend: data.backend,
+    warnings: data.warnings,
+    error: data.error,
+  };
+}
+
+export async function probePoetrySourcesApi(sourceIds?: string[]): Promise<{
+  ok: boolean;
+  results: PoetrySourceHealthResult[];
+  checkedAt?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/poets/sources/probe', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(sourceIds && sourceIds.length > 0 ? { sourceIds } : {}),
+  });
+  const data = await parseJson<{
+    ok?: boolean;
+    results?: PoetrySourceHealthResult[];
+    checkedAt?: string;
+    error?: string;
+  }>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    results: Array.isArray(data.results) ? data.results : [],
+    checkedAt: data.checkedAt,
+    error: data.error,
+  };
+}
+
+export interface UnifiedPoetSourceProfile {
+  sourceId: string;
+  sourceName: string;
+  sourceUrl: string;
+  sourceRef: string;
+  fullName: string;
+  englishName?: string;
+  aliases: string[];
+  birthInfo: string;
+  deathInfo: string;
+  birthPlace: string;
+  deathPlace: string;
+  era: string;
+  country: string;
+  shortBio: string;
+  literaryBiography: string;
+  notableWorks: string[];
+  rightsStatus: RightsStatus;
+  rightsNote: string;
+}
+
+export interface UnifiedPoetFieldConflict {
+  field: 'birthInfo' | 'deathInfo' | 'birthPlace' | 'deathPlace' | 'country' | 'era' | 'fullName' | 'englishName';
+  label: string;
+  options: Array<{ sourceId: string; sourceName: string; sourceUrl: string; value: string }>;
+}
+
+export interface UnifiedPoetSearchResponse {
+  ok: boolean;
+  query: string;
+  merged: {
+    fullName: string;
+    englishName: string;
+    aliases: string[];
+    birthInfo: string;
+    deathInfo: string;
+    birthPlace: string;
+    deathPlace: string;
+    era: string;
+    country: string;
+    originScope: 'iraqi' | 'arab' | 'global';
+    shortBio: string;
+    literaryBiography: string;
+    notableWorks: string[];
+    primarySourceName: string;
+    primarySourceUrl: string;
+    primarySourceRef: string;
+    rightsStatus: RightsStatus;
+    rightsNote: string;
+  } | null;
+  sources: UnifiedPoetSourceProfile[];
+  conflicts: UnifiedPoetFieldConflict[];
+  portraits: PortraitCandidate[];
+  referenceLinks: Array<{
+    sourceId: string;
+    sourceName: string;
+    group: 'poetry_sites' | 'libraries_archives';
+    url: string;
+    accessMethod: string;
+    note?: string;
+  }>;
+  searchedSourceIds: string[];
+  warnings: string[];
+  existingMatch: { id: string; full_name: string; slug: string; status: string } | null;
+  ambiguousMatches: Array<{ id: string; full_name: string; slug: string }>;
+  error?: string;
+}
+
+export async function searchPoetUnifiedApi(params: {
+  query: string;
+  includePortraits?: boolean;
+}): Promise<UnifiedPoetSearchResponse> {
+  const res = await fetch('/api/poets/search-unified', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(params),
+  });
+  const data = await parseJson<UnifiedPoetSearchResponse>(res);
+  return {
+    ok: Boolean(res.ok && data.ok),
+    query: data.query || params.query,
+    merged: data.merged || null,
+    sources: Array.isArray(data.sources) ? data.sources : [],
+    conflicts: Array.isArray(data.conflicts) ? data.conflicts : [],
+    portraits: Array.isArray(data.portraits) ? data.portraits : [],
+    referenceLinks: Array.isArray(data.referenceLinks) ? data.referenceLinks : [],
+    searchedSourceIds: Array.isArray(data.searchedSourceIds) ? data.searchedSourceIds : [],
+    warnings: Array.isArray(data.warnings) ? data.warnings : [],
+    existingMatch: data.existingMatch || null,
+    ambiguousMatches: Array.isArray(data.ambiguousMatches) ? data.ambiguousMatches : [],
+    error: data.error,
+  };
+}
+

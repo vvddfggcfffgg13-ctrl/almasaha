@@ -12,7 +12,7 @@ import { normalizeEncyclopediaKey, type EncyclopediaWorkRecord } from './encyclo
 import { arePoemTextsDuplicate, evaluatePoemImportGate } from './poemVerification.ts';
 import { resolvePoemPoetName } from './poetryConfig.ts';
 import type { FigureRecord } from './figuresConfig.ts';
-import type { PoetRecord } from './poetsConfig.ts';
+import { isRestrictedFullTextRights, normalizeRightsStatus, RIGHTS_STATUS_META, type PoetRecord } from './poetsConfig.ts';
 import type { Article } from '../types/database.ts';
 
 export type PublishDomain = 'article' | 'poem' | 'poet' | 'figure' | 'work';
@@ -39,7 +39,8 @@ function hasText(val: unknown, minLen = 1): boolean {
 }
 
 function isRestrictedRights(status?: string | null): boolean {
-  return status === 'copyrighted' || status === 'restricted' || status === 'permission_required';
+  if (!status) return false;
+  return isRestrictedFullTextRights(status);
 }
 
 export function evaluateArticleEligibility(
@@ -81,11 +82,15 @@ export function evaluateArticleEligibility(
         if (!blockers.includes(r)) blockers.push(r);
       }
     }
-    const rights = (article as unknown as { rights_status?: string }).rights_status;
-    if (isRestrictedRights(rights)) {
-      blockers.push('حقوق النشر مقيدة ولا تسمح بالنشر الكامل.');
-    } else if (rights === 'needs_review') {
-      warnings.push('حالة حقوق النشر قيد المراجعة.');
+    const rights = (article as unknown as { rights_status?: string | null }).rights_status;
+    if (rights) {
+      const normalizedRights = normalizeRightsStatus(rights);
+      const rightsMeta = RIGHTS_STATUS_META[normalizedRights];
+      if (!rightsMeta.allowFullTextPublish && body.length >= 25) {
+        blockers.push(`حالة الحقوق «${rightsMeta.label}» تمنع نشر النص الكامل حتى التحقق من الصلاحية أو الإذن.`);
+      } else if (normalizedRights === 'needs_review' || normalizedRights === 'unknown') {
+        warnings.push(`حالة حقوق النشر: ${rightsMeta.label}.`);
+      }
     }
 
     // Duplicate detection (same poet + same normalized title OR duplicate verse body)

@@ -10,8 +10,10 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
+  Upload,
   UserPlus,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
@@ -27,7 +29,9 @@ import {
   POET_ERAS,
   RIGHTS_STATUS_META,
   type PoemImportBatch,
+  type RightsStatus,
 } from '../../lib/poetsConfig';
+import { parsePoemJsonImport, type JsonPoetMeta } from '../../lib/poemJsonImport';
 import { evaluatePoemImportGate } from '../../lib/poemVerification';
 import {
   createPoemBatch,
@@ -58,24 +62,38 @@ interface PoemCandidateRow {
   selected: boolean;
   title: string;
   poetName: string;
+  matchedPoetId?: string | null;
+  matchedPoetName?: string | null;
   era: string;
   poemType: string;
   theme: string;
   meter: string;
+  rhyme?: string;
+  purpose?: string;
   rawText: string;
+  sourceName?: string;
   sourceUrl: string;
+  rightsStatus?: RightsStatus;
+  rightsOwner?: string;
+  rightsEvidenceUrl?: string;
+  rightsNote?: string;
+  autoPublishBlocked?: boolean;
+  validationErrors?: string[];
+  warnings?: string[];
   deathYearGregorian: number | null;
   explicitLicense?: 'public_domain' | 'open_licensed' | 'original' | 'permission_required';
 }
 
 interface PoemBatchImporterProps {
   existingPoems: Article[];
+  poets?: Array<{ id: string; full_name: string; english_name?: string; aliases?: string[]; slug?: string }>;
   onOpenPoemInEditor: (article: Article) => void;
   onRefreshPoems: () => void;
 }
 
 export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
   existingPoems,
+  poets = [],
   onOpenPoemInEditor,
   onRefreshPoems,
 }) => {
@@ -117,6 +135,9 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
   // "استيراد شاعر" quick selector
   const [poetImportName, setPoetImportName] = useState('');
   const [previewStagedId, setPreviewStagedId] = useState<string | null>(null);
+  const [jsonPoetSummary, setJsonPoetSummary] = useState<JsonPoetMeta[]>([]);
+  const [jsonParseErrors, setJsonParseErrors] = useState<string[]>([]);
+  const [jsonFormatLabel, setJsonFormatLabel] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -228,64 +249,126 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
     toast('أُضيفت القصيدة إلى القائمة النصية للمعاينة قبل الاستيراد.', 'success');
   };
 
-  const handleParseJsonBatch = () => {
-    try {
-      const parsed = JSON.parse(rawJsonInput) as unknown;
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        toast('أدخل مصفوفة JSON غير فارغة من القصائد.', 'error');
-        return;
-      }
-      const rows: PoemCandidateRow[] = parsed.map((raw, idx) => {
-        const obj = raw as Record<string, unknown>;
-        return {
-          id: `json-${Date.now()}-${idx}`,
-          selected: true,
-          title: String(obj.title || '').trim(),
-          poetName: String(
-            obj.poetName || obj.poet_name || obj.poet || poetImportName || 'شاعر غير محدد'
-          ).trim(),
-          era: String(obj.era || 'غير محدد').trim(),
-          poemType: String(obj.poemType || obj.type || 'غير محدد').trim(),
-          theme: String(obj.theme || 'غير محدد').trim(),
-          meter: typeof obj.meter === 'string' ? obj.meter.trim() : '',
-          rawText: String(obj.rawText || obj.body || obj.text || '').trim(),
-          sourceUrl: typeof obj.sourceUrl === 'string' ? obj.sourceUrl.trim() : '',
-          deathYearGregorian:
-            typeof obj.deathYearGregorian === 'number' ? obj.deathYearGregorian : null,
-          explicitLicense: obj.explicitLicense as PoemCandidateRow['explicitLicense'],
-        };
-      });
-      const validRows = rows.filter((r) => r.title && r.rawText).map((r) => {
-        const g = evaluateCandidateGuard(r.title, r.poetName, r.rawText);
-        return g.blocked ? { ...r, selected: false } : r;
-      });
-      const blockedCount = validRows.filter((r) => !r.selected).length;
-      setStaged((prev) => [...validRows, ...prev]);
-      if (validRows[0]) setPreviewStagedId(validRows[0].id);
-      setRawJsonInput('');
-      toast(
-        blockedCount > 0
-          ? `أُضيف ${validRows.length} عنصر للمعاينة (حُجب تلقائياً ${blockedCount} سجل غير صالح/غير شعري/مقتطف).`
-          : `تمت إضافة ${validRows.length} قصيدة إلى القائمة النصية للمعاينة.`,
-        blockedCount > 0 ? 'info' : 'success'
-      );
-    } catch {
-      toast('صيغة JSON غير صالحة.', 'error');
+  const applyParsedJson = (rawText: string) => {
+    const result = parsePoemJsonImport(rawText, {
+      defaultPoetName: poetImportName.trim() || undefined,
+      existingPoets: poets,
+      existingPoems: existingRefs,
+    });
+    setJsonParseErrors(result.fileErrors);
+    setJsonPoetSummary(result.poets);
+    setJsonFormatLabel(
+      result.format === 'structured_object'
+        ? 'صيغة منظّمة { poet, poems }'
+        : result.format === 'structured_array'
+          ? 'قائمة شعراء وقصائد منظّمة'
+          : result.format === 'legacy_array'
+            ? 'مصفوفة قصائد تقليدية'
+            : null
+    );
+    if (result.poems.length === 0) {
+      toast(result.fileErrors[0] || 'لم يُعثر على قصائد صالحة داخل JSON.', 'error');
+      return;
     }
+
+    const mapped: PoemCandidateRow[] = result.poems.map((p) => ({
+      id: p.id,
+      selected: p.selected,
+      title: p.title,
+      poetName: p.poetName,
+      matchedPoetId: p.matchedPoetId,
+      matchedPoetName: p.matchedPoetName,
+      era: p.era,
+      poemType: p.poemType,
+      theme: p.theme,
+      meter: p.meter,
+      rhyme: p.rhyme,
+      purpose: p.purpose,
+      rawText: p.rawText,
+      sourceName: p.sourceName,
+      sourceUrl: p.sourceUrl,
+      rightsStatus: p.rightsStatus,
+      rightsOwner: p.rightsOwner,
+      rightsEvidenceUrl: p.rightsEvidenceUrl,
+      rightsNote: p.rightsNote,
+      autoPublishBlocked: p.autoPublishBlocked,
+      validationErrors: p.validationErrors,
+      warnings: p.warnings,
+      deathYearGregorian: p.deathYearGregorian,
+      explicitLicense:
+        p.rightsStatus === 'public_domain' || p.rightsStatus === 'open_licensed' || p.rightsStatus === 'original' || p.rightsStatus === 'permission_required'
+          ? p.rightsStatus
+          : undefined,
+    }));
+
+    setStaged((prev) => [...mapped, ...prev]);
+    if (mapped[0]) setPreviewStagedId(mapped[0].id);
+    setRawJsonInput('');
+
+    const notes: string[] = [`تم تحليل ${result.summary.totalPoems} قصيدة`];
+    if (result.summary.blockedCount > 0) notes.push(`محجوب بالفحص: ${result.summary.blockedCount}`);
+    if (result.summary.duplicateCount > 0) notes.push(`مكرر: ${result.summary.duplicateCount}`);
+    if (result.summary.autoPublishStrippedCount > 0) {
+      notes.push(`تم تحويل ${result.summary.autoPublishStrippedCount} عنصر قسراً إلى مسودة (منع النشر التلقائي)`);
+    }
+    toast(notes.join(' · '), result.summary.blockedCount > 0 ? 'info' : 'success');
+  };
+
+  const handleParseJsonBatch = () => {
+    applyParsedJson(rawJsonInput);
+  };
+
+  const handleJsonFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast('حجم الملف يتجاوز 5 ميغابايت.', 'error');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      applyParsedJson(content);
+    };
+    reader.onerror = () => toast('تعذّرت قراءة ملف JSON.', 'error');
+    reader.readAsText(file, 'utf-8');
+    e.target.value = '';
   };
 
   const evaluatedStaged = useMemo(
     () =>
       staged.map((row) => {
         const parsed = parseImportedPoemText(row.rawText);
-        const rights = classifyPoemRights({
-          era: row.era === 'غير محدد' ? undefined : row.era,
-          deathYearGregorian: row.deathYearGregorian,
-          explicitLicense: row.explicitLicense,
-        });
+        const rights = row.rightsStatus
+          ? {
+              status: row.rightsStatus,
+              note: row.rightsNote || RIGHTS_STATUS_META[row.rightsStatus].description,
+              allowFullImport: RIGHTS_STATUS_META[row.rightsStatus].allowFullAutoImport,
+            }
+          : classifyPoemRights({
+              era: row.era === 'غير محدد' ? undefined : row.era,
+              deathYearGregorian: row.deathYearGregorian,
+              explicitLicense: row.explicitLicense,
+            });
         const dup = detectDuplicatePoem(row.title, row.poetName, parsed.versesRaw, existingRefs);
         const mismatch = detectPoemAttributionMismatch(row.title, row.poetName, existingRefs);
-        const guard = evaluateCandidateGuard(row.title, row.poetName, parsed.versesRaw || row.rawText);
+        const hasBody = (parsed.versesRaw || row.rawText).trim().length >= 20;
+        const guardRaw = evaluatePoemImportGate({
+          title: row.title,
+          poetName: row.poetName,
+          bodyText: parsed.versesRaw || row.rawText,
+          requireBody: hasBody,
+        });
+        const fatalValidation = (row.validationErrors || []).length > 0;
+        const fatalReasons = [
+          ...(row.validationErrors || []),
+          ...guardRaw.reasons.filter((r) => !r.includes('اسم الشاعر غير محدد') && !(row.validationErrors || []).includes(r)),
+        ];
+        const guard = {
+          blocked: fatalValidation || fatalReasons.length > 0,
+          reason: fatalReasons.length > 0 ? fatalReasons.join(' · ') : null,
+        };
         return { row, parsed, rights, dup, mismatch, guard };
       }),
     [staged, existingRefs]
@@ -374,6 +457,41 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر متابعة دفعة القصائد.', 'error');
+    } finally {
+      setBusyBatchId(null);
+    }
+  };
+
+  const handleRetryFailedBatchItems = async (batch: PoemImportBatch) => {
+    const failedTitles = new Set(
+      (batch.items_log || [])
+        .filter((e) => e.status === 'failed')
+        .map((e) => normalizeForSearchComparison(e.title))
+    );
+    if (failedTitles.size === 0) {
+      toast('لا توجد عناصر فاشلة لإعادة المحاولة في هذه الدفعة.', 'info');
+      return;
+    }
+    const retryItems = (batch.items_queue || []).filter((q) =>
+      failedTitles.has(normalizeForSearchComparison(String((q as Record<string, unknown>).title || '')))
+    );
+    if (retryItems.length === 0) {
+      toast('لم تُعثر على بيانات العناصر الفاشلة الأصلية لإعادة المحاولة.', 'error');
+      return;
+    }
+    setBusyBatchId(batch.id);
+    try {
+      const retryBatch = await createPoemBatch({
+        query: `إعادة محاولة الفاشل — ${batch.query}`,
+        source: batch.source || 'manual_paste',
+        batchSize,
+        filters: batch.filters || {},
+        items: retryItems,
+      });
+      setBatches((prev) => [retryBatch, ...prev]);
+      toast(`أُنشئت دفعة إعادة محاولة لـ ${retryBatch.total} عنصر فاشل فقط دون تكرار العناصر الناجحة.`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر إنشاء دفعة إعادة المحاولة.', 'error');
     } finally {
       setBusyBatchId(null);
     }
@@ -732,29 +850,77 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
           </div>
         </form>
 
-        {/* Expandable advanced JSON input tucked cleanly out of the way */}
-        <details className="border-t border-[var(--border-hairline)] pt-3 group">
+        {/* Upgraded JSON Importer: File Upload + Paste (legacy array OR { poet, poems }) */}
+        <details open className="border-t border-[var(--border-hairline)] pt-3 group">
           <summary className="text-[11px] font-semibold text-ink-secondary cursor-pointer inline-flex items-center gap-1 hover:text-ink list-none">
             <ChevronDown className="w-3.5 h-3.5 transition-transform group-open:rotate-180" />
-            <span>خيارات متقدمة: لصق مجموعة قصائد شاعر (JSON)</span>
+            <span>استيراد JSON (رفع ملف .json أو لصق — يدعم المصفوفة القديمة و{'{ poet, poems }'})</span>
           </summary>
-          <div className="mt-3 space-y-2">
+          <div className="mt-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="text-ink-muted">
+                تُحفظ جميع القصائد المستوردة كمسودات قسراً (حتى لو ورد <code className="font-mono">published</code> في الملف). حالات <code className="font-mono">unknown/restricted</code> تُحفظ وصفياً دون منع الحفظ.
+              </span>
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-canvas hairline text-xs font-semibold text-ink hover:border-accent cursor-pointer shrink-0">
+                <Upload className="w-3.5 h-3.5 text-accent" />
+                <span>رفع ملف .json</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleJsonFileUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
             <textarea
               rows={5}
               dir="ltr"
               value={rawJsonInput}
               onChange={(e) => setRawJsonInput(e.target.value)}
-              placeholder={'[{"title":"عنوان القصيدة","poetName":"اسم الشاعر","era":"العصر العباسي","poemType":"قصيدة عمودية","theme":"الحكمة","meter":"","rawText":"شطر أول ... شطر ثانٍ"}]'}
+              placeholder={'{"poet":{"full_name":"الجواهري","era":"العصر الحديث","country":"العراق"},"poems":[{"title":"عنوان القصيدة","meter":"","rhyme":"","purpose":"","rights_status":"unknown","source_name":"","source_url":"","rawText":"شطر أول ... شطر ثانٍ"}]}'}
               className="w-full p-3 bg-canvas hairline text-[11px] font-mono text-ink text-left"
             />
-            <button
-              type="button"
-              onClick={handleParseJsonBatch}
-              disabled={!rawJsonInput.trim()}
-              className="px-3.5 py-1.5 text-xs font-semibold hairline text-ink hover:border-accent cursor-pointer disabled:opacity-50"
-            >
-              إضافة القائمة للمعاينة
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleParseJsonBatch}
+                disabled={!rawJsonInput.trim()}
+                className="px-3.5 py-1.5 text-xs font-semibold bg-accent text-white hover:opacity-95 cursor-pointer disabled:opacity-50"
+              >
+                تحليل ومعاينة القائمة
+              </button>
+              {jsonFormatLabel && (
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                  الصيغة المكتشفة: {jsonFormatLabel}
+                </span>
+              )}
+            </div>
+            {jsonParseErrors.length > 0 && (
+              <div className="p-2.5 text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50/60 dark:bg-rose-950/20 border border-rose-300/60 dark:border-rose-800 space-y-0.5">
+                {jsonParseErrors.map((err, i) => (
+                  <p key={i}>• {err}</p>
+                ))}
+              </div>
+            )}
+            {jsonPoetSummary.length > 0 && (
+              <div className="p-2.5 bg-canvas hairline text-[11px] space-y-1">
+                <p className="font-bold text-ink">ملخص الشعراء المكتشفين في الملف ({jsonPoetSummary.length}):</p>
+                <div className="flex flex-wrap gap-2">
+                  {jsonPoetSummary.map((pm, idx) => (
+                    <span
+                      key={idx}
+                      className={`px-2 py-0.5 border ${
+                        pm.matchedPoetId
+                          ? 'border-emerald-300 bg-emerald-50/70 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/25 dark:text-emerald-200'
+                          : 'border-amber-300 bg-amber-50/70 text-amber-800 dark:border-amber-800 dark:bg-amber-950/25 dark:text-amber-200'
+                      }`}
+                    >
+                      {pm.full_name}: {pm.matchedPoetId ? `مطابق للشاعر «${pm.matchedPoetName}»` : 'شاعر جديد / غير مطابق بعد'}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </details>
       </section>
@@ -831,14 +997,29 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
                         {[
                           row.era,
                           row.poemType,
-                          row.theme,
-                          row.meter ? `البحر: ${row.meter}` : 'البحر: غير محدد',
-                        ].join(' · ')}
+                          row.purpose || row.theme,
+                          row.meter ? `البحر: ${row.meter}` : '',
+                          row.rhyme ? `القافية: ${row.rhyme}` : '',
+                          row.sourceName ? `المصدر: ${row.sourceName}` : '',
+                          row.matchedPoetId ? `مرتبط بـ: ${row.matchedPoetName}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </p>
+                      {row.autoPublishBlocked && (
+                        <p className="text-[11px] text-sky-700 dark:text-sky-300 font-medium">
+                          تم منع النشر التلقائي — ستُحفظ كمسودة للمراجعة التحريرية.
+                        </p>
+                      )}
                       {guard.blocked && (
                         <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1">
                           <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                           <span>{guard.reason}</span>
+                        </p>
+                      )}
+                      {(row.warnings || []).length > 0 && !guard.blocked && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                          {row.warnings!.join(' · ')}
                         </p>
                       )}
                       {dup.duplicate && (
@@ -914,7 +1095,18 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
                       التقدّم: {b.processed}/{b.total} ({pct}%) · مستوردة كمسودة: {b.succeeded} · مكرر: {b.skipped_duplicates} · اختلاف نسب: {b.attribution_warnings} · محجوب حقوقياً: {b.blocked_rights} · فشل: {b.failed}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {b.failed > 0 && (
+                      <button
+                        type="button"
+                        disabled={busyBatchId === b.id}
+                        onClick={() => void handleRetryFailedBatchItems(b)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold border border-amber-300 text-amber-800 dark:border-amber-700 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-950/30 cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>إعادة محاولة الفاشل فقط ({b.failed})</span>
+                      </button>
+                    )}
                     {b.status === 'completed' ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                         <CheckCircle2 className="w-3.5 h-3.5" />

@@ -138,9 +138,12 @@ import {
   handlePoetsPoemsDiscoverRequest,
   handlePoetsPoemsImportRequest,
   handlePoetsStatsRequest,
+  handlePoetsUnifiedSearchRequest,
   handlePoetsWorkItemRequest,
   handlePoetsWorksDiscoverRequest,
   handlePoetsWorksListOrCreateRequest,
+  handlePoetrySourcesProbeRequest,
+  handlePoetrySourcesRequest,
   handleSourcesStatusRequest,
 } from './functions/_shared/encyclopedia/separatedHandlers.ts';
 import {
@@ -1438,6 +1441,33 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر اكتشاف الشعراء.' });
+    }
+  });
+
+  app.all('/api/poets/sources', async (req, res) => {
+    try {
+      const webRes = await handlePoetrySourcesRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة مصادر الشعر.' });
+    }
+  });
+
+  app.post('/api/poets/sources/probe', async (req, res) => {
+    try {
+      const webRes = await handlePoetrySourcesProbeRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر فحص اتصال مصادر الشعر.' });
+    }
+  });
+
+  app.post('/api/poets/search-unified', async (req, res) => {
+    try {
+      const webRes = await handlePoetsUnifiedSearchRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر البحث الموحّد عن الشاعر.' });
     }
   });
 

@@ -29,7 +29,14 @@ import {
 } from '../../../src/lib/encyclopediaConfig.ts';
 import { inferOriginScope, type FigureRecord } from '../../../src/lib/figuresConfig.ts';
 import { arePoemTextsDuplicate, evaluatePoemImportGate } from '../../../src/lib/poemVerification.ts';
-import { slugifyPoetName, type PoetRecord, type PoetStatus, type RightsStatus } from '../../../src/lib/poetsConfig.ts';
+import {
+  isRestrictedFullTextRights,
+  normalizeRightsStatus,
+  slugifyPoetName,
+  type PoetRecord,
+  type PoetStatus,
+  type RightsStatus,
+} from '../../../src/lib/poetsConfig.ts';
 import { listStaffPoets } from '../poets/store.ts';
 import { listStaffFigures } from './store.ts';
 
@@ -390,12 +397,13 @@ export async function importDiscoveredPoemToArticles(
   env: AiRuntimeEnv,
   vaultAuth: VaultAuthContext,
   input: {
-    poetId: string;
+    poetId?: string | null;
     poetName: string;
     candidate: DiscoveredPoemCandidate;
+    allowMetadataDraft?: boolean;
   }
 ): Promise<
-  | { ok: true; status: 'draft' | 'in_review'; article: { id: string; slug: string; title: string } }
+  | { ok: true; status: 'draft' | 'in_review'; article: { id: string; slug: string; title: string }; needsPoetLinking?: boolean }
   | { ok: false; statusCode: number; duplicate?: boolean; error: string }
 > {
   const cfg = getDbConfig(env);
@@ -403,10 +411,16 @@ export async function importDiscoveredPoemToArticles(
 
   const c = input.candidate;
   const title = (c.title || '').trim();
-  const poetId = (input.poetId || '').trim();
-  if (!title || !poetId) return { ok: false, statusCode: 400, error: 'عنوان القصيدة ومعرّف الشاعر مطلوبان.' };
+  const poetId = (input.poetId || '').trim() || null;
+  if (!title) return { ok: false, statusCode: 400, error: 'عنوان القصيدة مطلوب.' };
 
-  // HARD ZERO-MIXING GATE: never insert dictionaries, books, studies, PDFs, or unverified textless hits as poems
+  const hasRealFullText = Boolean(c.hasFullText && c.fullText && c.fullText.trim().length >= 30);
+  const allowMetaDraft = input.allowMetadataDraft !== false;
+  const normalizedRights = normalizeRightsStatus(c.rightsStatus);
+  const isRestrictedOrUnknown = isRestrictedFullTextRights(normalizedRights);
+
+  // HARD ZERO-MIXING GATE: still reject dictionaries, books, studies, PDFs, theses, and attribution mismatches!
+  // Only relax `requireBody` when saving a metadata-only / restricted-rights draft card intentionally.
   if (c.attributionMismatch) {
     return {
       ok: false,
@@ -416,16 +430,19 @@ export async function importDiscoveredPoemToArticles(
   }
   const gate = evaluatePoemImportGate({
     title,
-    poetName: input.poetName || c.poetName || '',
+    poetName: input.poetName || c.poetName || 'غير محدد',
     bodyText: c.fullText || '',
     metaText: c.excerpt || '',
-    requireBody: true,
+    requireBody: hasRealFullText || !allowMetaDraft,
   });
-  if (!gate.allowed) {
+  // Allow metadata-only drafts even if poetName wasn't linked yet, while STILL blocking contamination & non-poems
+  const nonPoetReasons = gate.reasons.filter((r) => !r.includes('اسم الشاعر غير محدد'));
+  if (!gate.allowed && (poetId || nonPoetReasons.length > 0)) {
+    const fatal = nonPoetReasons.length > 0 ? nonPoetReasons : gate.reasons;
     return {
       ok: false,
       statusCode: 422,
-      error: `رُفض الاستيراد لمنع خلط المحتوى: ${gate.reasons.join(' · ')}`,
+      error: `رُفض الاستيراد لمنع خلط المحتوى: ${fatal.join(' · ')}`,
     };
   }
 
@@ -434,8 +451,11 @@ export async function importDiscoveredPoemToArticles(
 
   // Strict DB duplicate check against existing poems (title, source_ref, AND normalized verse body)
   try {
+    const queryFilter = poetId
+      ? `kind=eq.poem&poet_id=eq.${encodeURIComponent(poetId)}`
+      : `kind=eq.poem&normalized_title=eq.${encodeURIComponent(normalizedTitle)}`;
     const checkRes = await fetch(
-      `${cfg.url}/rest/v1/articles?kind=eq.poem&poet_id=eq.${encodeURIComponent(poetId)}&select=id,title,source_ref,body_text&limit=300`,
+      `${cfg.url}/rest/v1/articles?${queryFilter}&select=id,title,source_ref,body_text,subtitle&limit=300`,
       { method: 'GET', headers }
     );
     if (checkRes.ok) {
@@ -444,17 +464,18 @@ export async function importDiscoveredPoemToArticles(
         title: string;
         source_ref?: string | null;
         body_text?: string | null;
+        subtitle?: string | null;
       }>;
       for (const ex of Array.isArray(existing) ? existing : []) {
         const sameTitle = normalizeEncyclopediaKey(ex.title) === normalizedTitle;
         const sameRef = Boolean(c.externalRef && ex.source_ref && ex.source_ref === c.externalRef);
         const sameVerses = Boolean(
-          c.fullText && ex.body_text && arePoemTextsDuplicate(c.fullText, ex.body_text)
+          hasRealFullText && c.fullText && ex.body_text && arePoemTextsDuplicate(c.fullText, ex.body_text)
         );
         if (sameTitle || sameRef || sameVerses) {
           const reason = sameVerses
             ? `نص الأبيات مكرر مع القصيدة المسجّلة «${ex.title}» (حتى وإن اختلف العنوان).`
-            : `القصيدة «${ex.title}» مسجّلة مسبقاً في ملف هذا الشاعر (منع تكرار).`;
+            : `القصيدة «${ex.title}» مسجّلة مسبقاً (منع تكرار).`;
           return {
             ok: false,
             statusCode: 409,
@@ -465,51 +486,81 @@ export async function importDiscoveredPoemToArticles(
       }
     }
   } catch {
-    // Proceed to insert with source_ref check
+    // Proceed to insert
   }
 
-  // Never fabricate verses or auto-trust uncertain attribution
-  const hasRealFullText = Boolean(c.hasFullText && c.fullText && c.fullText.trim().length >= 30);
+  // Never fabricate verses or auto-publish. Restricted/unknown/unmatched items go safely to `in_review` or `draft`.
   const uncertainAttribution = Boolean(
-    c.attributionMismatch || c.attributionConfidence === 'low' || c.suggestedStatus === 'in_review'
+    !poetId ||
+      c.attributionMismatch ||
+      c.attributionConfidence === 'low' ||
+      c.suggestedStatus === 'in_review' ||
+      isRestrictedOrUnknown
   );
   const targetStatus: 'draft' | 'in_review' =
     hasRealFullText && !uncertainAttribution ? 'draft' : 'in_review';
-  // Preserve exact line breaks and hemistich formatting
+  // Preserve exact line breaks and hemistich formatting; withhold restricted full text if policy requires
   const bodyText = hasRealFullText ? c.fullText!.replace(/\r\n/g, '\n').trim() : '';
   const excerpt = hasRealFullText
     ? bodyText.split('\n').slice(0, 2).join(' / ').slice(0, 240)
     : (c.excerpt || '').slice(0, 240);
 
-  const verificationNote =
-    Array.isArray(c.verificationReasons) && c.verificationReasons.length > 0
-      ? ` أسباب المراجعة: ${c.verificationReasons.join(' · ')}`
-      : '';
+  const extraNotes: string[] = [];
+  if (!poetId) extraNotes.push('تحتاج ربطاً يدوياً بملف شاعر في الموسوعة.');
+  if (isRestrictedOrUnknown) extraNotes.push('حالة الحقوق غير مكتملة — يُسمح بالحفظ كمسودة ويُمنع نشر النص الكامل حتى التحقق.');
+  if (Array.isArray(c.verificationReasons) && c.verificationReasons.length > 0) {
+    extraNotes.push(`أسباب المراجعة: ${c.verificationReasons.join(' · ')}`);
+  }
 
   const slug = `${slugifyPoetName(title)}-${Date.now().toString(36).slice(-5)}`;
   const payload: Record<string, unknown> = {
     title,
     normalized_title: normalizedTitle,
     slug,
-    subtitle: input.poetName.trim(),
+    subtitle: (input.poetName || c.poetName || '').trim() || null,
     excerpt,
     body_text: bodyText,
     kind: 'poem',
     status: targetStatus,
     is_visible: false,
     poetry_type: c.poemType && c.poemType !== 'غير محدد' ? c.poemType : null,
+    poem_meter: c.poemMeter || null,
+    poem_rhyme: c.poemRhyme || null,
+    poem_purpose: c.poemPurpose || c.poemTheme || null,
+    source_name: c.sourceName || c.sourceId || null,
     poet_id: poetId,
     source_ref: c.externalRef || null,
-    rights_status: hasRealFullText && !c.attributionMismatch ? c.rightsStatus : 'needs_review',
-    rights_note: (
+    rights_status: normalizedRights,
+    rights_owner: c.rightsOwner || null,
+    rights_evidence_url: c.rightsEvidenceUrl || null,
+    rights_note: [
       c.rightsNote ||
-      (hasRealFullText
-        ? 'نص مفتوح — يُراجع تحريرياً قبل النشر.'
-        : 'تعذّر جلب النص الكامل قانونياً؛ سُجلت للمراجعة دون اختلاق أبيات.')
-    ) + verificationNote,
+        (hasRealFullText
+          ? 'نص مستورد كمسودة — يُراجع تحريرياً قبل النشر.'
+          : 'حُفظت البيانات الوصفية ورابط المصدر كمسودة دون اختلاق أبيات.'),
+      ...extraNotes,
+    ]
+      .filter(Boolean)
+      .join(' · '),
     internal_source_url: c.sourceUrl || null,
     created_by: vaultAuth.userId,
   };
+
+  const optionalCols = [
+    'normalized_title',
+    'poet_id',
+    'source_ref',
+    'rights_status',
+    'rights_owner',
+    'rights_evidence_url',
+    'rights_note',
+    'internal_source_url',
+    'poetry_type',
+    'poem_meter',
+    'poem_rhyme',
+    'poem_purpose',
+    'source_name',
+  ];
 
   try {
     let res = await fetch(`${cfg.url}/rest/v1/articles`, {
@@ -517,12 +568,19 @@ export async function importDiscoveredPoemToArticles(
       headers: { ...headers, Prefer: 'return=representation' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) {
+    let retries = 0;
+    while (!res.ok && retries < 3) {
       const txt = await res.text().catch(() => '');
       if (isMissingColumnError(res.status, txt)) {
-        for (const col of ['normalized_title', 'poet_id', 'source_ref', 'rights_status', 'rights_note', 'internal_source_url', 'poetry_type']) {
-          if (txt.includes(col)) delete payload[col];
+        retries += 1;
+        let removed = false;
+        for (const col of optionalCols) {
+          if (txt.includes(col) && col in payload) {
+            delete payload[col];
+            removed = true;
+          }
         }
+        if (!removed) return { ok: false, statusCode: res.status, error: `تعذّر حفظ القصيدة (${res.status}). ${txt.slice(0, 140)}`.trim() };
         res = await fetch(`${cfg.url}/rest/v1/articles`, {
           method: 'POST',
           headers: { ...headers, Prefer: 'return=representation' },
@@ -540,14 +598,14 @@ export async function importDiscoveredPoemToArticles(
     const article = rows[0];
     await upsertDiscoveryState(env, vaultAuth, {
       domain: 'poems',
-      item_key: buildPoemDedupKey(poetId, title),
+      item_key: buildPoemDedupKey(poetId || input.poetName || 'unlinked', title),
       external_ref: c.externalRef || null,
       display_title: title,
-      state: hasRealFullText ? 'draft' : 'needs_review',
+      state: hasRealFullText && !isRestrictedOrUnknown && poetId ? 'draft' : 'needs_review',
       owner_id: poetId,
       last_source: c.sourceName || c.sourceId,
     });
-    return { ok: true, status: targetStatus, article };
+    return { ok: true, status: targetStatus, article, needsPoetLinking: !poetId };
   } catch {
     return { ok: false, statusCode: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
   }

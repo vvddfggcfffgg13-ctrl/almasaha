@@ -94,45 +94,113 @@ export type PoetStatus = 'draft' | 'in_review' | 'published' | 'archived';
 export type RightsStatus =
   | 'public_domain'
   | 'open_licensed'
+  | 'licensed'
+  | 'permission_granted'
+  | 'user_supplied'
+  | 'original'
+  | 'unknown'
   | 'needs_review'
   | 'permission_required'
-  | 'original';
+  | 'restricted';
 
 export const RIGHTS_STATUS_META: Record<
   RightsStatus,
-  { label: string; tone: string; allowFullAutoImport: boolean; description: string }
+  { label: string; tone: string; allowFullAutoImport: boolean; allowFullTextPublish: boolean; description: string }
 > = {
   public_domain: {
     label: 'ملكية عامة / تراثي مسموح',
     tone: 'text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25',
     allowFullAutoImport: true,
-    description: 'نص تراثي كلاسيكي من عصور قديمة خارج مدة الحماية الفكرية (مع مراجعة التحقيق والإسناد الداخلي).',
+    allowFullTextPublish: true,
+    description: 'نص تراثي كلاسيكي خارج مدة الحماية الفكرية (مع مراجعة التحقيق والإسناد الداخلي).',
+  },
+  licensed: {
+    label: 'مرخّص',
+    tone: 'text-sky-800 dark:text-sky-200 border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/25',
+    allowFullAutoImport: true,
+    allowFullTextPublish: true,
+    description: 'مادة مرخّصة بوثيقة أو ترخيص موثّق مع حفظ رابط الترخيص وتاريخ التحقق.',
   },
   open_licensed: {
     label: 'مرخّص مفتوح (مع إسناد)',
     tone: 'text-sky-800 dark:text-sky-200 border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/25',
     allowFullAutoImport: true,
-    description: 'مادة برخصة مفتوحة موثّقة مثل CC BY-SA 4.0 مع حفظ رابط المصدر ونسبتها الداخلي.',
+    allowFullTextPublish: true,
+    description: 'مادة برخصة مفتوحة موثّقة مثل CC BY-SA 4.0 مع حفظ رابط المصدر.',
+  },
+  permission_granted: {
+    label: 'بإذن صريح',
+    tone: 'text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25',
+    allowFullAutoImport: true,
+    allowFullTextPublish: true,
+    description: 'حصلت المجلة على إذن مباشر وموثّق من صاحب الحقوق أو ورثته.',
+  },
+  user_supplied: {
+    label: 'مقدّم من المستخدم (بإقرار صلاحية)',
+    tone: 'text-teal-800 dark:text-teal-200 border-teal-300 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/25',
+    allowFullAutoImport: true,
+    allowFullTextPublish: true,
+    description: 'نص مقدّم من الأدمن أو المساهم مع تأكيد صلاحية الاستخدام والنشر.',
   },
   original: {
     label: 'عمل أصلي / تصريح مباشر',
     tone: 'text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25',
     allowFullAutoImport: true,
+    allowFullTextPublish: true,
     description: 'مادة أصلية أو مرسلة للمجلة بموافقة صاحبها.',
+  },
+  unknown: {
+    label: 'حقوق غير معروفة (مسودة فقط)',
+    tone: 'text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25',
+    allowFullAutoImport: false,
+    allowFullTextPublish: false,
+    description: 'يُحفظ كمسودة مع البيانات الوصفية ورابط المصدر دون حذف، ويُمنع نشر النص الكامل حتى التحقق من الحقوق.',
   },
   needs_review: {
     label: 'يحتاج مراجعة حقوق',
     tone: 'text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25',
     allowFullAutoImport: false,
+    allowFullTextPublish: false,
     description: 'غير مؤكد قانونياً (وفاة غير موثقة أو مصدر حديث). يجب التحقق قبل النشر الكامل.',
   },
   permission_required: {
-    label: 'يتطلب إذناً (ممنوع الاستيراد التلقائي للنص الكامل)',
+    label: 'يتطلب إذناً (مسودة وصفية فقط)',
     tone: 'text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/25',
     allowFullAutoImport: false,
-    description: 'شاعر حديث أو معاصر مشمول بحقوق النشر — يُسمح فقط ببيانات تعريفية أو مقتطف توثيقي قصير دون النص الكامل.',
+    allowFullTextPublish: false,
+    description: 'شاعر حديث أو معاصر مشمول بحقوق النشر — يُسمح بحفظ بيانات القصيدة ومصدرها كمسودة دون نشر النص الكامل.',
+  },
+  restricted: {
+    label: 'مقيّد بحقوق النشر',
+    tone: 'text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/25',
+    allowFullAutoImport: false,
+    allowFullTextPublish: false,
+    description: 'محتوى محمي ومقيّد — يُمنع نشر النص الكامل، ويمكن حفظ البطاقة الوصفية ورابط المصدر فقط.',
   },
 };
+
+export function normalizeRightsStatus(raw?: string | null): RightsStatus {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'public_domain') return 'public_domain';
+  if (s === 'licensed') return 'licensed';
+  if (s === 'open_licensed') return 'open_licensed';
+  if (s === 'permission_granted') return 'permission_granted';
+  if (s === 'user_supplied') return 'user_supplied';
+  if (s === 'original') return 'original';
+  if (s === 'restricted' || s === 'copyrighted') return 'restricted';
+  if (s === 'permission_required') return 'permission_required';
+  if (s === 'needs_review') return 'needs_review';
+  return 'unknown';
+}
+
+export function isPublishableRightsStatus(raw?: string | null): boolean {
+  const status = normalizeRightsStatus(raw);
+  return RIGHTS_STATUS_META[status].allowFullTextPublish;
+}
+
+export function isRestrictedFullTextRights(raw?: string | null): boolean {
+  return !isPublishableRightsStatus(raw);
+}
 
 export interface PoetRecord {
   id: string;

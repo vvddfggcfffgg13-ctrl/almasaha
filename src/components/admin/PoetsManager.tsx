@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useToast } from '../../contexts/ToastContext';
+import { UnifiedPoetSearchPanel } from './UnifiedPoetSearchPanel';
 import {
   createPoet,
   createPoetBatch,
@@ -128,7 +129,7 @@ export const PoetsManager: React.FC = () => {
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchSource, setSearchSource] = useState<'wikipedia_ar' | 'aldiwan'>('wikipedia_ar');
+  const [searchSource, setSearchSource] = useState<'unified' | 'wikipedia_ar' | 'aldiwan'>('unified');
   const [searching, setSearching] = useState(false);
   const [candidates, setCandidates] = useState<SearchCandidateWithDup[]>([]);
   const [wikiError, setWikiError] = useState<string | null>(null);
@@ -335,7 +336,7 @@ export const PoetsManager: React.FC = () => {
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!searchQuery.trim()) return;
+    if (!searchQuery.trim() || searchSource === 'unified') return;
     setSearching(true);
     setWikiError(null);
     setNoMatchMessage(null);
@@ -856,12 +857,29 @@ export const PoetsManager: React.FC = () => {
                 setNoMatchMessage(null);
               }}
               options={[
+                { id: 'unified', label: 'بحث موحّد ومقارنة المصادر' },
                 { id: 'wikipedia_ar', label: 'ويكيبيديا العربية (CC BY-SA 4.0)' },
                 { id: 'aldiwan', label: 'الديوان (aldiwan.net)' },
               ]}
             />
           </AdminSurface>
 
+          {searchSource === 'unified' ? (
+            <UnifiedPoetSearchPanel
+              onSaved={(savedPoet) => {
+                setPoets((prev) => {
+                  const idx = prev.findIndex((p) => p.id === savedPoet.id);
+                  if (idx >= 0) {
+                    const next = [...prev];
+                    next[idx] = savedPoet;
+                    return next;
+                  }
+                  return [savedPoet, ...prev];
+                });
+              }}
+            />
+          ) : (
+            <>
           <form onSubmit={(e) => void handleSearch(e)} className="flex flex-col sm:flex-row gap-2.5">
             <input
               type="text"
@@ -967,6 +985,8 @@ export const PoetsManager: React.FC = () => {
                 );
               })}
             </AdminSurface>
+          )}
+            </>
           )}
         </div>
       )}

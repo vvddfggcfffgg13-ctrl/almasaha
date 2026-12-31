@@ -28,6 +28,11 @@ import {
 } from '../../../src/lib/encyclopediaConfig.ts';
 import type { FigureCategoryId, FigureOriginScope } from '../../../src/lib/figuresConfig.ts';
 import { slugifyPoetName, type PoetStatus, type RightsStatus } from '../../../src/lib/poetsConfig.ts';
+import { findVerifiedPoetMatch } from '../../../src/lib/poemVerification.ts';
+import {
+  POETRY_SOURCES_REGISTRY,
+  getPoetrySourcesSummary,
+} from '../../../src/lib/poetrySourcesRegistry.ts';
 import { createPoetRecord, listStaffPoets, updatePoetRecord } from '../poets/store.ts';
 import {
   createEncyclopediaJob,
@@ -47,6 +52,14 @@ import {
   type MultiSourceEnv,
 } from './multiSource.ts';
 import { autoAttachPortraitForEntity, checkPortraitHealth } from './portraitEngine.ts';
+import {
+  buildEnabledSourceIdsSet,
+  probeAllPoetrySources,
+  readPoetrySourcesPrefs,
+  sanitizePoetrySourcesPrefs,
+  writePoetrySourcesPrefs,
+} from './poetrySourcesStore.ts';
+import { searchPoetUnified } from './poetUnifiedSearch.ts';
 import {
   computeFiguresOnlyStats,
   computePoetsOnlyStats,
@@ -87,6 +100,125 @@ export async function handleSourcesStatusRequest(
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const connectors = await probeMultiSourceHealth(env);
   return json({ ok: true, connectors, checkedAt: new Date().toISOString() });
+}
+
+/* ==================== UNIFIED POETRY SOURCES REGISTRY & PROBE ==================== */
+
+export async function handlePoetrySourcesRequest(
+  request: Request,
+  env: CombinedEnv
+): Promise<Response> {
+  const auth = await verifyStaffRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
+
+  if (request.method === 'GET') {
+    const { prefs, backend } = await readPoetrySourcesPrefs(env, vaultAuth);
+    return json({
+      ok: true,
+      sources: POETRY_SOURCES_REGISTRY,
+      prefs,
+      backend,
+      summary: getPoetrySourcesSummary(),
+    });
+  }
+
+  if (request.method === 'PUT' || request.method === 'PATCH' || request.method === 'POST') {
+    const body = await readJson<{ prefs?: Record<string, unknown> }>(request);
+    if (!body?.prefs) {
+      return json({ ok: false, error: 'بيانات إعدادات المصادر مطلوبة.' }, 400);
+    }
+    const existing = await readPoetrySourcesPrefs(env, vaultAuth);
+    const { prefs: sanitized, errors } = sanitizePoetrySourcesPrefs({
+      ...existing.prefs,
+      ...body.prefs,
+    });
+    if (errors.length > 0 && Object.keys(sanitized).length === 0) {
+      return json({ ok: false, error: errors.join(' · ') }, 400);
+    }
+    const saved = await writePoetrySourcesPrefs(env, vaultAuth, sanitized);
+    if (!saved.ok) {
+      return json({ ok: false, error: saved.error || 'تعذّر حفظ الإعدادات.', prefs: sanitized }, 502);
+    }
+    return json({
+      ok: true,
+      prefs: sanitized,
+      backend: saved.backend,
+      warnings: errors,
+      summary: getPoetrySourcesSummary(),
+    });
+  }
+
+  return json({ ok: false, error: 'Method not allowed' }, 405);
+}
+
+export async function handlePoetrySourcesProbeRequest(
+  request: Request,
+  env: CombinedEnv
+): Promise<Response> {
+  const auth = await verifyStaffRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
+  const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
+
+  const body = await readJson<{ sourceIds?: string[] }>(request);
+  const { prefs } = await readPoetrySourcesPrefs(env, vaultAuth);
+  const results = await probeAllPoetrySources(prefs, Array.isArray(body?.sourceIds) ? body!.sourceIds : undefined);
+  return json({ ok: true, results, checkedAt: new Date().toISOString() });
+}
+
+/* ==================== UNIFIED POET SEARCH & COMPARISON ==================== */
+
+export async function handlePoetsUnifiedSearchRequest(
+  request: Request,
+  env: CombinedEnv
+): Promise<Response> {
+  const auth = await verifyStaffRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
+  const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
+
+  const body = await readJson<{ query?: string; includePortraits?: boolean }>(request);
+  const query = (body?.query || '').trim();
+  if (!query || query.length < 2) {
+    return json({ ok: false, error: 'يرجى إدخال اسم الشاعر (حرفين على الأقل).' }, 400);
+  }
+
+  const { prefs } = await readPoetrySourcesPrefs(env, vaultAuth);
+  const enabledSourceIds = buildEnabledSourceIdsSet(prefs);
+  const [searchRes, poetsRes] = await Promise.all([
+    searchPoetUnified({
+      query,
+      enabledSourceIds,
+      prefs,
+      includePortraits: body?.includePortraits !== false,
+      env,
+    }),
+    listStaffPoets(env, vaultAuth),
+  ]);
+
+  // Check duplicate/existing poet match for safe merge vs new draft
+  let existingMatch: { id: string; full_name: string; slug: string; status: string } | null = null;
+  let ambiguousMatches: Array<{ id: string; full_name: string; slug: string }> = [];
+  if (poetsRes.ok && searchRes.merged) {
+    const matched = findVerifiedPoetMatch(searchRes.merged.fullName, poetsRes.poets);
+    if (matched.match) {
+      existingMatch = {
+        id: matched.match.id,
+        full_name: matched.match.full_name,
+        slug: matched.match.slug,
+        status: matched.match.status,
+      };
+    } else if (matched.ambiguous.length > 0) {
+      ambiguousMatches = matched.ambiguous.map((p) => ({
+        id: p.id,
+        full_name: p.full_name,
+        slug: p.slug,
+      }));
+    }
+  }
+
+  return json({ ...searchRes, existingMatch, ambiguousMatches });
 }
 
 /* ==================== POETS-ONLY STATS ==================== */
@@ -201,6 +333,12 @@ export async function handlePoetsPoemsDiscoverRequest(
     return json({ ok: false, error: 'يرجى إدخال اسم الشاعر أو عنوان القصيدة للبحث.' }, 400);
   }
 
+  const [{ prefs }, poetsRes] = await Promise.all([
+    readPoetrySourcesPrefs(env, vaultAuth),
+    listStaffPoets(env, vaultAuth),
+  ]);
+  const enabledSourceIds = buildEnabledSourceIdsSet(prefs);
+
   const res = await searchPoemsMultiSource({
     poetName,
     englishName: body?.englishName,
@@ -208,31 +346,36 @@ export async function handlePoetsPoemsDiscoverRequest(
     poetryStyle: body?.poetryStyle || 'all',
     allowPublicDomainFullText: body?.allowPublicDomainFullText !== false,
     limit: Number(body?.limit || 12),
+    enabledSourceIds,
   });
 
-  // Annotate duplicates against discovery ledger when poetId is known
-  let skipKeys = new Set<string>();
-  let skipRefs = new Set<string>();
-  if (body?.poetId) {
-    const sk = await loadDiscoverySkipSets(env, vaultAuth, 'poems');
-    skipKeys = sk.skipKeys;
-    skipRefs = sk.skipExternalRefs;
-  }
+  // Annotate duplicates against discovery ledger & match existing poets automatically
+  const sk = await loadDiscoverySkipSets(env, vaultAuth, 'poems');
+  const skipKeys = sk.skipKeys;
+  const skipRefs = sk.skipExternalRefs;
+  const staffPoets = poetsRes.ok ? poetsRes.poets : [];
 
   const annotated = res.poems.map((p) => {
-    const dedupKey = body?.poetId ? buildPoemDedupKey(body.poetId, p.title) : '';
+    const poetLookup = !body?.poetId && p.poetName && staffPoets.length > 0
+      ? findVerifiedPoetMatch(p.poetName, staffPoets)
+      : { match: null, ambiguous: [] as typeof staffPoets };
+    const effectivePoetId = body?.poetId || poetLookup.match?.id || null;
+    const dedupKey = effectivePoetId ? buildPoemDedupKey(effectivePoetId, p.title) : '';
     const isDup = Boolean(
       (dedupKey && skipKeys.has(dedupKey)) || (p.externalRef && skipRefs.has(p.externalRef))
     );
     return {
       ...p,
-      poetId: body?.poetId || null,
+      poetId: effectivePoetId,
+      matchedPoetId: effectivePoetId,
+      matchedPoetName: body?.poetId ? (poetName || null) : (poetLookup.match?.full_name || null),
+      ambiguousPoets: poetLookup.ambiguous.map((a) => ({ id: a.id, full_name: a.full_name })),
       duplicate: isDup,
       duplicateReason: isDup ? 'منشورة أو مسجّلة مسبقاً لنفس الشاعر' : undefined,
     };
   });
 
-  return json({ ok: true, poems: annotated, connectors: res.connectors });
+  return json({ ok: true, poems: annotated, connectors: res.connectors, enabledSourceCount: enabledSourceIds.size });
 }
 
 export async function handlePoetsPoemsImportRequest(
@@ -245,25 +388,28 @@ export async function handlePoetsPoemsImportRequest(
   const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
 
   const body = await readJson<{
-    poetId?: string;
+    poetId?: string | null;
     poetName?: string;
     candidate?: DiscoveredPoemCandidate;
+    allowMetadataDraft?: boolean;
   }>(request);
 
-  if (!body?.poetId?.trim() || !body?.poetName?.trim() || !body?.candidate?.title?.trim()) {
-    return json({ ok: false, error: 'يرجى تحديد الشاعر وبيانات القصيدة قبل الاستيراد.' }, 400);
+  const poetName = (body?.poetName || body?.candidate?.poetName || '').trim();
+  if (!body?.candidate?.title?.trim()) {
+    return json({ ok: false, error: 'عنوان القصيدة وبياناتها مطلوبة قبل الاستيراد.' }, 400);
   }
 
   const res = await importDiscoveredPoemToArticles(env, vaultAuth, {
-    poetId: body.poetId,
-    poetName: body.poetName,
+    poetId: body?.poetId ? body.poetId.trim() : null,
+    poetName: poetName || 'غير محدد',
     candidate: body.candidate,
+    allowMetadataDraft: body?.allowMetadataDraft !== false,
   });
 
   if (!res.ok) {
     return json({ ok: false, error: res.error, duplicate: res.duplicate }, res.statusCode);
   }
-  return json({ ok: true, status: res.status, article: res.article }, 201);
+  return json({ ok: true, status: res.status, article: res.article, needsPoetLinking: res.needsPoetLinking }, 201);
 }
 
 /* ==================== FIGURES-ONLY DISCOVERY, SEARCH & IMPORT ==================== */
@@ -590,12 +736,16 @@ export function makeWorksDiscoverHandler(ownerType: WorkOwnerType) {
       return json({ ok: false, error: 'يرجى إدخال اسم الشاعر أو الشخصية للبحث عن الأعمال.' }, 400);
     }
 
+    const { prefs } = await readPoetrySourcesPrefs(env, vaultAuth);
+    const enabledSourceIds = ownerType === 'poet' ? buildEnabledSourceIdsSet(prefs) : undefined;
+
     const res = await searchWorksMultiSource({
       ownerName: body.ownerName || '',
       englishName: body.englishName,
       ownerType,
       limit: Number(body.limit || 16),
       env,
+      enabledSourceIds,
     });
 
     const existingSet = new Set<string>();

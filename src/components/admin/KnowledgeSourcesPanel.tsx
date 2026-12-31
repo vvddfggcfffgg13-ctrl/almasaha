@@ -20,6 +20,7 @@ import {
   AdminStatusLabel,
   AdminSurface,
 } from './ui/AdminUI';
+import { PoetrySourcesManagerSection } from './PoetrySourcesManagerSection';
 
 type SourceRegion = 'all' | 'arabic' | 'global';
 type SourceConnectionKind = 'open_api' | 'api_key_optional' | 'api_key_required' | 'subscription' | 'catalog_only' | 'protected_no_api';
@@ -449,6 +450,7 @@ function loadPrefs(): Record<string, SourcePref> {
 }
 
 export function KnowledgeSourcesPanel() {
+  const [sectionTab, setSectionTab] = useState<'poetry' | 'general'>('poetry');
   const [region, setRegion] = useState<SourceRegion>('all');
   const [search, setSearch] = useState('');
   const [testing, setTesting] = useState(false);
@@ -582,21 +584,39 @@ export function KnowledgeSourcesPanel() {
   return (
     <div className="space-y-5" dir="rtl">
       <AdminPageHeader
-        title="مصادر المعرفة والتكاملات وAPI"
-        description="سجل مركزي للمصادر العربية والعالمية. لا تظهر حالة «متصل» لأي مصدر إلا بعد نجاح اختبار حي فعلي من الخادم."
+        title="مصادر المعرفة والشعر والتكاملات وAPI"
+        description="سجل مركزي موحّد لمصادر الشعر والدواوين العربية والمكتبات والأرشيفات والمصادر العالمية. لا تظهر حالة «متصل» لأي مصدر إلا بعد نجاح فحص حي فعلي من الخادم."
         icon={<Globe className="w-5 h-5" />}
         actions={
-          <AdminButton
-            variant="primary"
-            size="sm"
-            loading={testing}
-            icon={testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            onClick={() => void runLiveTest()}
-          >
-            اختبار الاتصال الحي
-          </AdminButton>
+          sectionTab === 'general' ? (
+            <AdminButton
+              variant="primary"
+              size="sm"
+              loading={testing}
+              icon={testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              onClick={() => void runLiveTest()}
+            >
+              اختبار الاتصال الحي
+            </AdminButton>
+          ) : undefined
         }
       />
+
+      <AdminSegmentedControl<'poetry' | 'general'>
+        size="sm"
+        ariaLabel="أقسام مصادر المعرفة"
+        value={sectionTab}
+        onChange={setSectionTab}
+        options={[
+          { id: 'poetry', label: 'مصادر الشعر والدواوين الموحّدة' },
+          { id: 'general', label: 'المصادر المعرفية العامة وAPIs' },
+        ]}
+      />
+
+      {sectionTab === 'poetry' ? (
+        <PoetrySourcesManagerSection />
+      ) : (
+        <>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <AdminStatCard
@@ -731,6 +751,8 @@ export function KnowledgeSourcesPanel() {
           );
         })}
       </AdminSurface>
+        </>
+      )}
     </div>
   );
 }
