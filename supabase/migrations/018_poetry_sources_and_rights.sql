@@ -86,3 +86,35 @@ END $$;
 CREATE INDEX IF NOT EXISTS idx_articles_poem_rights_status
   ON public.articles (rights_status)
   WHERE kind = 'poem' AND rights_status IS NOT NULL;
+
+-- 5) جعل القيمة الافتراضية لحالة الحقوق 'user_supplied' دون فرض قيود مانعة على الحفظ أو العصر الحديث أو غياب rights_evidence_url
+DO $$
+BEGIN
+  ALTER TABLE public.articles ALTER COLUMN rights_status SET DEFAULT 'user_supplied';
+EXCEPTION WHEN undefined_table OR undefined_column THEN
+  NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER TABLE public.poets ALTER COLUMN rights_status SET DEFAULT 'user_supplied';
+EXCEPTION WHEN undefined_table OR undefined_column THEN
+  NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER TABLE public.encyclopedia_works ALTER COLUMN rights_status SET DEFAULT 'user_supplied';
+EXCEPTION WHEN undefined_table OR undefined_column THEN
+  NULL;
+END $$;
+
+-- 6) تصفير عدّاد «محجوب حقوقياً» في دفعات الاستيراد السابقة بأمان دون حذف أي سجل
+DO $$
+BEGIN
+  UPDATE public.poem_import_batches
+  SET blocked_rights = 0
+  WHERE blocked_rights IS DISTINCT FROM 0;
+EXCEPTION WHEN undefined_table OR undefined_column THEN
+  NULL;
+END $$;

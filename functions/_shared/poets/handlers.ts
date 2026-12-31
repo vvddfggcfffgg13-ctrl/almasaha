@@ -263,11 +263,13 @@ export async function handlePoetsPoemPreviewRequest(
     theme?: string;
     sourceUrl?: string;
     deathYearGregorian?: number | null;
-    explicitLicense?: 'public_domain' | 'open_licensed' | 'original' | 'permission_required';
+    rightsStatus?: string | null;
+    rights_status?: string | null;
+    explicitLicense?: string | null;
   }>(request);
 
   if (!body?.rawText?.trim()) {
-    return json({ ok: false, error: 'يرجى لصق نص القصيدة للمعاينة وتصنيف الحقوق.' }, 400);
+    return json({ ok: false, error: 'يرجى لصق نص القصيدة للمعاينة.' }, 400);
   }
 
   const candidate = buildPoemCandidateFromPaste({
@@ -279,7 +281,8 @@ export async function handlePoetsPoemPreviewRequest(
     theme: body.theme,
     sourceUrl: body.sourceUrl,
     deathYearGregorian: body.deathYearGregorian ?? null,
-    explicitLicense: body.explicitLicense,
+    rightsStatus: body.rightsStatus || body.rights_status || 'user_supplied',
+    explicitLicense: body.explicitLicense || null,
   });
 
   return json({ ok: true, candidate });
@@ -462,7 +465,7 @@ export async function handlePoetsBatchStepRequest(
       continue;
     }
 
-    const rightsStatus = String(raw.rights_status || raw.rightsStatus || 'needs_review') as RightsStatus;
+    const rightsStatus = String(raw.rights_status || raw.rightsStatus || 'user_supplied') as RightsStatus;
     const slug = String(raw.slug || '').trim() || `${slugifyPoetName(fullName)}-${cursor + 1}`;
     const created = await createPoetRecord(env, vaultAuth, {
       full_name: fullName,
@@ -480,7 +483,7 @@ export async function handlePoetsBatchStepRequest(
       source_url: typeof raw.source_url === 'string' ? raw.source_url : null,
       source_ref: typeof raw.source_ref === 'string' ? raw.source_ref : normalizePoetName(fullName),
       rights_status: rightsStatus,
-      rights_note: typeof raw.rights_note === 'string' ? raw.rights_note : 'استيراد دفعة — بانتظار المراجعة التحريرية.',
+      rights_note: typeof raw.rights_note === 'string' ? raw.rights_note : 'استيراد دفعة — مضاف كمسودة.',
       verified: false,
     });
 
@@ -490,25 +493,14 @@ export async function handlePoetsBatchStepRequest(
       log.unshift({ name: fullName, status: 'failed', reason: created.error, at: now });
     } else {
       existingPoets.push(created.poet);
-      if (rightsStatus === 'needs_review' || rightsStatus === 'permission_required') {
-        needsReview += 1;
-        log.unshift({
-          name: fullName,
-          status: 'needs_review',
-          reason: 'أُضيف كمسودة وتحتاج حقوقه/بياناته إلى مراجعة.',
-          poetId: created.poet.id,
-          at: now,
-        });
-      } else {
-        succeeded += 1;
-        log.unshift({
-          name: fullName,
-          status: 'imported',
-          reason: 'أُضيف كمسودة في موسوعة الشعراء.',
-          poetId: created.poet.id,
-          at: now,
-        });
-      }
+      succeeded += 1;
+      log.unshift({
+        name: fullName,
+        status: 'imported',
+        reason: 'أُضيف كمسودة في موسوعة الشعراء.',
+        poetId: created.poet.id,
+        at: now,
+      });
     }
   }
 
@@ -561,24 +553,31 @@ export async function handlePoemBatchesRequest(
     const annotated = items.map((raw) => {
       const title = String(raw.title || '').trim();
       const poetName = String(raw.poetName || raw.poet_name || 'شاعر غير محدد').trim();
-      const rawText = String(raw.rawText || raw.bodyText || '').trim();
+      // Preserve rawText verbatim (diacritics, line breaks, and Iraqi letters گ چ ژ پ)
+      const rawText = String(raw.rawText ?? raw.bodyText ?? raw.body_text ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
       const parsed = parseImportedPoemText(rawText);
+      const incomingRights =
+        (typeof raw.rightsStatus === 'string' && raw.rightsStatus) ||
+        (typeof raw.rights_status === 'string' && raw.rights_status) ||
+        null;
       const rights = classifyPoemRights({
         era: typeof raw.era === 'string' ? raw.era : undefined,
         deathYearGregorian: typeof raw.deathYearGregorian === 'number' ? raw.deathYearGregorian : null,
-        explicitLicense: (raw.explicitLicense as 'public_domain' | 'open_licensed' | 'original' | 'permission_required' | undefined) || undefined,
+        rightsStatus: incomingRights,
+        explicitLicense: typeof raw.explicitLicense === 'string' ? raw.explicitLicense : null,
       });
-      const dup = detectDuplicatePoem(title, poetName, parsed.versesRaw, existingPoems);
+      const dup = detectDuplicatePoem(title, poetName, parsed.versesRaw || rawText, existingPoems);
       const mismatch = detectPoemAttributionMismatch(title, poetName, existingPoems);
       const importGuard = evaluatePoemImportCandidate(title, poetName, parsed.versesRaw || rawText);
       return {
         ...raw,
         title,
         poetName,
-        rawText: parsed.formattedBody,
+        rawText,
         rightsStatus: rights.status,
-        rightsNote: rights.note,
-        allowFullImport: rights.allowFullImport && !importGuard.blocked,
+        rights_status: rights.status,
+        rightsNote: (typeof raw.rightsNote === 'string' && raw.rightsNote) || (typeof raw.rights_note === 'string' && raw.rights_note) || rights.note,
+        allowFullImport: !importGuard.blocked,
         blockedByGuard: importGuard.blocked,
         guardReason: importGuard.reason,
         duplicateDetected: dup.duplicate,
@@ -612,7 +611,7 @@ export async function handlePoemBatchStepRequest(
   if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
   const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
 
-  const body = await readJson<{ stepSize?: number; action?: 'step' | 'pause' }>(request);
+  const body = await readJson<{ stepSize?: number; action?: 'step' | 'pause' | 'import_item'; itemIndex?: number }>(request);
   if (body?.action === 'pause') {
     const paused = await updatePoemBatch(env, vaultAuth, batchId, { status: 'paused' });
     if (!paused.ok) return json({ ok: false, error: paused.error }, paused.status);
@@ -636,15 +635,97 @@ export async function handlePoemBatchStepRequest(
   let succeeded = Number(batch.succeeded || 0);
   let skippedDuplicates = Number(batch.skipped_duplicates || 0);
   let attributionWarnings = Number(batch.attribution_warnings || 0);
-  let blockedRights = Number(batch.blocked_rights || 0);
+  const blockedRights = 0; // Rights gate disabled — always 0
   let failed = Number(batch.failed || 0);
+
+  // Direct single-item "تحويل إلى مسودة" action inside any batch
+  if (body?.action === 'import_item') {
+    const itemIndex = Number(body.itemIndex);
+    if (!Number.isInteger(itemIndex) || itemIndex < 0 || itemIndex >= queue.length) {
+      return json({ ok: false, error: 'معرّف العنصر غير صالح داخل الدفعة.' }, 400);
+    }
+    const raw = queue[itemIndex] as Record<string, unknown>;
+    const title = String(raw.title || '').trim();
+    const poetName = String(raw.poetName || raw.poet_name || 'شاعر غير محدد').trim();
+    const rawText = String(raw.rawText ?? raw.bodyText ?? raw.body_text ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const now = new Date().toISOString();
+
+    const parsed = parseImportedPoemText(rawText);
+    const guardCheck = evaluatePoemImportCandidate(title, poetName, parsed.versesRaw || rawText);
+    if (guardCheck.blocked) {
+      return json({ ok: false, error: guardCheck.reason || 'مرفوض بفحص جودة الشعر ومنع المواد الدخيلة.' }, 422);
+    }
+
+    const dup = detectDuplicatePoem(title, poetName, parsed.versesRaw || rawText, existingPoems);
+    if (dup.duplicate) {
+      return json({ ok: false, error: dup.reason || 'قصيدة مكررة.' }, 409);
+    }
+
+    const incomingRights =
+      (typeof raw.rightsStatus === 'string' && raw.rightsStatus) ||
+      (typeof raw.rights_status === 'string' && raw.rights_status) ||
+      null;
+    const rights = classifyPoemRights({
+      era: typeof raw.era === 'string' ? raw.era : undefined,
+      deathYearGregorian: typeof raw.deathYearGregorian === 'number' ? raw.deathYearGregorian : null,
+      rightsStatus: incomingRights,
+      explicitLicense: typeof raw.explicitLicense === 'string' ? raw.explicitLicense : null,
+    });
+
+    const matchedPoet = matchPoetDuplicate(poetName, knownPoets);
+    const poetId = matchedPoet.matched && (matchedPoet.exact || matchedPoet.score >= 0.85) ? matchedPoet.matched.id : null;
+
+    const saved = await savePoemDraftToArticles(env, vaultAuth, {
+      title,
+      poetName,
+      poetId,
+      bodyText: rawText,
+      era: typeof raw.era === 'string' ? raw.era : undefined,
+      poemType: typeof raw.poemType === 'string' ? raw.poemType : undefined,
+      meter: typeof raw.meter === 'string' && raw.meter.trim() ? raw.meter.trim() : undefined,
+      rhyme: typeof raw.rhyme === 'string' && raw.rhyme.trim() ? raw.rhyme.trim() : undefined,
+      purpose: typeof raw.purpose === 'string' && raw.purpose.trim() ? raw.purpose.trim() : undefined,
+      theme: typeof raw.theme === 'string' ? raw.theme : undefined,
+      sourceName: typeof raw.sourceName === 'string' ? raw.sourceName : typeof raw.source_name === 'string' ? raw.source_name : undefined,
+      sourceRef: `poem-batch:${normalizePoetName(poetName)}:${normalizePoetName(title)}`.slice(0, 140),
+      sourceUrl: typeof raw.sourceUrl === 'string' ? raw.sourceUrl : typeof raw.source_url === 'string' ? raw.source_url : undefined,
+      rightsStatus: rights.status,
+      rightsOwner: typeof raw.rightsOwner === 'string' ? raw.rightsOwner : typeof raw.rights_owner === 'string' ? raw.rights_owner : undefined,
+      rightsEvidenceUrl: typeof raw.rightsEvidenceUrl === 'string' ? raw.rightsEvidenceUrl : typeof raw.rights_evidence_url === 'string' ? raw.rights_evidence_url : undefined,
+      rightsNote: (typeof raw.rightsNote === 'string' && raw.rightsNote) || (typeof raw.rights_note === 'string' && raw.rights_note) || rights.note,
+    });
+
+    if (!saved.ok) {
+      return json({ ok: false, error: saved.error }, saved.status);
+    }
+
+    succeeded += 1;
+    const filteredLog = log.filter((entry) => !(entry.title === title && entry.poetName === poetName && entry.status === 'blocked_rights'));
+    filteredLog.unshift({
+      title,
+      poetName,
+      status: 'imported',
+      reason: 'حُفظت مباشرة كمسودة داخل محرر الشعر دون قيود حقوقية.',
+      articleId: saved.article.id,
+      at: now,
+    });
+
+    const updatedSingle = await updatePoemBatch(env, vaultAuth, batchId, {
+      succeeded,
+      blocked_rights: 0,
+      items_log: filteredLog.slice(0, 200),
+    });
+    if (!updatedSingle.ok) return json({ ok: false, error: updatedSingle.error }, updatedSingle.status);
+    return json({ ok: true, batch: { ...updatedSingle.batch, blocked_rights: 0 }, article: saved.article });
+  }
 
   const end = Math.min(queue.length, cursor + stepSize);
   for (; cursor < end; cursor++) {
     const raw = queue[cursor] as Record<string, unknown>;
     const title = String(raw.title || '').trim();
     const poetName = String(raw.poetName || raw.poet_name || 'شاعر غير محدد').trim();
-    const rawText = String(raw.rawText || raw.bodyText || '').trim();
+    // Preserve rawText verbatim (diacritics, line breaks, Iraqi letters گ چ ژ پ)
+    const rawText = String(raw.rawText ?? raw.bodyText ?? raw.body_text ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     const now = new Date().toISOString();
 
     const parsed = parseImportedPoemText(rawText);
@@ -662,19 +743,16 @@ export async function handlePoemBatchStepRequest(
       continue;
     }
 
+    const incomingRights =
+      (typeof raw.rightsStatus === 'string' && raw.rightsStatus) ||
+      (typeof raw.rights_status === 'string' && raw.rights_status) ||
+      null;
     const rights = classifyPoemRights({
       era: typeof raw.era === 'string' ? raw.era : undefined,
       deathYearGregorian: typeof raw.deathYearGregorian === 'number' ? raw.deathYearGregorian : null,
-      explicitLicense: (raw.explicitLicense as 'public_domain' | 'open_licensed' | 'original' | 'permission_required' | undefined) || undefined,
+      rightsStatus: incomingRights,
+      explicitLicense: typeof raw.explicitLicense === 'string' ? raw.explicitLicense : null,
     });
-
-    // Enforce copyright rule: block auto full-text import for permission_required
-    if (!rights.allowFullImport && rights.status === 'permission_required') {
-      blockedRights += 1;
-      processed += 1;
-      log.unshift({ title, poetName, status: 'blocked_rights', reason: rights.note, at: now });
-      continue;
-    }
 
     const mismatch = detectPoemAttributionMismatch(title, poetName, existingPoems);
     if (mismatch.mismatch) {
@@ -684,7 +762,7 @@ export async function handlePoemBatchStepRequest(
       continue;
     }
 
-    const dup = detectDuplicatePoem(title, poetName, parsed.versesRaw, existingPoems);
+    const dup = detectDuplicatePoem(title, poetName, parsed.versesRaw || rawText, existingPoems);
     if (dup.duplicate) {
       skippedDuplicates += 1;
       processed += 1;
@@ -700,15 +778,20 @@ export async function handlePoemBatchStepRequest(
       title,
       poetName,
       poetId,
-      bodyText: parsed.formattedBody,
+      bodyText: rawText,
       era: typeof raw.era === 'string' ? raw.era : undefined,
       poemType: typeof raw.poemType === 'string' ? raw.poemType : undefined,
       meter: typeof raw.meter === 'string' && raw.meter.trim() ? raw.meter.trim() : undefined, // Never guess missing meter!
+      rhyme: typeof raw.rhyme === 'string' && raw.rhyme.trim() ? raw.rhyme.trim() : undefined,
+      purpose: typeof raw.purpose === 'string' && raw.purpose.trim() ? raw.purpose.trim() : undefined,
       theme: typeof raw.theme === 'string' ? raw.theme : undefined,
+      sourceName: typeof raw.sourceName === 'string' ? raw.sourceName : typeof raw.source_name === 'string' ? raw.source_name : undefined,
       sourceRef: `poem-batch:${normalizePoetName(poetName)}:${normalizePoetName(title)}`.slice(0, 140),
-      sourceUrl: typeof raw.sourceUrl === 'string' ? raw.sourceUrl : undefined,
+      sourceUrl: typeof raw.sourceUrl === 'string' ? raw.sourceUrl : typeof raw.source_url === 'string' ? raw.source_url : undefined,
       rightsStatus: rights.status,
-      rightsNote: rights.note,
+      rightsOwner: typeof raw.rightsOwner === 'string' ? raw.rightsOwner : typeof raw.rights_owner === 'string' ? raw.rights_owner : undefined,
+      rightsEvidenceUrl: typeof raw.rightsEvidenceUrl === 'string' ? raw.rightsEvidenceUrl : typeof raw.rights_evidence_url === 'string' ? raw.rights_evidence_url : undefined,
+      rightsNote: (typeof raw.rightsNote === 'string' && raw.rightsNote) || (typeof raw.rights_note === 'string' && raw.rights_note) || rights.note,
     });
 
     processed += 1;
@@ -717,12 +800,12 @@ export async function handlePoemBatchStepRequest(
       log.unshift({ title, poetName, status: 'failed', reason: saved.error, at: now });
     } else {
       succeeded += 1;
-      existingPoems.push({ id: saved.article.id, title: saved.article.title, poet_name: poetName, body_text: parsed.formattedBody, slug: saved.article.slug });
+      existingPoems.push({ id: saved.article.id, title: saved.article.title, poet_name: poetName, body_text: rawText, slug: saved.article.slug });
       log.unshift({
         title,
         poetName,
         status: 'imported',
-        reason: 'حُفظت كمسودة داخل قسم القصائد (public.articles) جاهزة للتحرير والمراجعة.',
+        reason: 'حُفظت كمسودة كاملة داخل قسم القصائد (public.articles) جاهزة للتحرير.',
         articleId: saved.article.id,
         at: now,
       });
@@ -742,7 +825,7 @@ export async function handlePoemBatchStepRequest(
     items_log: log.slice(0, 200),
   });
   if (!updated.ok) return json({ ok: false, error: updated.error }, updated.status);
-  return json({ ok: true, batch: updated.batch });
+  return json({ ok: true, batch: { ...updated.batch, blocked_rights: 0 } });
 }
 
 export async function handleRelinkPoemsRequest(

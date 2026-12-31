@@ -403,7 +403,7 @@ export async function createPoetRecord(
     source_name: input.source_name || null,
     source_url: input.source_url || null,
     source_ref: input.source_ref || null,
-    rights_status: input.rights_status || 'needs_review',
+    rights_status: input.rights_status || 'user_supplied',
     rights_note: input.rights_note || null,
     verified: Boolean(input.verified),
     created_by: vaultAuth.userId,
@@ -718,7 +718,13 @@ export async function listPoemBatches(
       return { ok: false, status: res.status, error: `تعذّر تحميل دفعات استيراد القصائد (${res.status}).` };
     }
     const batches = (await res.json()) as PoemImportBatch[];
-    return { ok: true, batches: Array.isArray(batches) ? batches : [] };
+    const normalized = Array.isArray(batches)
+      ? batches.map((b) => ({
+          ...b,
+          blocked_rights: 0,
+        }))
+      : [];
+    return { ok: true, batches: normalized };
   } catch {
     return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
   }
@@ -826,11 +832,16 @@ export async function savePoemDraftToArticles(
     era?: string;
     poemType?: string;
     meter?: string;
+    rhyme?: string;
+    purpose?: string;
     theme?: string;
+    sourceName?: string;
     sourceRef?: string;
     sourceUrl?: string;
-    rightsStatus: RightsStatus;
-    rightsNote: string;
+    rightsStatus?: RightsStatus;
+    rightsOwner?: string;
+    rightsEvidenceUrl?: string;
+    rightsNote?: string;
   }
 ): Promise<{ ok: true; article: { id: string; slug: string; title: string } } | { ok: false; status: number; error: string }> {
   const cfg = getDbConfig(env);
@@ -844,23 +855,46 @@ export async function savePoemDraftToArticles(
     poem.meter?.trim() ? `بحر ${poem.meter.trim()}` : '',
   ].filter(Boolean);
   const metaSubtitle = metaParts.join(' — ');
+  // Preserve diacritics, line breaks, and Iraqi letters (گ چ ژ پ) verbatim
+  const fullBody = (poem.bodyText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const payload: Record<string, unknown> = {
     title: poem.title.trim(),
     slug,
     subtitle: metaSubtitle || poem.poetName,
-    excerpt: (poem.bodyText || '').split('\n').slice(0, 2).join(' / ').slice(0, 240),
-    body_text: poem.bodyText,
+    excerpt: fullBody.split('\n').filter((l) => l.trim()).slice(0, 2).join(' / ').slice(0, 240),
+    body_text: fullBody,
     kind: 'poem',
     status: 'draft',
     is_visible: false,
     poetry_type: poem.poemType && poem.poemType !== 'غير محدد' ? poem.poemType : null,
+    poem_meter: poem.meter?.trim() || null,
+    poem_rhyme: poem.rhyme?.trim() || null,
+    poem_purpose: poem.purpose?.trim() || (poem.theme && poem.theme !== 'غير محدد' ? poem.theme : null),
+    source_name: poem.sourceName?.trim() || null,
     poet_id: poem.poetId || null,
     source_ref: poem.sourceRef || null,
-    rights_status: poem.rightsStatus,
-    rights_note: poem.rightsNote,
+    rights_status: poem.rightsStatus || 'user_supplied',
+    rights_owner: poem.rightsOwner?.trim() || null,
+    rights_evidence_url: poem.rightsEvidenceUrl?.trim() || null,
+    rights_note: poem.rightsNote || 'مقدّم من المستخدم — محفوظة كمسودة كاملة.',
     internal_source_url: poem.sourceUrl || null,
     created_by: vaultAuth.userId,
   };
+
+  const optionalCols = [
+    'poet_id',
+    'source_ref',
+    'rights_status',
+    'rights_owner',
+    'rights_evidence_url',
+    'rights_note',
+    'internal_source_url',
+    'poetry_type',
+    'poem_meter',
+    'poem_rhyme',
+    'poem_purpose',
+    'source_name',
+  ];
 
   try {
     let res = await fetch(`${cfg.url}/rest/v1/articles`, {
@@ -868,12 +902,21 @@ export async function savePoemDraftToArticles(
       headers: { ...buildHeaders(env, vaultAuth), Prefer: 'return=representation' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) {
+    let retries = 0;
+    while (!res.ok && retries < 3) {
       const txt = await res.text().catch(() => '');
-      // Graceful fallback when optional migration 013 columns aren't applied yet on public.articles
+      // Graceful fallback when optional migration 013/018 columns aren't applied yet on public.articles
       if (isMissingColumnError(res.status, txt)) {
-        for (const col of ['poet_id', 'source_ref', 'rights_status', 'rights_note', 'internal_source_url', 'poetry_type']) {
-          if (txt.includes(col)) delete payload[col];
+        retries += 1;
+        let removed = false;
+        for (const col of optionalCols) {
+          if (txt.includes(col) && col in payload) {
+            delete payload[col];
+            removed = true;
+          }
+        }
+        if (!removed) {
+          return { ok: false, status: res.status, error: `تعذّر حفظ مسودة القصيدة (${res.status}). ${txt.slice(0, 140)}`.trim() };
         }
         res = await fetch(`${cfg.url}/rest/v1/articles`, {
           method: 'POST',

@@ -155,7 +155,7 @@ export const PoetsManager: React.FC = () => {
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [libraryItems, setLibraryItems] = useState<FounderMediaLibraryItem[]>([]);
   const [relinkingPoems, setRelinkingPoems] = useState(false);
-  const [formRights, setFormRights] = useState<RightsStatus>('needs_review');
+  const [formRights, setFormRights] = useState<RightsStatus>('user_supplied');
   const [formRightsNote, setFormRightsNote] = useState('');
   const [formStatus, setFormStatus] = useState<PoetStatus>('draft');
 
@@ -208,7 +208,7 @@ export const PoetsManager: React.FC = () => {
     setFormSourceUrl('');
     setFormAvatarUrl('');
     setFormAvatarSourceInput('');
-    setFormRights('needs_review');
+    setFormRights('user_supplied');
     setFormRightsNote('');
     setFormStatus('draft');
   };
@@ -228,7 +228,7 @@ export const PoetsManager: React.FC = () => {
     setFormSourceUrl(p.source_url || '');
     setFormAvatarUrl(p.avatar_url || '');
     setFormAvatarSourceInput('');
-    setFormRights(p.rights_status || 'needs_review');
+    setFormRights(p.rights_status || 'user_supplied');
     setFormRightsNote(p.rights_note || '');
     setFormStatus(p.status || 'draft');
     setSubTab('create');

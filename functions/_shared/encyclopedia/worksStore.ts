@@ -208,7 +208,7 @@ export async function createWorkRecord(
     external_ref: input.external_ref || null,
     source_name: input.source_name || null,
     source_url: input.source_url || null,
-    rights_status: input.rights_status || 'needs_review',
+    rights_status: input.rights_status || 'user_supplied',
     rights_note: input.rights_note || null,
     status: input.status || 'draft',
     verified: Boolean(input.verified),
@@ -416,8 +416,13 @@ export async function importDiscoveredPoemToArticles(
 
   const hasRealFullText = Boolean(c.hasFullText && c.fullText && c.fullText.trim().length >= 30);
   const allowMetaDraft = input.allowMetadataDraft !== false;
-  const normalizedRights = normalizeRightsStatus(c.rightsStatus);
+  const normalizedRightsRaw = normalizeRightsStatus(c.rightsStatus);
+  const normalizedRights =
+    normalizedRightsRaw === 'unknown' || normalizedRightsRaw === 'restricted'
+      ? 'user_supplied'
+      : normalizedRightsRaw;
   const isRestrictedOrUnknown = isRestrictedFullTextRights(normalizedRights);
+  void isRestrictedOrUnknown;
 
   // HARD ZERO-MIXING GATE: still reject dictionaries, books, studies, PDFs, theses, and attribution mismatches!
   // Only relax `requireBody` when saving a metadata-only / restricted-rights draft card intentionally.
@@ -489,27 +494,18 @@ export async function importDiscoveredPoemToArticles(
     // Proceed to insert
   }
 
-  // Never fabricate verses or auto-publish. Restricted/unknown/unmatched items go safely to `in_review` or `draft`.
-  const uncertainAttribution = Boolean(
-    !poetId ||
-      c.attributionMismatch ||
-      c.attributionConfidence === 'low' ||
-      c.suggestedStatus === 'in_review' ||
-      isRestrictedOrUnknown
-  );
-  const targetStatus: 'draft' | 'in_review' =
-    hasRealFullText && !uncertainAttribution ? 'draft' : 'in_review';
-  // Preserve exact line breaks and hemistich formatting; withhold restricted full text if policy requires
-  const bodyText = hasRealFullText ? c.fullText!.replace(/\r\n/g, '\n').trim() : '';
-  const excerpt = hasRealFullText
-    ? bodyText.split('\n').slice(0, 2).join(' / ').slice(0, 240)
+  // Save imported poems directly as draft while keeping full text verbatim (diacritics, line breaks, Iraqi letters).
+  // Contamination gate and duplicate check above remain enforced.
+  const targetStatus: 'draft' | 'in_review' = 'draft';
+  const bodyText = c.fullText ? c.fullText.replace(/\r\n/g, '\n').replace(/\r/g, '\n') : '';
+  const excerpt = bodyText
+    ? bodyText.split('\n').filter((l) => l.trim()).slice(0, 2).join(' / ').slice(0, 240)
     : (c.excerpt || '').slice(0, 240);
 
   const extraNotes: string[] = [];
   if (!poetId) extraNotes.push('تحتاج ربطاً يدوياً بملف شاعر في الموسوعة.');
-  if (isRestrictedOrUnknown) extraNotes.push('حالة الحقوق غير مكتملة — يُسمح بالحفظ كمسودة ويُمنع نشر النص الكامل حتى التحقق.');
   if (Array.isArray(c.verificationReasons) && c.verificationReasons.length > 0) {
-    extraNotes.push(`أسباب المراجعة: ${c.verificationReasons.join(' · ')}`);
+    extraNotes.push(`ملاحظات التحقق: ${c.verificationReasons.join(' · ')}`);
   }
 
   const slug = `${slugifyPoetName(title)}-${Date.now().toString(36).slice(-5)}`;
@@ -601,7 +597,7 @@ export async function importDiscoveredPoemToArticles(
       item_key: buildPoemDedupKey(poetId || input.poetName || 'unlinked', title),
       external_ref: c.externalRef || null,
       display_title: title,
-      state: hasRealFullText && !isRestrictedOrUnknown && poetId ? 'draft' : 'needs_review',
+      state: 'draft',
       owner_id: poetId,
       last_source: c.sourceName || c.sourceId,
     });

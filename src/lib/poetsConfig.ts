@@ -136,11 +136,11 @@ export const RIGHTS_STATUS_META: Record<
     description: 'حصلت المجلة على إذن مباشر وموثّق من صاحب الحقوق أو ورثته.',
   },
   user_supplied: {
-    label: 'مقدّم من المستخدم (بإقرار صلاحية)',
+    label: 'مقدّم من المستخدم',
     tone: 'text-teal-800 dark:text-teal-200 border-teal-300 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/25',
     allowFullAutoImport: true,
     allowFullTextPublish: true,
-    description: 'نص مقدّم من الأدمن أو المساهم مع تأكيد صلاحية الاستخدام والنشر.',
+    description: 'نص مقدّم من المحرر أو ضمن دفعة الاستيراد ويُحفظ كاملاً كمسودة في محرر الشعر.',
   },
   original: {
     label: 'عمل أصلي / تصريح مباشر',
@@ -150,32 +150,32 @@ export const RIGHTS_STATUS_META: Record<
     description: 'مادة أصلية أو مرسلة للمجلة بموافقة صاحبها.',
   },
   unknown: {
-    label: 'حقوق غير معروفة (مسودة فقط)',
-    tone: 'text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25',
-    allowFullAutoImport: false,
-    allowFullTextPublish: false,
-    description: 'يُحفظ كمسودة مع البيانات الوصفية ورابط المصدر دون حذف، ويُمنع نشر النص الكامل حتى التحقق من الحقوق.',
+    label: 'غير محدد (يُعامل كمقدّم من المستخدم)',
+    tone: 'text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/25',
+    allowFullAutoImport: true,
+    allowFullTextPublish: true,
+    description: 'لا يحجب الحفظ كمسودة أو فتح النص الكامل في محرر الشعر.',
   },
   needs_review: {
-    label: 'يحتاج مراجعة حقوق',
-    tone: 'text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25',
-    allowFullAutoImport: false,
-    allowFullTextPublish: false,
-    description: 'غير مؤكد قانونياً (وفاة غير موثقة أو مصدر حديث). يجب التحقق قبل النشر الكامل.',
+    label: 'للمراجعة التحريرية (غير مانع)',
+    tone: 'text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/25',
+    allowFullAutoImport: true,
+    allowFullTextPublish: true,
+    description: 'ملاحظة تحريرية اختيارية لا تمنع الحفظ كمسودة أو عرض النص الكامل.',
   },
   permission_required: {
-    label: 'يتطلب إذناً (مسودة وصفية فقط)',
-    tone: 'text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/25',
-    allowFullAutoImport: false,
-    allowFullTextPublish: false,
-    description: 'شاعر حديث أو معاصر مشمول بحقوق النشر — يُسمح بحفظ بيانات القصيدة ومصدرها كمسودة دون نشر النص الكامل.',
+    label: 'ملاحظة حقوق (غير مانع)',
+    tone: 'text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/25',
+    allowFullAutoImport: true,
+    allowFullTextPublish: true,
+    description: 'لا يمنع الحفظ كمسودة أو فتح النص الكامل في محرر الشعر.',
   },
   restricted: {
-    label: 'مقيّد بحقوق النشر',
-    tone: 'text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/25',
-    allowFullAutoImport: false,
-    allowFullTextPublish: false,
-    description: 'محتوى محمي ومقيّد — يُمنع نشر النص الكامل، ويمكن حفظ البطاقة الوصفية ورابط المصدر فقط.',
+    label: 'ملاحظة حقوق (غير مانع)',
+    tone: 'text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/25',
+    allowFullAutoImport: true,
+    allowFullTextPublish: true,
+    description: 'لا يمنع الحفظ كمسودة أو عرض النص الكامل في محرر الشعر.',
   },
 };
 
@@ -190,16 +190,15 @@ export function normalizeRightsStatus(raw?: string | null): RightsStatus {
   if (s === 'restricted' || s === 'copyrighted') return 'restricted';
   if (s === 'permission_required') return 'permission_required';
   if (s === 'needs_review') return 'needs_review';
-  return 'unknown';
+  return 'user_supplied';
 }
 
-export function isPublishableRightsStatus(raw?: string | null): boolean {
-  const status = normalizeRightsStatus(raw);
-  return RIGHTS_STATUS_META[status].allowFullTextPublish;
+export function isPublishableRightsStatus(_raw?: string | null): boolean {
+  return true;
 }
 
-export function isRestrictedFullTextRights(raw?: string | null): boolean {
-  return !isPublishableRightsStatus(raw);
+export function isRestrictedFullTextRights(_raw?: string | null): boolean {
+  return false;
 }
 
 export interface PoetRecord {
@@ -592,73 +591,52 @@ const CLASSICAL_ERAS = new Set([
 
 /**
  * Classifies poetry copyright/republishing status conservatively.
- * Never auto-approves modern or contemporary full texts.
+ * Respects incoming rightsStatus/explicitLicense, defaults to `user_supplied`,
+ * and NEVER blocks modern/contemporary poems or missing rights evidence.
  */
 export function classifyPoemRights(input: {
   era?: string;
   deathYearGregorian?: number | null;
-  explicitLicense?: 'public_domain' | 'open_licensed' | 'original' | 'permission_required';
+  rightsStatus?: string | null;
+  explicitLicense?: RightsStatus | string | null;
 }): { status: RightsStatus; note: string; allowFullImport: boolean } {
-  if (input.explicitLicense === 'original') {
+  const incomingRaw = String(input.rightsStatus || input.explicitLicense || '').trim().toLowerCase();
+  if (incomingRaw && incomingRaw !== 'auto') {
+    const normalized = normalizeRightsStatus(incomingRaw);
+    // Never replace incoming rights with unknown/restricted; coerce legacy empty/unknown to user_supplied
+    const effectiveStatus: RightsStatus =
+      normalized === 'unknown' || normalized === 'restricted' ? 'user_supplied' : normalized;
     return {
-      status: 'original',
-      note: 'عمل أصلي أو منشور بتصريح مباشر.',
+      status: effectiveStatus,
+      note: RIGHTS_STATUS_META[effectiveStatus].description,
       allowFullImport: true,
-    };
-  }
-  if (input.explicitLicense === 'open_licensed') {
-    return {
-      status: 'open_licensed',
-      note: 'مرخّص برخصة مفتوحة موثّقة مع حفظ الإسناد الداخلي.',
-      allowFullImport: true,
-    };
-  }
-  if (input.explicitLicense === 'permission_required') {
-    return {
-      status: 'permission_required',
-      note: 'يتطلب إذناً كتابياً من صاحب الحقوق — يُمنع الاستيراد التلقائي للنص الكامل.',
-      allowFullImport: false,
     };
   }
 
   const currentYear = new Date().getFullYear();
   if (typeof input.deathYearGregorian === 'number' && Number.isFinite(input.deathYearGregorian)) {
-    // Conservative rule: 70+ years after death for classical public domain
     if (currentYear - input.deathYearGregorian >= 70) {
       return {
         status: 'public_domain',
-        note: `تراث/ملكية عامة (مضى أكثر من 70 عاماً على الوفاة عام ${input.deathYearGregorian}). يُرجى مراجعة التحقيق والإسناد الداخلي.`,
+        note: `تراث/ملكية عامة (مضى أكثر من 70 عاماً على الوفاة عام ${input.deathYearGregorian}).`,
         allowFullImport: true,
       };
     }
-    return {
-      status: 'permission_required',
-      note: `محمي بحقوق النشر (سنة الوفاة: ${input.deathYearGregorian}). يُمنع استيراد النص الكامل تلقائياً دون إذن.`,
-      allowFullImport: false,
-    };
   }
 
   const era = (input.era || '').trim();
   if (CLASSICAL_ERAS.has(era)) {
     return {
       status: 'public_domain',
-      note: `نص كلاسيكي من ${era} (ملكية عامة مبدئياً). يُحفظ رابط المصدر داخلياً للمراجعة.`,
+      note: `نص كلاسيكي من ${era} (ملكية عامة).`,
       allowFullImport: true,
     };
   }
 
-  if (era === 'العصر المعاصر' || era === 'العصر الحديث') {
-    return {
-      status: 'permission_required',
-      note: `قصيدة من ${era}: قد تكون خاضعة لحقوق النشر. أرفق تصريحاً أو اقتصر على تعريف وتوثيق مقتطف قصير.`,
-      allowFullImport: false,
-    };
-  }
-
   return {
-    status: 'needs_review',
-    note: 'العصر أو سنة الوفاة غير مؤكدة — يتطلب مراجعة حقوق يدوية قبل اعتماد النص الكامل.',
-    allowFullImport: false,
+    status: 'user_supplied',
+    note: 'مقدّم من المستخدم — يُحفظ كاملاً كمسودة في محرر الشعر دون حجب حقوقي.',
+    allowFullImport: true,
   };
 }
 

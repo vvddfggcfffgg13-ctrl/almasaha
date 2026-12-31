@@ -163,7 +163,8 @@ export async function previewImportedPoem(payload: {
   theme?: string;
   sourceUrl?: string;
   deathYearGregorian?: number | null;
-  explicitLicense?: 'public_domain' | 'open_licensed' | 'original' | 'permission_required';
+  rightsStatus?: string | null;
+  explicitLicense?: string | null;
 }): Promise<ExternalPoemCandidate> {
   const res = await fetch('/api/poets/poems/preview', {
     method: 'POST',
@@ -313,7 +314,7 @@ export async function createPoemBatch(payload: {
 
 export async function stepPoemBatch(
   batchId: string,
-  options?: { stepSize?: number; action?: 'step' | 'pause' }
+  options?: { stepSize?: number; action?: 'step' | 'pause' | 'import_item'; itemIndex?: number }
 ): Promise<PoemImportBatch> {
   const res = await fetch(`/api/poets/poem-batches/${encodeURIComponent(batchId)}/step`, {
     method: 'POST',

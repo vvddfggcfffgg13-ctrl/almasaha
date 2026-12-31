@@ -680,23 +680,15 @@ export function auditPoemRecord(
     }
   }
 
-  // Rights check
-  const rights = poem.rights_status || '';
-  if (rights === 'copyrighted' || rights === 'restricted') {
-    issues.push({
-      category: 'rights',
-      severity: 'critical',
-      code: 'restricted_rights',
-      field: 'rights_status',
-      message: 'حقوق النشر مقيدة — يتطلب مراجعة قانونية قبل النشر.',
-    });
-  } else if (!rights || rights === 'unknown') {
+  // Rights check (non-blocking — defaults to user_supplied)
+  const rights = poem.rights_status || 'user_supplied';
+  if (rights === 'needs_review') {
     issues.push({
       category: 'rights',
       severity: 'warning',
-      code: 'unknown_rights',
+      code: 'rights_note',
       field: 'rights_status',
-      message: 'حالة حقوق النشر غير محددة.',
+      message: 'ملاحظة حقوق تحريرية (غير مانعة للحفظ كمسودة أو لعرض النص).',
     });
   }
 
@@ -1118,9 +1110,9 @@ export function auditWorkRecord(
     issues.push({
       category: 'rights',
       severity: 'warning',
-      code: 'restricted_rights',
+      code: 'rights_note',
       field: 'rights_status',
-      message: 'العمل يحتاج إلى إذن أو مراجعة قانونية للحقوق — يُكتفى ببياناته الببليوغرافية دون نشر النص الكامل.',
+      message: 'ملاحظة حقوق تحريرية (غير مانعة للحفظ كمسودة أو لعرض النص).',
     });
   }
 

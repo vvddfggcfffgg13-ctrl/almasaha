@@ -284,12 +284,14 @@ export function buildPoemCandidateFromPaste(input: {
   theme?: string;
   sourceUrl?: string;
   deathYearGregorian?: number | null;
-  explicitLicense?: 'public_domain' | 'open_licensed' | 'original' | 'permission_required';
+  rightsStatus?: string | null;
+  explicitLicense?: string | null;
 }): ExternalPoemCandidate {
   const parsed = parseImportedPoemText(input.rawText);
   const rights = classifyPoemRights({
     era: input.era,
     deathYearGregorian: input.deathYearGregorian,
+    rightsStatus: input.rightsStatus,
     explicitLicense: input.explicitLicense,
   });
   return {
@@ -301,10 +303,10 @@ export function buildPoemCandidateFromPaste(input: {
     era: input.era?.trim() || undefined,
     meter: input.meter?.trim() || undefined,
     theme: input.theme?.trim() || undefined,
-    versesRaw: parsed.versesRaw,
+    versesRaw: (input.rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n'),
     hemistichPairs: parsed.hemistichPairs,
     rightsStatus: rights.status,
     rightsNote: rights.note,
-    allowFullImport: rights.allowFullImport,
+    allowFullImport: true,
   };
 }

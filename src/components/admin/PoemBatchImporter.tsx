@@ -81,7 +81,7 @@ interface PoemCandidateRow {
   validationErrors?: string[];
   warnings?: string[];
   deathYearGregorian: number | null;
-  explicitLicense?: 'public_domain' | 'open_licensed' | 'original' | 'permission_required';
+  explicitLicense?: string;
 }
 
 interface PoemBatchImporterProps {
@@ -126,9 +126,7 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
   const [singleMeter, setSingleMeter] = useState('');
   const [singleSourceUrl, setSingleSourceUrl] = useState('');
   const [singleDeathYear, setSingleDeathYear] = useState('');
-  const [singleLicense, setSingleLicense] = useState<
-    '' | 'public_domain' | 'open_licensed' | 'original' | 'permission_required'
-  >('');
+  const [singleLicense, setSingleLicense] = useState<string>('user_supplied');
   const [singleText, setSingleText] = useState('');
   const [creatingBatch, setCreatingBatch] = useState(false);
 
@@ -236,10 +234,11 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
       theme: singleTheme,
       // Never guess missing meter!
       meter: singleMeter.trim(),
-      rawText: singleText.trim(),
+      rawText: singleText.replace(/\r\n/g, '\n').replace(/\r/g, '\n'),
       sourceUrl: singleSourceUrl.trim(),
+      rightsStatus: (singleLicense || 'user_supplied') as RightsStatus,
       deathYearGregorian: parsedYear && Number.isFinite(parsedYear) ? parsedYear : null,
-      explicitLicense: singleLicense || undefined,
+      explicitLicense: singleLicense || 'user_supplied',
     };
     setStaged((prev) => [row, ...prev]);
     setPreviewStagedId(row.id);
@@ -295,10 +294,7 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
       validationErrors: p.validationErrors,
       warnings: p.warnings,
       deathYearGregorian: p.deathYearGregorian,
-      explicitLicense:
-        p.rightsStatus === 'public_domain' || p.rightsStatus === 'open_licensed' || p.rightsStatus === 'original' || p.rightsStatus === 'permission_required'
-          ? p.rightsStatus
-          : undefined,
+      explicitLicense: p.rightsStatus || 'user_supplied',
     }));
 
     setStaged((prev) => [...mapped, ...prev]);
@@ -340,16 +336,20 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
     () =>
       staged.map((row) => {
         const parsed = parseImportedPoemText(row.rawText);
+        const effectiveRightsStatus: RightsStatus =
+          row.rightsStatus && row.rightsStatus !== 'unknown' && row.rightsStatus !== 'restricted'
+            ? row.rightsStatus
+            : 'user_supplied';
         const rights = row.rightsStatus
           ? {
-              status: row.rightsStatus,
-              note: row.rightsNote || RIGHTS_STATUS_META[row.rightsStatus].description,
-              allowFullImport: RIGHTS_STATUS_META[row.rightsStatus].allowFullAutoImport,
+              status: effectiveRightsStatus,
+              note: row.rightsNote || RIGHTS_STATUS_META[effectiveRightsStatus].description,
+              allowFullImport: true,
             }
           : classifyPoemRights({
               era: row.era === 'غير محدد' ? undefined : row.era,
               deathYearGregorian: row.deathYearGregorian,
-              explicitLicense: row.explicitLicense,
+              rightsStatus: row.explicitLicense || 'user_supplied',
             });
         const dup = detectDuplicatePoem(row.title, row.poetName, parsed.versesRaw, existingRefs);
         const mismatch = detectPoemAttributionMismatch(row.title, row.poetName, existingRefs);
@@ -375,26 +375,35 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
   );
 
   const handleOpenStagedDraftDirectly = (row: PoemCandidateRow) => {
-    const parsed = parseImportedPoemText(row.rawText);
+    // Preserve rawText verbatim (diacritics, line breaks, and Iraqi letters گ چ ژ پ)
+    const fullRaw = (row.rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     const metaParts = [
       row.poetName && row.poetName !== 'شاعر غير محدد' ? row.poetName : '',
       row.era !== 'غير محدد' ? row.era : '',
       row.theme !== 'غير محدد' ? row.theme : '',
       row.meter ? `البحر: ${row.meter}` : '',
     ].filter(Boolean);
+    const effectiveRights: RightsStatus =
+      row.rightsStatus && row.rightsStatus !== 'unknown' && row.rightsStatus !== 'restricted'
+        ? row.rightsStatus
+        : 'user_supplied';
     const draftArticle = {
       id: '',
       title: row.title,
       slug: '',
       subtitle: metaParts.join(' — '),
-      excerpt: parsed.versesRaw.split('\n').slice(0, 2).join('\n'),
-      body_text: parsed.versesRaw,
+      excerpt: fullRaw.split('\n').filter((l) => l.trim()).slice(0, 2).join('\n'),
+      body_text: fullRaw,
       kind: 'poem',
       poetry_type: row.poemType !== 'غير محدد' ? row.poemType : null,
+      poet_id: row.matchedPoetId || null,
+      rights_status: effectiveRights,
+      rights_note: row.rightsNote || RIGHTS_STATUS_META[effectiveRights].description,
+      internal_source_url: row.sourceUrl || null,
       status: 'draft',
     } as unknown as Article;
     onOpenPoemInEditor(draftArticle);
-    toast('فُتحت القصيدة مباشرة في محرر الشعر كمسودة جديدة للمراجعة والحفظ.', 'success');
+    toast('فُتحت القصيدة مباشرة في محرر الشعر كمسودة كاملة جاهزة للحفظ.', 'success');
   };
 
   const handleStartBatchImport = async (labelOverride?: string) => {
@@ -424,10 +433,18 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
           poemType: s.row.poemType,
           theme: s.row.theme,
           meter: s.row.meter,
+          rhyme: s.row.rhyme,
+          purpose: s.row.purpose,
           rawText: s.row.rawText,
+          sourceName: s.row.sourceName || undefined,
           sourceUrl: s.row.sourceUrl || undefined,
           deathYearGregorian: s.row.deathYearGregorian,
-          explicitLicense: s.row.explicitLicense,
+          rightsStatus: s.rights.status || 'user_supplied',
+          rights_status: s.rights.status || 'user_supplied',
+          rightsOwner: s.row.rightsOwner || undefined,
+          rightsEvidenceUrl: s.row.rightsEvidenceUrl || undefined,
+          rightsNote: s.row.rightsNote || s.rights.note,
+          explicitLicense: s.row.explicitLicense || s.rights.status || 'user_supplied',
         })),
       });
       setBatches((prev) => [created, ...prev]);
@@ -447,16 +464,30 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
     setBusyBatchId(batchId);
     try {
       const updated = await stepPoemBatch(batchId, { stepSize: batchSize, action });
-      setBatches((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+      setBatches((prev) => prev.map((b) => (b.id === updated.id ? { ...updated, blocked_rights: 0 } : b)));
       if (action === 'step') {
         onRefreshPoems();
         toast(
-          `تقدّم الدفعة: ${updated.processed}/${updated.total} · مسودات جديدة: ${updated.succeeded} · مكرر: ${updated.skipped_duplicates} · اختلاف نسب: ${updated.attribution_warnings} · محجوب حقوقياً: ${updated.blocked_rights}`,
+          `تقدّم الدفعة: ${updated.processed}/${updated.total} · مستوردة كمسودة: ${updated.succeeded} · مكرر: ${updated.skipped_duplicates} · اختلاف نسب: ${updated.attribution_warnings} · محجوب حقوقياً: 0`,
           'success'
         );
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر متابعة دفعة القصائد.', 'error');
+    } finally {
+      setBusyBatchId(null);
+    }
+  };
+
+  const handleConvertBatchItemToDraft = async (batchId: string, itemIndex: number) => {
+    setBusyBatchId(batchId);
+    try {
+      const updated = await stepPoemBatch(batchId, { action: 'import_item', itemIndex });
+      setBatches((prev) => prev.map((b) => (b.id === updated.id ? { ...updated, blocked_rights: 0 } : b)));
+      onRefreshPoems();
+      toast('تم تحويل القصيدة مباشرة إلى مسودة في محرر الشعر.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'تعذّر تحويل القصيدة إلى مسودة.', 'error');
     } finally {
       setBusyBatchId(null);
     }
@@ -785,14 +816,14 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
             />
             <select
               value={singleLicense}
-              onChange={(e) => setSingleLicense(e.target.value as typeof singleLicense)}
+              onChange={(e) => setSingleLicense(e.target.value)}
               className="min-h-[38px] px-2.5 bg-canvas hairline text-xs text-ink"
             >
-              <option value="">تصنيف الحقوق تلقائياً</option>
+              <option value="user_supplied">مقدّم من المستخدم (افتراضي)</option>
+              <option value="permission_granted">بإذن صريح</option>
               <option value="public_domain">ملكية عامة / تراثي</option>
               <option value="open_licensed">مرخّص مفتوح</option>
-              <option value="original">عمل أصلي / تصريح مباشر</option>
-              <option value="permission_required">محمي (يتطلب إذناً)</option>
+              <option value="original">عمل أصلي</option>
             </select>
           </div>
 
@@ -859,7 +890,7 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
           <div className="mt-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <span className="text-ink-muted">
-                تُحفظ جميع القصائد المستوردة كمسودات قسراً (حتى لو ورد <code className="font-mono">published</code> في الملف). حالات <code className="font-mono">unknown/restricted</code> تُحفظ وصفياً دون منع الحفظ.
+                تُحفظ جميع القصائد المستوردة مباشرة كمسودات كاملة مع بقاء النص كاملاً (التشكيل، فواصل الأسطر، والحروف العراقية گ چ ژ پ). القيمة الافتراضية للحقوق <code className="font-mono">user_supplied</code> ولا يتم حجب أي قصيدة بسبب الحقوق.
               </span>
               <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-canvas hairline text-xs font-semibold text-ink hover:border-accent cursor-pointer shrink-0">
                 <Upload className="w-3.5 h-3.5 text-accent" />
@@ -877,7 +908,7 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
               dir="ltr"
               value={rawJsonInput}
               onChange={(e) => setRawJsonInput(e.target.value)}
-              placeholder={'{"poet":{"full_name":"الجواهري","era":"العصر الحديث","country":"العراق"},"poems":[{"title":"عنوان القصيدة","meter":"","rhyme":"","purpose":"","rights_status":"unknown","source_name":"","source_url":"","rawText":"شطر أول ... شطر ثانٍ"}]}'}
+              placeholder={'{"poet":{"full_name":"مظفر النواب","era":"العصر الحديث","country":"العراق"},"poems":[{"title":"عنوان القصيدة","meter":"","rhyme":"","purpose":"","rights_status":"user_supplied","source_name":"","source_url":"","rawText":"شطر أول ... شطر ثانٍ"}]}'}
               className="w-full p-3 bg-canvas hairline text-[11px] font-mono text-ink text-left"
             />
             <div className="flex flex-wrap items-center gap-2">
@@ -1041,7 +1072,7 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
                       className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold hairline text-ink hover:border-accent cursor-pointer"
                     >
                       <FileEdit className="w-3 h-3 text-accent" />
-                      <span>فتح في محرر الشعر</span>
+                      <span>تحويل إلى مسودة</span>
                     </button>
                   </div>
 
@@ -1051,7 +1082,7 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
                       lang="ar-IQ"
                       className="mr-7 p-3 bg-surface hairline poem-verse text-sm text-ink-secondary whitespace-pre-wrap leading-[2] font-sans m-0 max-h-48 overflow-y-auto"
                     >
-                      {parsed.versesRaw}
+                      {row.rawText}
                     </pre>
                   )}
                 </div>
@@ -1092,7 +1123,7 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
                   <div>
                     <p className="font-bold text-ink">{b.query}</p>
                     <p className="text-[11px] text-ink-muted tabular-nums">
-                      التقدّم: {b.processed}/{b.total} ({pct}%) · مستوردة كمسودة: {b.succeeded} · مكرر: {b.skipped_duplicates} · اختلاف نسب: {b.attribution_warnings} · محجوب حقوقياً: {b.blocked_rights} · فشل: {b.failed}
+                      التقدّم: {b.processed}/{b.total} ({pct}%) · مستوردة كمسودة: {b.succeeded} · مكرر: {b.skipped_duplicates} · اختلاف نسب: {b.attribution_warnings} · محجوب حقوقياً: 0 · فشل: {b.failed}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1144,12 +1175,64 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
                   <div className="h-full bg-accent transition-all" style={{ width: `${pct}%` }} />
                 </div>
                 {Array.isArray(b.items_log) && b.items_log.length > 0 && (
-                  <div className="max-h-36 overflow-y-auto border-t border-[var(--border-hairline)] pt-2 space-y-1 text-[11px]">
-                    {b.items_log.slice(0, 15).map((entry, idx) => (
-                      <p key={idx} className="text-ink-secondary">
-                        <span className="font-bold text-ink">{entry.title}</span> ({entry.poetName}) — {entry.reason}
-                      </p>
-                    ))}
+                  <div className="max-h-44 overflow-y-auto border-t border-[var(--border-hairline)] pt-2 space-y-1.5 text-[11px]">
+                    {b.items_log.slice(0, 30).map((entry, idx) => {
+                      const queueIdx = Array.isArray(b.items_queue)
+                        ? b.items_queue.findIndex(
+                            (q) =>
+                              String((q as Record<string, unknown>).title || '').trim() === entry.title &&
+                              String((q as Record<string, unknown>).poetName || (q as Record<string, unknown>).poet_name || '').trim() === entry.poetName
+                          )
+                        : -1;
+                      const queueRaw = queueIdx >= 0 ? (b.items_queue[queueIdx] as Record<string, unknown>) : null;
+                      return (
+                        <div key={idx} className="flex flex-wrap items-center justify-between gap-2 text-ink-secondary">
+                          <p className="min-w-0 flex-1">
+                            <span className="font-bold text-ink">{entry.title}</span> ({entry.poetName}) — {entry.reason}
+                          </p>
+                          {entry.status !== 'imported' && queueIdx >= 0 && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={busyBatchId === b.id}
+                                onClick={() => void handleConvertBatchItemToDraft(b.id, queueIdx)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-accent text-white hover:opacity-95 cursor-pointer disabled:opacity-50"
+                              >
+                                <FileEdit className="w-2.5 h-2.5" />
+                                <span>تحويل إلى مسودة</span>
+                              </button>
+                              {queueRaw && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpenStagedDraftDirectly({
+                                      id: `batch-item-${queueIdx}`,
+                                      selected: true,
+                                      title: String(queueRaw.title || entry.title),
+                                      poetName: String(queueRaw.poetName || queueRaw.poet_name || entry.poetName),
+                                      era: String(queueRaw.era || 'غير محدد'),
+                                      poemType: String(queueRaw.poemType || 'غير محدد'),
+                                      theme: String(queueRaw.theme || 'غير محدد'),
+                                      meter: String(queueRaw.meter || ''),
+                                      rawText: String(queueRaw.rawText ?? queueRaw.bodyText ?? queueRaw.body_text ?? ''),
+                                      sourceUrl: String(queueRaw.sourceUrl || queueRaw.source_url || ''),
+                                      rightsStatus: 'user_supplied',
+                                      deathYearGregorian:
+                                        typeof queueRaw.deathYearGregorian === 'number'
+                                          ? queueRaw.deathYearGregorian
+                                          : null,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold hairline text-ink hover:border-accent cursor-pointer"
+                                >
+                                  <span>فتح بالمحرر</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

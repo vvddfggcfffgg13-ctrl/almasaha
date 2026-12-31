@@ -54,9 +54,7 @@ export const PoemImportModal: React.FC<PoemImportModalProps> = ({
   const [theme, setTheme] = useState('');
   const [deathYear, setDeathYear] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
-  const [explicitLicense, setExplicitLicense] = useState<
-    'auto' | 'public_domain' | 'open_licensed' | 'original' | 'permission_required'
-  >('auto');
+  const [explicitLicense, setExplicitLicense] = useState<string>('user_supplied');
   const [rawText, setRawText] = useState('');
   const [probe, setProbe] = useState<AldiwanProbeStatus | null>(null);
   const [probing, setProbing] = useState(false);
@@ -94,11 +92,12 @@ export const PoemImportModal: React.FC<PoemImportModalProps> = ({
         theme: theme || undefined,
         sourceUrl: sourceUrl.trim() || undefined,
         deathYearGregorian: deathYear.trim() ? Number(deathYear.trim()) : null,
-        explicitLicense: explicitLicense === 'auto' ? undefined : explicitLicense,
+        rightsStatus: explicitLicense || 'user_supplied',
+        explicitLicense: explicitLicense || 'user_supplied',
       });
       setPreview(candidate);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذّرت معاينة القصيدة وتصنيف الحقوق.');
+      setError(err instanceof Error ? err.message : 'تعذّرت معاينة القصيدة.');
     } finally {
       setPreviewing(false);
     }
@@ -109,19 +108,18 @@ export const PoemImportModal: React.FC<PoemImportModalProps> = ({
     const matchedPoet = poets.find(
       (p) => p.full_name.trim() === preview.poetName.trim()
     );
-    const formatted = preview.hemistichPairs
-      .map((pair) => (pair.second ? `${pair.first} ... ${pair.second}` : pair.first))
-      .join('\n');
+    // Preserve full rawText verbatim (diacritics, line breaks, and Iraqi letters گ چ ژ پ)
+    const fullBody = (rawText || preview.versesRaw || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
     onApply({
       title: preview.title,
       poetName: preview.poetName,
       poetId: matchedPoet?.id,
-      bodyText: formatted,
+      bodyText: fullBody,
       meter: preview.meter,
       theme: preview.theme,
       sourceRef: preview.sourceRef,
-      rightsStatus: preview.rightsStatus,
+      rightsStatus: preview.rightsStatus || 'user_supplied',
       rightsNote: preview.rightsNote,
       internalSourceUrl: preview.sourceUrl,
     });
@@ -248,17 +246,17 @@ export const PoemImportModal: React.FC<PoemImportModalProps> = ({
             />
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-ink-muted">تصنيف الرخصة / الصلاحية</label>
+            <label className="text-xs font-semibold text-ink-muted">حالة الحقوق (غير مانعة للحفظ)</label>
             <select
               value={explicitLicense}
-              onChange={(e) => setExplicitLicense(e.target.value as typeof explicitLicense)}
+              onChange={(e) => setExplicitLicense(e.target.value)}
               className="w-full min-h-[38px] px-3 bg-canvas hairline text-xs text-ink"
             >
-              <option value="auto">تصنيف تلقائي محافظ حسب العصر وسنة الوفاة</option>
+              <option value="user_supplied">مقدّم من المستخدم (افتراضي)</option>
+              <option value="permission_granted">بإذن صريح</option>
               <option value="public_domain">ملكية عامة / تراثي</option>
-              <option value="open_licensed">رخصة مفتوحة موثّقة</option>
-              <option value="original">عمل أصلي / تصريح مباشر</option>
-              <option value="permission_required">يتطلب إذن صاحب الحقوق</option>
+              <option value="open_licensed">رخصة مفتوحة</option>
+              <option value="original">عمل أصلي</option>
             </select>
           </div>
         </div>
@@ -357,16 +355,11 @@ export const PoemImportModal: React.FC<PoemImportModalProps> = ({
               </span>
               <button
                 type="button"
-                disabled={!preview.allowFullImport}
                 onClick={handleApplyToEditor}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>
-                  {preview.allowFullImport
-                    ? 'إدراج في نموذج القصيدة الحالي'
-                    : 'ممنوع الاستيراد التلقائي للنص الكامل دون إذن'}
-                </span>
+                <span>تحويل إلى مسودة وإدراج في نموذج القصيدة الحالي</span>
               </button>
             </div>
           </div>

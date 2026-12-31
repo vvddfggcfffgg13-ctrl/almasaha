@@ -998,9 +998,6 @@ export async function handleEncyclopediaJobStepRequest(
         log.unshift({ name: fullName, entityType: 'poet', status: 'failed', reason: created.error, at: now });
       } else {
         existingPoets.push(created.poet);
-        if (c.rightsStatus === 'needs_review' || c.rightsStatus === 'permission_required') {
-          needsReview += 1;
-        }
         imported += 1;
         log.unshift({
           name: fullName,

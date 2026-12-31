@@ -100,11 +100,13 @@ function asStr(v: unknown): string {
 function extractRawPoemText(obj: Record<string, unknown>): string {
   const candidates = [obj.rawText, obj.body_text, obj.body, obj.text, obj.verses, obj.content];
   for (const c of candidates) {
-    if (typeof c === 'string' && c.trim()) return c.trim();
+    if (typeof c === 'string' && c.trim().length > 0) {
+      return c.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    }
     if (Array.isArray(c)) {
       const joined = c
         .map((line) => {
-          if (typeof line === 'string') return line.trim();
+          if (typeof line === 'string') return line;
           if (line && typeof line === 'object') {
             const o = line as Record<string, unknown>;
             const a = asStr(o.first || o.sadr || o.hemistich1);
@@ -113,9 +115,8 @@ function extractRawPoemText(obj: Record<string, unknown>): string {
           }
           return '';
         })
-        .filter(Boolean)
         .join('\n');
-      if (joined) return joined;
+      if (joined.trim()) return joined;
     }
   }
   return '';
@@ -281,10 +282,17 @@ export function parsePoemJsonImport(
     const deathYearGregorian =
       typeof deathYearRaw === 'number' && Number.isFinite(deathYearRaw) ? deathYearRaw : null;
 
-    // Normalize rights status — NEVER fail a metadata draft for `unknown` / `restricted`!
+    // Normalize rights status — default to user_supplied and NEVER override with unknown / restricted.
     const rawRightsInput = asStr(poemObj.rights_status || poemObj.rightsStatus || poemObj.explicitLicense);
-    const rightsStatus: RightsStatus = rawRightsInput ? normalizeRightsStatus(rawRightsInput) : 'unknown';
-    const rightsMeta = RIGHTS_STATUS_META[rightsStatus];
+    const normalizedInputRights: RightsStatus = rawRightsInput
+      ? normalizeRightsStatus(rawRightsInput)
+      : 'user_supplied';
+    const rightsStatus: RightsStatus =
+      normalizedInputRights === 'unknown' || normalizedInputRights === 'restricted'
+        ? 'user_supplied'
+        : normalizedInputRights;
+    const _rightsMeta = RIGHTS_STATUS_META[rightsStatus];
+    void _rightsMeta;
 
     // NEVER auto-publish!
     const requestedPubStatus = asStr(poemObj.publication_status || poemObj.status).toLowerCase();
@@ -321,10 +329,7 @@ export function parsePoemJsonImport(
     }
 
     if (!hasBody) {
-      warnings.push('لا يوجد نص أبيات كامل — ستُحفظ البيانات الوصفية ورابط المصدر كمسودة للمراجعة.');
-    }
-    if (!rightsMeta.allowFullTextPublish) {
-      warnings.push(`الحقوق «${rightsMeta.label}» — تُحفظ كمسودة ويُمنع نشر النص الكامل حتى التحقق.`);
+      warnings.push('لا يوجد نص أبيات كامل — ستُحفظ البيانات الوصفية ورابط المصدر كمسودة.');
     }
 
     // Match poet_id automatically against existing poets
@@ -356,8 +361,8 @@ export function parsePoemJsonImport(
     }
 
     const isBlocked = validationErrors.length > 0;
-    const forcedStatus: 'draft' | 'in_review' =
-      hasBody && rightsMeta.allowFullTextPublish && matchedPoetId && !dup.duplicate ? 'draft' : 'in_review';
+    // Save every imported item directly as draft — rights checks never force in_review.
+    const forcedStatus: 'draft' | 'in_review' = 'draft';
 
     return {
       id: `json-${nowTs}-${idx}`,

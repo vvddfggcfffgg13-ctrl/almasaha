@@ -223,7 +223,7 @@ export function PoemEditor({
   );
   const [poetId, setPoetId] = useState(initial?.poet_id ?? '');
   const [sourceRef, setSourceRef] = useState(initial?.source_ref ?? '');
-  const [rightsStatus, setRightsStatus] = useState(initial?.rights_status ?? '');
+  const [rightsStatus, setRightsStatus] = useState(initial?.rights_status || 'user_supplied');
   const [rightsNote, setRightsNote] = useState(initial?.rights_note ?? '');
   const [internalSourceUrl, setInternalSourceUrl] = useState(initial?.internal_source_url ?? '');
   const [encyclopediaPoets, setEncyclopediaPoets] = useState<PoetRecord[]>([]);
@@ -900,7 +900,7 @@ export function PoemEditor({
         poetry_type: effectivePoetryType,
         poet_id: poetId || null,
         source_ref: sourceRef || null,
-        rights_status: rightsStatus || null,
+        rights_status: rightsStatus || 'user_supplied',
         rights_note: rightsNote || null,
         internal_source_url: internalSourceUrl || null,
         body_text: bodyText,

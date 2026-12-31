@@ -193,10 +193,6 @@ export function verifyPoemAttribution(params: {
     }
   }
 
-  if (params.rightsStatus === 'copyrighted' || params.rightsStatus === 'restricted' || params.rightsStatus === 'permission_required') {
-    reasons.push('حالة حقوق النشر مقيدة — يتطلب مراجعة قانونية قبل النشر.');
-  }
-
   let confidence: AttributionConfidence = 'low';
   if (!contamination && !attributionMismatch && authorMatched && params.hasFullText && reasons.length === 0) {
     confidence = 'high';

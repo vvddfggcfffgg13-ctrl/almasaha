@@ -12,7 +12,7 @@ import { normalizeEncyclopediaKey, type EncyclopediaWorkRecord } from './encyclo
 import { arePoemTextsDuplicate, evaluatePoemImportGate } from './poemVerification.ts';
 import { resolvePoemPoetName } from './poetryConfig.ts';
 import type { FigureRecord } from './figuresConfig.ts';
-import { isRestrictedFullTextRights, normalizeRightsStatus, RIGHTS_STATUS_META, type PoetRecord } from './poetsConfig.ts';
+import { normalizeRightsStatus, RIGHTS_STATUS_META, type PoetRecord } from './poetsConfig.ts';
 import type { Article } from '../types/database.ts';
 
 export type PublishDomain = 'article' | 'poem' | 'poet' | 'figure' | 'work';
@@ -38,9 +38,8 @@ function hasText(val: unknown, minLen = 1): boolean {
   return typeof val === 'string' && val.trim().length >= minLen;
 }
 
-function isRestrictedRights(status?: string | null): boolean {
-  if (!status) return false;
-  return isRestrictedFullTextRights(status);
+function isRestrictedRights(_status?: string | null): boolean {
+  return false;
 }
 
 export function evaluateArticleEligibility(
@@ -86,10 +85,8 @@ export function evaluateArticleEligibility(
     if (rights) {
       const normalizedRights = normalizeRightsStatus(rights);
       const rightsMeta = RIGHTS_STATUS_META[normalizedRights];
-      if (!rightsMeta.allowFullTextPublish && body.length >= 25) {
-        blockers.push(`حالة الحقوق «${rightsMeta.label}» تمنع نشر النص الكامل حتى التحقق من الصلاحية أو الإذن.`);
-      } else if (normalizedRights === 'needs_review' || normalizedRights === 'unknown') {
-        warnings.push(`حالة حقوق النشر: ${rightsMeta.label}.`);
+      if (normalizedRights === 'needs_review') {
+        warnings.push(`ملاحظة تحريرية حول الحقوق (غير مانعة): ${rightsMeta.label}.`);
       }
     }
 
@@ -157,7 +154,7 @@ export function evaluatePoetEligibility(
     warnings.push('لا توجد صورة شخصية موثقة بعد.');
   }
   if (isRestrictedRights(poet.rights_status)) {
-    blockers.push('مشكلة في حقوق النشر أو استخدام المحتوى.');
+    warnings.push('ملاحظة حقوق (غير مانعة).');
   }
   if (poet.portrait_status === 'needs_review') {
     warnings.push('صورة الشاعر تحتاج مراجعة.');
@@ -208,7 +205,7 @@ export function evaluateFigureEligibility(
     blockers.push('الهوية لم تُراجع بعد — يتطلب التحقق من الهوية قبل النشر.');
   }
   if (isRestrictedRights(figure.rights_status)) {
-    blockers.push('مشكلة في حقوق النشر أو البيانات.');
+    warnings.push('ملاحظة حقوق (غير مانعة).');
   }
   if (!figure.avatar_url) {
     warnings.push('لا توجد صورة شخصية موثقة بعد.');
@@ -252,7 +249,7 @@ export function evaluateWorkEligibility(
     blockers.push('العمل غير مرتبط بصاحبه (شاعر أو شخصية).');
   }
   if (isRestrictedRights(work.rights_status)) {
-    blockers.push('حقوق النشر لهذا العمل مقيدة.');
+    warnings.push('ملاحظة حقوق (غير مانعة).');
   }
   if (!hasText(work.short_description, 10)) {
     warnings.push('لا يوجد وصف تفصيلي للعمل.');

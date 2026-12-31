@@ -311,17 +311,13 @@ export function PoemsDiscoveryPanel({ poets }: PoemsDiscoveryPanelProps) {
                       </span>
                     ) : (
                       <AdminButton
-                        variant={p.hasFullText && !isMismatch && isVerifiedAttr && effectivePoet ? 'primary' : 'warning'}
+                        variant={effectivePoet && !isMismatch ? 'primary' : 'warning'}
                         size="xs"
                         loading={importingRef === key}
                         disabled={isMismatch}
                         onClick={() => void handleImport(p, effectivePoet?.id || null, effectivePoet?.full_name || p.poetName)}
                       >
-                        {effectivePoet
-                          ? p.hasFullText && isVerifiedAttr
-                            ? 'استيراد كمسودة'
-                            : 'حفظ للمراجعة'
-                          : 'حفظ للربط اليدوي'}
+                        تحويل إلى مسودة
                       </AdminButton>
                     )}
                   </div>
