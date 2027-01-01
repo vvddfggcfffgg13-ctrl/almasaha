@@ -188,11 +188,14 @@ export interface DedupeFetchOptions {
   maxAgeMs?: number;
   persist?: boolean;
   forceRefresh?: boolean;
+  timeoutMs?: number;
+  staleOnError?: boolean;
 }
 
 /**
  * Deduplicates simultaneous in-flight requests AND caches successful responses.
- * Throws real errors without caching failures.
+ * Guards against stalled promises with a configurable timeout so a single hung
+ * network call never permanently locks a cache key.
  */
 export async function dedupeFetch<T>(
   key: string,
@@ -201,6 +204,8 @@ export async function dedupeFetch<T>(
 ): Promise<T> {
   const maxAgeMs = options?.maxAgeMs ?? 60_000;
   const persist = Boolean(options?.persist);
+  const timeoutMs = options?.timeoutMs ?? 20_000;
+  const staleOnError = options?.staleOnError ?? isSafePublicKey(key);
 
   if (!options?.forceRefresh) {
     const fresh = getFreshCached<T>(key, persist);
@@ -214,12 +219,33 @@ export async function dedupeFetch<T>(
     return existing;
   }
 
-  const promise = fetcher()
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const raceTimeout =
+    timeoutMs > 0
+      ? new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`انتهت مهلة الطلب (${Math.round(timeoutMs / 1000)} ثانية).`));
+          }, timeoutMs);
+        })
+      : null;
+
+  const basePromise = fetcher();
+  const promise = (raceTimeout ? Promise.race([basePromise, raceTimeout]) : basePromise)
     .then((result) => {
       setCached(key, result, { maxAgeMs, persist });
       return result;
     })
+    .catch((err) => {
+      if (staleOnError) {
+        const stale = peekCached<T>(key, persist);
+        if (stale !== undefined) {
+          return stale;
+        }
+      }
+      throw err;
+    })
     .finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
       if (IN_FLIGHT.get(key) === promise) {
         IN_FLIGHT.delete(key);
       }

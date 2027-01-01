@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, BookOpen, Loader2, PenLine, RefreshCw } from 'lucide-react';
 import {
@@ -159,6 +159,15 @@ export function HomePage() {
   });
   const [visibleLatestCount, setVisibleLatestCount] = useState(INITIAL_LATEST_VISIBLE);
   const [issues, setIssues] = useState<LoadIssue[]>([]);
+  const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadHome = useCallback(
     (forceRefresh = false) => {
@@ -168,6 +177,7 @@ export function HomePage() {
         return;
       }
 
+      const seq = ++loadSeqRef.current;
       const hasVisibleData =
         articles.length > 0 ||
         videos.length > 0 ||
@@ -179,21 +189,25 @@ export function HomePage() {
 
       Promise.allSettled([
         fetchArticles({ ...initialHomeArticlesQuery, forceRefresh }).then((data) => {
-          setArticles(data);
+          if (!mountedRef.current || seq !== loadSeqRef.current) return data;
+          setArticles((prev) => (data.length > 0 || prev.length === 0 || forceRefresh ? data : prev));
           setHasMoreRemote(data.length >= INITIAL_ARTICLES_FETCH);
           setLoading(false);
           return data;
         }),
         fetchAuthors({ includeCounts: false, forceRefresh }).then((data) => {
-          setAuthors(data);
+          if (!mountedRef.current || seq !== loadSeqRef.current) return data;
+          setAuthors((prev) => (data.length > 0 || prev.length === 0 || forceRefresh ? data : prev));
           return data;
         }),
         fetchVideos(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }).then((data) => {
-          setVideos(data);
+          if (!mountedRef.current || seq !== loadSeqRef.current) return data;
+          setVideos((prev) => (data.length > 0 || prev.length === 0 || forceRefresh ? data : prev));
           return data;
         }),
       ])
-        .then(([artsRes, authsRes]) => {
+        .then(([artsRes, authsRes, videosRes]) => {
+          if (!mountedRef.current || seq !== loadSeqRef.current) return;
           const nextIssues: LoadIssue[] = [];
           if (artsRes.status === 'rejected') {
             nextIssues.push({ section: 'المقالات', detail: formatSupabaseError(artsRes.reason) });
@@ -201,9 +215,16 @@ export function HomePage() {
           if (authsRes.status === 'rejected') {
             nextIssues.push({ section: 'الكتّاب', detail: formatSupabaseError(authsRes.reason) });
           }
+          if (videosRes.status === 'rejected') {
+            nextIssues.push({ section: 'المرئيات', detail: formatSupabaseError(videosRes.reason) });
+          }
           setIssues(nextIssues);
         })
-        .finally(() => setLoading(false));
+        .finally(() => {
+          if (mountedRef.current && seq === loadSeqRef.current) {
+            setLoading(false);
+          }
+        });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [initialHomeArticlesQuery]

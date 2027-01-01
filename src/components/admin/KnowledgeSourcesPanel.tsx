@@ -21,6 +21,7 @@ import {
   AdminSurface,
 } from './ui/AdminUI';
 import { PoetrySourcesManagerSection } from './PoetrySourcesManagerSection';
+import { ManualSourcesSection } from './ManualSourcesSection';
 
 type SourceRegion = 'all' | 'arabic' | 'global';
 type SourceConnectionKind = 'open_api' | 'api_key_optional' | 'api_key_required' | 'subscription' | 'catalog_only' | 'protected_no_api';
@@ -450,7 +451,7 @@ function loadPrefs(): Record<string, SourcePref> {
 }
 
 export function KnowledgeSourcesPanel() {
-  const [sectionTab, setSectionTab] = useState<'poetry' | 'general'>('poetry');
+  const [sectionTab, setSectionTab] = useState<'poetry' | 'manual' | 'general'>('poetry');
   const [region, setRegion] = useState<SourceRegion>('all');
   const [search, setSearch] = useState('');
   const [testing, setTesting] = useState(false);
@@ -602,19 +603,22 @@ export function KnowledgeSourcesPanel() {
         }
       />
 
-      <AdminSegmentedControl<'poetry' | 'general'>
+      <AdminSegmentedControl<'poetry' | 'manual' | 'general'>
         size="sm"
         ariaLabel="أقسام مصادر المعرفة"
         value={sectionTab}
         onChange={setSectionTab}
         options={[
           { id: 'poetry', label: 'مصادر الشعر والدواوين الموحّدة' },
+          { id: 'manual', label: 'المصادر اليدوية والروابط' },
           { id: 'general', label: 'المصادر المعرفية العامة وAPIs' },
         ]}
       />
 
       {sectionTab === 'poetry' ? (
         <PoetrySourcesManagerSection />
+      ) : sectionTab === 'manual' ? (
+        <ManualSourcesSection />
       ) : (
         <>
 

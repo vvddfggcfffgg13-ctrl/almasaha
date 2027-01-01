@@ -155,6 +155,10 @@ import {
   handleSourcesStatusRequest,
 } from './functions/_shared/encyclopedia/separatedHandlers.ts';
 import {
+  handleManualSourceProbeRequest,
+  handleManualSourcesRequest,
+} from './functions/_shared/encyclopedia/manualSourcesHandlers.ts';
+import {
   handleEnrichFigureRequest,
   handleEnrichPoetRequest,
   handleFiguresTaxonomyRequest,
@@ -1484,6 +1488,24 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر فحص اتصال مصادر الشعر.' });
+    }
+  });
+
+  app.all('/api/sources/manual', async (req, res) => {
+    try {
+      const webRes = await handleManualSourcesRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت إدارة المصادر اليدوية.' });
+    }
+  });
+
+  app.post('/api/sources/manual/probe', async (req, res) => {
+    try {
+      const webRes = await handleManualSourceProbeRequest(toWebRequest(req), buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر فحص رابط المصدر اليدوي.' });
     }
   });
 

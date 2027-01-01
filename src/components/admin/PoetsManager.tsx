@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   ExternalLink,
   Feather,
-  Image as ImageIcon,
   Link2,
   Loader2,
   Pause,
@@ -14,7 +13,6 @@ import {
   Search,
   ShieldAlert,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useToast } from '../../contexts/ToastContext';
@@ -33,8 +31,7 @@ import {
   type AldiwanProbeStatus,
   type PoetsSchemaDiagnostics,
 } from '../../services/poetsService';
-import { fetchFounderMediaLibrary, importMediaImage } from '../../services/mediaStudioService';
-import type { FounderMediaLibraryItem } from '../../lib/mediaStudioTypes';
+import { EntityImagePicker } from './EntityImagePicker';
 import {
   POET_COUNTRIES,
   POET_ERAS,
@@ -149,11 +146,9 @@ export const PoetsManager: React.FC = () => {
   const [formWorks, setFormWorks] = useState('');
   const [formSourceUrl, setFormSourceUrl] = useState('');
   const [formAvatarUrl, setFormAvatarUrl] = useState('');
-  const [formAvatarSourceInput, setFormAvatarSourceInput] = useState('');
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
-  const [libraryLoading, setLibraryLoading] = useState(false);
-  const [libraryItems, setLibraryItems] = useState<FounderMediaLibraryItem[]>([]);
+  const [formAvatarAlt, setFormAvatarAlt] = useState('');
+  const [listPage, setListPage] = useState(1);
+  const POETS_PAGE_SIZE = 30;
   const [relinkingPoems, setRelinkingPoems] = useState(false);
   const [formRights, setFormRights] = useState<RightsStatus>('user_supplied');
   const [formRightsNote, setFormRightsNote] = useState('');
@@ -207,7 +202,7 @@ export const PoetsManager: React.FC = () => {
     setFormWorks('');
     setFormSourceUrl('');
     setFormAvatarUrl('');
-    setFormAvatarSourceInput('');
+    setFormAvatarAlt('');
     setFormRights('user_supplied');
     setFormRightsNote('');
     setFormStatus('draft');
@@ -227,96 +222,11 @@ export const PoetsManager: React.FC = () => {
     setFormWorks(Array.isArray(p.notable_works) ? p.notable_works.join('\n') : '');
     setFormSourceUrl(p.source_url || '');
     setFormAvatarUrl(p.avatar_url || '');
-    setFormAvatarSourceInput('');
+    setFormAvatarAlt(p.extra_info?.mediaAlt || `صورة ${p.full_name}`);
     setFormRights(p.rights_status || 'user_supplied');
     setFormRightsNote(p.rights_note || '');
     setFormStatus(p.status || 'draft');
     setSubTab('create');
-  };
-
-  const handleAvatarFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 8 * 1024 * 1024) {
-      toast('حجم الصورة يتجاوز الحد المسموح (8MB).', 'error');
-      e.target.value = '';
-      return;
-    }
-    setUploadingAvatar(true);
-    try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('تعذّر قراءة ملف الصورة.'));
-        reader.readAsDataURL(file);
-      });
-      const res = await importMediaImage({
-        mode: 'manual_upload',
-        fileName: file.name,
-        mimeType: file.type,
-        dataBase64: dataUrl,
-        title: `صورة الشاعر ${formName || file.name}`,
-        attributionText: 'رفع يدوي لصورة الشاعر',
-        rightsCategory: 'user_uploaded',
-      });
-      if (res.ok && res.publicUrl) {
-        setFormAvatarUrl(res.publicUrl);
-        toast(
-          res.duplicate
-            ? 'الصورة موجودة مسبقاً في مكتبة المساحة (SHA-256) وتم ربطها بالملف.'
-            : 'تم رفع صورة الشاعر إلى تخزين المجلة بنجاح.',
-          'success'
-        );
-      } else {
-        toast(res.error || 'فشل رفع صورة الشاعر.', 'error');
-      }
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر رفع الصورة.', 'error');
-    } finally {
-      setUploadingAvatar(false);
-      e.target.value = '';
-    }
-  };
-
-  const handleAvatarUrlImport = async () => {
-    const target = formAvatarSourceInput.trim();
-    if (!target) return;
-    setUploadingAvatar(true);
-    try {
-      const res = await importMediaImage({
-        mode: 'direct_url',
-        url: target,
-        title: `صورة الشاعر ${formName || 'شاعر'}`,
-        attributionText: `مستوردة من مصدر خارجي: ${target}`,
-        rightsCategory: 'rights_unclear',
-      });
-      if (res.ok && res.publicUrl) {
-        setFormAvatarUrl(res.publicUrl);
-        setFormAvatarSourceInput('');
-        toast('تم استيراد صورة الشاعر إلى تخزين المجلة بنجاح — تحقّق من حقوق الصورة قبل النشر.', 'success');
-      } else {
-        toast(res.error || 'فشل استيراد الصورة من الرابط.', 'error');
-      }
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر استيراد الصورة من الرابط.', 'error');
-    } finally {
-      setUploadingAvatar(false);
-    }
-  };
-
-  const handleOpenLibraryPicker = async () => {
-    const nextOpen = !libraryPickerOpen;
-    setLibraryPickerOpen(nextOpen);
-    if (!nextOpen || libraryItems.length > 0) return;
-    setLibraryLoading(true);
-    try {
-      const items = await fetchFounderMediaLibrary();
-      setLibraryItems(items);
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'تعذّر تحميل مكتبة الوسائط المشتركة.', 'error');
-    } finally {
-      setLibraryLoading(false);
-    }
   };
 
   const handleRelinkPoems = async () => {
@@ -410,6 +320,14 @@ export const PoetsManager: React.FC = () => {
           .filter(Boolean),
         source_url: formSourceUrl.trim() || null,
         avatar_url: formAvatarUrl.trim() || null,
+        ...(formAvatarAlt.trim()
+          ? {
+              extra_info: {
+                ...(editingId ? poets.find((p) => p.id === editingId)?.extra_info || {} : {}),
+                mediaAlt: formAvatarAlt.trim(),
+              },
+            }
+          : {}),
         rights_status: formRights,
         rights_note: formRightsNote.trim() || null,
         status: formStatus,
@@ -683,7 +601,9 @@ export const PoetsManager: React.FC = () => {
             </AdminSurface>
           ) : (
             <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
-              {filteredPoets.map((p) => {
+              {filteredPoets
+                .slice((listPage - 1) * POETS_PAGE_SIZE, listPage * POETS_PAGE_SIZE)
+                .map((p) => {
                 const isSelected = selectedPoetIds.has(p.id);
                 const comp = computePoetCompleteness(
                   p as unknown as Record<string, unknown>,
@@ -838,6 +758,34 @@ export const PoetsManager: React.FC = () => {
                 );
               })}
             </AdminSurface>
+          )}
+          {filteredPoets.length > POETS_PAGE_SIZE && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-ink-muted">
+              <span>
+                عرض {(listPage - 1) * POETS_PAGE_SIZE + 1}–{Math.min(listPage * POETS_PAGE_SIZE, filteredPoets.length)} من {filteredPoets.length} شاعر
+              </span>
+              <div className="flex items-center gap-2">
+                <AdminButton
+                  variant="secondary"
+                  size="xs"
+                  disabled={listPage <= 1}
+                  onClick={() => setListPage((p) => Math.max(1, p - 1))}
+                >
+                  السابق
+                </AdminButton>
+                <span className="tabular-nums font-semibold text-ink">
+                  {listPage} / {Math.ceil(filteredPoets.length / POETS_PAGE_SIZE)}
+                </span>
+                <AdminButton
+                  variant="secondary"
+                  size="xs"
+                  disabled={listPage >= Math.ceil(filteredPoets.length / POETS_PAGE_SIZE)}
+                  onClick={() => setListPage((p) => Math.min(Math.ceil(filteredPoets.length / POETS_PAGE_SIZE), p + 1))}
+                >
+                  التالي
+                </AdminButton>
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -1223,114 +1171,21 @@ export const PoetsManager: React.FC = () => {
             }}
           />
 
-          {/* Portrait Upload / Trusted HTTPS Import */}
-          <div className="p-3.5 bg-surface-subtle border border-[var(--border-hairline)] space-y-3">
-            <div className="flex flex-wrap items-center gap-4">
-              {formAvatarUrl ? (
-                <img
-                  src={formAvatarUrl}
-                  alt={formName || 'صورة الشاعر'}
-                  className="w-16 h-16 rounded-full object-cover hairline bg-canvas shrink-0"
-                />
-              ) : (
-                <div className="w-16 h-16 rounded-full bg-canvas hairline flex items-center justify-center font-display text-xl text-ink-muted shrink-0">
-                  {(formName || 'ش').slice(0, 1)}
-                </div>
-              )}
-              <div className="flex-1 min-w-[200px] space-y-1">
-                <p className="text-xs font-bold text-ink">صورة الشاعر الشخصية</p>
-                <p className="text-[11px] text-ink-muted">
-                  تُحفظ الصورة في تخزين المجلة (Supabase Storage) ولا تُستخدم صور عشوائية أو صور شاعر آخر.
-                </p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold bg-accent text-white cursor-pointer hover:opacity-95">
-                    {uploadingAvatar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                    <span>رفع صورة يدوياً</span>
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      onChange={(e) => void handleAvatarFileUpload(e)}
-                      className="hidden"
-                      disabled={uploadingAvatar}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => void handleOpenLibraryPicker()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold border border-[var(--border-hairline)] bg-canvas text-ink hover:border-accent cursor-pointer"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-accent" />
-                    <span>{libraryPickerOpen ? 'إغلاق مكتبة الوسائط' : 'اختيار من مكتبة الوسائط'}</span>
-                  </button>
-                  {formAvatarUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setFormAvatarUrl('')}
-                      className="px-2.5 py-1.5 text-[11px] font-semibold border border-[var(--border-hairline)] text-rose-700 dark:text-rose-300 cursor-pointer"
-                    >
-                      إزالة الصورة
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-            {libraryPickerOpen && (
-              <div className="p-3 bg-canvas border border-[var(--border-hairline)] space-y-2">
-                <p className="text-[11px] font-semibold text-ink-secondary">
-                  مكتبة وسائط المساحة المشتركة (إعادة استخدام مباشرة دون تكرار الرفع)
-                </p>
-                {libraryLoading ? (
-                  <p className="text-[11px] text-ink-muted flex items-center gap-1.5">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
-                    <span>جارٍ تحميل الصور...</span>
-                  </p>
-                ) : libraryItems.length === 0 ? (
-                  <p className="text-[11px] text-ink-muted">لا توجد صور محفوظة في المكتبة المشتركة حالياً.</p>
-                ) : (
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 max-h-44 overflow-y-auto">
-                    {libraryItems.slice(0, 24).map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setFormAvatarUrl(item.currentUrl || item.thumbUrl || item.originalUrl);
-                          setLibraryPickerOpen(false);
-                          toast('تم اختيار الصورة من مكتبة الوسائط المشتركة.', 'success');
-                        }}
-                        title={item.title}
-                        className="group relative aspect-square overflow-hidden hairline bg-surface-subtle hover:border-accent cursor-pointer"
-                      >
-                        <img
-                          src={item.thumbUrl || item.currentUrl || item.originalUrl}
-                          alt={item.title}
-                          className="w-full h-full object-cover"
-                        />
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="url"
-                dir="ltr"
-                value={formAvatarSourceInput}
-                onChange={(e) => setFormAvatarSourceInput(e.target.value)}
-                placeholder="https://upload.wikimedia.org/... رابط صورة من مصدر موثوق"
-                className="flex-1 min-h-[36px] px-3 bg-canvas hairline text-xs text-ink text-left"
-              />
-              <button
-                type="button"
-                disabled={uploadingAvatar || !formAvatarSourceInput.trim()}
-                onClick={() => void handleAvatarUrlImport()}
-                className="min-h-[36px] px-3.5 bg-canvas hairline hover:border-accent text-xs font-semibold text-ink inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <Link2 className="w-3.5 h-3.5 text-accent" />
-                <span>استيراد الصورة للمجلة</span>
-              </button>
-            </div>
-          </div>
+          <EntityImagePicker
+            entityLabel="الشاعر"
+            entityName={formName}
+            currentUrl={formAvatarUrl}
+            currentAlt={formAvatarAlt}
+            onChange={(sel) => {
+              setFormAvatarUrl(sel.url);
+              if (sel.alt !== undefined) setFormAvatarAlt(sel.alt);
+            }}
+            onClear={() => {
+              setFormAvatarUrl('');
+              setFormAvatarAlt('');
+            }}
+            onNotify={(msg, tone) => toast(msg, tone)}
+          />
 
           <div className="space-y-1">
             <label className="text-xs font-semibold text-ink-muted">نبذة تعريفية قصيرة</label>

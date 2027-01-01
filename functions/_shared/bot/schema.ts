@@ -2,8 +2,10 @@
  * Schema mapping, validation, text fingerprinting, and Upsert classification
  * for ALMASAHA's Poetry Bot Integration API (`/api/bot/v1/*`).
  *
- * Maps the `poetry_collection` JSON format (as well as `{ poets: [...] }` and
- * `{ poet, poems }`) cleanly onto the existing Supabase schema:
+ * Maps the `poetry_collection` JSON format produced by the Telegram bot
+ * (`{ format, type, poet, poems, media, warning, ... }`), as well as
+ * `{ poets: [...] }`, wrapped `{ payload / data / collection }`, and flat arrays,
+ * cleanly onto the existing Supabase schema:
  *   - `public.poets` (013 + 018)
  *   - `public.articles` with `kind = 'poem'` and `poet_id` FK (001 + 013 + 018)
  *
@@ -28,12 +30,15 @@ export type BotPublishStatus = 'draft' | 'published';
 
 export interface BotValidationIssue {
   path: string;
+  field?: string;
+  poemIndex?: number;
   message: string;
+  fixHint?: string;
   severity: 'error' | 'warning';
 }
 
 export interface BotPoetMedia {
-  type: 'image';
+  type: string;
   url: string | null;
   mediaId: string | null;
   alt: string;
@@ -76,12 +81,16 @@ export interface NormalizedBotPoem {
   rhyme: string;
   rawi: string;
   style: string;
+  rawType: string;
   purpose: string;
   diwan: string;
   era: string;
   categorySlug: 'poetry' | 'iraqi-popular-poetry';
   specialty: PoetrySpecialty;
   requestedStatus: BotPublishStatus;
+  fromKnowledge: boolean;
+  warning: string;
+  extraMeta: Record<string, string>;
   fingerprint: string;
   path: string;
 }
@@ -97,6 +106,8 @@ export interface NormalizedBotMediaItem {
 export interface NormalizedBotCollection {
   format: string;
   type: string;
+  warning: string;
+  extraMeta: Record<string, string>;
   poet: NormalizedBotPoet;
   poems: NormalizedBotPoem[];
   media: NormalizedBotMediaItem[];
@@ -113,6 +124,9 @@ export interface BotParseResult {
   summary: {
     poetsCount: number;
     poemsCount: number;
+    skippedPoemsCount: number;
+    fromKnowledgeCount: number;
+    sourcesCount: number;
     mediaCount: number;
     errorCount: number;
     warningCount: number;
@@ -154,9 +168,219 @@ export interface ExistingPoemRow {
   poem_purpose?: string | null;
 }
 
+const KNOWN_ROOT_KEYS = new Set([
+  'format',
+  'type',
+  'poet',
+  'poems',
+  'media',
+  'warning',
+  'warnings',
+  'poets',
+  'source',
+  'source_name',
+  'sourceName',
+  'payload',
+  'data',
+  'collection',
+  'result',
+  'options',
+]);
+
+const KNOWN_POET_KEYS = new Set([
+  'id',
+  'externalId',
+  'slug',
+  'name',
+  'full_name',
+  'fullName',
+  'english_name',
+  'englishName',
+  'era',
+  'school',
+  'poetic_school',
+  'birthYear',
+  'birth_year',
+  'birth_info',
+  'deathYear',
+  'death_year',
+  'death_info',
+  'birthPlace',
+  'birth_place',
+  'deathPlace',
+  'death_place',
+  'nationality',
+  'country',
+  'biography',
+  'literary_biography',
+  'bio',
+  'short_bio',
+  'shortBio',
+  'status',
+  'media',
+  'image',
+  'avatar_url',
+  'notable_works',
+  'diwans',
+  'source',
+  'source_ref',
+  'sourceRef',
+  'extra_info',
+  'poems',
+]);
+
+const KNOWN_POEM_KEYS = new Set([
+  'id',
+  'externalId',
+  'slug',
+  'title',
+  'name',
+  'type',
+  'style',
+  'poetry_type',
+  'poemType',
+  'era',
+  'text',
+  'rawText',
+  'body_text',
+  'body',
+  'verses',
+  'content',
+  'lines',
+  'meter',
+  'rhyme',
+  'rawi',
+  'purpose',
+  'theme',
+  'diwan',
+  'diwan_or_source',
+  'source',
+  'source_name',
+  'sourceName',
+  'sourceUrl',
+  'source_url',
+  'internal_source_url',
+  'source_ref',
+  'sourceRef',
+  'category',
+  'category_slug',
+  'status',
+  'publication_status',
+  'fromKnowledge',
+  'from_knowledge',
+  'warning',
+  'warnings',
+]);
+
 function asStr(v: unknown): string {
   if (typeof v === 'string') return v.trim();
   if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  return '';
+}
+
+function asBool(v: unknown): boolean {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    return s === 'true' || s === '1' || s === 'yes';
+  }
+  return v === 1;
+}
+
+function serializeExtraValue(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string') return v.trim().slice(0, 1200);
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  try {
+    return JSON.stringify(v).slice(0, 1200);
+  } catch {
+    return '';
+  }
+}
+
+function collectExtraFields(
+  obj: Record<string, unknown>,
+  knownKeys: Set<string>,
+  target: Record<string, string>,
+  prefix = ''
+): void {
+  for (const [k, v] of Object.entries(obj)) {
+    if (knownKeys.has(k)) continue;
+    const sv = serializeExtraValue(v);
+    if (sv) target[prefix ? `${prefix}_${k}` : k] = sv;
+  }
+}
+
+function formatWarningValue(v: unknown): string {
+  if (!v) return '';
+  if (typeof v === 'string') return v.trim();
+  if (Array.isArray(v)) {
+    return v
+      .map((item) => (typeof item === 'string' ? item.trim() : serializeExtraValue(item)))
+      .filter(Boolean)
+      .join(' · ');
+  }
+  return serializeExtraValue(v);
+}
+
+/**
+ * Unwraps stringified or nested wrapper payloads (`{ payload }`, `{ data }`,
+ * `{ collection }`, `{ result }`) up to 3 levels safely without throwing.
+ */
+export function unwrapBotPayload(rawInput: unknown): { ok: true; data: unknown } | { ok: false; error: string } {
+  let current: unknown = rawInput;
+  for (let depth = 0; depth < 3; depth++) {
+    if (typeof current === 'string') {
+      const trimmed = current.trim();
+      if (!trimmed) return { ok: false, error: 'محتوى حقل البيانات (payload) فارغ.' };
+      try {
+        current = JSON.parse(trimmed);
+        continue;
+      } catch (err) {
+        return {
+          ok: false,
+          error: `تعذّر فك ترميز نص JSON داخل payload: ${err instanceof Error ? err.message : 'صيغة غير صالحة'}.`,
+        };
+      }
+    }
+    if (current && typeof current === 'object' && !Array.isArray(current)) {
+      const obj = current as Record<string, unknown>;
+      // Only unwrap if the object doesn't itself carry poet/poems/poets
+      if (!('poet' in obj) && !('poems' in obj) && !('poets' in obj)) {
+        for (const wrapperKey of ['payload', 'data', 'collection', 'result']) {
+          if (wrapperKey in obj && obj[wrapperKey] !== undefined && obj[wrapperKey] !== null) {
+            current = obj[wrapperKey];
+            break;
+          }
+        }
+        if (current !== obj) continue;
+      }
+    }
+    break;
+  }
+  return { ok: true, data: current };
+}
+
+function preservePoemLine(line: unknown): string {
+  if (typeof line === 'string') return line.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (line && typeof line === 'object' && !Array.isArray(line)) {
+    const o = line as Record<string, unknown>;
+    const a = typeof o.first === 'string'
+      ? o.first
+      : typeof o.sadr === 'string'
+        ? o.sadr
+        : typeof o.hemistich1 === 'string'
+          ? o.hemistich1
+          : asStr(o.first || o.sadr || o.hemistich1);
+    const b = typeof o.second === 'string'
+      ? o.second
+      : typeof o.ajuz === 'string'
+        ? o.ajuz
+        : typeof o.hemistich2 === 'string'
+          ? o.hemistich2
+          : asStr(o.second || o.ajuz || o.hemistich2);
+    return [a, b].filter((x) => x.length > 0).join(' ... ');
+  }
   return '';
 }
 
@@ -165,20 +389,38 @@ function preservePoemText(v: unknown): string {
     return v.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   }
   if (Array.isArray(v)) {
-    return v
-      .map((line) => {
-        if (typeof line === 'string') return line;
-        if (line && typeof line === 'object') {
-          const o = line as Record<string, unknown>;
-          const a = asStr(o.first || o.sadr || o.hemistich1);
-          const b = asStr(o.second || o.ajuz || o.hemistich2);
-          return [a, b].filter(Boolean).join(' ... ');
-        }
-        return '';
-      })
-      .join('\n');
+    return v.map((line) => preservePoemLine(line)).join('\n');
   }
   return '';
+}
+
+/**
+ * Picks the first NON-EMPTY text field so an empty `rawText: ""` never shadows
+ * valid `text` or `lines` arrays from the Telegram bot!
+ */
+function extractFirstNonEmptyPoemText(pm: Record<string, unknown>): string {
+  const candidates = [
+    pm.rawText,
+    pm.text,
+    pm.body_text,
+    pm.body,
+    pm.verses,
+    pm.content,
+    pm.lines,
+  ];
+  for (const cand of candidates) {
+    const text = preservePoemText(cand);
+    if (text.trim().length > 0) return text;
+  }
+  return '';
+}
+
+function extractPoemLines(pm: Record<string, unknown>, fallbackRawText: string): string[] {
+  if (Array.isArray(pm.lines) && pm.lines.length > 0) {
+    const mapped = pm.lines.map((line) => preservePoemLine(line));
+    if (mapped.some((l) => l.trim().length > 0)) return mapped;
+  }
+  return fallbackRawText ? fallbackRawText.split('\n') : [];
 }
 
 function makeSafeSlug(raw: string, fallback: string): string {
@@ -214,10 +456,15 @@ export function isSafeHttpUrl(raw: string): boolean {
     host === '0.0.0.0' ||
     host === '::1' ||
     host.endsWith('.local') ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.internal') ||
     host === '169.254.169.254' ||
     /^10\./.test(host) ||
+    /^127\./.test(host) ||
+    /^0\./.test(host) ||
     /^192\.168\./.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^169\.254\./.test(host) ||
     /^fc|^fd|^fe80:/i.test(host)
   ) {
     return false;
@@ -249,6 +496,24 @@ export async function computePoemFingerprint(rawText: string): Promise<string> {
   return hex;
 }
 
+function mapBotPoetryStyle(rawStyle: string): string {
+  const trimmed = (rawStyle || '').trim();
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || lower === 'poem' || lower === 'vertical' || lower === 'classical' || lower === 'amoodi') {
+    return 'عمودي';
+  }
+  if (lower === 'free' || lower === 'free_verse' || lower === 'tafila') {
+    return 'التفعيلة';
+  }
+  if (lower === 'prose' || lower === 'prose_poem' || lower === 'nathr') {
+    return 'قصيدة نثر';
+  }
+  if (lower === 'iraqi_popular' || lower === 'popular' || lower === 'folk') {
+    return 'الشعر الشعبي العمودي';
+  }
+  return trimmed;
+}
+
 function detectCategoryAndSpecialty(params: {
   rawCategory?: string;
   rawStyle?: string;
@@ -256,11 +521,15 @@ function detectCategoryAndSpecialty(params: {
 }): { categorySlug: 'poetry' | 'iraqi-popular-poetry'; specialty: PoetrySpecialty } {
   const cat = (params.rawCategory || '').trim().toLowerCase();
   const style = (params.rawStyle || '').trim();
+  const styleLower = style.toLowerCase();
   const era = (params.rawEra || '').trim();
   const isFolk =
     cat === 'iraqi-popular-poetry' ||
     cat === 'folk' ||
     cat === 'popular' ||
+    styleLower === 'iraqi_popular' ||
+    styleLower === 'popular' ||
+    styleLower === 'folk' ||
     IRAQI_POETRY_TYPE_VALUES.has(style) ||
     style.includes('شعبي') ||
     style.includes('أبوذية') ||
@@ -277,64 +546,112 @@ function detectCategoryAndSpecialty(params: {
 
 function parsePublishStatus(v: unknown, defaultStatus: BotPublishStatus = 'draft'): BotPublishStatus {
   const s = asStr(v).toLowerCase();
-  if (s === 'published') return 'published';
-  if (s === 'draft') return 'draft';
+  if (s === 'published' || s === 'active' || s === 'public' || s === 'منشور') return 'published';
+  if (s === 'draft' || s === 'review' || s === 'in_review' || s === 'pending' || s === 'مسودة') {
+    return 'draft';
+  }
   return defaultStatus;
 }
 
-function mapMediaEntry(raw: unknown, fallbackAlt: string, path: string, issues: BotValidationIssue[]): BotPoetMedia | null {
+function mapMediaEntry(
+  raw: unknown,
+  fallbackAlt: string,
+  path: string,
+  issues: BotValidationIssue[]
+): BotPoetMedia | null {
   if (!raw) return null;
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i++) {
+      const mapped = mapMediaEntry(raw[i], fallbackAlt, `${path}[${i}]`, issues);
+      if (mapped) return mapped;
+    }
+    return null;
+  }
   if (typeof raw === 'string') {
     const url = raw.trim();
     if (!url) return null;
     if (!isSafeHttpUrl(url)) {
-      issues.push({ path, message: 'رابط الصورة غير آمن أو غير صالح.', severity: 'warning' });
+      issues.push({
+        path,
+        field: 'media.url',
+        message: 'رابط الصورة غير آمن أو غير صالح وتم تجاهله دون رفض الشاعر أو القصائد.',
+        fixHint: 'استخدم رابط https:// أو http:// عاماً، أو اتركه فارغاً وارفع الصورة من لوحة الإدارة.',
+        severity: 'warning',
+      });
       return null;
     }
     return { type: 'image', url, mediaId: null, alt: fallbackAlt };
   }
-  if (typeof raw === 'object' && !Array.isArray(raw)) {
+  if (typeof raw === 'object') {
     const o = raw as Record<string, unknown>;
+    const type = asStr(o.type) || 'image';
     const rawUrl = asStr(o.url);
-    const mediaId = asStr(o.mediaId || o.media_id) || null;
+    const mediaId = asStr(o.mediaId || o.media_id || o.id) || null;
     const alt = asStr(o.alt) || fallbackAlt;
     if (rawUrl && !isSafeHttpUrl(rawUrl)) {
-      issues.push({ path: `${path}.url`, message: 'رابط الصورة غير آمن أو غير صالح.', severity: 'warning' });
-      return mediaId ? { type: 'image', url: null, mediaId, alt } : null;
+      issues.push({
+        path: `${path}.url`,
+        field: 'media.url',
+        message: 'رابط الصورة غير آمن أو غير صالح وتم تجاهله دون رفض الشاعر أو القصائد.',
+        fixHint: 'استخدم رابط https:// عاماً أو ارفع الصورة لاحقاً من تخزين المجلة.',
+        severity: 'warning',
+      });
+      return mediaId ? { type, url: null, mediaId, alt } : null;
     }
     if (!rawUrl && !mediaId) return null;
-    return { type: 'image', url: rawUrl || null, mediaId, alt };
+    return { type, url: rawUrl || null, mediaId, alt };
   }
   return null;
 }
 
 export async function parseAndValidateBotPayload(
-  payload: unknown,
+  rawPayload: unknown,
   options: { defaultStatus?: BotPublishStatus } = {}
 ): Promise<BotParseResult> {
   const defaultStatus = options.defaultStatus || 'draft';
   const issues: BotValidationIssue[] = [];
 
-  const fail = (message: string, path = '$'): BotParseResult => {
-    issues.push({ path, message, severity: 'error' });
+  const fail = (message: string, path = '$', field?: string, fixHint?: string): BotParseResult => {
+    issues.push({ path, field, message, fixHint, severity: 'error' });
+    const errors = issues.filter((i) => i.severity === 'error');
+    const warnings = issues.filter((i) => i.severity === 'warning');
     return {
       ok: false,
       collections: [],
       issues,
-      errors: issues.filter((i) => i.severity === 'error'),
-      warnings: issues.filter((i) => i.severity === 'warning'),
+      errors,
+      warnings,
       summary: {
         poetsCount: 0,
         poemsCount: 0,
+        skippedPoemsCount: 0,
+        fromKnowledgeCount: 0,
+        sourcesCount: 0,
         mediaCount: 0,
-        errorCount: issues.filter((i) => i.severity === 'error').length,
-        warningCount: issues.filter((i) => i.severity === 'warning').length,
+        errorCount: errors.length,
+        warningCount: warnings.length,
       },
     };
   };
 
+  const unwrapped = unwrapBotPayload(rawPayload);
+  if (!unwrapped.ok) {
+    return fail(
+      unwrapped.error,
+      '$.payload',
+      'payload',
+      'تأكّد من إرسال كائن JSON صالح بصيغة { format, type, poet, poems }.'
+    );
+  }
+  const payload = unwrapped.data;
+
   if (!payload || typeof payload !== 'object') {
-    return fail('البيانات المرسلة يجب أن تكون كائن JSON أو مصفوفة صالحة.');
+    return fail(
+      'البيانات المرسلة يجب أن تكون كائن JSON أو مصفوفة صالحة.',
+      '$',
+      'root',
+      'أرسل ملف JSON بصيغة { format, type, poet, poems } أو { poets: [...] }.'
+    );
   }
 
   let entries: Array<{
@@ -342,14 +659,23 @@ export async function parseAndValidateBotPayload(
     path: string;
     format: string;
     type: string;
+    rootWarning: string;
   }> = [];
 
   if (Array.isArray(payload)) {
-    if (payload.length === 0) return fail('المصفوفة فارغة.');
+    if (payload.length === 0) {
+      return fail('المصفوفة فارغة.', '$', 'root', 'أضف كائناً واحداً على الأقل للشاعر والقصائد.');
+    }
     entries = payload
       .map((item, idx) => {
         if (!item || typeof item !== 'object' || Array.isArray(item)) {
-          issues.push({ path: `[${idx}]`, message: 'العنصر ليس كائناً صالحاً.', severity: 'error' });
+          issues.push({
+            path: `[${idx}]`,
+            field: 'item',
+            message: 'العنصر ليس كائناً صالحاً وتم تخطيه.',
+            fixHint: 'يجب أن يكون كل عنصر كائناً بصيغة { poet, poems }.',
+            severity: 'error',
+          });
           return null;
         }
         const o = item as Record<string, unknown>;
@@ -358,6 +684,7 @@ export async function parseAndValidateBotPayload(
           path: `[${idx}]`,
           format: asStr(o.format) || 'مجلة المساحة',
           type: asStr(o.type) || 'poetry_collection',
+          rootWarning: formatWarningValue(o.warning ?? o.warnings),
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -365,42 +692,65 @@ export async function parseAndValidateBotPayload(
     const root = payload as Record<string, unknown>;
     const rootFormat = asStr(root.format) || 'مجلة المساحة';
     const rootType = asStr(root.type) || 'poetry_collection';
+    const rootWarning = formatWarningValue(root.warning ?? root.warnings);
+
     if (Array.isArray(root.poets)) {
       entries = root.poets
         .map((item, idx) => {
           if (!item || typeof item !== 'object' || Array.isArray(item)) {
-            issues.push({ path: `poets[${idx}]`, message: 'عنصر الشاعر غير صالح.', severity: 'error' });
+            issues.push({
+              path: `poets[${idx}]`,
+              field: 'poets',
+              message: 'عنصر الشاعر غير صالح وتم تخطيه.',
+              fixHint: 'يجب أن يكون كل عنصر في poets كائناً يحتوي على name أو poet.',
+              severity: 'error',
+            });
             return null;
           }
           const o = item as Record<string, unknown>;
           return {
-            obj: o.poet && typeof o.poet === 'object' ? o : { poet: o, poems: o.poems, media: o.media },
+            obj: o.poet && typeof o.poet === 'object' ? o : { poet: o, poems: o.poems, media: o.media, warning: o.warning },
             path: `poets[${idx}]`,
-            format: rootFormat,
-            type: rootType,
+            format: asStr(o.format) || rootFormat,
+            type: asStr(o.type) || rootType,
+            rootWarning: formatWarningValue(o.warning ?? o.warnings) || rootWarning,
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
     } else if (root.poet && typeof root.poet === 'object' && !Array.isArray(root.poet)) {
-      entries = [{ obj: root, path: '$', format: rootFormat, type: rootType }];
-    } else if (asStr(root.name || root.full_name) && Array.isArray(root.poems)) {
+      entries = [{ obj: root, path: '$', format: rootFormat, type: rootType, rootWarning }];
+    } else if (asStr(root.name || root.full_name || root.fullName)) {
       entries = [
         {
-          obj: { poet: root, poems: root.poems, media: root.media },
+          obj: {
+            ...root,
+            poet: root,
+            poems: Array.isArray(root.poems) ? root.poems : [],
+            media: root.media,
+          },
           path: '$',
           format: rootFormat,
           type: rootType,
+          rootWarning,
         },
       ];
     } else {
-      return fail('البنية غير مدعومة. يجب إرسال { format, type, poet, poems } أو { poets: [...] }.');
+      return fail(
+        'البنية غير مدعومة. يجب إرسال { format, type, poet, poems } أو { poets: [...] }.',
+        '$',
+        'poet',
+        'أضف كائن poet يحتوي على حقل name على الأقل.'
+      );
     }
   }
 
   const collections: NormalizedBotCollection[] = [];
+  let skippedPoemsCount = 0;
+  let fromKnowledgeCount = 0;
+  const uniqueSources = new Set<string>();
 
   for (let i = 0; i < entries.length; i++) {
-    const { obj, path: basePath, format, type } = entries[i];
+    const { obj, path: basePath, format, type, rootWarning } = entries[i];
     const poetObj =
       obj.poet && typeof obj.poet === 'object' && !Array.isArray(obj.poet)
         ? (obj.poet as Record<string, unknown>)
@@ -411,16 +761,29 @@ export async function parseAndValidateBotPayload(
     if (!fullName || fullName.length < 2) {
       issues.push({
         path: `${poetPath}.name`,
+        field: 'poet.name',
         message: 'اسم الشاعر مفقود أو قصير جداً.',
+        fixHint: 'أدخل الاسم الكامل للشاعر (حرفان على الأقل) داخل poet.name.',
         severity: 'error',
       });
       continue;
     }
 
+    if (rootWarning) {
+      issues.push({
+        path: `${basePath}.warning`,
+        field: 'warning',
+        message: `تنبيه من ملف البوت: ${rootWarning}`,
+        severity: 'warning',
+      });
+    }
+
     const rawId = asStr(poetObj.id || poetObj.externalId);
     const slug = makeSafeSlug(asStr(poetObj.slug) || rawId || fullName, `poet-${i + 1}`);
-    const sourceName = asStr(poetObj.source || obj.source) || 'telegram_bot';
-    const sourceRef = asStr(poetObj.source_ref || poetObj.sourceRef) || (rawId ? `bot-poet:${rawId}` : `bot-poet:${slug}`);
+    const sourceName = asStr(poetObj.source || obj.source || obj.source_name || obj.sourceName) || 'telegram_bot';
+    const sourceRef =
+      asStr(poetObj.source_ref || poetObj.sourceRef) ||
+      (rawId ? `bot-poet:${rawId}` : `bot-poet:${slug}`);
 
     const birthYear = asStr(poetObj.birthYear ?? poetObj.birth_year ?? poetObj.birth_info);
     const deathYear = asStr(poetObj.deathYear ?? poetObj.death_year ?? poetObj.death_info);
@@ -431,7 +794,9 @@ export async function parseAndValidateBotPayload(
     const era = asStr(poetObj.era) || 'غير محدد';
     const poeticSchool = asStr(poetObj.school || poetObj.poetic_school);
     const literaryBiography = asStr(poetObj.biography || poetObj.literary_biography || poetObj.bio);
-    const shortBio = asStr(poetObj.short_bio || poetObj.shortBio) || (literaryBiography ? literaryBiography.slice(0, 240) : '');
+    const shortBio =
+      asStr(poetObj.short_bio || poetObj.shortBio) ||
+      (literaryBiography ? literaryBiography.slice(0, 240) : '');
     const poetMedia = mapMediaEntry(
       poetObj.media ?? poetObj.image ?? poetObj.avatar_url,
       `صورة ${fullName}`,
@@ -443,7 +808,12 @@ export async function parseAndValidateBotPayload(
     for (const field of [poetObj.notable_works, poetObj.diwans]) {
       if (Array.isArray(field)) {
         for (const item of field) {
-          const d = typeof item === 'string' ? item.trim() : item && typeof item === 'object' ? asStr((item as Record<string, unknown>).title || (item as Record<string, unknown>).name) : '';
+          const d =
+            typeof item === 'string'
+              ? item.trim()
+              : item && typeof item === 'object'
+                ? asStr((item as Record<string, unknown>).title || (item as Record<string, unknown>).name)
+                : '';
           if (d) notableSet.add(d);
         }
       }
@@ -452,22 +822,39 @@ export async function parseAndValidateBotPayload(
     const extraInfo: Record<string, string> = {};
     if (poetObj.extra_info && typeof poetObj.extra_info === 'object' && !Array.isArray(poetObj.extra_info)) {
       for (const [k, v] of Object.entries(poetObj.extra_info as Record<string, unknown>)) {
-        const sv = asStr(v);
+        const sv = serializeExtraValue(v);
         if (sv) extraInfo[k] = sv;
       }
     }
+    collectExtraFields(poetObj, KNOWN_POET_KEYS, extraInfo);
+
+    const collectionExtraMeta: Record<string, string> = {};
+    collectExtraFields(obj, KNOWN_ROOT_KEYS, collectionExtraMeta);
+
     if (birthPlace) extraInfo.birthPlace = birthPlace;
     if (deathPlace) extraInfo.deathPlace = deathPlace;
     if (nationality) extraInfo.nationality = nationality;
     if (rawId) extraInfo.externalId = rawId;
+    if (format) extraInfo.importFormat = format;
+    if (type) extraInfo.importType = type;
+    if (rootWarning) extraInfo.importWarning = rootWarning;
     extraInfo.importSource = sourceName;
+    if (poetMedia) {
+      if (poetMedia.type) extraInfo.mediaType = poetMedia.type;
+      if (poetMedia.mediaId) extraInfo.mediaId = poetMedia.mediaId;
+      if (poetMedia.alt) extraInfo.mediaAlt = poetMedia.alt;
+      if (poetMedia.url) extraInfo.mediaUrl = poetMedia.url;
+    }
 
+    // Treat `poems: null` or `poems: undefined` cleanly as an empty list instead of HTTP 422
     const rawPoems = Array.isArray(obj.poems) ? obj.poems : [];
-    if (obj.poems !== undefined && !Array.isArray(obj.poems)) {
+    if (obj.poems !== undefined && obj.poems !== null && !Array.isArray(obj.poems)) {
       issues.push({
         path: `${basePath}.poems`,
-        message: 'حقل poems يجب أن يكون مصفوفة.',
-        severity: 'error',
+        field: 'poems',
+        message: 'حقل poems ليس مصفوفة — سيتم استيراد ملف الشاعر فقط دون إسقاط العملية.',
+        fixHint: 'أرسل poems كمصفوفة [] من القصائد.',
+        severity: 'warning',
       });
     }
 
@@ -478,37 +865,69 @@ export async function parseAndValidateBotPayload(
       const pmPath = `${basePath}.poems[${j}]`;
       const rawPm = rawPoems[j];
       if (!rawPm || typeof rawPm !== 'object' || Array.isArray(rawPm)) {
-        issues.push({ path: pmPath, message: 'عنصر القصيدة غير صالح.', severity: 'error' });
+        skippedPoemsCount += 1;
+        issues.push({
+          path: pmPath,
+          field: 'poems[]',
+          poemIndex: j,
+          message: `عنصر القصيدة رقم ${j + 1} غير صالح (ليس كائن JSON) وتم تخطيه دون رفض باقي الملف.`,
+          fixHint: 'يجب أن تكون كل قصيدة كائناً يحتوي على title و text/rawText/lines.',
+          severity: 'warning',
+        });
         continue;
       }
       const pm = rawPm as Record<string, unknown>;
       const title = asStr(pm.title || pm.name);
       if (!title || title.length < 2) {
-        issues.push({ path: `${pmPath}.title`, message: 'عنوان القصيدة مفقود أو قصير جداً.', severity: 'error' });
+        skippedPoemsCount += 1;
+        issues.push({
+          path: `${pmPath}.title`,
+          field: 'poems[].title',
+          poemIndex: j,
+          message: `عنوان القصيدة رقم ${j + 1} مفقود أو قصير جداً — تم تخطيها واستكمال بقية القصائد.`,
+          fixHint: 'أضف عنواناً لا يقل عن حرفين داخل title.',
+          severity: 'warning',
+        });
         continue;
       }
 
-      // Preserve original verbatim text (diacritics, line breaks, Iraqi letters گ چ ژ پ)
-      const rawText = preservePoemText(pm.rawText ?? pm.text ?? pm.body_text ?? pm.body ?? pm.lines);
+      // Pick first NON-EMPTY text candidate so `rawText: ""` never shadows `text` or `lines`
+      const rawText = extractFirstNonEmptyPoemText(pm);
       if (!rawText.trim()) {
-        issues.push({ path: `${pmPath}.text`, message: `نص القصيدة «${title}» فارغ.`, severity: 'warning' });
-      }
-      const lines = Array.isArray(pm.lines) && pm.lines.every((x) => typeof x === 'string')
-        ? (pm.lines as string[])
-        : rawText.split('\n');
-
-      const poemSourceUrl = asStr(pm.sourceUrl || pm.source_url);
-      if (poemSourceUrl && !isSafeHttpUrl(poemSourceUrl)) {
         issues.push({
-          path: `${pmPath}.sourceUrl`,
-          message: 'رابط المصدر غير آمن وتم تجاهله.',
+          path: `${pmPath}.text`,
+          field: 'poems[].text',
+          poemIndex: j,
+          message: `نص القصيدة «${title}» فارغ — ستُحفظ البيانات الوصفية كمسودة.`,
           severity: 'warning',
         });
       }
+      const lines = extractPoemLines(pm, rawText);
+
+      const poemSourceUrl = asStr(pm.sourceUrl || pm.source_url || pm.internal_source_url);
+      let safePoemSourceUrl = '';
+      if (poemSourceUrl) {
+        if (isSafeHttpUrl(poemSourceUrl)) {
+          safePoemSourceUrl = poemSourceUrl;
+          uniqueSources.add(poemSourceUrl);
+        } else {
+          issues.push({
+            path: `${pmPath}.sourceUrl`,
+            field: 'poems[].sourceUrl',
+            poemIndex: j,
+            message: `رابط مصدر القصيدة «${title}» غير آمن أو غير صالح وتم تجاهله دون رفض القصيدة.`,
+            fixHint: 'استخدم رابط https:// أو http:// عاماً.',
+            severity: 'warning',
+          });
+        }
+      }
 
       const rawPmId = asStr(pm.id || pm.externalId);
-      const pmSlug = makeSafeSlug(asStr(pm.slug) || (rawPmId ? `poem-${rawPmId}` : `${slug}-${title}`), `poem-${i + 1}-${j + 1}`);
-      const pmSourceName = asStr(pm.source || pm.source_name) || sourceName;
+      const pmSlug = makeSafeSlug(
+        asStr(pm.slug) || (rawPmId ? `poem-${rawPmId}` : `${slug}-${title}`),
+        `poem-${i + 1}-${j + 1}`
+      );
+      const pmSourceName = asStr(pm.source || pm.source_name || pm.sourceName) || sourceName;
       const pmSourceRef =
         asStr(pm.source_ref || pm.sourceRef) ||
         (rawPmId ? `bot-poem:${rawPmId}` : `bot-poem:${pmSlug}`);
@@ -516,23 +935,37 @@ export async function parseAndValidateBotPayload(
       if (diwan) notableSet.add(diwan);
 
       const pmEra = asStr(pm.era) || era;
-      const rawStyle = asStr(pm.style || pm.type || pm.poetry_type);
+      const rawType = asStr(pm.type);
+      const rawStyleInput = asStr(pm.style || pm.poetry_type || pm.poemType || rawType);
+      const mappedStyle = mapBotPoetryStyle(rawStyleInput);
       const { categorySlug, specialty } = detectCategoryAndSpecialty({
         rawCategory: asStr(pm.category_slug || pm.category),
-        rawStyle,
+        rawStyle: rawStyleInput || mappedStyle,
         rawEra: pmEra,
       });
       const resolvedStyle =
         categorySlug === 'iraqi-popular-poetry'
-          ? rawStyle || 'الشعر الشعبي العمودي'
-          : normalizeClassicalPoetryForm(rawStyle || 'عمودي');
+          ? mappedStyle || 'الشعر الشعبي العمودي'
+          : normalizeClassicalPoetryForm(mappedStyle || 'عمودي');
+
+      const fromKnowledge = asBool(pm.fromKnowledge ?? pm.from_knowledge);
+      if (fromKnowledge) fromKnowledgeCount += 1;
+      const poemWarning = formatWarningValue(pm.warning ?? pm.warnings);
+      const extraMeta: Record<string, string> = {};
+      collectExtraFields(pm, KNOWN_POEM_KEYS, extraMeta);
+      if (fromKnowledge) extraMeta.fromKnowledge = 'true';
+      if (rawType) extraMeta.rawType = rawType;
+      if (poemWarning) extraMeta.warning = poemWarning;
 
       const fingerprint = await computePoemFingerprint(rawText);
       const dupKey = `${normalizeForSearchComparison(title)}|${fingerprint}`;
       if (fingerprint && seenInPoet.has(dupKey)) {
+        skippedPoemsCount += 1;
         issues.push({
           path: pmPath,
-          message: `القصيدة «${title}» مكررة حرفياً داخل نفس الملف.`,
+          field: 'poems[]',
+          poemIndex: j,
+          message: `القصيدة «${title}» مكررة حرفياً داخل نفس الملف وتم تجاهل النسخة المكررة.`,
           severity: 'warning',
         });
         continue;
@@ -544,7 +977,7 @@ export async function parseAndValidateBotPayload(
         slug: pmSlug,
         sourceName: pmSourceName,
         sourceRef: pmSourceRef,
-        sourceUrl: poemSourceUrl && isSafeHttpUrl(poemSourceUrl) ? poemSourceUrl : '',
+        sourceUrl: safePoemSourceUrl,
         title,
         rawText,
         lines,
@@ -552,37 +985,58 @@ export async function parseAndValidateBotPayload(
         rhyme: asStr(pm.rhyme),
         rawi: asStr(pm.rawi),
         style: resolvedStyle,
+        rawType,
         purpose: asStr(pm.purpose || pm.theme) || 'عام',
         diwan,
         era: pmEra,
         categorySlug,
         specialty,
-        requestedStatus: parsePublishStatus(pm.status, defaultStatus),
+        requestedStatus: parsePublishStatus(pm.status ?? pm.publication_status, defaultStatus),
+        fromKnowledge,
+        warning: poemWarning,
+        extraMeta,
         fingerprint,
         path: pmPath,
       });
     }
 
     const mediaList: NormalizedBotMediaItem[] = [];
-    if (Array.isArray(obj.media)) {
-      obj.media.forEach((m, mi) => {
-        const parsedMedia = mapMediaEntry(m, fullName, `${basePath}.media[${mi}]`, issues);
-        if (parsedMedia) {
-          const role = m && typeof m === 'object' ? asStr((m as Record<string, unknown>).role) || 'attachment' : 'attachment';
-          mediaList.push({
-            type: parsedMedia.type,
-            url: parsedMedia.url,
-            mediaId: parsedMedia.mediaId,
-            alt: parsedMedia.alt,
-            role,
-          });
-        }
-      });
+    const rawMediaCollection = Array.isArray(obj.media)
+      ? obj.media
+      : obj.media && typeof obj.media === 'object'
+        ? [obj.media]
+        : [];
+    rawMediaCollection.forEach((m, mi) => {
+      const parsedMedia = mapMediaEntry(m, fullName, `${basePath}.media[${mi}]`, issues);
+      if (parsedMedia) {
+        const role =
+          m && typeof m === 'object'
+            ? asStr((m as Record<string, unknown>).role) || 'attachment'
+            : 'attachment';
+        mediaList.push({
+          type: parsedMedia.type,
+          url: parsedMedia.url,
+          mediaId: parsedMedia.mediaId,
+          alt: parsedMedia.alt,
+          role,
+        });
+      }
+    });
+
+    if (Object.keys(collectionExtraMeta).length > 0) {
+      for (const [k, v] of Object.entries(collectionExtraMeta)) {
+        if (!(k in extraInfo)) extraInfo[`file_${k}`] = v;
+      }
+    }
+    if (mediaList.length > 0) {
+      extraInfo.mediaItemsCount = String(mediaList.length);
     }
 
     collections.push({
       format,
       type,
+      warning: rootWarning,
+      extraMeta: collectionExtraMeta,
       sourceName,
       path: basePath,
       poet: {
@@ -621,8 +1075,11 @@ export async function parseAndValidateBotPayload(
     0
   );
 
+  // Partial-accept: proceed whenever at least one valid poet collection exists.
+  // Invalid single poem rows or unreachable/invalid image URLs become warnings
+  // instead of rejecting the entire 60-poem batch with HTTP 422.
   return {
-    ok: collections.length > 0 && errors.length === 0,
+    ok: collections.length > 0,
     collections,
     issues,
     errors,
@@ -630,6 +1087,9 @@ export async function parseAndValidateBotPayload(
     summary: {
       poetsCount: collections.length,
       poemsCount,
+      skippedPoemsCount,
+      fromKnowledgeCount,
+      sourcesCount: uniqueSources.size,
       mediaCount,
       errorCount: errors.length,
       warningCount: warnings.length,
@@ -650,6 +1110,9 @@ export function buildBotPoemSubtitle(poet: NormalizedBotPoet, poem: NormalizedBo
   }
   if (poem.era && poem.era !== 'غير محدد') {
     extraParts.push(`التاريخ: ${poem.era}`);
+  }
+  if (poem.fromKnowledge) {
+    extraParts.push('الأصل: قاعدة معرفة');
   }
   extraParts.push('الملكية: مقدّم من المحرر (user_supplied)');
 

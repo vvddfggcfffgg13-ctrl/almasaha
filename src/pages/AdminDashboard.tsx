@@ -988,9 +988,21 @@ export function AdminDashboard() {
       );
     }
 
-    await Promise.allSettled(tasks);
+    let loadTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(tasks),
+        new Promise<void>((resolve) => {
+          loadTimer = setTimeout(resolve, 20_000);
+        }),
+      ]);
+    } finally {
+      if (loadTimer !== undefined) clearTimeout(loadTimer);
+      if (seq === loadSeqRef.current) {
+        inFlightLoadRef.current = false;
+      }
+    }
     if (seq !== loadSeqRef.current) return;
-    inFlightLoadRef.current = false;
 
     setCached(cacheKey, nextSnapshot, { maxAgeMs: ADMIN_CACHE_TTL_MS });
     setSectionErrors(errors);

@@ -4,16 +4,22 @@
  * Supported formats:
  *   1) Legacy flat array:
  *        [{ title, poetName, era, poemType, theme, meter, rawText, sourceUrl, ... }]
- *   2) Structured poet + poems object:
- *        { poet: { full_name, english_name, era, country, ... }, poems: [{ title, body, meter, rhyme, purpose, rights_status, ... }] }
- *   3) Array of structured poet + poems objects:
+ *   2) Telegram Bot & Structured poet + poems object:
+ *        { format, type, poet: { name, slug, era, school, birthYear, deathYear, birthPlace,
+ *          deathPlace, nationality, biography, status, media }, poems: [{ title, slug, type,
+ *          era, text, rawText, lines, meter, style, sourceUrl, status, fromKnowledge }],
+ *          media: [...], warning }
+ *   3) Multi-poet object: { poets: [...] }
+ *   4) Array of structured poet + poems objects:
  *        [{ poet: {...}, poems: [...] }, ...]
+ *   5) Wrapped payloads: { payload: ... } / { data: ... } / { collection: ... }
  *
  * Strict Editorial Safety Rules:
  *   - NEVER auto-publishes: even if JSON includes `publication_status: "published"` or `status: "published"`,
- *     every imported poem is forced to `'draft'` (or `'in_review'` when rights/attribution need review).
+ *     every imported poem is forced to `'draft'`.
  *   - `unknown` / `restricted` / `permission_required` / `needs_review` rights NEVER block saving metadata drafts.
  *   - Zero-mixing gate still blocks non-poetry contamination (dictionaries, books, PDFs, theses, encyclopedias).
+ *   - Preserves verbatim poem text, diacritics, line breaks, punctuation, and Iraqi letters (گ چ ژ پ).
  *   - Detects duplicates within the JSON batch AND against existing poets/poems.
  */
 
@@ -28,14 +34,29 @@ import {
 } from './poetsConfig.ts';
 import { evaluatePoemImportGate, findVerifiedPoetMatch } from './poemVerification.ts';
 
+export interface JsonPoetMediaMeta {
+  type?: string;
+  url?: string | null;
+  mediaId?: string | null;
+  alt?: string;
+}
+
 export interface JsonPoetMeta {
   full_name: string;
   english_name?: string;
+  slug?: string;
   era?: string;
+  school?: string;
   country?: string;
+  nationality?: string;
   birth_info?: string;
   death_info?: string;
+  birth_place?: string;
+  death_place?: string;
   short_bio?: string;
+  biography?: string;
+  status?: string;
+  media?: JsonPoetMediaMeta | null;
   matchedPoetId?: string | null;
   matchedPoetName?: string | null;
   isDuplicateInBatch?: boolean;
@@ -46,16 +67,20 @@ export interface ParsedJsonPoemItem {
   index: number;
   selected: boolean;
   title: string;
+  slug?: string;
   poetName: string;
   matchedPoetId: string | null;
   matchedPoetName: string | null;
   era: string;
   poemType: string;
+  style?: string;
   theme: string;
   meter: string;
   rhyme: string;
   purpose: string;
   rawText: string;
+  lines?: string[];
+  fromKnowledge?: boolean;
   sourceName: string;
   sourceUrl: string;
   rightsStatus: RightsStatus;
@@ -72,13 +97,17 @@ export interface ParsedJsonPoemItem {
   isBlocked: boolean;
   validationErrors: string[];
   warnings: string[];
-  /** Preserved original raw object for retry */
+  /** Preserved original poet metadata for retry & linking */
   poetMeta?: JsonPoetMeta;
 }
 
 export interface ParsedJsonImportResult {
   ok: boolean;
   format: 'legacy_array' | 'structured_object' | 'structured_array' | 'invalid';
+  formatLabel?: string;
+  collectionType?: string;
+  warning?: string;
+  media?: JsonPoetMediaMeta[];
   poets: JsonPoetMeta[];
   poems: ParsedJsonPoemItem[];
   fileErrors: string[];
@@ -87,6 +116,7 @@ export interface ParsedJsonImportResult {
     validCount: number;
     blockedCount: number;
     duplicateCount: number;
+    fromKnowledgeCount: number;
     autoPublishStrippedCount: number;
     matchedPoetsCount: number;
     newPoetsCount: number;
@@ -94,11 +124,49 @@ export interface ParsedJsonImportResult {
 }
 
 function asStr(v: unknown): string {
-  return typeof v === 'string' ? v.trim() : '';
+  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  return '';
+}
+
+function asYearNum(v: unknown): number | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string') {
+    const m = v.match(/\b(1\d{3}|20\d{2})\b/);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+function asBool(v: unknown): boolean {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    return s === 'true' || s === '1' || s === 'yes';
+  }
+  return v === 1;
+}
+
+function mapStyleLabel(raw: string): string {
+  const s = (raw || '').trim().toLowerCase();
+  if (!s || s === 'poem' || s === 'vertical' || s === 'classical' || s === 'amoodi') return 'عمودي';
+  if (s === 'free' || s === 'free_verse' || s === 'tafila') return 'التفعيلة';
+  if (s === 'prose' || s === 'prose_poem' || s === 'nathr') return 'قصيدة نثر';
+  if (s === 'iraqi_popular' || s === 'popular' || s === 'folk') return 'الشعر الشعبي العمودي';
+  return raw.trim();
 }
 
 function extractRawPoemText(obj: Record<string, unknown>): string {
-  const candidates = [obj.rawText, obj.body_text, obj.body, obj.text, obj.verses, obj.content];
+  // Check rawText, text, body_text, body, verses, content, AND lines — picking the first non-empty!
+  const candidates = [
+    obj.rawText,
+    obj.text,
+    obj.body_text,
+    obj.body,
+    obj.verses,
+    obj.content,
+    obj.lines,
+  ];
   for (const c of candidates) {
     if (typeof c === 'string' && c.trim().length > 0) {
       return c.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -107,7 +175,7 @@ function extractRawPoemText(obj: Record<string, unknown>): string {
       const joined = c
         .map((line) => {
           if (typeof line === 'string') return line;
-          if (line && typeof line === 'object') {
+          if (line && typeof line === 'object' && !Array.isArray(line)) {
             const o = line as Record<string, unknown>;
             const a = asStr(o.first || o.sadr || o.hemistich1);
             const b = asStr(o.second || o.ajuz || o.hemistich2);
@@ -116,19 +184,76 @@ function extractRawPoemText(obj: Record<string, unknown>): string {
           return '';
         })
         .join('\n');
-      if (joined.trim()) return joined;
+      if (joined.trim().length > 0) return joined;
     }
   }
   return '';
 }
 
-function isStructuredPoetPoemsEntry(val: unknown): val is { poet?: Record<string, unknown>; poems: unknown[] } {
-  return Boolean(
-    val &&
-      typeof val === 'object' &&
-      !Array.isArray(val) &&
-      Array.isArray((val as Record<string, unknown>).poems)
-  );
+function extractMediaMeta(raw: unknown): JsonPoetMediaMeta | null {
+  if (!raw) return null;
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const m = extractMediaMeta(item);
+      if (m) return m;
+    }
+    return null;
+  }
+  if (typeof raw === 'string') {
+    const url = raw.trim();
+    return url && /^https?:\/\//i.test(url) ? { type: 'image', url } : null;
+  }
+  if (typeof raw === 'object') {
+    const o = raw as Record<string, unknown>;
+    const url = asStr(o.url);
+    const mediaId = asStr(o.mediaId || o.media_id || o.id) || null;
+    const alt = asStr(o.alt) || undefined;
+    const type = asStr(o.type) || 'image';
+    if (!url && !mediaId) return null;
+    return {
+      type,
+      url: url && /^https?:\/\//i.test(url) ? url : null,
+      mediaId,
+      alt,
+    };
+  }
+  return null;
+}
+
+function isStructuredPoetPoemsEntry(
+  val: unknown
+): val is { poet?: Record<string, unknown>; poems?: unknown[] | null; media?: unknown; warning?: unknown; format?: unknown; type?: unknown } {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
+  const o = val as Record<string, unknown>;
+  return Array.isArray(o.poems) || (Boolean(o.poet) && typeof o.poet === 'object' && !Array.isArray(o.poet));
+}
+
+function unwrapPayload(raw: unknown): unknown {
+  let cur: unknown = raw;
+  for (let i = 0; i < 3; i++) {
+    if (typeof cur === 'string') {
+      try {
+        cur = JSON.parse(cur);
+        continue;
+      } catch {
+        break;
+      }
+    }
+    if (cur && typeof cur === 'object' && !Array.isArray(cur)) {
+      const o = cur as Record<string, unknown>;
+      if (!('poet' in o) && !('poems' in o) && !('poets' in o)) {
+        for (const k of ['payload', 'data', 'collection', 'result']) {
+          if (k in o && o[k] !== undefined && o[k] !== null) {
+            cur = o[k];
+            break;
+          }
+        }
+        if (cur !== o) continue;
+      }
+    }
+    break;
+  }
+  return cur;
 }
 
 export function parsePoemJsonImport(
@@ -150,6 +275,7 @@ export function parsePoemJsonImport(
       validCount: 0,
       blockedCount: 0,
       duplicateCount: 0,
+      fromKnowledgeCount: 0,
       autoPublishStrippedCount: 0,
       matchedPoetsCount: 0,
       newPoetsCount: 0,
@@ -161,15 +287,16 @@ export function parsePoemJsonImport(
     return { ...empty, fileErrors: ['ملف أو نص JSON فارغ.'] };
   }
 
-  let parsed: unknown;
+  let parsedRaw: unknown;
   try {
-    parsed = JSON.parse(trimmed);
+    parsedRaw = JSON.parse(trimmed);
   } catch (err) {
     return {
       ...empty,
       fileErrors: [`صيغة JSON غير صالحة: ${err instanceof Error ? err.message : 'خطأ تحليل'}`],
     };
   }
+  const parsed = unwrapPayload(parsedRaw);
 
   const existingPoets = options.existingPoets || [];
   const existingPoems = options.existingPoems || [];
@@ -177,8 +304,12 @@ export function parsePoemJsonImport(
   const seenBatchPoems: ExistingPoemRef[] = [...existingPoems];
 
   const poets: JsonPoetMeta[] = [];
+  const mediaList: JsonPoetMediaMeta[] = [];
   const rawEntries: Array<{ poemObj: Record<string, unknown>; poetMeta?: JsonPoetMeta }> = [];
   let format: ParsedJsonImportResult['format'] = 'invalid';
+  let formatLabel: string | undefined;
+  let collectionType: string | undefined;
+  let rootWarning: string | undefined;
 
   const registerPoetMeta = (poetObj: Record<string, unknown> | undefined): JsonPoetMeta | undefined => {
     if (!poetObj || typeof poetObj !== 'object') return undefined;
@@ -188,14 +319,26 @@ export function parsePoemJsonImport(
     const isDuplicateInBatch = seenPoetKeys.has(norm);
     seenPoetKeys.add(norm);
     const matchRes = existingPoets.length > 0 ? findVerifiedPoetMatch(fullName, existingPoets) : { match: null };
+    const biography = asStr(poetObj.biography || poetObj.literary_biography || poetObj.bio) || undefined;
+    const shortBio =
+      asStr(poetObj.short_bio || poetObj.shortBio) || (biography ? biography.slice(0, 240) : undefined);
+    const nationality = asStr(poetObj.nationality) || undefined;
     const meta: JsonPoetMeta = {
       full_name: fullName,
       english_name: asStr(poetObj.english_name || poetObj.englishName) || undefined,
+      slug: asStr(poetObj.slug) || undefined,
       era: asStr(poetObj.era) || undefined,
-      country: asStr(poetObj.country) || undefined,
-      birth_info: asStr(poetObj.birth_info || poetObj.birthInfo) || undefined,
-      death_info: asStr(poetObj.death_info || poetObj.deathInfo) || undefined,
-      short_bio: asStr(poetObj.short_bio || poetObj.shortBio) || undefined,
+      school: asStr(poetObj.school || poetObj.poetic_school) || undefined,
+      country: asStr(poetObj.country) || nationality || undefined,
+      nationality,
+      birth_info: asStr(poetObj.birthYear ?? poetObj.birth_year ?? poetObj.birth_info ?? poetObj.birthInfo) || undefined,
+      death_info: asStr(poetObj.deathYear ?? poetObj.death_year ?? poetObj.death_info ?? poetObj.deathInfo) || undefined,
+      birth_place: asStr(poetObj.birthPlace ?? poetObj.birth_place) || undefined,
+      death_place: asStr(poetObj.deathPlace ?? poetObj.death_place) || undefined,
+      short_bio: shortBio,
+      biography,
+      status: asStr(poetObj.status) || undefined,
+      media: extractMediaMeta(poetObj.media ?? poetObj.image ?? poetObj.avatar_url),
       matchedPoetId: matchRes.match?.id || null,
       matchedPoetName: matchRes.match?.full_name || null,
       isDuplicateInBatch,
@@ -204,14 +347,52 @@ export function parsePoemJsonImport(
     return meta;
   };
 
-  if (isStructuredPoetPoemsEntry(parsed)) {
+  const collectMedia = (rawMedia: unknown) => {
+    const arr = Array.isArray(rawMedia) ? rawMedia : rawMedia ? [rawMedia] : [];
+    for (const item of arr) {
+      const m = extractMediaMeta(item);
+      if (m) mediaList.push(m);
+    }
+  };
+
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    !Array.isArray(parsed) &&
+    Array.isArray((parsed as Record<string, unknown>).poets)
+  ) {
+    format = 'structured_array';
+    const root = parsed as Record<string, unknown>;
+    formatLabel = asStr(root.format) || undefined;
+    collectionType = asStr(root.type) || undefined;
+    rootWarning = asStr(root.warning) || undefined;
+    collectMedia(root.media);
+    for (const item of root.poets as unknown[]) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const o = item as Record<string, unknown>;
+      const poetObj = o.poet && typeof o.poet === 'object' ? (o.poet as Record<string, unknown>) : o;
+      const meta = registerPoetMeta(poetObj);
+      collectMedia(o.media);
+      const poemArr = Array.isArray(o.poems) ? o.poems : [];
+      for (const p of poemArr) {
+        if (p && typeof p === 'object' && !Array.isArray(p)) {
+          rawEntries.push({ poemObj: p as Record<string, unknown>, poetMeta: meta });
+        }
+      }
+    }
+  } else if (isStructuredPoetPoemsEntry(parsed)) {
     format = 'structured_object';
+    formatLabel = asStr(parsed.format) || undefined;
+    collectionType = asStr(parsed.type) || undefined;
+    rootWarning = asStr(parsed.warning) || undefined;
+    collectMedia(parsed.media);
     const meta = registerPoetMeta(parsed.poet);
-    for (const p of parsed.poems) {
+    const poemArr = Array.isArray(parsed.poems) ? parsed.poems : [];
+    for (const p of poemArr) {
       if (p && typeof p === 'object' && !Array.isArray(p)) {
         rawEntries.push({ poemObj: p as Record<string, unknown>, poetMeta: meta });
       } else {
-        empty.fileErrors.push('يوجد عنصر غير صالح (ليس كائناً) داخل مصفوفة poems.');
+        empty.fileErrors.push('يوجد عنصر غير صالح (ليس كائناً) داخل مصفوفة poems — تم تخطيه.');
       }
     }
   } else if (Array.isArray(parsed)) {
@@ -224,23 +405,25 @@ export function parsePoemJsonImport(
     for (const item of parsed) {
       if (isStructuredPoetPoemsEntry(item)) {
         const meta = registerPoetMeta(item.poet);
-        for (const p of item.poems) {
+        collectMedia(item.media);
+        const poemArr = Array.isArray(item.poems) ? item.poems : [];
+        for (const p of poemArr) {
           if (p && typeof p === 'object' && !Array.isArray(p)) {
             rawEntries.push({ poemObj: p as Record<string, unknown>, poetMeta: meta });
           } else {
-            empty.fileErrors.push('يوجد عنصر غير صالح داخل مصفوفة poems.');
+            empty.fileErrors.push('يوجد عنصر غير صالح داخل مصفوفة poems — تم تخطيه.');
           }
         }
       } else if (item && typeof item === 'object' && !Array.isArray(item)) {
         rawEntries.push({ poemObj: item as Record<string, unknown> });
       } else {
-        empty.fileErrors.push('يوجد عنصر غير صالح في مصفوفة الاستيراد.');
+        empty.fileErrors.push('يوجد عنصر غير صالح في مصفوفة الاستيراد — تم تخطيه.');
       }
     }
   } else {
     return {
       ...empty,
-      fileErrors: ['الصيغة غير مدعومة. أدخل مصفوفة قصائد أو كائن { poet, poems }.'],
+      fileErrors: ['الصيغة غير مدعومة. أدخل مصفوفة قصائد أو كائن { format, type, poet, poems } أو { poets: [...] }.'],
     };
   }
 
@@ -248,16 +431,25 @@ export function parsePoemJsonImport(
     return {
       ...empty,
       format,
+      formatLabel,
+      collectionType,
+      warning: rootWarning,
+      media: mediaList,
       poets,
       fileErrors: empty.fileErrors.length > 0 ? empty.fileErrors : ['لم تُعثر على أي قصائد قابلة للقراءة.'],
     };
   }
 
   let autoPublishStrippedCount = 0;
+  let fromKnowledgeCount = 0;
   const nowTs = Date.now();
   const poems: ParsedJsonPoemItem[] = rawEntries.map(({ poemObj, poetMeta }, idx) => {
     const validationErrors: string[] = [];
     const warnings: string[] = [];
+
+    if (rootWarning) {
+      warnings.push(`تنبيه من ملف البوت: ${rootWarning}`);
+    }
 
     const title = asStr(poemObj.title || poemObj.name);
     const poetName =
@@ -266,9 +458,16 @@ export function parsePoemJsonImport(
       (options.defaultPoetName || '').trim() ||
       'شاعر غير محدد';
     const rawText = extractRawPoemText(poemObj);
+    const lines = Array.isArray(poemObj.lines)
+      ? poemObj.lines.filter((x): x is string => typeof x === 'string')
+      : undefined;
+    const fromKnowledge = asBool(poemObj.fromKnowledge ?? poemObj.from_knowledge);
+    if (fromKnowledge) fromKnowledgeCount += 1;
+
     const parsedVerses = parseImportedPoemText(rawText);
     const era = asStr(poemObj.era) || poetMeta?.era || 'غير محدد';
-    const poemType = asStr(poemObj.poemType || poemObj.poetry_type || poemObj.type) || 'غير محدد';
+    const rawTypeOrStyle = asStr(poemObj.style || poemObj.poemType || poemObj.poetry_type || poemObj.type);
+    const poemType = rawTypeOrStyle ? mapStyleLabel(rawTypeOrStyle) : 'غير محدد';
     const theme = asStr(poemObj.theme || poemObj.purpose || poemObj.poem_purpose) || 'غير محدد';
     const meter = asStr(poemObj.meter || poemObj.poem_meter);
     const rhyme = asStr(poemObj.rhyme || poemObj.poem_rhyme);
@@ -278,9 +477,9 @@ export function parsePoemJsonImport(
     const rightsOwner = asStr(poemObj.rightsOwner || poemObj.rights_owner);
     const rightsEvidenceUrl = asStr(poemObj.rightsEvidenceUrl || poemObj.rights_evidence_url);
     const rightsNote = asStr(poemObj.rightsNote || poemObj.rights_note);
-    const deathYearRaw = poemObj.deathYearGregorian ?? poemObj.death_year;
-    const deathYearGregorian =
-      typeof deathYearRaw === 'number' && Number.isFinite(deathYearRaw) ? deathYearRaw : null;
+    const deathYearGregorian = asYearNum(
+      poemObj.deathYearGregorian ?? poemObj.death_year ?? poetMeta?.death_info
+    );
 
     // Normalize rights status — default to user_supplied and NEVER override with unknown / restricted.
     const rawRightsInput = asStr(poemObj.rights_status || poemObj.rightsStatus || poemObj.explicitLicense);
@@ -303,10 +502,9 @@ export function parsePoemJsonImport(
     }
 
     if (!title || title.length < 2) {
-      validationErrors.push('عنوان القصيدة مفقود أو قصير جداً.');
+      validationErrors.push(`عنوان القصيدة رقم ${idx + 1} مفقود أو قصير جداً.`);
     }
 
-    // Validate URL scheme if provided
     if (sourceUrl && !/^https?:\/\//i.test(sourceUrl)) {
       warnings.push('رابط المصدر غير قياسي (يجب أن يبدأ بـ http أو https).');
     }
@@ -314,14 +512,13 @@ export function parsePoemJsonImport(
       warnings.push('رابط إثبات الحقوق غير قياسي (يجب أن يبدأ بـ http أو https).');
     }
 
-    // Strict zero-mixing contamination gate (blocks books/dictionaries/PDFs/theses)
     const hasBody = rawText.length >= 20;
     const gate = evaluatePoemImportGate({
       title,
       poetName,
       bodyText: rawText,
       metaText: [sourceName, purpose].filter(Boolean).join(' '),
-      requireBody: hasBody, // allow metadata-only cards when rawText is intentionally empty
+      requireBody: hasBody,
     });
     const fatalGateReasons = gate.reasons.filter((r) => !r.includes('اسم الشاعر غير محدد'));
     if (fatalGateReasons.length > 0) {
@@ -332,7 +529,6 @@ export function parsePoemJsonImport(
       warnings.push('لا يوجد نص أبيات كامل — ستُحفظ البيانات الوصفية ورابط المصدر كمسودة.');
     }
 
-    // Match poet_id automatically against existing poets
     const poetLookup = poetMeta?.matchedPoetId
       ? { match: { id: poetMeta.matchedPoetId, full_name: poetMeta.matchedPoetName || poetName } }
       : existingPoets.length > 0 && poetName && poetName !== 'شاعر غير محدد'
@@ -345,7 +541,6 @@ export function parsePoemJsonImport(
       warnings.push('لم يُعثر على ملف مطابق للشاعر في الموسوعة — سيُحفظ اسم الشاعر للمطابقة/الربط.');
     }
 
-    // Duplicate detection (both existing DB & earlier items inside the same JSON file!)
     const dup = title
       ? detectDuplicatePoem(title, poetName, parsedVerses.versesRaw || rawText, seenBatchPoems)
       : { duplicate: false };
@@ -361,7 +556,6 @@ export function parsePoemJsonImport(
     }
 
     const isBlocked = validationErrors.length > 0;
-    // Save every imported item directly as draft — rights checks never force in_review.
     const forcedStatus: 'draft' | 'in_review' = 'draft';
 
     return {
@@ -369,22 +563,28 @@ export function parsePoemJsonImport(
       index: idx,
       selected: !isBlocked && !dup.duplicate,
       title,
+      slug: asStr(poemObj.slug) || undefined,
       poetName,
       matchedPoetId,
       matchedPoetName,
       era,
       poemType,
+      style: poemType !== 'غير محدد' ? poemType : undefined,
       theme,
       meter,
       rhyme,
       purpose,
       rawText,
+      lines,
+      fromKnowledge,
       sourceName,
       sourceUrl,
       rightsStatus,
       rightsOwner,
       rightsEvidenceUrl,
-      rightsNote,
+      rightsNote: [rightsNote, fromKnowledge ? 'أصل النص: من المعرفة (fromKnowledge)' : '']
+        .filter(Boolean)
+        .join(' · '),
       deathYearGregorian,
       forcedStatus,
       autoPublishBlocked,
@@ -406,6 +606,10 @@ export function parsePoemJsonImport(
   return {
     ok: validCount > 0,
     format,
+    formatLabel,
+    collectionType,
+    warning: rootWarning,
+    media: mediaList,
     poets,
     poems,
     fileErrors: empty.fileErrors,
@@ -414,6 +618,7 @@ export function parsePoemJsonImport(
       validCount,
       blockedCount,
       duplicateCount,
+      fromKnowledgeCount,
       autoPublishStrippedCount,
       matchedPoetsCount,
       newPoetsCount,

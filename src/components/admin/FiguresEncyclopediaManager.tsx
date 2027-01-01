@@ -51,6 +51,7 @@ import { BulkActionBar } from './BulkActionBar';
 import { BulkDeleteConfirmModal } from './BulkDeleteConfirmModal';
 import { BulkPublishModal } from './BulkPublishModal';
 import { DomainJobsPanel } from './DomainJobsPanel';
+import { EntityImagePicker } from './EntityImagePicker';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
 import { WorksManagerPanel } from './WorksManagerPanel';
 import {
@@ -136,6 +137,9 @@ export function FiguresEncyclopediaManager() {
   const [formAwards, setFormAwards] = useState('');
   const [formWorks, setFormWorks] = useState('');
   const [formAvatarUrl, setFormAvatarUrl] = useState<string | null>(null);
+  const [formAvatarAlt, setFormAvatarAlt] = useState('');
+  const [listPage, setListPage] = useState(1);
+  const FIGURES_PAGE_SIZE = 30;
   const [formPortraitStatus, setFormPortraitStatus] = useState<PortraitStatus>('not_found');
   const [formPortraitSourceName, setFormPortraitSourceName] = useState<string | null>(null);
   const [formPortraitSourceUrl, setFormPortraitSourceUrl] = useState<string | null>(null);
@@ -227,6 +231,7 @@ export function FiguresEncyclopediaManager() {
     setFormAwards('');
     setFormWorks('');
     setFormAvatarUrl(null);
+    setFormAvatarAlt('');
     setFormPortraitStatus('not_found');
     setFormPortraitSourceName(null);
     setFormPortraitSourceUrl(null);
@@ -260,6 +265,7 @@ export function FiguresEncyclopediaManager() {
     setFormAwards((f.awards || []).join('\n'));
     setFormWorks((f.works || []).map((w) => w.title).join('\n'));
     setFormAvatarUrl(f.avatar_url || null);
+    setFormAvatarAlt(`صورة ${f.full_name}`);
     setFormPortraitStatus(f.portrait_status || (f.avatar_url ? 'existing' : 'not_found'));
     setFormPortraitSourceName(f.portrait_source_name || null);
     setFormPortraitSourceUrl(f.portrait_source_url || null);
@@ -675,7 +681,9 @@ export function FiguresEncyclopediaManager() {
             </AdminSurface>
           ) : (
             <AdminSurface padding="none" className="divide-y admin-glass-divider overflow-hidden">
-              {filteredFigures.map((f) => {
+              {filteredFigures
+                .slice((listPage - 1) * FIGURES_PAGE_SIZE, listPage * FIGURES_PAGE_SIZE)
+                .map((f) => {
                 const isSelected = selectedFigureIds.has(f.id);
                 const pMeta = PORTRAIT_STATUS_META[f.portrait_status || (f.avatar_url ? 'existing' : 'not_found')];
                 const nonPoetLabels = (f.categories || [])
@@ -811,6 +819,34 @@ export function FiguresEncyclopediaManager() {
                 );
               })}
             </AdminSurface>
+          )}
+          {!loading && !loadError && filteredFigures.length > FIGURES_PAGE_SIZE && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-ink-muted">
+              <span>
+                عرض {(listPage - 1) * FIGURES_PAGE_SIZE + 1}–{Math.min(listPage * FIGURES_PAGE_SIZE, filteredFigures.length)} من {filteredFigures.length} شخصية
+              </span>
+              <div className="flex items-center gap-2">
+                <AdminButton
+                  variant="secondary"
+                  size="xs"
+                  disabled={listPage <= 1}
+                  onClick={() => setListPage((p) => Math.max(1, p - 1))}
+                >
+                  السابق
+                </AdminButton>
+                <span className="tabular-nums font-semibold text-ink">
+                  {listPage} / {Math.ceil(filteredFigures.length / FIGURES_PAGE_SIZE)}
+                </span>
+                <AdminButton
+                  variant="secondary"
+                  size="xs"
+                  disabled={listPage >= Math.ceil(filteredFigures.length / FIGURES_PAGE_SIZE)}
+                  onClick={() => setListPage((p) => Math.min(Math.ceil(filteredFigures.length / FIGURES_PAGE_SIZE), p + 1))}
+                >
+                  التالي
+                </AdminButton>
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -1258,6 +1294,32 @@ export function FiguresEncyclopediaManager() {
               setFormPortraitLicense(res.license);
               setFormPortraitLibraryId(res.libraryId);
             }}
+          />
+
+          <EntityImagePicker
+            entityLabel="الشخصية"
+            entityName={formName}
+            currentUrl={formAvatarUrl || ''}
+            currentAlt={formAvatarAlt}
+            onChange={(sel) => {
+              setFormAvatarUrl(sel.url);
+              if (sel.alt !== undefined) setFormAvatarAlt(sel.alt);
+              setFormPortraitStatus(sel.verified ? 'fetched' : 'needs_review');
+              if (sel.sourceName !== undefined) setFormPortraitSourceName(sel.sourceName);
+              if (sel.sourceUrl !== undefined) setFormPortraitSourceUrl(sel.sourceUrl);
+              if (sel.license !== undefined) setFormPortraitLicense(sel.license);
+              if (sel.libraryId !== undefined) setFormPortraitLibraryId(sel.libraryId);
+            }}
+            onClear={() => {
+              setFormAvatarUrl(null);
+              setFormAvatarAlt('');
+              setFormPortraitStatus('not_found');
+              setFormPortraitSourceName(null);
+              setFormPortraitSourceUrl(null);
+              setFormPortraitLicense(null);
+              setFormPortraitLibraryId(null);
+            }}
+            onNotify={(msg, tone) => toast(msg, tone)}
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

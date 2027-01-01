@@ -260,13 +260,15 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
     setJsonParseErrors(result.fileErrors);
     setJsonPoetSummary(result.poets);
     setJsonFormatLabel(
-      result.format === 'structured_object'
-        ? 'صيغة منظّمة { poet, poems }'
-        : result.format === 'structured_array'
-          ? 'قائمة شعراء وقصائد منظّمة'
-          : result.format === 'legacy_array'
-            ? 'مصفوفة قصائد تقليدية'
-            : null
+      result.formatLabel
+        ? `${result.formatLabel}${result.collectionType ? ` (${result.collectionType})` : ''}`
+        : result.format === 'structured_object'
+          ? 'صيغة منظّمة { poet, poems }'
+          : result.format === 'structured_array'
+            ? 'قائمة شعراء وقصائد منظّمة'
+            : result.format === 'legacy_array'
+              ? 'مصفوفة قصائد تقليدية'
+              : null
     );
     if (result.poems.length === 0) {
       toast(result.fileErrors[0] || 'لم يُعثر على قصائد صالحة داخل JSON.', 'error');
@@ -320,8 +322,8 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
   const handleJsonFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      toast('حجم الملف يتجاوز 5 ميغابايت.', 'error');
+    if (file.size > 12 * 1024 * 1024) {
+      toast('حجم الملف يتجاوز 12 ميغابايت.', 'error');
       e.target.value = '';
       return;
     }

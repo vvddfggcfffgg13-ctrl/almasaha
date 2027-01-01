@@ -181,10 +181,18 @@ async function readJsonBody(
   request: Request
 ): Promise<{ ok: true; data: unknown } | { ok: false; response: Response }> {
   const raw = await request.text();
-  if (raw.length > MAX_JSON_BYTES) {
+  const byteLength = new TextEncoder().encode(raw).byteLength;
+  if (byteLength > MAX_JSON_BYTES) {
     return {
       ok: false,
-      response: botJson({ success: false, error: 'حجم ملف JSON يتجاوز الحد الأقصى (10MB).' }, 413),
+      response: botJson(
+        {
+          success: false,
+          error: `حجم ملف JSON (${Math.round(byteLength / (1024 * 1024))}MB) يتجاوز الحد الأقصى المسموح.`,
+          fixHint: 'قسّم القصائد على ملفين أصغر أو أزل الحقول غير الضرورية.',
+        },
+        413
+      ),
     };
   }
   if (!raw.trim()) {
@@ -195,10 +203,17 @@ async function readJsonBody(
   }
   try {
     return { ok: true, data: JSON.parse(raw) };
-  } catch {
+  } catch (err) {
     return {
       ok: false,
-      response: botJson({ success: false, error: 'صيغة JSON غير صالحة.' }, 400),
+      response: botJson(
+        {
+          success: false,
+          error: `صيغة JSON غير صالحة: ${err instanceof Error ? err.message : 'خطأ تحليل'}`,
+          fixHint: 'تحقّق من الفواصل وعلامات التنصيص داخل ملف JSON.',
+        },
+        400
+      ),
     };
   }
 }
@@ -274,10 +289,14 @@ export async function handleBotImportValidateRequest(
   if (!body.ok) return body.response;
 
   const settings = await readBotSettings(env);
+  const rawBody = body.data;
   const payload =
-    body.data && typeof body.data === 'object' && 'payload' in (body.data as Record<string, unknown>)
-      ? (body.data as Record<string, unknown>).payload
-      : body.data;
+    rawBody &&
+    typeof rawBody === 'object' &&
+    !Array.isArray(rawBody) &&
+    'payload' in (rawBody as Record<string, unknown>)
+      ? (rawBody as Record<string, unknown>).payload
+      : rawBody;
 
   const parsed = await parseAndValidateBotPayload(payload, {
     defaultStatus: settings.default_status,
@@ -579,7 +598,13 @@ async function insertOrUpdatePoem(params: {
     source_ref: poem.sourceRef,
     internal_source_url: poem.sourceUrl || null,
     rights_status: 'user_supplied',
-    rights_note: poem.sourceName ? `المصدر: ${poem.sourceName}` : 'مضاف عبر ربط بوت تيليجرام.',
+    rights_note: [
+      poem.sourceName ? `المصدر: ${poem.sourceName}` : 'مضاف عبر ربط بوت تيليجرام.',
+      poem.fromKnowledge ? 'أصل النص: من المعرفة (fromKnowledge: true)' : '',
+      poem.warning ? `تنبيه: ${poem.warning}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
     status: effectiveStatus,
     is_visible: isPublished,
     published_at: isPublished ? new Date().toISOString() : null,
@@ -669,12 +694,17 @@ export async function handleBotImportRequest(
   });
 
   if (!parsed.ok) {
+    const firstErr = parsed.errors[0];
     return botJson(
       {
         success: false,
-        error: 'فشل التحقق من بنية ملف الاستيراد.',
+        error: firstErr?.message || 'فشل التحقق من بنية ملف الاستيراد.',
+        field: firstErr?.field || null,
+        path: firstErr?.path || null,
+        fixHint: firstErr?.fixHint || 'تحقّق من وجود poet.name ومصفوفة poems صالحة.',
         errors: parsed.errors,
         warnings: parsed.warnings,
+        summary: parsed.summary,
       },
       422
     );
