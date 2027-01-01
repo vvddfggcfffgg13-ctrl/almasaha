@@ -15,6 +15,9 @@ export interface SeoEnv {
   VITE_SUPABASE_ANON_KEY?: string;
   SUPABASE_ANON_KEY?: string;
   VITE_SITE_URL?: string;
+  GOOGLE_SITE_VERIFICATION?: string;
+  BING_SITE_VERIFICATION?: string;
+  YANDEX_VERIFICATION?: string;
 }
 
 export interface PageMetaPayload {
@@ -140,6 +143,39 @@ export function cleanText(text?: string | null, maxLength = 160): string {
   return `${(lastSpace > 80 ? sliced.slice(0, lastSpace) : sliced).trim()}…`;
 }
 
+/**
+ * Generates clean Arabic SEO keywords (including diacritic/hamza-normalized variants
+ * for search discovery ONLY — never modifies displayed literary text or poem verses).
+ */
+export function buildArabicSeoKeywords(terms: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (value: string) => {
+    const clean = value.replace(/\s+/g, ' ').trim();
+    if (clean.length < 2 || clean.length > 80) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  for (const raw of terms) {
+    if (!raw) continue;
+    const trimmed = String(raw).trim();
+    if (!trimmed) continue;
+    add(trimmed);
+    const stripped = trimmed
+      .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+      .replace(/\u0640/g, '');
+    if (stripped !== trimmed) add(stripped);
+    const normalizedHamza = stripped
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ة\b/g, 'ه')
+      .replace(/ى\b/g, 'ي');
+    if (normalizedHamza !== stripped && normalizedHamza.length >= 3) add(normalizedHamza);
+  }
+  return out.slice(0, 20);
+}
+
 export function buildOrganizationLd(origin: string): Record<string, unknown> {
   return {
     '@type': 'NewsMediaOrganization',
@@ -205,8 +241,8 @@ export function renderNoscriptNav(origin: string): string {
   <a href="${escapeHtml(origin)}/categories">الأقسام</a> |
   <a href="${escapeHtml(origin)}/poetry">الشعر الفصيح</a> |
   <a href="${escapeHtml(origin)}/iraqi-poetry">الشعر الشعبي العراقي</a> |
-  <a href="${escapeHtml(origin)}/audio">الأغاني والشعر الصوتي</a> |
-  <a href="${escapeHtml(origin)}/podcasts">البودكاست</a> |
+  <a href="${escapeHtml(origin)}/poets">موسوعة الشعراء</a> |
+  <a href="${escapeHtml(origin)}/figures">موسوعة الشخصيات</a> |
   <a href="${escapeHtml(origin)}/videos">المرئيات</a> |
   <a href="${escapeHtml(origin)}/authors">الكتّاب</a> |
   <a href="${escapeHtml(origin)}/about">من نحن</a> |
@@ -215,7 +251,9 @@ export function renderNoscriptNav(origin: string): string {
   <a href="${escapeHtml(origin)}/editorial-policy">سياسة النشر</a> |
   <a href="${escapeHtml(origin)}/submit-poem">تقديم قصيدة</a> |
   <a href="${escapeHtml(origin)}/join">انضم إلى المساحة</a> |
-  <a href="${escapeHtml(origin)}/contact">اتصل بنا</a>
+  <a href="${escapeHtml(origin)}/contact">اتصل بنا</a> |
+  <a href="${escapeHtml(origin)}/sitemap-index.xml">خريطة الموقع</a> |
+  <a href="${escapeHtml(origin)}/rss.xml">RSS</a>
 </nav>`;
 }
 
@@ -257,7 +295,7 @@ export function removeMetaTag(html: string, attr: 'name' | 'property', key: stri
   return html.replace(regex, '');
 }
 
-export function injectSeoMeta(html: string, meta: PageMetaPayload): string {
+export function injectSeoMeta(html: string, meta: PageMetaPayload, env?: SeoEnv): string {
   let out = html;
   const safeTitle = escapeHtml(meta.title);
   const origin = (() => {
@@ -290,6 +328,20 @@ export function injectSeoMeta(html: string, meta: PageMetaPayload): string {
     meta.robots || 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
   );
 
+  // Optional search engine verification meta tags (emitted ONLY when real env values exist)
+  const googleVerify = (env?.GOOGLE_SITE_VERIFICATION ?? '').trim();
+  const bingVerify = (env?.BING_SITE_VERIFICATION ?? '').trim();
+  const yandexVerify = (env?.YANDEX_VERIFICATION ?? '').trim();
+  if (googleVerify) {
+    out = replaceOrInsertMeta(out, 'name', 'google-site-verification', googleVerify);
+  }
+  if (bingVerify) {
+    out = replaceOrInsertMeta(out, 'name', 'msvalidate.01', bingVerify);
+  }
+  if (yandexVerify) {
+    out = replaceOrInsertMeta(out, 'name', 'yandex-verification', yandexVerify);
+  }
+
   const canonicalTag = `<link rel="canonical" href="${escapeHtml(meta.canonicalUrl)}" />`;
   if (/<link\s+[^>]*rel=["']canonical["'][^>]*>/i.test(out)) {
     out = out.replace(/<link\s+[^>]*rel=["']canonical["'][^>]*>/i, canonicalTag);
@@ -307,6 +359,7 @@ export function injectSeoMeta(html: string, meta: PageMetaPayload): string {
 
   out = replaceOrInsertMeta(out, 'property', 'og:type', ogType);
   out = replaceOrInsertMeta(out, 'property', 'og:locale', 'ar_IQ');
+  out = replaceOrInsertMeta(out, 'property', 'og:locale:alternate', 'ar_AR');
   out = replaceOrInsertMeta(out, 'property', 'og:site_name', SITE_NAME_AR);
   out = replaceOrInsertMeta(out, 'property', 'og:title', meta.title);
   out = replaceOrInsertMeta(out, 'property', 'og:description', meta.description);
@@ -424,7 +477,8 @@ export async function fetchPublicSupabaseRow<T>(
 
 export async function rewriteHtmlResponse(
   next: () => Promise<Response>,
-  meta: PageMetaPayload
+  meta: PageMetaPayload,
+  env?: SeoEnv
 ): Promise<Response> {
   const res = await next();
   const contentType = res.headers.get('content-type') || '';
@@ -432,7 +486,7 @@ export async function rewriteHtmlResponse(
     return res;
   }
   const html = await res.text();
-  const updated = injectSeoMeta(html, meta);
+  const updated = injectSeoMeta(html, meta, env);
   const headers = new Headers(res.headers);
   headers.set('Content-Type', 'text/html; charset=utf-8');
   return new Response(updated, {

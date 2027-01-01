@@ -182,6 +182,15 @@ import {
   handleEditorialStudioSchedulesRequest,
 } from './functions/_shared/editorialStudio/handlers.ts';
 import { runDueEditorialSchedules } from './functions/_shared/editorialStudio/studio.ts';
+import {
+  SITEMAP_SEGMENTS,
+  handleSitemapIndexResponse,
+  handleSitemapSegmentResponse,
+  handleUnifiedSitemapResponse,
+  headFromGetResponse,
+  type SitemapSegment,
+} from './functions/_shared/seoSitemaps.ts';
+import { onRequestGet as handleRssGet, onRequestHead as handleRssHead } from './functions/rss.xml.ts';
 
 dotenv.config();
 
@@ -2116,6 +2125,136 @@ async function startServer() {
       await sendWebResponse(res, webRes);
     } catch {
       res.status(500).json({ success: false, error: 'تعذّرت إدارة إعدادات البوت.' });
+    }
+  });
+
+  // Dynamic SEO endpoints: sitemap-index.xml, sitemap.xml, split sitemaps, and rss.xml
+  const hasLiveSeoSupabase = () => {
+    const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+    const key = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+    return (
+      Boolean(url && key) &&
+      !url.includes('YOUR_PROJECT_ID') &&
+      !key.includes('YOUR_SUPABASE_ANON_KEY')
+    );
+  };
+
+  const serveStaticSeoFile = (
+    res: express.Response,
+    filename: string,
+    contentType: string,
+    isHead: boolean
+  ): boolean => {
+    const candidates = isProd
+      ? [path.resolve(__dirname, 'dist', filename), path.resolve(__dirname, 'public', filename)]
+      : [path.resolve(__dirname, 'public', filename), path.resolve(__dirname, 'dist', filename)];
+    const target = candidates.find((p) => fs.existsSync(p));
+    if (!target) return false;
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=600, s-maxage=600');
+    res.setHeader('X-Robots-Tag', 'all');
+    if (isHead) {
+      res.status(200).end();
+      return true;
+    }
+    res.status(200).send(fs.readFileSync(target, 'utf8'));
+    return true;
+  };
+
+  app.get('/sitemap-index.xml', async (_req, res) => {
+    try {
+      if (!hasLiveSeoSupabase() && serveStaticSeoFile(res, 'sitemap-index.xml', 'application/xml; charset=utf-8', false)) {
+        return;
+      }
+      const webRes = await handleSitemapIndexResponse(buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).type('text/plain; charset=utf-8').send('Failed to generate sitemap index');
+    }
+  });
+  app.head('/sitemap-index.xml', async (_req, res) => {
+    try {
+      if (!hasLiveSeoSupabase() && serveStaticSeoFile(res, 'sitemap-index.xml', 'application/xml; charset=utf-8', true)) {
+        return;
+      }
+      const webRes = headFromGetResponse(await handleSitemapIndexResponse(buildRuntimeEnv()));
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).end();
+    }
+  });
+
+  app.get('/sitemap.xml', async (_req, res) => {
+    try {
+      if (!hasLiveSeoSupabase() && serveStaticSeoFile(res, 'sitemap.xml', 'application/xml; charset=utf-8', false)) {
+        return;
+      }
+      const webRes = await handleUnifiedSitemapResponse(buildRuntimeEnv());
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).type('text/plain; charset=utf-8').send('Failed to generate sitemap');
+    }
+  });
+  app.head('/sitemap.xml', async (_req, res) => {
+    try {
+      if (!hasLiveSeoSupabase() && serveStaticSeoFile(res, 'sitemap.xml', 'application/xml; charset=utf-8', true)) {
+        return;
+      }
+      const webRes = headFromGetResponse(await handleUnifiedSitemapResponse(buildRuntimeEnv()));
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).end();
+    }
+  });
+
+  for (const segment of SITEMAP_SEGMENTS) {
+    const filename = `sitemap-${segment}.xml`;
+    app.get(`/${filename}`, async (_req, res) => {
+      try {
+        if (!hasLiveSeoSupabase() && serveStaticSeoFile(res, filename, 'application/xml; charset=utf-8', false)) {
+          return;
+        }
+        const webRes = await handleSitemapSegmentResponse(buildRuntimeEnv(), segment as SitemapSegment);
+        await sendWebResponse(res, webRes);
+      } catch {
+        res.status(500).type('text/plain; charset=utf-8').send('Failed to generate sitemap segment');
+      }
+    });
+    app.head(`/${filename}`, async (_req, res) => {
+      try {
+        if (!hasLiveSeoSupabase() && serveStaticSeoFile(res, filename, 'application/xml; charset=utf-8', true)) {
+          return;
+        }
+        const webRes = headFromGetResponse(
+          await handleSitemapSegmentResponse(buildRuntimeEnv(), segment as SitemapSegment)
+        );
+        await sendWebResponse(res, webRes);
+      } catch {
+        res.status(500).end();
+      }
+    });
+  }
+
+  app.get('/rss.xml', async (_req, res) => {
+    try {
+      if (!hasLiveSeoSupabase() && serveStaticSeoFile(res, 'rss.xml', 'application/rss+xml; charset=utf-8', false)) {
+        return;
+      }
+      const webRes = await handleRssGet({ env: buildRuntimeEnv() });
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).type('text/plain; charset=utf-8').send('Failed to generate RSS feed');
+    }
+  });
+  app.head('/rss.xml', async (_req, res) => {
+    try {
+      if (!hasLiveSeoSupabase() && serveStaticSeoFile(res, 'rss.xml', 'application/rss+xml; charset=utf-8', true)) {
+        return;
+      }
+      const webRes = await handleRssHead({ env: buildRuntimeEnv() });
+      await sendWebResponse(res, webRes);
+    } catch {
+      res.status(500).end();
     }
   });
 

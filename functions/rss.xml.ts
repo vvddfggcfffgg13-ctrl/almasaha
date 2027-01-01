@@ -3,7 +3,7 @@
  * Endpoint: https://almasaha.pages.dev/rss.xml
  *
  * Uses ONLY the public Supabase anon key (never service_role).
- * Emits only real published, visible, non-scheduled content — zero fabricated entries.
+ * Emits only real published, visible, non-scheduled active content (no redirected legacy URLs).
  */
 
 interface RssEnv {
@@ -15,7 +15,6 @@ interface RssEnv {
 }
 
 const DEFAULT_ORIGIN = 'https://almasaha.pages.dev';
-const AUDIO_WORKS_SHOW_SLUG = 'songs-and-audio-poetry';
 
 function resolveOrigin(raw?: string, supabaseUrl?: string): string {
   const cleaned = (raw ?? '').trim().replace(/\/+$/, '');
@@ -99,6 +98,7 @@ const RSS_HEADERS: Record<string, string> = {
   'Cache-Control': 'public, max-age=600, s-maxage=600',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Robots-Tag': 'all',
 };
 
 export async function onRequestGet(context: { env: RssEnv }): Promise<Response> {
@@ -122,7 +122,7 @@ export async function onRequestGet(context: { env: RssEnv }): Promise<Response> 
 
   if (hasValidSupabase) {
     const now = Date.now();
-    const [articles, videos, episodes] = await Promise.all([
+    const [articles, poets, videos] = await Promise.all([
       fetchSupabaseRest<{
         slug: string;
         title?: string | null;
@@ -136,7 +136,17 @@ export async function onRequestGet(context: { env: RssEnv }): Promise<Response> 
       }>(
         supabaseUrl,
         supabaseAnonKey,
-        'articles?select=slug,title,excerpt,subtitle,body_text,published_at,updated_at,scheduled_at,kind&status=eq.published&is_visible=eq.true&order=published_at.desc.nullslast&limit=50'
+        'articles?select=slug,title,excerpt,subtitle,body_text,published_at,updated_at,scheduled_at,kind&status=eq.published&is_visible=eq.true&order=published_at.desc.nullslast&limit=60'
+      ),
+      fetchSupabaseRest<{
+        slug: string;
+        full_name?: string | null;
+        short_bio?: string | null;
+        updated_at?: string | null;
+      }>(
+        supabaseUrl,
+        supabaseAnonKey,
+        'poets?select=slug,full_name,short_bio,updated_at&status=eq.published&order=updated_at.desc.nullslast&limit=20'
       ),
       fetchSupabaseRest<{
         slug: string;
@@ -148,18 +158,6 @@ export async function onRequestGet(context: { env: RssEnv }): Promise<Response> 
         supabaseUrl,
         supabaseAnonKey,
         'videos?select=slug,title,description,published_at,updated_at&is_published=eq.true&order=published_at.desc.nullslast&limit=20'
-      ),
-      fetchSupabaseRest<{
-        slug: string;
-        title?: string | null;
-        description?: string | null;
-        published_at?: string | null;
-        updated_at?: string | null;
-        show?: { slug?: string | null } | null;
-      }>(
-        supabaseUrl,
-        supabaseAnonKey,
-        'podcast_episodes?select=slug,title,description,published_at,updated_at,show:podcast_shows(slug)&is_published=eq.true&order=published_at.desc.nullslast&limit=20'
       ),
     ]);
 
@@ -175,7 +173,21 @@ export async function onRequestGet(context: { env: RssEnv }): Promise<Response> 
         title: a.title || slug,
         link: `${origin}/article/${encodeURIComponent(slug)}`,
         description: cleanText(a.excerpt || a.subtitle || a.body_text || a.title),
-        category: a.kind === 'poem' ? 'شعر' : 'مقالات',
+        category: a.kind === 'poem' ? 'شعر' : a.kind === 'dossier' ? 'ملفات خاصة' : 'مقالات',
+        pubDate: toRfc822(rawDate),
+        timestamp: rawDate ? Date.parse(rawDate) || 0 : 0,
+      });
+    }
+
+    for (const p of poets) {
+      const slug = (p.slug ?? '').trim();
+      if (!slug) continue;
+      const rawDate = p.updated_at || '';
+      items.push({
+        title: p.full_name ? `${p.full_name} — موسوعة الشعراء` : slug,
+        link: `${origin}/poet/${encodeURIComponent(slug)}`,
+        description: cleanText(p.short_bio || `السيرة الأدبية والدواوين والقصائد للشاعر ${p.full_name || slug}.`),
+        category: 'موسوعة الشعراء',
         pubDate: toRfc822(rawDate),
         timestamp: rawDate ? Date.parse(rawDate) || 0 : 0,
       });
@@ -190,21 +202,6 @@ export async function onRequestGet(context: { env: RssEnv }): Promise<Response> 
         link: `${origin}/video/${encodeURIComponent(slug)}`,
         description: cleanText(v.description || v.title),
         category: 'مرئيات',
-        pubDate: toRfc822(rawDate),
-        timestamp: rawDate ? Date.parse(rawDate) || 0 : 0,
-      });
-    }
-
-    for (const ep of episodes) {
-      const slug = (ep.slug ?? '').trim();
-      if (!slug) continue;
-      const isAudio = ep.show?.slug === AUDIO_WORKS_SHOW_SLUG;
-      const rawDate = ep.published_at || ep.updated_at || '';
-      items.push({
-        title: ep.title || slug,
-        link: `${origin}${isAudio ? '/audio' : '/podcast'}/${encodeURIComponent(slug)}`,
-        description: cleanText(ep.description || ep.title),
-        category: isAudio ? 'الأغاني والشعر الصوتي' : 'بودكاست',
         pubDate: toRfc822(rawDate),
         timestamp: rawDate ? Date.parse(rawDate) || 0 : 0,
       });

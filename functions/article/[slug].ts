@@ -1,4 +1,5 @@
 import {
+  buildArabicSeoKeywords,
   buildBreadcrumbLd,
   cleanText,
   DEFAULT_DESCRIPTION,
@@ -61,8 +62,11 @@ export async function onRequestGet(context: {
   const coverUrl = resolveAbsoluteImageUrl(origin, row.cover_image_url);
   const canonicalUrl = `${origin}/article/${encodeURIComponent(row.slug)}`;
   const isPoem = row.kind === 'poem';
+  const isNews = row.kind === 'news' || row.category?.slug === 'news';
   const schemaType = isPoem
     ? 'CreativeWork'
+    : isNews
+    ? 'NewsArticle'
     : row.kind === 'investigation' || row.kind === 'dossier'
     ? 'Article'
     : 'BlogPosting';
@@ -98,10 +102,22 @@ export async function onRequestGet(context: {
         }
       : { '@id': `${origin}/#organization` },
   };
-  if (isPoem) articleLd.headline = row.seo_title || row.title;
+  if (isPoem) {
+    articleLd.headline = row.seo_title || row.title;
+    articleLd.genre = ['الشعر العربي', row.poetry_type || 'قصيدة'].filter(Boolean);
+  }
   if (row.published_at) articleLd.datePublished = row.published_at;
   if (row.updated_at || row.published_at) articleLd.dateModified = row.updated_at || row.published_at;
   if (row.category?.name_ar && !isPoem) articleLd.articleSection = row.category.name_ar;
+
+  const keywords = buildArabicSeoKeywords([
+    row.title,
+    row.author?.display_name,
+    row.category?.name_ar,
+    isPoem ? row.poetry_type || 'قصيدة عربية' : null,
+    isPoem ? 'شعر عربي' : 'مقالات ثقافية',
+  ]);
+  if (keywords.length > 0) articleLd.keywords = keywords.join(', ');
 
   const authorHtml = row.author?.display_name
     ? row.author.slug
@@ -115,6 +131,7 @@ export async function onRequestGet(context: {
     description,
     canonicalUrl,
     type: 'article',
+    keywords,
     isDefaultImage: !coverUrl,
     imageUrl: coverUrl || `${origin}/og-image.png`,
     imageAlt: row.title,

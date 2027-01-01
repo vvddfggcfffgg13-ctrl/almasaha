@@ -10,6 +10,51 @@
   Cache-Control: public, max-age=600, s-maxage=600
   X-Robots-Tag: all
 
+/sitemap-index.xml
+  Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=600, s-maxage=600
+  X-Robots-Tag: all
+
+/sitemap-pages.xml
+  Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=600, s-maxage=600
+  X-Robots-Tag: all
+
+/sitemap-categories.xml
+  Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=600, s-maxage=600
+  X-Robots-Tag: all
+
+/sitemap-articles.xml
+  Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=600, s-maxage=600
+  X-Robots-Tag: all
+
+/sitemap-poems.xml
+  Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=600, s-maxage=600
+  X-Robots-Tag: all
+
+/sitemap-poets.xml
+  Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=600, s-maxage=600
+  X-Robots-Tag: all
+
+/sitemap-figures.xml
+  Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=600, s-maxage=600
+  X-Robots-Tag: all
+
+/sitemap-authors.xml
+  Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=600, s-maxage=600
+  X-Robots-Tag: all
+
+/sitemap-videos.xml
+  Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=600, s-maxage=600
+  X-Robots-Tag: all
+
 /rss.xml
   Content-Type: application/rss+xml; charset=utf-8
   Cache-Control: public, max-age=600, s-maxage=600

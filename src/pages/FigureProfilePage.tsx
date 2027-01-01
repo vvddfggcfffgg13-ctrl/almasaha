@@ -13,7 +13,7 @@ import {
   getMainCategoryDef,
   getSubcategoryLabel,
 } from '../lib/figuresTaxonomy';
-import { applyPageSeo } from '../lib/seo';
+import { applyPageSeo, buildArabicSeoKeywords, buildFigureSchema } from '../lib/seo';
 import { formatArabicDate } from '../lib/utils';
 import { EmptyState } from '../components/ui/EmptyState';
 
@@ -60,7 +60,18 @@ export function FigureProfilePage() {
             res.figure.short_bio ||
             `الملف الموسوعي الكامل والأعمال والتسلسل الزمني لـ ${res.figure.full_name}.`,
           path: `/figure/${res.figure.slug}`,
+          type: 'profile',
           image: res.figure.avatar_url,
+          keywords: buildArabicSeoKeywords([
+            res.figure.full_name,
+            res.figure.english_name,
+            res.figure.primary_role,
+            res.figure.nationality,
+            'سيرة ذاتية',
+            'موسوعة الشخصيات',
+          ]),
+          modifiedTime: res.figure.updated_at,
+          jsonLd: buildFigureSchema(res.figure),
         });
       })
       .catch((err) => {

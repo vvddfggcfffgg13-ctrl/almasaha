@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowRight, BookOpen, Loader2 } from 'lucide-react';
 import { fetchPublicWorkDetail, type PublicPublishedWork } from '../services/encyclopediaService';
 import { getWorkTypeLabel, type WorkOwnerType } from '../lib/encyclopediaConfig';
-import { applyPageSeo } from '../lib/seo';
+import { applyPageSeo, buildArabicSeoKeywords, buildWorkSchema } from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
 
 interface WorkDetailPageProps {
@@ -39,6 +39,14 @@ export function WorkDetailPage({ ownerType }: WorkDetailPageProps) {
           title: `${res.work.title} — ${backLabel} | المساحة`,
           description: res.work.short_description || `بطاقة عمل ضمن ${backLabel} في مجلة المساحة.`,
           path: isPoet ? `/poets/work/${res.work.id}` : `/figures/work/${res.work.id}`,
+          type: 'article',
+          keywords: buildArabicSeoKeywords([
+            res.work.title,
+            res.owner?.full_name,
+            backLabel,
+            res.work.work_type,
+          ]),
+          jsonLd: buildWorkSchema(res.work, res.owner || null, ownerType),
         });
       })
       .catch(() => {

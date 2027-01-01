@@ -381,6 +381,15 @@ async function main() {
     videos.length > 0 ||
     episodes.length > 0;
   if (!hasLiveContent && fs.existsSync(target)) {
+    const existing = fs.readFileSync(target, 'utf8');
+    if (/https:\/\/almasaaha\.pages\.dev/i.test(existing)) {
+      const cleaned = existing.replace(/https:\/\/almasaaha\.pages\.dev/gi, origin);
+      fs.writeFileSync(target, cleaned, 'utf8');
+      console.log(
+        '[llms-full] Normalized canonical domain in preserved public/llms-full.txt.'
+      );
+      return;
+    }
     console.log(
       '[llms-full] Preserved existing public/llms-full.txt because live Supabase data was unavailable.'
     );

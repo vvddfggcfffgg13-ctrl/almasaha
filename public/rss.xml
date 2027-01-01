@@ -2,430 +2,416 @@
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>مجلة المساحة | ALMASAHA</title>
-    <link>https://almasaaha.pages.dev/</link>
+    <link>https://almasaha.pages.dev/</link>
     <description>مجلة ثقافية فكرية معاصرة، عراقية المنشأ، عربية الأفق، عالمية الاهتمامات.</description>
     <language>ar</language>
-    <atom:link href="https://almasaaha.pages.dev/rss.xml" rel="self" type="application/rss+xml" />
+    <atom:link href="https://almasaha.pages.dev/rss.xml" rel="self" type="application/rss+xml" />
     <image>
-      <url>https://almasaaha.pages.dev/icon-512.png</url>
+      <url>https://almasaha.pages.dev/icon-512.png</url>
       <title>مجلة المساحة</title>
-      <link>https://almasaaha.pages.dev/</link>
+      <link>https://almasaha.pages.dev/</link>
     </image>
     <item>
       <title>تذكّر بغداد</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-020-talabani-baghdad</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-020-talabani-baghdad</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-020-talabani-baghdad</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-020-talabani-baghdad</guid>
       <description>أحنُّ إلى ديارٍ في رُباها … نسيمُ الفجرِ يعبَقُ بالعبيرِ</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:15:35 GMT</pubDate>
     </item>
     <item>
       <title>يا ظبيةَ البان</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-017-sharif-al-radi-ya-zabyat-al-ban</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-017-sharif-al-radi-ya-zabyat-al-ban</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-017-sharif-al-radi-ya-zabyat-al-ban</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-017-sharif-al-radi-ya-zabyat-al-ban</guid>
       <description>يا ظَبيةَ البانِ ترعى في خمائِلِهِ … ليَهنِكِ اليَومَ أنَّ القَلبَ مَرعاكِ</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:15:27 GMT</pubDate>
     </item>
     <item>
       <title>سَلِ الرماحَ العوالي</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-016-safi-al-din-al-hilli-sal-al-rimah</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-016-safi-al-din-al-hilli-sal-al-rimah</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-016-safi-al-din-al-hilli-sal-al-rimah</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-016-safi-al-din-al-hilli-sal-al-rimah</guid>
       <description>سَلِ الرّماحَ العَوالي عن مَعالينا … واستَشهدِ البِيضَ هل خابَ الرّجا فينا</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:15:24 GMT</pubDate>
     </item>
     <item>
       <title>أيام بغداد</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-012-akhras-hanin-baghdad</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-012-akhras-hanin-baghdad</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-012-akhras-hanin-baghdad</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-012-akhras-hanin-baghdad</guid>
       <description>يا دياراً على ضفافِكِ دجلةْ … كم سقتنا هوىً وعهدَ مَوَدّةْ</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:15:13 GMT</pubDate>
     </item>
     <item>
       <title>وقفةٌ عند الغاضرية</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-011-salih-al-kawwaz-karbala</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-011-salih-al-kawwaz-karbala</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-011-salih-al-kawwaz-karbala</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-011-salih-al-kawwaz-karbala</guid>
       <description>هلْ بعدَ موقفِنا على بَرّينِ … أحيا بطَرفٍ بالدموعِ ضنينِ</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:15:08 GMT</pubDate>
     </item>
     <item>
       <title>حنين إلى العراق</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-007-kadhimi-fi-al-hanin-lil-iraq</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-007-kadhimi-fi-al-hanin-lil-iraq</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-007-kadhimi-fi-al-hanin-lil-iraq</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-007-kadhimi-fi-al-hanin-lil-iraq</guid>
       <description>رحلنا عنِ الأوطانِ لا عن ملالةٍ … ولكنْ لخطبٍ ما لهنَّ قِرارُ</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:15:02 GMT</pubDate>
     </item>
     <item>
       <title>في الإباء والأنفة</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-009-haidar-al-hilli-ibaa</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-009-haidar-al-hilli-ibaa</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-009-haidar-al-hilli-ibaa</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-009-haidar-al-hilli-ibaa</guid>
       <description>أبى الضيمَ حُرٌّ لا تُلانُ قناتُهُ … ولا يشتري عِزّاً بِذُلِّ مَقامِ</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:14:55 GMT</pubDate>
     </item>
     <item>
       <title>هي الأخلاق تنبت كالنبات</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-004-rusafi-al-ilm-wal-tarbiya</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-004-rusafi-al-ilm-wal-tarbiya</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-004-rusafi-al-ilm-wal-tarbiya</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-004-rusafi-al-ilm-wal-tarbiya</guid>
       <description>هيَ الأخلاقُ تنبُتُ كالنباتِ … إذا سُقِيَتْ بماءِ المَكرُماتِ</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:14:53 GMT</pubDate>
     </item>
     <item>
       <title>المجد والعقل</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-005-zahawi-al-haqiqa</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-005-zahawi-al-haqiqa</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-005-zahawi-al-haqiqa</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-005-zahawi-al-haqiqa</guid>
       <description>لا تَسْتَعِنْ غَيرَ السَّلامَةِ مَسْلَكَا … وَاسْلُكْ سَبِيلَ الحَقِّ حَيْثُ يُقَادُ</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:14:46 GMT</pubDate>
     </item>
     <item>
       <title>يا غزال الكرخ</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-006-haboubi-ya-ghazal-al-karkh</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-006-haboubi-ya-ghazal-al-karkh</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-006-haboubi-ya-ghazal-al-karkh</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-006-haboubi-ya-ghazal-al-karkh</guid>
       <description>هزَّتِ الزوراءُ أعطافَ الصَّفَا … فصفَتْ لي رغدةُ العيشِ الهَني</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:14:43 GMT</pubDate>
     </item>
     <item>
       <title>نحل جسمي وزاد اليوم مرضاي</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-002-zayer-al-duwaij-mardai</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-002-zayer-al-duwaij-mardai</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-002-zayer-al-duwaij-mardai</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-002-zayer-al-duwaij-mardai</guid>
       <description>نَحِلْ جسمي وزاد اليوم مرضاي … على اللي ما شفت له شخص مرضاي</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:14:39 GMT</pubDate>
     </item>
     <item>
       <title>سيف يا من للنبي وعسّاله</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pl01-003-abboud-ghafla-sayf-yaman</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pl01-003-abboud-ghafla-sayf-yaman</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pl01-003-abboud-ghafla-sayf-yaman</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pl01-003-abboud-ghafla-sayf-yaman</guid>
       <description>سيف يا من للنبي وعساله … حسين ما يخفاك بالطف حاله</description>
       <category>شعر</category>
       <pubDate>Tue, 29 Dec 2026 18:14:30 GMT</pubDate>
     </item>
     <item>
       <title>عبد الكريم قاسم: الزعيم والوطن في ذاكرة التاريخ العراقي</title>
-      <link>https://almasaaha.pages.dev/article/article-0f1a7-j9w</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/article-0f1a7-j9w</guid>
+      <link>https://almasaha.pages.dev/article/article-0f1a7-j9w</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/article-0f1a7-j9w</guid>
       <description>يستعرض هذا المقال المسيرة السياسية والاجتماعية للزعيم عبد الكريم قاسم، ملقياً الضوء على أبرز محطات حكمه وتأثيره العميق في وجدان الشعب العراقي وتحولات الدولة الحديثة.</description>
       <category>مقالات</category>
       <pubDate>Tue, 29 Dec 2026 17:58:56 GMT</pubDate>
     </item>
     <item>
       <title>«يا دجلة الخير» لمحمد مهدي الجواهري: حين يصبح النهر وطناً يُحمل في الذاكرة</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-01-jawahiri-ya-dijlat-al-khayr</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-01-jawahiri-ya-dijlat-al-khayr</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-01-jawahiri-ya-dijlat-al-khayr</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-01-jawahiri-ya-dijlat-al-khayr</guid>
       <description>قراءة نقدية وتوثيقية لإحدى أعظم قصائد الحنين العربي الحديث، حيث يستعيد الجواهري نهر دجلة وبساتين بغداد من قلب المنفى الأوروبي.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:52:57 GMT</pubDate>
     </item>
     <item>
       <title>«للريل وحمد» لمظفر النواب: عندما صار القطار الليلي سيرةً للحنين الريفي العراقي</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-03-nawab-lil-rayl-wa-hamad</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-03-nawab-lil-rayl-wa-hamad</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-03-nawab-lil-rayl-wa-hamad</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-03-nawab-lil-rayl-wa-hamad</guid>
       <description>قراءة أدبية في أيقونة الشعر الشعبي العراقي «للريل وحمد»، وكيف حوّل مظفر النواب قطار الجنوب الليلي إلى تحفة وجدانية وموسيقية لا تُنسى.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:52:42 GMT</pubDate>
     </item>
     <item>
       <title>«آمنت بالحسين» لمحمد مهدي الجواهري: ملحمة الأخلاق والرفض في قصيدة المتقارب</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-02-jawahiri-amantu-bil-husayn</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-02-jawahiri-amantu-bil-husayn</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-02-jawahiri-amantu-bil-husayn</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-02-jawahiri-amantu-bil-husayn</guid>
       <description>كيف صاغ الجواهري في كربلاء عام 1947 واحدةً من أكثر القصائد تأثيراً في التراث الشعري الحديث، محوّلاً الرثاء التاريخي إلى رمز أخلاقي للإباء؟</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:52:35 GMT</pubDate>
     </item>
     <item>
       <title>«أنشودة المطر» لبدر شاكر السياب: ميلاد الأسطورة والموسيقى الكونية في شعر التفعيلة</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-05-sayyab-unshudat-al-matar</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-05-sayyab-unshudat-al-matar</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-05-sayyab-unshudat-al-matar</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-05-sayyab-unshudat-al-matar</guid>
       <description>قراءة نقدية في القصيدة التي نقلت الحداثة العربية من التجريب العروضي إلى بناء الرؤيا والأسطورة عبر إيقاع المطر ونخيل جيكور.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:52:17 GMT</pubDate>
     </item>
     <item>
       <title>«مسافر بلا حقائب» لعبد الوهاب البياتي: حين يفقد المنفيّ وجهه وتاريخه في عويل الريح</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-10-bayati-musafir-bila-haqaib</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-10-bayati-musafir-bila-haqaib</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-10-bayati-musafir-bila-haqaib</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-10-bayati-musafir-bila-haqaib</guid>
       <description>قراءة وجودية ونقدية لقصيدة «مسافر بلا حقائب»، حيث يتحوّل الترحال الجغرافي إلى أزمة هوية واقتلاع داخلي تتجاوز حدود المكان.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:52:12 GMT</pubDate>
     </item>
     <item>
       <title>«سوق القرية» لعبد الوهاب البياتي: مشهدية الفقر والكاميرا الواقعية في «أباريق مهشّمة»</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-09-bayati-suq-al-qarya</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-09-bayati-suq-al-qarya</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-09-bayati-suq-al-qarya</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-09-bayati-suq-al-qarya</guid>
       <description>كيف التقط عبد الوهاب البياتي إيقاع البؤس اليومي في الريف العراقي بعين مونتاجية لا تبحث عن الزخرف بل عن صدق التفاصيل الصغيرة؟</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:52:05 GMT</pubDate>
     </item>
     <item>
       <title>«مرثية امرأة لا قيمة لها» لنازك الملائكة: تفكيك النسيان الاجتماعي في زقاق بغدادي</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-08-nazik-marthiyat-imraa</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-08-nazik-marthiyat-imraa</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-08-nazik-marthiyat-imraa</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-08-nazik-marthiyat-imraa</guid>
       <description>كيف استطاعت نازك الملائكة أن تكتب مرثيةً لاذعة للمجتمع لا للميتة وحدها، من خلال مصير امرأة رحلت دون أن يضطرب لها الشارع؟</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:50:42 GMT</pubDate>
     </item>
     <item>
       <title>«غريب على الخليج» لبدر شاكر السياب: نداء الريح الوحيد حين يتحوّل الساحل إلى منفى</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-06-sayyab-gharib-ala-al-khalij</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-06-sayyab-gharib-ala-al-khalij</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-06-sayyab-gharib-ala-al-khalij</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-06-sayyab-gharib-ala-al-khalij</guid>
       <description>قراءة في واحدة من أصدق قصائد الغربة والاشتياق في القرن العشرين، حيث تتكثّف خريطة العراق كلّها في كلمة واحدة تقذفها الريح.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:49:58 GMT</pubDate>
     </item>
     <item>
       <title>«الكوليرا» لنازك الملائكة: اللحظة التي كسرت فيها أنّة واحدة رتابة البيت الشعري</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-07-nazik-al-kulira</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-07-nazik-al-kulira</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-07-nazik-al-kulira</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-07-nazik-al-kulira</guid>
       <description>دراسة نقدية وتاريخية لنص «الكوليرا» الذي دشّن عام 1947 منعطفاً عروضياً حاسماً في تاريخ الشعر العربي الحديث.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:49:46 GMT</pubDate>
     </item>
     <item>
       <title>«الأرملة المرضعة» لمعروف الرصافي: النص الكامل وقراءة في الواقعية الاجتماعية المبكرة</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-11-rusafi-al-armala-al-murdia</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-11-rusafi-al-armala-al-murdia</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-11-rusafi-al-armala-al-murdia</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-11-rusafi-al-armala-al-murdia</guid>
       <description>إحدى أشهر القصائد الإنسانية في الشعر العربي الحديث تُقدَّم ضمن الملك العام مع قراءة أدبية وتاريخية لبنائها القصصي وموسيقاها على بحر البسيط.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:49:28 GMT</pubDate>
     </item>
     <item>
       <title>«يا قوم لا تتكلموا» لمعروف الرصافي: النص الكامل وهجاء الصمت السياسي بسخرية مُرّة</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-12-rusafi-ya-qawm-la-tatakallamu</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-12-rusafi-ya-qawm-la-tatakallamu</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-12-rusafi-ya-qawm-la-tatakallamu</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-12-rusafi-ya-qawm-la-tatakallamu</guid>
       <description>واحدة من أجرأ قصائد السخرية السياسية في الشعر العربي الحديث تُقدَّم كاملةً في الملك العام مع تحليل لبنية الأمر المقلوب فيها.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:49:14 GMT</pubDate>
     </item>
     <item>
       <title>«تلولحي» لعريان السيد خلف: الجرح الذي يطيب ولا ينمحي في القصيدة الشعبية العراقية</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-13-aryan-talawluhi</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-13-aryan-talawluhi</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-13-aryan-talawluhi</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-13-aryan-talawluhi</guid>
       <description>قراءة أدبية في قصيدة «تلولحي» التي صاغت فيها العامية العراقية الجنوبية صورةً نادرة للأمل المعلّق والذاكرة المقاوِمة للمحو.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:49:04 GMT</pubDate>
     </item>
     <item>
       <title>«القيامة» لعريان السيد خلف: سوريالية الدمار والخوف في أخطر مراثي الذاكرة العراقية</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-14-aryan-al-qiyama</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-14-aryan-al-qiyama</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-14-aryan-al-qiyama</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-14-aryan-al-qiyama</guid>
       <description>كيف بنى عريان السيد خلف في قصيدة «القيامة» لوحةً كابوسية للحرب والخراب، تتحوّل فيها الجدران إلى مناخل والأبواب إلى صرخات بلا صدى؟</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:46:39 GMT</pubDate>
     </item>
     <item>
       <title>«خفقة الطين» لبلند الحيدري: إرهاصة القلق الوجودي على أعتاب الشعر الحر</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-16-buland-khafqat-al-tin</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-16-buland-khafqat-al-tin</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-16-buland-khafqat-al-tin</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-16-buland-khafqat-al-tin</guid>
       <description>قراءة نقدية في القصيدة التي حملت عنوان أول ديوان لبلند الحيدري عام 1946، قبل أن ينضج تيار الشعر الحر في بغداد بأشهر.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:45:23 GMT</pubDate>
     </item>
     <item>
       <title>«بطاقة هوية» لمحمود درويش: مواجهة البيروقراطية بصلابة «سجّل أنا عربي»</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-18-darwish-bitaqat-huwiyya</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-18-darwish-bitaqat-huwiyya</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-18-darwish-bitaqat-huwiyya</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-18-darwish-bitaqat-huwiyya</guid>
       <description>قراءة أدبية وسياسية في قصيدة «بطاقة هوية» التي قلبت طاولة التحقيق الإداري إلى لحظة إثبات كوني للهوية الفلسطينية.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:45:14 GMT</pubDate>
     </item>
     <item>
       <title>«ما مرتاح» لكاظم إسماعيل الكاطع: تشريح القلق اليومي حين تتمرّد الدموع على الكبرياء</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-15-katea-ma-murtah</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-15-katea-ma-murtah</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-15-katea-ma-murtah</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-15-katea-ma-murtah</guid>
       <description>قراءة نقدية في واحدة من أعمق قصائد الاعتراف النفسي في الشعر الشعبي العراقي، حيث يُقال الخذلان بأبسط عبارة يومية: «ما مرتاح».</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:45:03 GMT</pubDate>
     </item>
     <item>
       <title>«لو أنبأني العرّاف» للميعة عباس عمارة: حين يسبق الحدسُ الشعري خوفَ الفقدان</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-17-lamia-law-anbaani-al-arraf</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-17-lamia-law-anbaani-al-arraf</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-17-lamia-law-anbaani-al-arraf</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-17-lamia-law-anbaani-al-arraf</guid>
       <description>قراءة في واحدة من أعذب قصائد الحب الحديثة في الشعر العراقي، حيث تتقاطع نبوءة العرّاف مع قلق الأنثى الشاعرة وصمت الصلاة.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:43:51 GMT</pubDate>
     </item>
     <item>
       <title>«على هذه الأرض ما يستحق الحياة» لمحمود درويش: جمالية البقاء والتفاصيل اليومية</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-19-darwish-ala-hathihi-al-ard</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-19-darwish-ala-hathihi-al-ard</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-19-darwish-ala-hathihi-al-ard</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-19-darwish-ala-hathihi-al-ard</guid>
       <description>من نبرة الصدام العالية في الستينيات إلى حفاوة الضوء والخبز والناي في الثمانينيات: قراءة في قصيدة الأمل الصبور لمحمود درويش.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:42:47 GMT</pubDate>
     </item>
     <item>
       <title>«هوامش على دفتر النكسة» لنزار قباني: لحظة النقد الذاتي الصادم بعد حزيران 1967</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-20-nizar-hawamish-al-naksa</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-20-nizar-hawamish-al-naksa</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-20-nizar-hawamish-al-naksa</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-20-nizar-hawamish-al-naksa</guid>
       <description>قراءة تاريخية وأدبية في القصيدة التي نقلت نزار قباني من شاعر الغزل الدمشقي إلى أحد أشدّ منتقدي اللغة الرسمية والوهم العربي.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:36:22 GMT</pubDate>
     </item>
     <item>
       <title>«القدس عروس عروبتكم» ضمن «وتريات ليلية»: تشريح الخطاب الاحتجاجي عند مظفر النواب</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-04-nawab-watariyyat-layliyya-al-quds</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-04-nawab-watariyyat-layliyya-al-quds</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-04-nawab-watariyyat-layliyya-al-quds</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-04-nawab-watariyyat-layliyya-al-quds</guid>
       <description>توضيح توثيقي وقراءة نقدية لمقطع «القدس عروس عروبتكم»، الذي يظنّه كثيرون قصيدة مستقلة بينما هو مفصل مركزي داخل مطوّلة «وتريات ليلية».</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:33:07 GMT</pubDate>
     </item>
     <item>
       <title>«مزمور» في «أغاني مهيار الدمشقي» لأدونيس: ولادة القناع الشعري وقصيدة النثر</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-21-adonis-mizmur-mihyar</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-21-adonis-mizmur-mihyar</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-21-adonis-mizmur-mihyar</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-21-adonis-mizmur-mihyar</guid>
       <description>قراءة نقدية في النص الاستهلالي «مزمور» الذي أسّس فيه أدونيس شخصية «مهيار» بوصفها قناعاً رمزياً للتمرد وتجديد اللغة العربية.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:32:55 GMT</pubDate>
     </item>
     <item>
       <title>«منتصب القامة أمشي» لسميح القاسم: كيف صارت ثنائية الزيتون والنعش نشيداً للكرامة؟</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-22-samih-muntasib-al-qama</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-22-samih-muntasib-al-qama</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-22-samih-muntasib-al-qama</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-22-samih-muntasib-al-qama</guid>
       <description>قراءة ثقافية وأدبية في قصيدة «منتصب القامة أمشي» ورحلتها من صفحات «دخان البراكين» عام 1968 إلى الذاكرة الغنائية العربية.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:32:20 GMT</pubDate>
     </item>
     <item>
       <title>«أرفض المسافة» لبدر بن عبد المحسن: هندسة الكلمة حين يتحوّل الشعر النبطي إلى لوحة حديثة</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-23-badr-arfud-al-masafa</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-23-badr-arfud-al-masafa</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-23-badr-arfud-al-masafa</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-23-badr-arfud-al-masafa</guid>
       <description>قراءة فنية في قصيدة «أرفض المسافة»، التي تُجسّد قدرة بدر بن عبد المحسن على إدخال الصورة الحديثة والزمن النفسي إلى القصيدة النبطية.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:31:32 GMT</pubDate>
     </item>
     <item>
       <title>«عباس وراء المتراس» لأحمد مطر: كاريكاتور لغوي يفضح الاستعداد المؤجّل</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-24-matar-abbas-wara-al-mitras</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-24-matar-abbas-wara-al-mitras</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-24-matar-abbas-wara-al-mitras</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-24-matar-abbas-wara-al-mitras</guid>
       <description>قراءة نقدية في واحدة من أشهر «لافتات» أحمد مطر، حيث يصنع التكرار الساخر تمثالاً كوميدياً مُرّاً للبطولة الوهمية.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:30:35 GMT</pubDate>
     </item>
     <item>
       <title>لافتة «الجثة» لأحمد مطر: بلاغة الومضة الشعرية عندما يصبح الاسمُ الوحيد هو «كرامة»</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-pc01-25-matar-al-juththa</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-pc01-25-matar-al-juththa</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-pc01-25-matar-al-juththa</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-pc01-25-matar-al-juththa</guid>
       <description>قراءة نقدية في آلية المفاجأة الختامية في «اللافتات» القصيرة لأحمد مطر، عبر مثال «الجثة» التي تُقرأ دفعةً واحدة كطلقِ ضوء.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 21:29:17 GMT</pubDate>
     </item>
     <item>
       <title>يوسف سلمان يوسف (فهد): المهندس السريّ الذي حوّل الفكرة إلى تنظيم في العراق الملكي</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b03-20-yusuf-salman-fahd</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b03-20-yusuf-salman-fahd</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b03-20-yusuf-salman-fahd</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b03-20-yusuf-salman-fahd</guid>
       <description>قراءة تاريخية متوازنة في سيرة مؤسس الحزب الشيوعي العراقي وأول سكرتير عام له: بين صرامة العمل السري وتأسيس الصحافة العمالية وتحوّلات الإعدام الذي لم يُنهِ الأثر.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:55 GMT</pubDate>
     </item>
     <item>
       <title>الرسالة التي لا تصل: شعرية البريد المفقود والخطوط اليدوية في السرد العالمي والعربي</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b02-19-poetics-of-lost-letters</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b02-19-poetics-of-lost-letters</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b02-19-poetics-of-lost-letters</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b02-19-poetics-of-lost-letters</guid>
       <description>في تاريخ الرواية الرسائلية والمراسلات الأدبية الحقيقية، لم يكن التأخير مجرّد عيبٍ في النقل، بل المساحة الصامتة التي يُعاد فيها تخيّل الآخر وترميم اللغة.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:49 GMT</pubDate>
     </item>
     <item>
       <title>ضدّ ثقافة الخلاصات الجاهزة: في الدفاع عن حقّ القارئ في التردد</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b01-06-against-instant-summaries</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b01-06-against-instant-summaries</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b01-06-against-instant-summaries</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b01-06-against-instant-summaries</guid>
       <description>صناعة التلخيص السريع تروّج وهماً لطيفاً بأن كل فكرة يمكن عصرها في ثلاث نقاط؛ غير أن ما يتبخّر في العصر هو بالضبط الجزء الذي يعلّمنا كيف نفكّر.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:43 GMT</pubDate>
     </item>
     <item>
       <title>مظفر النواب: شاعر القصيدة المهرَّبة وتحولات الصوت بين «الريل وحمد» ووجع المنفى</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b03-21-muzaffar-al-nawab</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b03-21-muzaffar-al-nawab</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b03-21-muzaffar-al-nawab</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b03-21-muzaffar-al-nawab</guid>
       <description>قراءة نقدية وتاريخية في تجربة مظفر النواب (1934–2022): من جماليات اللهجة الجنوبية والمشهد الدرامي في «الريل وحمد» إلى جدل الشعر السياسي وصرامة المنفى.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:38 GMT</pubDate>
     </item>
     <item>
       <title>الوقت بوصفه جغرافيا لا ساعة: بين استعادة الملل وتضخّم اللحظة المستعجَلة</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b02-18-time-as-geography</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b02-18-time-as-geography</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b02-18-time-as-geography</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b02-18-time-as-geography</guid>
       <description>نفكّر في الوقت كخطٍّ مستقيم تقسمه العقارب إلى وحدات متساوية، غير أن التجربة المعيشة تفضح هذا الوهم: ثمة أوقات ضيقة لا تُسكن، وأخرى فسيحة تعيش في الجسد طويلاً.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:31 GMT</pubDate>
     </item>
     <item>
       <title>الطبقة الأولى من المدينة: ما الذي ترويه ألواح الطين عن القوانين اليومية قبل الملوك الكبار؟</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b02-17-everyday-clay-tablets</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b02-17-everyday-clay-tablets</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b02-17-everyday-clay-tablets</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b02-17-everyday-clay-tablets</guid>
       <description>عندما نفتح تاريخ بلاد الرافدين نميل إلى النظر نحو المعابد والجيوش والملوك؛ لكن مئات الآلاف من الألواح الطينية المحفوظة في أرشيفات العالم تُخبرنا بحكاية أشد قرباً: حكاية دَيْنٍ متأخر، وحصة شعير، ورسالة عتاب من تاجرٍ إلى شريكه.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:26 GMT</pubDate>
     </item>
     <item>
       <title>أزمة التحقق من المصادر في الصحافة الرقمية: تشخيص الأنماط وآليات التصحيح</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b01-16-verification-crisis-digital-journalism</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b01-16-verification-crisis-digital-journalism</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b01-16-verification-crisis-digital-journalism</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b01-16-verification-crisis-digital-journalism</guid>
       <description>لم تعد الأخطاء الإعلامية تنتج فقط من التضليل المتعمّد؛ كثير منها يولد من سلاسل نقلٍ دائرية تعيد تدوير معلومة غير مدققة حتى تبدو كأنها حقيقة راسخة.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:22 GMT</pubDate>
     </item>
     <item>
       <title>الانتباه بوصفه مورداً بيئياً: كلفة الإلهاء الرقمي على الخيال الجمعي</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b01-15-attention-as-civic-commons</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b01-15-attention-as-civic-commons</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b01-15-attention-as-civic-commons</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b01-15-attention-as-civic-commons</guid>
       <description>التركيز ليس مسألة انضباط فردي فقط؛ إنه مورد محدود تتنافس عليه صناعة رقمية ضخمة، وتستدعي حمايته نظرةً تشبه ما نفعله مع الهواء النظيف والماء.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:18 GMT</pubDate>
     </item>
     <item>
       <title>ملف خاص: مستقبل القراءة العربية بين المكتبة الورقية والمنصات الرقمية</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b01-14-dossier-future-of-arabic-reading</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b01-14-dossier-future-of-arabic-reading</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b01-14-dossier-future-of-arabic-reading</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b01-14-dossier-future-of-arabic-reading</guid>
       <description>بين إحصاءات مثيرة للجدل عن معدّلات القراءة العربية وبين الازدحام اللافت لمعارض الكتب الكبرى، يبدو المشهد القرائي أشدّ تعقيداً ممّا توحي به الصور النمطية.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:13 GMT</pubDate>
     </item>
     <item>
       <title>الخيانة الضرورية: حين لا تكفي الأمانة الحرفية لنقل نبرة النص</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b01-13-necessary-betrayal-in-translation</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b01-13-necessary-betrayal-in-translation</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b01-13-necessary-betrayal-in-translation</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b01-13-necessary-betrayal-in-translation</guid>
       <description>يفترض القارئ غير المتخصص أن الترجمة المتميزة هي التي تشعرك كأن النص كُتب بلغتك أصلاً؛ لكن ماذا نفقد حين نمحو كل أثرٍ لغوي لغرابة المصدر؟</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:09 GMT</pubDate>
     </item>
     <item>
       <title>إعادة قراءة «لمحات اجتماعية من تاريخ العراق الحديث» لعلي الوردي</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b01-12-re-reading-ali-al-wardi</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b01-12-re-reading-ali-al-wardi</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b01-12-re-reading-ali-al-wardi</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b01-12-re-reading-ali-al-wardi</guid>
       <description>بعد أكثر من نصف قرن على صدور أجزائه، يبقى مشروع علي الوردي مفتاحاً لفهم الاحتكاك الاجتماعي العراقي، لكن قراءته بوصفه نصاً مقدساً تسيء إلى روحه النقدية.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:06:04 GMT</pubDate>
     </item>
     <item>
       <title>فنّ السؤال المربك: متى يتحوّل الحوار الثقافي إلى معرفة لا إلى مجاملة؟</title>
-      <link>https://almasaaha.pages.dev/article/almasaha-b01-11-art-of-the-discomforting-question</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/article/almasaha-b01-11-art-of-the-discomforting-question</guid>
+      <link>https://almasaha.pages.dev/article/almasaha-b01-11-art-of-the-discomforting-question</link>
+      <guid isPermaLink="true">https://almasaha.pages.dev/article/almasaha-b01-11-art-of-the-discomforting-question</guid>
       <description>نقرأ عشرات الحوارات الثقافية سنوياً، لكن قليل منها فقط يغيّر رأياً أو يفتح فكرة؛ السبب غالباً أن السؤال كُتب سلفاً ليتوافق مع الإجابة.</description>
       <category>مقالات</category>
       <pubDate>Mon, 28 Dec 2026 20:05:59 GMT</pubDate>
     </item>
-    <item>
-      <title>وتريات ليلية</title>
-      <link>https://almasaaha.pages.dev/audio/%D9%88%D8%AA%D8%B1%D9%8A%D8%A7%D8%AA-%D9%84%D9%8A%D9%84%D9%8A%D8%A9</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/audio/%D9%88%D8%AA%D8%B1%D9%8A%D8%A7%D8%AA-%D9%84%D9%8A%D9%84%D9%8A%D8%A9</guid>
-      <description></description>
-      <category>الأغاني والشعر الصوتي</category>
-      <pubDate>Mon, 28 Dec 2026 08:42:00 GMT</pubDate>
-    </item>
-    <item>
-      <title>ضيعنا الحب⁩</title>
-      <link>https://almasaaha.pages.dev/audio/%D9%87%D9%8A%D8%AB%D9%85-%D9%8A%D9%88%D8%B3%D9%81-%D9%88-%D9%85%D9%87%D9%86%D8%AF-%D9%85%D8%AD%D8%B3%D9%86-%D8%B6%D9%8A%D8%B9%D9%86%D8%A7-%D8%A7%D9%84%D8%AD%D8%A8</link>
-      <guid isPermaLink="true">https://almasaaha.pages.dev/audio/%D9%87%D9%8A%D8%AB%D9%85-%D9%8A%D9%88%D8%B3%D9%81-%D9%88-%D9%85%D9%87%D9%86%D8%AF-%D9%85%D8%AD%D8%B3%D9%86-%D8%B6%D9%8A%D8%B9%D9%86%D8%A7-%D8%A7%D9%84%D8%AD%D8%A8</guid>
-      <description>ضيعنا الحب - هيثم يوسف و مهند محسن • حبيبي ضيعنا الحب من ايدينا حتى الحب ظل يبجي علينا</description>
-      <category>الأغاني والشعر الصوتي</category>
-      <pubDate>Mon, 28 Dec 2026 05:50:00 GMT</pubDate>
-    </item>
+    
+    
   </channel>
 </rss>

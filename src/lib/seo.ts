@@ -101,6 +101,39 @@ export function cleanMetaText(text?: string | null, maxLength = 160): string {
   return `${(lastSpace > 80 ? sliced.slice(0, lastSpace) : sliced).trim()}…`;
 }
 
+/**
+ * Generates clean Arabic SEO keywords (with diacritic/hamza-normalized variants
+ * strictly for meta keywords & search discovery — never altering displayed literary text).
+ */
+export function buildArabicSeoKeywords(terms: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (value: string) => {
+    const clean = value.replace(/\s+/g, ' ').trim();
+    if (clean.length < 2 || clean.length > 80) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  for (const raw of terms) {
+    if (!raw) continue;
+    const trimmed = String(raw).trim();
+    if (!trimmed) continue;
+    add(trimmed);
+    const stripped = trimmed
+      .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+      .replace(/\u0640/g, '');
+    if (stripped !== trimmed) add(stripped);
+    const normalizedHamza = stripped
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ة\b/g, 'ه')
+      .replace(/ى\b/g, 'ي');
+    if (normalizedHamza !== stripped && normalizedHamza.length >= 3) add(normalizedHamza);
+  }
+  return out.slice(0, 20);
+}
+
 export function normalizePageTitle(title: string): string {
   const trimmed = title.trim();
   if (!trimmed) return `${SITE_NAME_FULL} — مجلة ثقافية فكرية معاصرة`;
@@ -207,6 +240,7 @@ export function applyPageSeo(options: PageSeoOptions): void {
 
   upsertMeta('property', 'og:type', ogType);
   upsertMeta('property', 'og:locale', 'ar_IQ');
+  upsertMeta('property', 'og:locale:alternate', 'ar_AR');
   upsertMeta('property', 'og:site_name', SITE_NAME_AR);
   upsertMeta('property', 'og:title', fullTitle);
   upsertMeta('property', 'og:description', desc);
@@ -440,9 +474,12 @@ export function buildCollectionSchema(
 export function buildArticleSchema(article: Article): Array<Record<string, unknown>> {
   const url = buildCanonicalUrl(`/article/${article.slug}`);
   const isPoem = article.kind === 'poem';
+  const isNews = article.category?.slug === 'news';
   const isIraqiPoem = isPoem && isIraqiPopularPoem(article);
   const schemaType = isPoem
     ? 'CreativeWork'
+    : isNews
+    ? 'NewsArticle'
     : article.kind === 'investigation' || article.kind === 'dossier'
     ? 'Article'
     : 'BlogPosting';
@@ -678,4 +715,159 @@ export function buildAudioWorkSchema(work: {
     ]),
   ];
 }
+
+export function buildPoetSchema(poet: {
+  slug: string;
+  full_name: string;
+  english_name?: string | null;
+  country?: string | null;
+  era?: string | null;
+  poetic_school?: string | null;
+  short_bio?: string | null;
+  literary_biography?: string | null;
+  avatar_url?: string | null;
+  updated_at?: string | null;
+}): Array<Record<string, unknown>> {
+  const url = buildCanonicalUrl(`/poet/${poet.slug}`);
+  const desc =
+    cleanMetaText(poet.short_bio || poet.literary_biography, 200) ||
+    `السيرة الأدبية والدواوين والقصائد للشاعر ${poet.full_name} في موسوعة الشعراء بمجلة المساحة.`;
+  const avatarUrl = resolveAbsoluteImageUrl(poet.avatar_url);
+  const person: Record<string, unknown> = {
+    '@type': 'Person',
+    '@id': `${url}#person`,
+    name: poet.full_name,
+    url,
+    jobTitle: 'شاعر',
+    description: desc,
+  };
+  if (poet.english_name) person.alternateName = poet.english_name;
+  if (avatarUrl) person.image = avatarUrl;
+  if (poet.country) person.nationality = { '@type': 'Country', name: poet.country };
+  const knows = [poet.era, poet.poetic_school, 'الشعر العربي'].filter(Boolean);
+  if (knows.length > 0) person.knowsAbout = knows;
+
+  const profilePage: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'ProfilePage',
+    '@id': url,
+    url,
+    name: `${poet.full_name} — موسوعة الشعراء | ${SITE_NAME_AR}`,
+    description: desc,
+    inLanguage: 'ar',
+    isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
+    mainEntity: person,
+  };
+  if (poet.updated_at) profilePage.dateModified = poet.updated_at;
+
+  return [
+    profilePage,
+    buildBreadcrumbSchema([
+      { name: 'الرئيسية', path: '/' },
+      { name: 'موسوعة الشعراء', path: '/poets' },
+      { name: poet.full_name, path: `/poet/${poet.slug}` },
+    ]),
+  ];
+}
+
+export function buildFigureSchema(figure: {
+  slug: string;
+  full_name: string;
+  english_name?: string | null;
+  primary_role?: string | null;
+  nationality?: string | null;
+  short_bio?: string | null;
+  biography?: string | null;
+  avatar_url?: string | null;
+  updated_at?: string | null;
+}): Array<Record<string, unknown>> {
+  const url = buildCanonicalUrl(`/figure/${figure.slug}`);
+  const desc =
+    cleanMetaText(figure.short_bio || figure.biography, 200) ||
+    `الملف الموسوعي والسيرة الذاتية والأعمال لـ ${figure.full_name} في مجلة المساحة.`;
+  const avatarUrl = resolveAbsoluteImageUrl(figure.avatar_url);
+  const person: Record<string, unknown> = {
+    '@type': 'Person',
+    '@id': `${url}#person`,
+    name: figure.full_name,
+    url,
+    description: desc,
+  };
+  if (figure.english_name) person.alternateName = figure.english_name;
+  if (figure.primary_role) person.jobTitle = figure.primary_role;
+  if (avatarUrl) person.image = avatarUrl;
+  if (figure.nationality) person.nationality = { '@type': 'Country', name: figure.nationality };
+
+  const profilePage: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'ProfilePage',
+    '@id': url,
+    url,
+    name: `${figure.full_name} — موسوعة الشخصيات | ${SITE_NAME_AR}`,
+    description: desc,
+    inLanguage: 'ar',
+    isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
+    mainEntity: person,
+  };
+  if (figure.updated_at) profilePage.dateModified = figure.updated_at;
+
+  return [
+    profilePage,
+    buildBreadcrumbSchema([
+      { name: 'الرئيسية', path: '/' },
+      { name: 'موسوعة الشخصيات', path: '/figures' },
+      { name: figure.full_name, path: `/figure/${figure.slug}` },
+    ]),
+  ];
+}
+
+export function buildWorkSchema(
+  work: {
+    id: string;
+    title: string;
+    short_description?: string | null;
+    work_type?: string | null;
+    release_year?: string | number | null;
+  },
+  owner: { slug?: string | null; full_name?: string | null } | null,
+  ownerType: 'poet' | 'figure'
+): Array<Record<string, unknown>> {
+  const isPoet = ownerType === 'poet';
+  const path = isPoet ? `/poets/work/${work.id}` : `/figures/work/${work.id}`;
+  const url = buildCanonicalUrl(path);
+  const schema: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'CreativeWork',
+    '@id': url,
+    name: work.title,
+    description:
+      cleanMetaText(work.short_description, 200) ||
+      `بطاقة عمل «${work.title}» ضمن ${isPoet ? 'موسوعة الشعراء' : 'موسوعة الشخصيات'} في ${SITE_NAME_AR}.`,
+    url,
+    inLanguage: 'ar',
+    isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
+    publisher: PUBLISHER_REF,
+  };
+  if (work.work_type) schema.genre = work.work_type;
+  if (work.release_year) schema.datePublished = String(work.release_year);
+  if (owner?.full_name) {
+    schema.author = {
+      '@type': 'Person',
+      name: owner.full_name,
+      ...(owner.slug ? { url: buildCanonicalUrl(`/${isPoet ? 'poet' : 'figure'}/${owner.slug}`) } : {}),
+    };
+  }
+  return [
+    schema,
+    buildBreadcrumbSchema([
+      { name: 'الرئيسية', path: '/' },
+      { name: isPoet ? 'موسوعة الشعراء' : 'موسوعة الشخصيات', path: isPoet ? '/poets' : '/figures' },
+      ...(owner?.full_name && owner.slug
+        ? [{ name: owner.full_name, path: `/${isPoet ? 'poet' : 'figure'}/${owner.slug}` }]
+        : []),
+      { name: work.title, path },
+    ]),
+  ];
+}
+
 

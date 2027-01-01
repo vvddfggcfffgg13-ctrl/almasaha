@@ -4,7 +4,7 @@ import { ArrowRight, Calendar, Feather, Loader2 } from 'lucide-react';
 import { fetchPublicPoetDetail, type PublishedPoemItem } from '../services/poetsService';
 import type { PoetRecord } from '../lib/poetsConfig';
 import { getWorkTypeLabel } from '../lib/encyclopediaConfig';
-import { applyPageSeo } from '../lib/seo';
+import { applyPageSeo, buildArabicSeoKeywords, buildPoetSchema } from '../lib/seo';
 import { formatArabicDate } from '../lib/utils';
 import { EmptyState } from '../components/ui/EmptyState';
 
@@ -45,7 +45,20 @@ export function PoetProfilePage() {
           title: `${res.poet.full_name} — موسوعة الشعراء | المساحة`,
           description: res.poet.short_bio || `السيرة الأدبية والدواوين والقصائد للشاعر ${res.poet.full_name}.`,
           path: `/poet/${res.poet.slug}`,
+          type: 'profile',
           image: res.poet.avatar_url,
+          keywords: buildArabicSeoKeywords([
+            res.poet.full_name,
+            res.poet.english_name,
+            res.poet.era,
+            res.poet.country,
+            res.poet.poetic_school,
+            'قصائد',
+            'ديوان',
+            'موسوعة الشعراء',
+          ]),
+          modifiedTime: res.poet.updated_at,
+          jsonLd: buildPoetSchema(res.poet),
         });
       })
       .catch((err) => {
