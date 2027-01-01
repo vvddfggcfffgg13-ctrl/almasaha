@@ -1,4 +1,4 @@
-import { formatPoemMetaSubtitle } from '../../lib/poetryConfig';
+import { formatPoemMetaSubtitle, normalizePoetrySpecialty } from '../../lib/poetryConfig';
 import { fetchAdminArticles, saveArticle } from '../../services/adminService';
 import type { Article, Category } from '../../types/database';
 import { POETRY_BATCH_01 } from './poetryBatch01';
@@ -69,7 +69,9 @@ export function buildPoemSubtitle(seed: PoemLibrarySeed): string {
     rhyme: seed.rhyme,
     rawi: seed.rawi,
     theme: seed.theme,
-    specialty: seed.specialty,
+    specialty:
+      normalizePoetrySpecialty(seed.specialty) ??
+      (seed.category_slug === 'iraqi-popular-poetry' ? 'الشعر الشعبي العراقي' : 'الشعر الفصيح'),
     extraNote: extraParts.join(' · '),
   });
 }

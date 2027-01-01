@@ -91,6 +91,7 @@ export interface NormalizedBotPoem {
   fromKnowledge: boolean;
   warning: string;
   extraMeta: Record<string, string>;
+  figureRef?: { id?: string; slug?: string; name?: string } | null;
   fingerprint: string;
   path: string;
 }
@@ -253,6 +254,13 @@ const KNOWN_POEM_KEYS = new Set([
   'purpose',
   'theme',
   'diwan',
+  'figure',
+  'figure_id',
+  'figureId',
+  'figure_slug',
+  'figureSlug',
+  'figure_name',
+  'figureName',
   'diwan_or_source',
   'source',
   'source_name',
@@ -972,6 +980,32 @@ export async function parseAndValidateBotPayload(
       }
       if (fingerprint) seenInPoet.add(dupKey);
 
+      const figNested =
+        pm.figure && typeof pm.figure === 'object' && !Array.isArray(pm.figure)
+          ? (pm.figure as Record<string, unknown>)
+          : obj.figure && typeof obj.figure === 'object' && !Array.isArray(obj.figure)
+            ? (obj.figure as Record<string, unknown>)
+            : null;
+      const figId = asStr(pm.figure_id || pm.figureId || obj.figure_id || obj.figureId || figNested?.id);
+      const figSlug = asStr(pm.figure_slug || pm.figureSlug || obj.figure_slug || obj.figureSlug || figNested?.slug);
+      const figName = asStr(
+        pm.figure_name ||
+          pm.figureName ||
+          obj.figure_name ||
+          obj.figureName ||
+          figNested?.full_name ||
+          figNested?.name ||
+          (typeof pm.figure === 'string' ? pm.figure : typeof obj.figure === 'string' ? obj.figure : '')
+      );
+      const figureRef =
+        figId || figSlug || figName
+          ? {
+              ...(figId ? { id: figId } : {}),
+              ...(figSlug ? { slug: figSlug } : {}),
+              ...(figName ? { name: figName } : {}),
+            }
+          : null;
+
       poems.push({
         externalId: rawPmId || pmSlug,
         slug: pmSlug,
@@ -995,6 +1029,7 @@ export async function parseAndValidateBotPayload(
         fromKnowledge,
         warning: poemWarning,
         extraMeta,
+        figureRef,
         fingerprint,
         path: pmPath,
       });

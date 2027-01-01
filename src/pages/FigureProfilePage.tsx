@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, BookOpen, Calendar, Loader2, UserRound } from 'lucide-react';
+import { ArrowRight, BookOpen, Calendar, ExternalLink, Feather, Loader2, UserRound } from 'lucide-react';
 import {
   fetchPublicFigureBySlug,
   type LinkedFigureArticle,
+  type LinkedFigurePoem,
   type PublicPublishedWork,
 } from '../services/encyclopediaService';
 import { getWorkTypeLabel } from '../lib/encyclopediaConfig';
 import { getFigureScopeLabel, type FigureRecord } from '../lib/figuresConfig';
+import { isIraqiPopularPoem } from '../lib/poetryConfig';
 import {
   getDisciplineProfileConfig,
   getMainCategoryDef,
@@ -17,11 +19,24 @@ import { applyPageSeo, buildArabicSeoKeywords, buildFigureSchema } from '../lib/
 import { formatArabicDate } from '../lib/utils';
 import { EmptyState } from '../components/ui/EmptyState';
 
-type TabKey = 'overview' | 'bio' | 'works' | 'positions' | 'achievements' | 'timeline' | 'articles';
+type TabKey = 'overview' | 'bio' | 'poems' | 'works' | 'positions' | 'achievements' | 'timeline' | 'articles';
+
+function safeExternalUrl(raw?: string | null): string | null {
+  const value = (raw ?? '').trim();
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.href;
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 const TAB_LABELS: Record<TabKey, string> = {
   overview: 'نظرة عامة',
   bio: 'السيرة والمسيرة',
+  poems: 'الأعمال الشعرية',
   works: 'الأعمال والمؤلفات',
   positions: 'المناصب والمسؤوليات',
   achievements: 'الإنجازات والجوائز',
@@ -33,6 +48,7 @@ export function FigureProfilePage() {
   const { slug } = useParams();
   const [figure, setFigure] = useState<FigureRecord | null>(null);
   const [articles, setArticles] = useState<LinkedFigureArticle[]>([]);
+  const [poems, setPoems] = useState<LinkedFigurePoem[]>([]);
   const [publishedWorks, setPublishedWorks] = useState<PublicPublishedWork[]>([]);
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [loading, setLoading] = useState(true);
@@ -53,6 +69,7 @@ export function FigureProfilePage() {
         }
         setFigure(res.figure);
         setArticles(res.articles);
+        setPoems(res.poems || []);
         setPublishedWorks(res.publishedWorks || []);
         applyPageSeo({
           title: `${res.figure.full_name} — موسوعة الشخصيات | المساحة`,
@@ -95,11 +112,12 @@ export function FigureProfilePage() {
     figure?.achievements?.length || figure?.awards?.length || figure?.ideas_theories?.length || figure?.notable_events?.length
   );
   const hasTimeline = Boolean(figure?.timeline?.length || figure?.milestones?.length);
+  const hasPoems = poems.length > 0;
   const hasArticles = articles.length > 0;
 
   const availableTabs = useMemo<TabKey[]>(() => {
     if (!figure) return ['overview'];
-    return layout.tabsOrder.filter((t) => {
+    const base = layout.tabsOrder.filter((t) => {
       if (t === 'overview') return true;
       if (t === 'bio') return hasBio;
       if (t === 'works') return hasWorks;
@@ -108,8 +126,13 @@ export function FigureProfilePage() {
       if (t === 'timeline') return hasTimeline;
       if (t === 'articles') return hasArticles;
       return false;
-    });
-  }, [figure, layout, hasBio, hasWorks, hasPositions, hasAchievements, hasTimeline, hasArticles]);
+    }) as TabKey[];
+    if (hasPoems) {
+      const insertAt = Math.min(2, base.length);
+      return [...base.slice(0, insertAt), 'poems', ...base.slice(insertAt)];
+    }
+    return base;
+  }, [figure, layout, hasBio, hasWorks, hasPositions, hasAchievements, hasTimeline, hasPoems, hasArticles]);
 
   if (loading) {
     return (
@@ -243,7 +266,157 @@ export function FigureProfilePage() {
               </p>
             </section>
           )}
+          {hasPoems && (
+            <section className="border-t border-[var(--border-hairline)] pt-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2">
+                  <Feather className="w-5 h-5 text-accent" />
+                  <span>الأعمال الشعرية ({poems.length})</span>
+                </h2>
+                {poems.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('poems')}
+                    className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+                  >
+                    عرض الكل
+                  </button>
+                )}
+              </div>
+              <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
+                {poems.slice(0, 4).map((poem) => {
+                  const isIraqi =
+                    isIraqiPopularPoem({
+                      kind: 'poem',
+                      poetry_type: poem.poetry_type,
+                    }) ||
+                    (!poem.poetry_type &&
+                      Boolean(poem.subtitle?.includes('الشعر الشعبي') || poem.subtitle?.includes('شعبي عراقي')));
+                  const sourceHref = safeExternalUrl(poem.internal_source_url);
+                  return (
+                    <div key={poem.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <Link
+                          to={`/article/${encodeURIComponent(poem.slug)}`}
+                          className="font-display text-base font-bold text-ink hover:text-accent transition-colors block"
+                        >
+                          {poem.title}
+                        </Link>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                          <span className="font-semibold text-accent">
+                            {isIraqi ? 'شعر شعبي عراقي' : 'شعر فصيح'}
+                          </span>
+                          {poem.published_at && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{formatArabicDate(poem.published_at)}</span>
+                            </>
+                          )}
+                          {sourceHref && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <a
+                                href={sourceHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-ink-secondary hover:text-accent hover:underline"
+                              >
+                                <span>{poem.source_name || 'المصدر'}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <Link
+                        to={`/article/${encodeURIComponent(poem.slug)}`}
+                        className="text-xs font-semibold text-accent hover:underline shrink-0"
+                      >
+                        قراءة القصيدة
+                      </Link>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
+      )}
+
+      {/* POEMS */}
+      {activeTab === 'poems' && hasPoems && (
+        <section className="space-y-4">
+          <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2">
+            <Feather className="w-5 h-5 text-accent" />
+            <span>الأعمال الشعرية ({poems.length})</span>
+          </h2>
+          <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
+            {poems.map((poem) => {
+              const isIraqi =
+                isIraqiPopularPoem({
+                  kind: 'poem',
+                  poetry_type: poem.poetry_type,
+                }) ||
+                (!poem.poetry_type &&
+                  Boolean(poem.subtitle?.includes('الشعر الشعبي') || poem.subtitle?.includes('شعبي عراقي')));
+              const sourceHref = safeExternalUrl(poem.internal_source_url);
+              return (
+                <article key={poem.id} className="p-4 sm:p-5 hover:bg-surface-subtle/50 transition-colors space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <Link
+                        to={`/article/${encodeURIComponent(poem.slug)}`}
+                        className="font-display text-lg font-bold text-ink hover:text-accent transition-colors block"
+                      >
+                        {poem.title}
+                      </Link>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                        <span className="font-semibold text-accent">
+                          {isIraqi ? 'شعر شعبي عراقي' : 'شعر فصيح'}
+                        </span>
+                        {poem.published_at && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{formatArabicDate(poem.published_at)}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <Link
+                      to={`/article/${encodeURIComponent(poem.slug)}`}
+                      className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-accent-soft text-accent text-xs font-semibold hover:bg-accent hover:text-white transition-colors shrink-0"
+                    >
+                      قراءة النص كاملاً
+                    </Link>
+                  </div>
+                  {poem.excerpt && (
+                    <p className="text-sm text-ink-secondary whitespace-pre-line line-clamp-2 leading-relaxed">
+                      {poem.excerpt}
+                    </p>
+                  )}
+                  {(sourceHref || poem.source_name) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-ink-muted">
+                      <span>المصدر:</span>
+                      {sourceHref ? (
+                        <a
+                          href={sourceHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-accent hover:underline font-medium"
+                        >
+                          <span>{poem.source_name || poem.source_ref || sourceHref}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className="text-ink-secondary">{poem.source_name}</span>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* BIO */}

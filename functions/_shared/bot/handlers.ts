@@ -14,6 +14,7 @@
  */
 
 import { botJson, logBotAuditEvent, verifyBotRequest, type BotRuntimeEnv } from './auth.ts';
+import { normalizeForSearchComparison } from '../../../src/lib/poetsConfig.ts';
 import {
   buildBotPoemSubtitle,
   classifyPoemAgainstExisting,
@@ -159,6 +160,54 @@ async function fetchExistingPoems(env: BotRuntimeEnv): Promise<ExistingPoemRow[]
   if (!res.ok) return [];
   const rows = (await res.json()) as ExistingPoemRow[];
   return Array.isArray(rows) ? rows : [];
+}
+
+interface ExistingFigureRow {
+  id: string;
+  slug: string;
+  full_name: string;
+  normalized_name?: string;
+}
+
+async function fetchExistingFigures(env: BotRuntimeEnv): Promise<ExistingFigureRow[]> {
+  const cfg = getDbConfig(env);
+  if (!cfg) return [];
+  const res = await fetch(
+    `${cfg.url}/rest/v1/figures?select=id,slug,full_name,normalized_name&limit=2000`,
+    { method: 'GET', headers: dbHeaders(cfg) }
+  );
+  if (!res.ok) return [];
+  const rows = (await res.json()) as ExistingFigureRow[];
+  return Array.isArray(rows) ? rows : [];
+}
+
+function findExactBotFigure(
+  ref: { id?: string; slug?: string; name?: string } | null | undefined,
+  existingFigures: ExistingFigureRow[]
+): ExistingFigureRow | null {
+  if (!ref || !existingFigures.length) return null;
+  if (ref.id?.trim()) {
+    const byId = existingFigures.find((f) => f.id === ref.id!.trim());
+    if (byId) return byId;
+  }
+  if (ref.slug?.trim()) {
+    const wantSlug = ref.slug.trim().toLowerCase();
+    const bySlug = existingFigures.find((f) => f.slug.trim().toLowerCase() === wantSlug);
+    if (bySlug) return bySlug;
+  }
+  if (ref.name?.trim()) {
+    const wantNorm = normalizeForSearchComparison(ref.name);
+    if (wantNorm) {
+      const exact = existingFigures.filter((f) => {
+        const fNorm = f.normalized_name
+          ? normalizeForSearchComparison(f.normalized_name)
+          : normalizeForSearchComparison(f.full_name);
+        return fNorm === wantNorm;
+      });
+      if (exact.length === 1) return exact[0];
+    }
+  }
+  return null;
 }
 
 async function fetchCategoryIdBySlug(
@@ -495,6 +544,7 @@ async function insertOrUpdatePoem(params: {
   cfg: { url: string; apiKey: string; bearer: string };
   poet: NormalizedBotPoet;
   poetId: string | null;
+  figureId?: string | null;
   poem: NormalizedBotPoem;
   disposition: BotRecordDisposition;
   matched: ExistingPoemRow | null;
@@ -507,6 +557,7 @@ async function insertOrUpdatePoem(params: {
     cfg,
     poet,
     poetId,
+    figureId = null,
     poem,
     disposition,
     matched,
@@ -546,7 +597,8 @@ async function insertOrUpdatePoem(params: {
       poem_purpose: poem.purpose || null,
       source_name: poem.sourceName || null,
       internal_source_url: poem.sourceUrl || null,
-      poet_id: poetId || matched.poet_id,
+      poet_id: figureId ? null : poetId || matched.poet_id,
+      ...(figureId ? { figure_id: figureId } : {}),
       status: effectiveStatus,
       is_visible: isPublished,
       published_at: isPublished ? matched.published_at || new Date().toISOString() : null,
@@ -560,7 +612,7 @@ async function insertOrUpdatePoem(params: {
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
       if (isMissingColumnError(res.status, txt)) {
-        for (const col of ['poem_meter', 'poem_rhyme', 'poem_purpose', 'source_name', 'internal_source_url']) {
+        for (const col of ['poem_meter', 'poem_rhyme', 'poem_purpose', 'source_name', 'internal_source_url', 'figure_id']) {
           if (txt.includes(col)) delete patch[col];
         }
         res = await fetch(`${cfg.url}/rest/v1/articles?id=eq.${encodeURIComponent(matched.id)}`, {
@@ -594,7 +646,8 @@ async function insertOrUpdatePoem(params: {
     poem_rhyme: poem.rhyme || null,
     poem_purpose: poem.purpose || null,
     source_name: poem.sourceName || null,
-    poet_id: poetId,
+    poet_id: figureId ? null : poetId,
+    ...(figureId ? { figure_id: figureId } : {}),
     source_ref: poem.sourceRef,
     internal_source_url: poem.sourceUrl || null,
     rights_status: 'user_supplied',
@@ -621,7 +674,7 @@ async function insertOrUpdatePoem(params: {
     body: JSON.stringify(insertBody),
   });
   let retries = 0;
-  const optionalCols = ['poem_meter', 'poem_rhyme', 'poem_purpose', 'source_name', 'internal_source_url', 'poet_id', 'source_ref', 'rights_status', 'rights_note'];
+  const optionalCols = ['poem_meter', 'poem_rhyme', 'poem_purpose', 'source_name', 'internal_source_url', 'poet_id', 'figure_id', 'source_ref', 'rights_status', 'rights_note'];
   while (!res.ok && retries < 3) {
     const txt = await res.text().catch(() => '');
     if (!isMissingColumnError(res.status, txt)) {
@@ -710,9 +763,10 @@ export async function handleBotImportRequest(
     );
   }
 
-  const [existingPoets, existingPoems, categoryMap] = await Promise.all([
+  const [existingPoets, existingPoems, existingFigures, categoryMap] = await Promise.all([
     fetchExistingPoets(env),
     fetchExistingPoems(env),
+    fetchExistingFigures(env),
     fetchCategoryIdBySlug(env),
   ]);
 
@@ -789,12 +843,22 @@ export async function handleBotImportRequest(
       const effectivePoemStatus: BotPublishStatus =
         pm.requestedStatus === 'published' && canPublish ? 'published' : 'draft';
       try {
+        const matchedFigure = findExactBotFigure(pm.figureRef, existingFigures);
+        if (pm.figureRef && !matchedFigure) {
+          const label = pm.figureRef.name || pm.figureRef.slug || pm.figureRef.id || 'شخصية غير محددة';
+          report.errors.push({
+            path: pm.path,
+            label: `${pm.title} (شخصية غير موجودة)`,
+            message: `الشخصية «${label}» غير موجودة في موسوعة الشخصيات — لم يتم إنشاؤها تلقائياً.`,
+          });
+        }
         const c = await classifyPoemAgainstExisting(pm, poetOutcome.poetId, existingPoems);
         const categoryId = categoryMap[pm.categorySlug] || categoryMap['poetry'] || null;
         const pmOut = await insertOrUpdatePoem({
           cfg,
           poet: col.poet,
-          poetId: poetOutcome.poetId,
+          poetId: matchedFigure ? null : poetOutcome.poetId,
+          figureId: matchedFigure?.id || null,
           poem: pm,
           disposition: c.disposition,
           matched: c.matched,

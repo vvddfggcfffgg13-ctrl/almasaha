@@ -560,9 +560,10 @@ interface TopBarProps {
 }
 
 export function DesktopTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
-  const { user, profile, unreadNotifications } = useAuth();
+  const { user, profile, role, unreadNotifications } = useAuth();
   const { settings } = useSiteSettings();
   const { showButton } = useSiteControl();
+  const isStaff = Boolean(user && canAccessAdmin(role));
 
   return (
     <header
@@ -632,6 +633,18 @@ export function DesktopTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
         )}
 
         <div className="flex items-center gap-2 shrink-0">
+          {isStaff && (
+            <Link
+              to="/admin"
+              aria-label="لوحة الإدارة"
+              title="لوحة الإدارة"
+              className="ios-tap h-9 px-3 rounded-full bg-accent text-white hover:bg-accent-hover inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+            >
+              <LayoutDashboard className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} />
+              <span>لوحة الإدارة</span>
+            </Link>
+          )}
+
           <AppearancePanel variant="desktop" />
 
           {user && (
@@ -680,9 +693,10 @@ export function DesktopTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
 }
 
 export function MobileTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
-  const { user, profile, unreadNotifications } = useAuth();
+  const { user, profile, role, unreadNotifications } = useAuth();
   const { settings } = useSiteSettings();
   const { showButton } = useSiteControl();
+  const isStaff = Boolean(user && canAccessAdmin(role));
 
   return (
     <header className="lg:hidden sticky top-0 z-30 h-14 glass-surface hairline-b">
@@ -709,6 +723,18 @@ export function MobileTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {isStaff && (
+            <Link
+              to="/admin"
+              aria-label="لوحة الإدارة"
+              title="لوحة الإدارة"
+              className="ios-tap h-9 px-2.5 sm:px-3 rounded-full bg-accent text-white hover:bg-accent-hover inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+            >
+              <LayoutDashboard className="w-4 h-4 shrink-0" strokeWidth={2.1} />
+              <span className="hidden sm:inline">لوحة الإدارة</span>
+            </Link>
+          )}
+
           {showButton('search') && (
             <Link
               to="/search"

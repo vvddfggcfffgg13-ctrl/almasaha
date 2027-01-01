@@ -60,18 +60,19 @@ export function evaluateArticleEligibility(
 
   if (isPoem) {
     const poetName = resolvePoemPoetName(article);
-    if (!poetName) {
+    const hasFigureLink = Boolean(article.figure_id);
+    if (!poetName && !hasFigureLink) {
       blockers.push('اسم الشاعر غير محدد.');
     }
-    if (!article.poet_id) {
-      warnings.push('القصيدة غير مرتبطة بملف شاعر في الموسوعة (يُفضّل ربطها قبل النشر).');
+    if (!article.poet_id && !hasFigureLink) {
+      warnings.push('القصيدة غير مرتبطة بملف شاعر أو شخصية في الموسوعة (يُفضّل ربطها قبل النشر).');
     }
     if (body.length < 25) {
       blockers.push('النص الشعري فارغ أو غير مكتمل.');
     }
     const gate = evaluatePoemImportGate({
       title: article.title || '',
-      poetName: poetName || '',
+      poetName: poetName || (hasFigureLink ? 'شخصية مرتبطة في الموسوعة' : ''),
       bodyText: body,
       metaText: `${article.subtitle || ''} ${article.excerpt || ''}`,
       requireBody: false,
@@ -90,10 +91,13 @@ export function evaluateArticleEligibility(
       }
     }
 
-    // Duplicate detection (same poet + same normalized title OR duplicate verse body)
+    // Duplicate detection (same poet/figure + same normalized title OR duplicate verse body)
     const dup = allArticles.find((other) => {
       if (other.id === article.id || other.kind !== 'poem') return false;
       if (article.poet_id && other.poet_id === article.poet_id && normTitle && normalizeEncyclopediaKey(other.title) === normTitle) {
+        return true;
+      }
+      if (article.figure_id && other.figure_id === article.figure_id && normTitle && normalizeEncyclopediaKey(other.title) === normTitle) {
         return true;
       }
       if (body.length >= 40 && other.body_text && arePoemTextsDuplicate(body, other.body_text)) {

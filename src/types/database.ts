@@ -136,6 +136,7 @@ export interface Article {
   kind: ContentKind;
   poetry_type?: string | null;
   poet_id?: string | null;
+  figure_id?: string | null;
   source_ref?: string | null;
   rights_status?: string | null;
   rights_note?: string | null;

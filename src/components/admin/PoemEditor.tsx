@@ -10,11 +10,13 @@ import {
   Palette,
   PenLine,
   RotateCcw,
+  Search,
   Send,
   Smartphone,
   SplitSquareHorizontal,
   Trash2,
   Upload,
+  UserRound,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -41,7 +43,6 @@ import {
   isClassicalPoetryType,
   isIraqiPopularPoem,
   isVerticalHemistichType,
-  LEGACY_TAFEELA_FREE_TYPES,
   normalizeClassicalPoetryForm,
   parsePoemMetaSubtitle,
   POETRY_SPECIALTIES,
@@ -58,7 +59,9 @@ import { EditorialTemplateStudio } from './EditorialTemplateStudio';
 import { EditorialTemplatePreview } from './EditorialTemplatePreview';
 import { PoemImportModal } from './PoemImportModal';
 import { fetchPublicPoets, fetchStaffPoets } from '../../services/poetsService';
-import type { PoetRecord } from '../../lib/poetsConfig';
+import { fetchPublicFigures } from '../../services/encyclopediaService';
+import { normalizeForSearchComparison, type PoetRecord } from '../../lib/poetsConfig';
+import type { FigureRecord } from '../../lib/figuresConfig';
 import {
   clearArticleTemplateSnapshot,
   getArticleTemplateSnapshot,
@@ -214,7 +217,7 @@ export function PoemEditor({
       ? inferPoetrySpecialty(initial)
       : initialTrack === 'iraqi'
       ? 'الشعر الشعبي العراقي'
-      : 'الشعر العمودي والبحور'
+      : 'الشعر الفصيح'
   );
   const [bodyText, setBodyText] = useState(initial?.body_text ?? '');
   const [excerpt, setExcerpt] = useState(initial?.excerpt ?? '');
@@ -222,11 +225,17 @@ export function PoemEditor({
     () => initialParsedMeta.poetName ?? initial?.author?.display_name ?? ''
   );
   const [poetId, setPoetId] = useState(initial?.poet_id ?? '');
+  const [figureId, setFigureId] = useState(initial?.figure_id ?? '');
+  const [ownerLinkType, setOwnerLinkType] = useState<'poet' | 'figure'>(() =>
+    initial?.figure_id && !initial?.poet_id ? 'figure' : 'poet'
+  );
+  const [figureSearch, setFigureSearch] = useState('');
   const [sourceRef, setSourceRef] = useState(initial?.source_ref ?? '');
   const [rightsStatus, setRightsStatus] = useState(initial?.rights_status || 'user_supplied');
   const [rightsNote, setRightsNote] = useState(initial?.rights_note ?? '');
   const [internalSourceUrl, setInternalSourceUrl] = useState(initial?.internal_source_url ?? '');
   const [encyclopediaPoets, setEncyclopediaPoets] = useState<PoetRecord[]>([]);
+  const [encyclopediaFigures, setEncyclopediaFigures] = useState<FigureRecord[]>([]);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [authorId, setAuthorId] = useState(initial?.author_id ?? '');
   const [categoryId, setCategoryId] = useState(defaultCategoryId);
@@ -253,10 +262,35 @@ export function PoemEditor({
       .catch(() => {
         // Non-blocking when Migration 013 hasn't been applied yet
       });
+    fetchPublicFigures({ limit: 200, sort: 'alpha' })
+      .then((res) => {
+        if (active && Array.isArray(res.figures)) setEncyclopediaFigures(res.figures);
+      })
+      .catch(() => {
+        // Non-blocking when Migration 014 hasn't been applied yet
+      });
     return () => {
       active = false;
     };
   }, [canPublish]);
+
+  const selectedFigure = useMemo(
+    () => (figureId ? encyclopediaFigures.find((f) => f.id === figureId) ?? null : null),
+    [figureId, encyclopediaFigures]
+  );
+
+  const filteredFigures = useMemo(() => {
+    const q = normalizeForSearchComparison(figureSearch);
+    if (!q) return encyclopediaFigures.slice(0, 40);
+    return encyclopediaFigures
+      .filter((f) => {
+        const hay = normalizeForSearchComparison(
+          [f.full_name, f.english_name, f.primary_role, ...(f.aliases || [])].filter(Boolean).join(' ')
+        );
+        return hay.includes(q);
+      })
+      .slice(0, 40);
+  }, [encyclopediaFigures, figureSearch]);
 
   const [reviews, setReviews] = useState<EditorialReview[]>([]);
   const [reviewDecision, setReviewDecision] = useState<EditorialDecision>('approved');
@@ -598,7 +632,7 @@ export function PoemEditor({
         ? inferPoetrySpecialty(initial)
         : initialTrack === 'iraqi'
         ? 'الشعر الشعبي العراقي'
-        : 'الشعر العمودي والبحور'
+        : 'الشعر الفصيح'
     );
     setBodyText(initial?.body_text ?? '');
     setExcerpt(initial?.excerpt ?? '');
@@ -626,12 +660,8 @@ export function PoemEditor({
     toast('تم حذف المسودة المحلية.', 'info');
   };
 
-  const suggestSpecialtyFor = (nextTrack: PoetryTrack, nextForm: string): PoetrySpecialty => {
+  const suggestSpecialtyFor = (nextTrack: PoetryTrack): PoetrySpecialty => {
     if (nextTrack === 'iraqi') return 'الشعر الشعبي العراقي';
-    if (nextForm === 'عمودي' || nextForm === 'العمودي') return 'الشعر العمودي والبحور';
-    if (nextForm === 'قصيدة نثر' || LEGACY_TAFEELA_FREE_TYPES.has(nextForm)) {
-      return 'الشعر الحر وقصيدة النثر';
-    }
     return 'الشعر الفصيح';
   };
 
@@ -642,7 +672,7 @@ export function PoemEditor({
     const defaultForm = nextTrack === 'iraqi' ? 'الشعر الشعبي العمودي' : 'عمودي';
     setSelectedForm(defaultForm);
     setCustomForm('');
-    setSpecialty(suggestSpecialtyFor(nextTrack, defaultForm));
+    setSpecialty(suggestSpecialtyFor(nextTrack));
 
     const targetSlug = nextTrack === 'iraqi' ? IRAQI_POETRY_CATEGORY_SLUG : 'poetry';
     const matched = categories.find((c) => c.slug.toLowerCase() === targetSlug);
@@ -654,7 +684,7 @@ export function PoemEditor({
     if (nextForm !== 'أخرى') {
       setCustomForm('');
     }
-    setSpecialty(suggestSpecialtyFor(track, nextForm));
+    setSpecialty(suggestSpecialtyFor(track));
   };
 
   const insertSnippet = (snippet: string) => {
@@ -898,7 +928,8 @@ export function PoemEditor({
         category_id: categoryId || null,
         kind: 'poem',
         poetry_type: effectivePoetryType,
-        poet_id: poetId || null,
+        poet_id: ownerLinkType === 'poet' ? poetId || null : null,
+        figure_id: ownerLinkType === 'figure' ? figureId || null : null,
         source_ref: sourceRef || null,
         rights_status: rightsStatus || 'user_supplied',
         rights_note: rightsNote || null,
@@ -1642,38 +1673,183 @@ export function PoemEditor({
                 </p>
               </div>
 
-              {/* Optional Link to Independent Poets Encyclopedia Record */}
-              <div className="space-y-1.5">
-                <label className="text-xs text-ink-muted">
-                  ربط بملف الشاعر في موسوعة الشعراء (اختياري)
-                </label>
-                <select
-                  value={poetId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setPoetId(nextId);
-                    const picked = encyclopediaPoets.find((p) => p.id === nextId);
-                    if (picked && !poetName.trim()) {
-                      setPoetName(picked.full_name);
-                    }
-                  }}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
-                >
-                  <option value="">بدون ربط بموسوعة الشعراء</option>
-                  {encyclopediaPoets.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.full_name} {p.era && p.era !== 'غير محدد' ? `(${p.era})` : ''}
-                    </option>
-                  ))}
-                </select>
-                {!poetId && poetName.trim() && (
-                  <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                    الشاعر «{poetName.trim()}» غير مرتبط بملف في موسوعة الشعراء بعد. اختره من القائمة أعلاه أو{' '}
-                    <a href="/admin?tab=poets" target="_blank" rel="noreferrer" className="underline font-semibold">
-                      أضفه / استورده من موسوعة الشعراء
-                    </a>.
-                  </p>
+              {/* Owner Link Mode: Poet OR Historical / Cultural Figure */}
+              <div className="space-y-2.5">
+                <div className="space-y-1.5">
+                  <label className="text-xs text-ink-muted">نوع الربط في الموسوعة</label>
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-surface-subtle hairline">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOwnerLinkType('poet');
+                        setFigureId('');
+                      }}
+                      className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        ownerLinkType === 'poet'
+                          ? 'bg-accent text-white shadow-sm'
+                          : 'text-ink-secondary hover:text-ink'
+                      }`}
+                    >
+                      ربط القصيدة بشاعر
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOwnerLinkType('figure');
+                        setPoetId('');
+                      }}
+                      className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        ownerLinkType === 'figure'
+                          ? 'bg-accent text-white shadow-sm'
+                          : 'text-ink-secondary hover:text-ink'
+                      }`}
+                    >
+                      ربط القصيدة بشخصية
+                    </button>
+                  </div>
+                </div>
+
+                {ownerLinkType === 'poet' ? (
+                  <div className="space-y-1.5">
+                    <label className="text-xs text-ink-muted">
+                      ربط بملف الشاعر في موسوعة الشعراء (اختياري)
+                    </label>
+                    <select
+                      value={poetId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setPoetId(nextId);
+                        if (nextId) setFigureId('');
+                        const picked = encyclopediaPoets.find((p) => p.id === nextId);
+                        if (picked && !poetName.trim()) {
+                          setPoetName(picked.full_name);
+                        }
+                      }}
+                      className="w-full min-h-[42px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
+                    >
+                      <option value="">بدون ربط بموسوعة الشعراء</option>
+                      {encyclopediaPoets.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.full_name} {p.era && p.era !== 'غير محدد' ? `(${p.era})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {!poetId && poetName.trim() && (
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                        الشاعر «{poetName.trim()}» غير مرتبط بملف في موسوعة الشعراء بعد. اختره من القائمة أعلاه أو{' '}
+                        <a href="/admin?tab=poets" target="_blank" rel="noreferrer" className="underline font-semibold">
+                          أضفه / استورده من موسوعة الشعراء
+                        </a>.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <label className="text-xs text-ink-muted">
+                      اختر الشخصية من موسوعة الشخصيات المنشورة
+                    </label>
+
+                    {selectedFigure && (
+                      <div className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-accent-soft/60 border border-accent/30">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {selectedFigure.avatar_url ? (
+                            <img
+                              src={selectedFigure.avatar_url}
+                              alt={selectedFigure.full_name}
+                              referrerPolicy="no-referrer"
+                              className="w-9 h-9 rounded-full object-cover hairline shrink-0"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-full bg-surface-subtle hairline flex items-center justify-center text-ink-muted shrink-0">
+                              <UserRound className="w-4 h-4" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-ink truncate">{selectedFigure.full_name}</p>
+                            <p className="text-[11px] text-ink-muted truncate">
+                              {selectedFigure.primary_role || selectedFigure.nationality || 'شخصية من الموسوعة'}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setFigureId('')}
+                          className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:underline shrink-0 cursor-pointer"
+                        >
+                          إزالة الربط
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-ink-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="search"
+                        value={figureSearch}
+                        onChange={(e) => setFigureSearch(e.target.value)}
+                        placeholder="ابحث باسم الشخصية..."
+                        className="w-full min-h-[38px] pr-9 pl-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
+                      />
+                    </div>
+
+                    <div className="max-h-52 overflow-y-auto divide-y divide-[var(--border-hairline)] rounded-xl bg-canvas hairline">
+                      {filteredFigures.length === 0 ? (
+                        <div className="p-3 text-center text-[11px] text-ink-muted space-y-1.5">
+                          <p>لا توجد شخصية منشورة مطابقة للبحث.</p>
+                          <a
+                            href="/admin?tab=figures"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-block text-accent underline font-semibold"
+                          >
+                            فتح موسوعة الشخصيات لإنشاء شخصية جديدة
+                          </a>
+                        </div>
+                      ) : (
+                        filteredFigures.map((fig) => {
+                          const isSelected = fig.id === figureId;
+                          return (
+                            <button
+                              key={fig.id}
+                              type="button"
+                              onClick={() => {
+                                setFigureId(fig.id);
+                                setPoetId('');
+                                setPoetName(fig.full_name);
+                              }}
+                              className={`w-full flex items-center gap-2.5 px-3 py-2 text-right transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-accent-soft text-accent'
+                                  : 'hover:bg-surface-subtle text-ink'
+                              }`}
+                            >
+                              {fig.avatar_url ? (
+                                <img
+                                  src={fig.avatar_url}
+                                  alt={fig.full_name}
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  className="w-8 h-8 rounded-full object-cover hairline shrink-0"
+                                />
+                              ) : (
+                                <div className="w-8 h-8 rounded-full bg-surface-subtle hairline flex items-center justify-center text-ink-muted shrink-0">
+                                  <UserRound className="w-3.5 h-3.5" />
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-semibold truncate">{fig.full_name}</p>
+                                <p className="text-[10.5px] text-ink-muted truncate">
+                                  {[fig.primary_role, fig.nationality].filter(Boolean).join(' · ') || 'شخصية ثقافية / تاريخية'}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
                 )}
+
                 {rightsStatus && (
                   <p className="text-[10px] text-ink-muted">
                     حالة الحقوق المسجّلة داخلياً: {rightsStatus}

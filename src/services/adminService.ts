@@ -199,6 +199,7 @@ export interface SaveArticleInput {
   kind: ContentKind;
   poetry_type?: string | null;
   poet_id?: string | null;
+  figure_id?: string | null;
   source_ref?: string | null;
   rights_status?: string | null;
   rights_note?: string | null;
@@ -286,6 +287,7 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
 
   const hasPoetMeta =
     input.poet_id !== undefined ||
+    input.figure_id !== undefined ||
     input.source_ref !== undefined ||
     input.rights_status !== undefined ||
     input.rights_note !== undefined ||
@@ -295,6 +297,7 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
     ? {
         ...basePayload,
         ...(input.poet_id !== undefined ? { poet_id: input.poet_id || null } : {}),
+        ...(input.figure_id !== undefined ? { figure_id: input.figure_id || null } : {}),
         ...(input.source_ref !== undefined ? { source_ref: input.source_ref || null } : {}),
         ...(input.rights_status !== undefined ? { rights_status: input.rights_status || null } : {}),
         ...(input.rights_note !== undefined ? { rights_note: input.rights_note || null } : {}),
@@ -311,6 +314,7 @@ export async function saveArticle(input: SaveArticleInput): Promise<Article> {
       err.code === '42703' ||
       err.code === 'PGRST204' ||
       msg.includes('poet_id') ||
+      msg.includes('figure_id') ||
       msg.includes('rights_status') ||
       msg.includes('source_ref') ||
       msg.includes('internal_source_url')

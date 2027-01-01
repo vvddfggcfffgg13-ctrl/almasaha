@@ -68,8 +68,8 @@ function extractVersePreview(poem: Article): { lines: Array<{ right: string; lef
 
 function getPoemMissingHints(poem: Article, linkedPoet?: PoetRecord | null): string[] {
   const hints: string[] = [];
-  if (!resolvePoemPoetName(poem)) hints.push('اسم الشاعر غير محدد');
-  else if (!poem.poet_id && !linkedPoet) hints.push('غير مرتبط بملف شاعر في الموسوعة');
+  if (!resolvePoemPoetName(poem)) hints.push('اسم الشاعر أو الشخصية غير محدد');
+  else if (!poem.poet_id && !poem.figure_id && !linkedPoet) hints.push('غير مرتبط بملف شاعر أو شخصية في الموسوعة');
   if (!(poem.body_text || '').trim()) hints.push('النص الشعري فارغ');
   const meta = parsePoemMetaSubtitle(poem.subtitle);
   if (!isIraqiPopularPoem(poem) && !meta.meter) hints.push('البحر العروضي غير محدد');

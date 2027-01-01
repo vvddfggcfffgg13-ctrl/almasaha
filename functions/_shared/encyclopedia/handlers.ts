@@ -77,6 +77,7 @@ export async function handlePublicFiguresListRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
   const res = await listPublicFigures(env, {
+    id: url.searchParams.get('id') || undefined,
     q: url.searchParams.get('q') || undefined,
     scope: url.searchParams.get('scope') || undefined,
     category: url.searchParams.get('category') || undefined,
@@ -102,6 +103,7 @@ export async function handlePublicFigureDetailRequest(
     ok: true,
     figure: res.figure,
     articles: res.articles,
+    poems: res.poems,
     publishedWorks: res.publishedWorks,
   });
 }

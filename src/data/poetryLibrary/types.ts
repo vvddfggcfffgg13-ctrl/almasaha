@@ -1,4 +1,4 @@
-import type { PoetrySpecialty } from '../../lib/poetryConfig';
+import type { RawPoetrySpecialty } from '../../lib/poetryConfig';
 
 /**
  * بذرة قصيدة حقيقية للمكتبة الشعرية الكبرى (kind: 'poem').
@@ -19,8 +19,8 @@ export interface PoemLibrarySeed {
   category_slug: 'poetry' | 'iraqi-popular-poetry';
   /** نوع الشعر المتوافق مع poetryConfig.ts */
   poetry_type: string;
-  /** الاختصاص التحريري */
-  specialty: PoetrySpecialty;
+  /** الاختصاص التحريري (يُطبَّع عند العرض والاستيراد إلى الفئتين الرئيسيتين) */
+  specialty: RawPoetrySpecialty;
   /** البحر العروضي (للشعر العمودي فقط إن تحقّق) */
   meter?: string;
   /** القافية أو الروي إن كانا ثابتَين */

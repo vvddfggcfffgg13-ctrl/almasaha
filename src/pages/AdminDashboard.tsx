@@ -693,15 +693,34 @@ export function AdminDashboard() {
       path: '/admin',
       noindex: true,
     });
-    if (isSupabaseConfigured) {
-      checkHasFounder().then(setHasFounder);
-      fetchStaffPoets()
-        .then((res) => {
-          if (!res.migrationRequired && Array.isArray(res.poets)) setEncyclopediaPoets(res.poets);
+    if (isSupabaseConfigured && user?.id && role !== 'founder') {
+      let active = true;
+      checkHasFounder()
+        .then((exists) => {
+          if (active) setHasFounder(exists);
         })
         .catch(() => {});
+      return () => {
+        active = false;
+      };
     }
-  }, []);
+    return undefined;
+  }, [user?.id, role]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !user?.id || !canAccessAdmin(role)) return;
+    let active = true;
+    fetchStaffPoets()
+      .then((res) => {
+        if (active && !res.migrationRequired && Array.isArray(res.poets)) {
+          setEncyclopediaPoets(res.poets);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id, role]);
 
   const markBatchComplete = (batchId: ImportBatchId) => {
     setCompletedBatches((prev) => {
@@ -1364,7 +1383,7 @@ export function AdminDashboard() {
     );
   }
 
-  if (authLoading || (Boolean(user) && roleLoading)) {
+  if (authLoading || (Boolean(user) && roleLoading && !canAccessAdmin(role))) {
     return (
       <div className="admin-glass-shell min-h-[calc(100vh-4rem)] py-16 px-4 sm:px-6 flex items-center justify-center" aria-busy="true">
         <div className="admin-glass-panel max-w-md w-full p-7 sm:p-8 text-center space-y-3">
@@ -1420,7 +1439,7 @@ export function AdminDashboard() {
     );
   }
 
-  if (roleError) {
+  if (roleError && !canAccessAdmin(role)) {
     return (
       <div className="admin-glass-shell min-h-[calc(100vh-4rem)] py-16 px-4">
         <div className="max-w-xl mx-auto">

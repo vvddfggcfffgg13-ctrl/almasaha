@@ -62,6 +62,13 @@ export interface JsonPoetMeta {
   isDuplicateInBatch?: boolean;
 }
 
+export interface ExistingFigureRef {
+  id: string;
+  slug?: string;
+  full_name: string;
+  normalized_name?: string;
+}
+
 export interface ParsedJsonPoemItem {
   id: string;
   index: number;
@@ -71,6 +78,11 @@ export interface ParsedJsonPoemItem {
   poetName: string;
   matchedPoetId: string | null;
   matchedPoetName: string | null;
+  requestedFigureRef?: { id?: string; slug?: string; name?: string } | null;
+  matchedFigureId?: string | null;
+  matchedFigureName?: string | null;
+  matchedFigureSlug?: string | null;
+  figureMissing?: boolean;
   era: string;
   poemType: string;
   style?: string;
@@ -256,11 +268,73 @@ function unwrapPayload(raw: unknown): unknown {
   return cur;
 }
 
+export function findExactFigureMatch(
+  ref: { id?: string; slug?: string; name?: string },
+  existingFigures: ExistingFigureRef[]
+): ExistingFigureRef | null {
+  if (!existingFigures.length) return null;
+  const wantId = (ref.id || '').trim();
+  if (wantId) {
+    const byId = existingFigures.find((f) => f.id === wantId);
+    if (byId) return byId;
+  }
+  const wantSlug = (ref.slug || '').trim().toLowerCase();
+  if (wantSlug) {
+    const bySlug = existingFigures.find((f) => (f.slug || '').trim().toLowerCase() === wantSlug);
+    if (bySlug) return bySlug;
+  }
+  const wantName = normalizeForSearchComparison(ref.name || '');
+  if (wantName) {
+    // Strictly exact normalized full-name match ONLY — never fuzzy similarity!
+    const exactMatches = existingFigures.filter((f) => {
+      const fNorm = f.normalized_name
+        ? normalizeForSearchComparison(f.normalized_name)
+        : normalizeForSearchComparison(f.full_name);
+      return fNorm === wantName;
+    });
+    if (exactMatches.length === 1) return exactMatches[0];
+  }
+  return null;
+}
+
+export function extractFigureReference(
+  obj: Record<string, unknown>,
+  fallbackObj?: Record<string, unknown>
+): { id?: string; slug?: string; name?: string } | null {
+  const sources = [obj, fallbackObj].filter(
+    (s): s is Record<string, unknown> => Boolean(s && typeof s === 'object')
+  );
+  for (const src of sources) {
+    const nested =
+      src.figure && typeof src.figure === 'object' && !Array.isArray(src.figure)
+        ? (src.figure as Record<string, unknown>)
+        : null;
+    const id = asStr(src.figure_id || src.figureId || nested?.id);
+    const slug = asStr(src.figure_slug || src.figureSlug || nested?.slug);
+    const name = asStr(
+      src.figure_name ||
+        src.figureName ||
+        nested?.full_name ||
+        nested?.name ||
+        (typeof src.figure === 'string' ? src.figure : '')
+    );
+    if (id || slug || name) {
+      return {
+        ...(id ? { id } : {}),
+        ...(slug ? { slug } : {}),
+        ...(name ? { name } : {}),
+      };
+    }
+  }
+  return null;
+}
+
 export function parsePoemJsonImport(
   rawJson: string,
   options: {
     defaultPoetName?: string;
     existingPoets?: Array<{ id: string; full_name: string; english_name?: string; aliases?: string[]; slug?: string }>;
+    existingFigures?: ExistingFigureRef[];
     existingPoems?: ExistingPoemRef[];
   } = {}
 ): ParsedJsonImportResult {
@@ -299,7 +373,12 @@ export function parsePoemJsonImport(
   const parsed = unwrapPayload(parsedRaw);
 
   const existingPoets = options.existingPoets || [];
+  const existingFigures = options.existingFigures || [];
   const existingPoems = options.existingPoems || [];
+  const rootFigureRef =
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? extractFigureReference(parsed as Record<string, unknown>)
+      : null;
   const seenPoetKeys = new Set<string>();
   const seenBatchPoems: ExistingPoemRef[] = [...existingPoems];
 
@@ -529,15 +608,29 @@ export function parsePoemJsonImport(
       warnings.push('لا يوجد نص أبيات كامل — ستُحفظ البيانات الوصفية ورابط المصدر كمسودة.');
     }
 
-    const poetLookup = poetMeta?.matchedPoetId
-      ? { match: { id: poetMeta.matchedPoetId, full_name: poetMeta.matchedPoetName || poetName } }
-      : existingPoets.length > 0 && poetName && poetName !== 'شاعر غير محدد'
-        ? findVerifiedPoetMatch(poetName, existingPoets)
-        : { match: null };
+    const requestedFigureRef = extractFigureReference(poemObj) || rootFigureRef;
+    const matchedFigure = requestedFigureRef
+      ? findExactFigureMatch(requestedFigureRef, existingFigures)
+      : null;
+    const figureMissing = Boolean(requestedFigureRef && !matchedFigure);
+
+    const poetLookup = matchedFigure
+      ? { match: null }
+      : poetMeta?.matchedPoetId
+        ? { match: { id: poetMeta.matchedPoetId, full_name: poetMeta.matchedPoetName || poetName } }
+        : existingPoets.length > 0 && poetName && poetName !== 'شاعر غير محدد'
+          ? findVerifiedPoetMatch(poetName, existingPoets)
+          : { match: null };
 
     const matchedPoetId = poetLookup.match?.id || null;
     const matchedPoetName = poetLookup.match?.full_name || null;
-    if (!matchedPoetId && poetName && poetName !== 'شاعر غير محدد') {
+
+    if (figureMissing && requestedFigureRef) {
+      const refLabel = requestedFigureRef.name || requestedFigureRef.slug || requestedFigureRef.id || 'شخصية غير محددة';
+      warnings.push(
+        `الشخصية «${refLabel}» غير موجودة في موسوعة الشخصيات — لن يتم إنشاؤها تلقائياً؛ اختر شخصية موجودة أو أنشئها من موسوعة الشخصيات.`
+      );
+    } else if (!matchedFigure && !matchedPoetId && poetName && poetName !== 'شاعر غير محدد') {
       warnings.push('لم يُعثر على ملف مطابق للشاعر في الموسوعة — سيُحفظ اسم الشاعر للمطابقة/الربط.');
     }
 
@@ -564,9 +657,14 @@ export function parsePoemJsonImport(
       selected: !isBlocked && !dup.duplicate,
       title,
       slug: asStr(poemObj.slug) || undefined,
-      poetName,
+      poetName: matchedFigure ? matchedFigure.full_name : poetName,
       matchedPoetId,
       matchedPoetName,
+      requestedFigureRef,
+      matchedFigureId: matchedFigure?.id || null,
+      matchedFigureName: matchedFigure?.full_name || null,
+      matchedFigureSlug: matchedFigure?.slug || null,
+      figureMissing,
       era,
       poemType,
       style: poemType !== 'غير محدد' ? poemType : undefined,

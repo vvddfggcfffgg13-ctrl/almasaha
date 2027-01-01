@@ -42,6 +42,8 @@ import {
   stepPoemBatch,
   type AldiwanProbeStatus,
 } from '../../services/poetsService';
+import { fetchPublicFigures } from '../../services/encyclopediaService';
+import type { FigureRecord } from '../../lib/figuresConfig';
 
 function evaluateCandidateGuard(title: string, poetName: string, rawText: string): {
   blocked: boolean;
@@ -66,6 +68,11 @@ interface PoemCandidateRow {
   poetName: string;
   matchedPoetId?: string | null;
   matchedPoetName?: string | null;
+  requestedFigureRef?: { id?: string; slug?: string; name?: string } | null;
+  matchedFigureId?: string | null;
+  matchedFigureName?: string | null;
+  matchedFigureSlug?: string | null;
+  figureMissing?: boolean;
   era: string;
   poemType: string;
   theme: string;
@@ -139,17 +146,20 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
   const [jsonParseErrors, setJsonParseErrors] = useState<string[]>([]);
   const [jsonFormatLabel, setJsonFormatLabel] = useState<string | null>(null);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [availableFigures, setAvailableFigures] = useState<FigureRecord[]>([]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [bRes, stRes] = await Promise.all([
+      const [bRes, stRes, figRes] = await Promise.all([
         fetchPoemBatches(),
         fetchPoetsSourceStatus().catch(() => null),
+        fetchPublicFigures({ limit: 200, sort: 'alpha' }).catch(() => null),
       ]);
       setBatches(bRes.batches);
       setMigrationRequired(Boolean(bRes.migrationRequired));
       if (stRes?.aldiwan) setAldiwanProbe(stRes.aldiwan);
+      if (figRes && Array.isArray(figRes.figures)) setAvailableFigures(figRes.figures);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'تعذّر تحميل حالة استيراد القصائد.', 'error');
     } finally {
@@ -255,6 +265,7 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
     const result = parsePoemJsonImport(rawText, {
       defaultPoetName: poetImportName.trim() || undefined,
       existingPoets: poets,
+      existingFigures: availableFigures,
       existingPoems: existingRefs,
     });
     setJsonParseErrors(result.fileErrors);
@@ -282,6 +293,11 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
       poetName: p.poetName,
       matchedPoetId: p.matchedPoetId,
       matchedPoetName: p.matchedPoetName,
+      requestedFigureRef: p.requestedFigureRef,
+      matchedFigureId: p.matchedFigureId,
+      matchedFigureName: p.matchedFigureName,
+      matchedFigureSlug: p.matchedFigureSlug,
+      figureMissing: p.figureMissing,
       era: p.era,
       poemType: p.poemType,
       theme: p.theme,
@@ -401,7 +417,8 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
       body_text: fullRaw,
       kind: 'poem',
       poetry_type: row.poemType !== 'غير محدد' ? row.poemType : null,
-      poet_id: row.matchedPoetId || null,
+      poet_id: row.matchedFigureId ? null : row.matchedPoetId || null,
+      figure_id: row.matchedFigureId || null,
       rights_status: effectiveRights,
       rights_note: row.rightsNote || RIGHTS_STATUS_META[effectiveRights].description,
       internal_source_url: row.sourceUrl || null,
@@ -1048,11 +1065,69 @@ export const PoemBatchImporter: React.FC<PoemBatchImporterProps> = ({
                           row.meter ? `البحر: ${row.meter}` : '',
                           row.rhyme ? `القافية: ${row.rhyme}` : '',
                           row.sourceName ? `المصدر: ${row.sourceName}` : '',
-                          row.matchedPoetId ? `مرتبط بـ: ${row.matchedPoetName}` : '',
+                          row.matchedFigureId
+                            ? `مرتبط بالشخصية: ${row.matchedFigureName}`
+                            : row.matchedPoetId
+                              ? `مرتبط بالشاعر: ${row.matchedPoetName}`
+                              : '',
                         ]
                           .filter(Boolean)
                           .join(' · ')}
                       </p>
+                      {(row.figureMissing || row.matchedFigureId) && (
+                        <div className={`p-2 rounded-lg text-[11px] flex flex-wrap items-center gap-2 border ${
+                          row.figureMissing
+                            ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-300/80 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                            : 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-300/70 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                        }`}>
+                          <span>
+                            {row.figureMissing
+                              ? `الشخصية «${row.requestedFigureRef?.name || row.requestedFigureRef?.slug || row.requestedFigureRef?.id}» غير موجودة في موسوعة الشخصيات:`
+                              : `مرتبط بالشخصية «${row.matchedFigureName}»:`}
+                          </span>
+                          <select
+                            value={row.matchedFigureId || ''}
+                            onChange={(e) => {
+                              const nextFigId = e.target.value;
+                              const picked = availableFigures.find((f) => f.id === nextFigId);
+                              setStaged((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id
+                                    ? {
+                                        ...r,
+                                        matchedFigureId: picked?.id || null,
+                                        matchedFigureName: picked?.full_name || null,
+                                        matchedFigureSlug: picked?.slug || null,
+                                        matchedPoetId: picked ? null : r.matchedPoetId,
+                                        matchedPoetName: picked ? null : r.matchedPoetName,
+                                        poetName: picked ? picked.full_name : r.poetName,
+                                        figureMissing: !picked && Boolean(r.requestedFigureRef),
+                                      }
+                                    : r
+                                )
+                              );
+                            }}
+                            className="min-h-[28px] px-2 rounded bg-canvas hairline text-[11px] text-ink"
+                          >
+                            <option value="">اختر شخصية موجودة...</option>
+                            {availableFigures.map((fig) => (
+                              <option key={fig.id} value={fig.id}>
+                                {fig.full_name}
+                              </option>
+                            ))}
+                          </select>
+                          {row.figureMissing && (
+                            <a
+                              href="/admin?tab=figures"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="underline font-semibold"
+                            >
+                              إنشاء شخصية جديدة
+                            </a>
+                          )}
+                        </div>
+                      )}
                       {row.autoPublishBlocked && (
                         <p className="text-[11px] text-sky-700 dark:text-sky-300 font-medium">
                           تم منع النشر التلقائي — ستُحفظ كمسودة للمراجعة التحريرية.

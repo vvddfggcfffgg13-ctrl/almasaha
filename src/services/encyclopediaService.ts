@@ -78,6 +78,9 @@ export interface LinkedFigurePoem {
   poetry_type: string | null;
   published_at: string | null;
   cover_image_url: string | null;
+  source_name?: string | null;
+  source_ref?: string | null;
+  internal_source_url?: string | null;
 }
 
 export interface EncyclopediaSchemaInfo {
@@ -91,6 +94,7 @@ export interface EncyclopediaSchemaInfo {
 /* ==================== PUBLIC ==================== */
 
 export async function fetchPublicFigures(filters: {
+  id?: string;
   q?: string;
   scope?: string;
   category?: string;
@@ -100,6 +104,7 @@ export async function fetchPublicFigures(filters: {
   limit?: number;
 } = {}): Promise<{ ok: boolean; figures: FigureRecord[]; schemaReady?: boolean; error?: string; migrationRequired?: boolean }> {
   const params = new URLSearchParams();
+  if (filters.id) params.set('id', filters.id);
   if (filters.q) params.set('q', filters.q);
   if (filters.scope && filters.scope !== 'all') params.set('scope', filters.scope);
   if (filters.category && filters.category !== 'all') params.set('category', filters.category);
@@ -138,6 +143,7 @@ export async function fetchPublicFigureBySlug(slug: string): Promise<{
   ok: boolean;
   figure?: FigureRecord;
   articles: LinkedFigureArticle[];
+  poems: LinkedFigurePoem[];
   publishedWorks: PublicPublishedWork[];
   error?: string;
 }> {
@@ -146,6 +152,7 @@ export async function fetchPublicFigureBySlug(slug: string): Promise<{
     ok?: boolean;
     figure?: FigureRecord;
     articles?: LinkedFigureArticle[];
+    poems?: LinkedFigurePoem[];
     publishedWorks?: PublicPublishedWork[];
     error?: string;
   }>(res);
@@ -153,6 +160,7 @@ export async function fetchPublicFigureBySlug(slug: string): Promise<{
     ok: Boolean(res.ok && data.ok && data.figure),
     figure: data.figure,
     articles: Array.isArray(data.articles) ? data.articles : [],
+    poems: Array.isArray(data.poems) ? data.poems : [],
     publishedWorks: Array.isArray(data.publishedWorks) ? data.publishedWorks : [],
     error: data.error,
   };

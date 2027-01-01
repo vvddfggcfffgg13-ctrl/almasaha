@@ -128,9 +128,24 @@ export interface LinkedArticleSummary {
   cover_image_url: string | null;
 }
 
+export interface LinkedPoemSummary {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  excerpt: string;
+  poetry_type: string | null;
+  published_at: string | null;
+  cover_image_url: string | null;
+  source_name?: string | null;
+  source_ref?: string | null;
+  internal_source_url?: string | null;
+}
+
 export async function listPublicFigures(
   env: AiRuntimeEnv,
   filters: {
+    id?: string;
     q?: string;
     scope?: string;
     category?: string;
@@ -154,6 +169,9 @@ export async function listPublicFigures(
   params.set('order', filters.sort === 'recent' ? 'updated_at.desc' : 'full_name.asc');
   params.set('limit', String(Math.min(200, Math.max(1, filters.limit || 120))));
 
+  if (filters.id && filters.id.trim()) {
+    params.set('id', `eq.${filters.id.trim()}`);
+  }
   if (filters.scope && ['iraqi', 'arab', 'global'].includes(filters.scope)) {
     params.set('origin_scope', `eq.${filters.scope}`);
   }
@@ -213,6 +231,7 @@ export async function getPublicFigureBySlug(
       ok: true;
       figure: FigureRecord;
       articles: LinkedArticleSummary[];
+      poems: LinkedPoemSummary[];
       publishedWorks: Array<Record<string, unknown>>;
     }
   | { ok: false; status: number; error: string; migrationRequired?: boolean }
@@ -246,13 +265,14 @@ export async function getPublicFigureBySlug(
     if (!figure) return { ok: false, status: 404, error: 'الشخصية غير موجودة أو لم تُنشر بعد.' };
 
     let articles: LinkedArticleSummary[] = [];
+    let poems: LinkedPoemSummary[] = [];
     let publishedWorks: Array<Record<string, unknown>> = [];
 
     await Promise.all([
       (async () => {
         try {
           const artRes = await fetch(
-            `${cfg.url}/rest/v1/articles?figure_id=eq.${encodeURIComponent(figure.id)}&status=eq.published&is_visible=eq.true&select=id,slug,title,subtitle,excerpt,kind,published_at,cover_image_url&order=published_at.desc.nullslast&limit=50`,
+            `${cfg.url}/rest/v1/articles?figure_id=eq.${encodeURIComponent(figure.id)}&status=eq.published&is_visible=eq.true&kind=neq.poem&select=id,slug,title,subtitle,excerpt,kind,published_at,cover_image_url&order=published_at.desc.nullslast&limit=50`,
             { method: 'GET', headers: buildHeaders(env) }
           );
           if (artRes.ok) {
@@ -261,6 +281,25 @@ export async function getPublicFigureBySlug(
           }
         } catch {
           articles = [];
+        }
+      })(),
+      (async () => {
+        try {
+          const fullUrl = `${cfg.url}/rest/v1/articles?figure_id=eq.${encodeURIComponent(figure.id)}&status=eq.published&is_visible=eq.true&kind=eq.poem&select=id,slug,title,subtitle,excerpt,poetry_type,published_at,cover_image_url,source_name,source_ref,internal_source_url&order=published_at.desc.nullslast&limit=100`;
+          let poemRes = await fetch(fullUrl, { method: 'GET', headers: buildHeaders(env) });
+          if (!poemRes.ok) {
+            // Fallback cleanly when optional source_name / internal_source_url columns aren't migrated yet
+            poemRes = await fetch(
+              `${cfg.url}/rest/v1/articles?figure_id=eq.${encodeURIComponent(figure.id)}&status=eq.published&is_visible=eq.true&kind=eq.poem&select=id,slug,title,subtitle,excerpt,poetry_type,published_at,cover_image_url,source_ref&order=published_at.desc.nullslast&limit=100`,
+              { method: 'GET', headers: buildHeaders(env) }
+            );
+          }
+          if (poemRes.ok) {
+            const rowsPoem = (await poemRes.json()) as LinkedPoemSummary[];
+            poems = Array.isArray(rowsPoem) ? rowsPoem : [];
+          }
+        } catch {
+          poems = [];
         }
       })(),
       (async () => {
@@ -280,7 +319,7 @@ export async function getPublicFigureBySlug(
     ]);
 
     const cleanFigure = stripPublicFigureFields(figure as unknown as Record<string, unknown>) as unknown as FigureRecord;
-    return { ok: true, figure: cleanFigure, articles, publishedWorks };
+    return { ok: true, figure: cleanFigure, articles, poems, publishedWorks };
   } catch {
     return { ok: false, status: 502, error: 'تعذّر الاتصال بقاعدة البيانات.' };
   }

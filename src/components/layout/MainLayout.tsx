@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { MessageSquare } from 'lucide-react';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { canAccessAdmin } from '../../lib/utils';
+import { useAuth } from '../../contexts/AuthContext';
 import { useAiStatus } from '../../contexts/AiStatusContext';
 import { useSiteControl } from '../../contexts/SiteControlContext';
 import {
@@ -17,11 +19,13 @@ const AskAlmasahaDrawer = React.lazy(() =>
 );
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
+  const { user, role } = useAuth();
   const { askAlmasahaEnabled, loaded } = useAiStatus();
   const { showButton } = useSiteControl();
   const { pathname } = useLocation();
   const isAdminRoute = pathname.startsWith('/admin');
   const isAskPage = pathname === '/ask';
+  const isStaff = Boolean(user && canAccessAdmin(role));
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
 
@@ -32,6 +36,24 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
       setAskOpen(false);
     }
   }, [askAlmasahaEnabled, showButton, askOpen]);
+
+  // Pre-warm the AdminDashboard JS chunk only for verified staff accounts during idle time
+  useEffect(() => {
+    if (!isStaff || isAdminRoute) return;
+    const prefetch = () => {
+      void import('../../pages/AdminDashboard');
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(prefetch, { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(prefetch, 600);
+    return () => window.clearTimeout(timer);
+  }, [isStaff, isAdminRoute]);
 
   const bottomClearanceClass = 'pb-20 lg:pb-0';
   const askButtonBottomClass = 'bottom-20 lg:bottom-6';

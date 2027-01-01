@@ -309,15 +309,39 @@ export const ARABIC_METERS: string[] = [
   'المتدارك',
 ];
 
-/** The 4 editorial poetry specialties used to route & filter poems without new DB tables or roles */
+/** The 2 primary editorial poetry categories used across the magazine without new DB tables */
 export const POETRY_SPECIALTIES = [
   'الشعر الفصيح',
-  'الشعر العمودي والبحور',
   'الشعر الشعبي العراقي',
-  'الشعر الحر وقصيدة النثر',
 ] as const;
 
 export type PoetrySpecialty = (typeof POETRY_SPECIALTIES)[number];
+
+/** Accepts legacy specialty labels stored in older seed/DB records before normalization */
+export type RawPoetrySpecialty =
+  | PoetrySpecialty
+  | 'الشعر العمودي والبحور'
+  | 'الشعر الحر وقصيدة النثر'
+  | 'الشعر العمودي'
+  | 'الشعر الحر';
+
+const LEGACY_POETRY_SPECIALTY_MAP: Record<string, PoetrySpecialty> = {
+  'الشعر الفصيح': 'الشعر الفصيح',
+  'الشعر العمودي والبحور': 'الشعر الفصيح',
+  'الشعر العمودي': 'الشعر الفصيح',
+  'الشعر الحر وقصيدة النثر': 'الشعر الفصيح',
+  'الشعر الحر': 'الشعر الفصيح',
+  'شعر فصيح': 'الشعر الفصيح',
+  'الشعر الشعبي العراقي': 'الشعر الشعبي العراقي',
+  'شعر شعبي عراقي': 'الشعر الشعبي العراقي',
+};
+
+/** Maps any stored or legacy specialty string strictly into one of the 2 primary categories */
+export function normalizePoetrySpecialty(raw?: string | null): PoetrySpecialty | undefined {
+  const clean = (raw ?? '').trim();
+  if (!clean) return undefined;
+  return LEGACY_POETRY_SPECIALTY_MAP[clean];
+}
 
 /** Themes suggested for classical & modern poems (complements IRAQI_POETRY_THEMES) */
 export const CLASSICAL_POETRY_THEMES: string[] = [
@@ -388,8 +412,6 @@ export interface PoemMetadata {
   extraNote?: string;
 }
 
-const SPECIALTY_SET = new Set<string>(POETRY_SPECIALTIES);
-
 /**
  * Parses human-readable poetry metadata stored in `articles.subtitle`
  * with full backward compatibility for existing plain subtitles (e.g. "شعر شعبي عراقي · وجداني").
@@ -420,8 +442,9 @@ export function parsePoemMetaSubtitle(subtitle?: string | null): PoemMetadata {
       meta.theme = part.slice('الموضوع:'.length).trim();
     } else if (part.startsWith('الاختصاص:')) {
       const value = part.slice('الاختصاص:'.length).trim();
-      if (SPECIALTY_SET.has(value)) {
-        meta.specialty = value as PoetrySpecialty;
+      const normalized = normalizePoetrySpecialty(value);
+      if (normalized) {
+        meta.specialty = normalized;
       } else {
         extraParts.push(part);
       }
@@ -510,12 +533,5 @@ export function inferPoetrySpecialty(article: {
     return 'الشعر الشعبي العراقي';
   }
 
-  const t = (article.poetry_type ?? '').trim();
-  if (t === 'عمودي' || t === 'العمودي' || parsed.meter) {
-    return 'الشعر العمودي والبحور';
-  }
-  if (t === 'قصيدة نثر' || LEGACY_TAFEELA_FREE_TYPES.has(t)) {
-    return 'الشعر الحر وقصيدة النثر';
-  }
   return 'الشعر الفصيح';
 }
