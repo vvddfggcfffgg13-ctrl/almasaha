@@ -42,7 +42,6 @@
 - البودكاست: https://almasaha.pages.dev/podcasts
 - المرئيات: https://almasaha.pages.dev/videos
 - دليل الكتّاب والشعراء: https://almasaha.pages.dev/authors
-- تقديم قصيدة للمراجعة: https://almasaha.pages.dev/submit-poem
 - الانضمام إلى الفريق والكتّاب: https://almasaha.pages.dev/join
 - من نحن: https://almasaha.pages.dev/about
 - هيئة التحرير: https://almasaha.pages.dev/editorial-board

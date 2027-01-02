@@ -63,7 +63,6 @@ export const CORE_STATIC_PATHS: ReadonlyArray<{
   { path: '/figures', changefreq: 'weekly', priority: '0.9' },
   { path: '/videos', changefreq: 'weekly', priority: '0.8' },
   { path: '/authors', changefreq: 'weekly', priority: '0.8' },
-  { path: '/submit-poem', changefreq: 'monthly', priority: '0.7' },
   { path: '/join', changefreq: 'monthly', priority: '0.7' },
   { path: '/about', changefreq: 'monthly', priority: '0.7' },
   { path: '/founder', changefreq: 'monthly', priority: '0.8' },

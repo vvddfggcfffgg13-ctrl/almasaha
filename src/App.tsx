@@ -40,8 +40,11 @@ const FigureProfilePage = React.lazy(() =>
 const WorkDetailPage = React.lazy(() =>
   import('./pages/WorkDetailPage').then((m) => ({ default: m.WorkDetailPage }))
 );
-const SubmitPoemPage = React.lazy(() =>
-  import('./pages/SubmitPoemPage').then((m) => ({ default: m.SubmitPoemPage }))
+const CommunityPublishPage = React.lazy(() =>
+  import('./pages/CommunityPublishPage').then((m) => ({ default: m.CommunityPublishPage }))
+);
+const PublicMemberProfilePage = React.lazy(() =>
+  import('./pages/PublicMemberProfilePage').then((m) => ({ default: m.PublicMemberProfilePage }))
 );
 const AuthorsPage = React.lazy(() =>
   import('./pages/AuthorsPage').then((m) => ({ default: m.AuthorsPage }))
@@ -217,14 +220,9 @@ export default function App() {
                             </SectionGuard>
                           }
                         />
-                        <Route
-                          path="/submit-poem"
-                          element={
-                            <SectionGuard controlId="submit_poem" sectionName="قدّم قصيدتك">
-                              <SubmitPoemPage />
-                            </SectionGuard>
-                          }
-                        />
+                        <Route path="/submit-poem" element={<Navigate to="/publish" replace />} />
+                        <Route path="/publish" element={<CommunityPublishPage />} />
+                        <Route path="/member/:identifier" element={<PublicMemberProfilePage />} />
                         <Route
                           path="/authors"
                           element={

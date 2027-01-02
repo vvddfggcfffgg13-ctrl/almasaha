@@ -72,15 +72,20 @@ export interface CorrectionSuggestionItem {
   created_at: string;
 }
 
+export type MediaPostType = 'image' | 'video' | 'audio' | 'document';
+
 export interface MediaPostItem {
   id: string;
   title: string;
   caption: string | null;
-  media_type: 'image' | 'video';
+  media_type: MediaPostType;
+  media_subtype?: string | null;
   media_url: string;
   thumbnail_url: string | null;
   alt_text: string | null;
   source_credit: string | null;
+  creator_credit?: string | null;
+  media_date?: string | null;
   display_order: number;
   article_id: string | null;
   poet_id: string | null;
@@ -91,6 +96,26 @@ export interface MediaPostItem {
   published_at: string | null;
   created_at: string;
 }
+
+export const MEDIA_TYPE_LABELS: Record<MediaPostType, string> = {
+  image: 'صورة',
+  video: 'فيديو',
+  audio: 'تسجيل صوتي',
+  document: 'وثيقة / ملف',
+};
+
+export const MEDIA_SUBTYPE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '', label: 'بدون تصنيف فرعي' },
+  { value: 'personal_photo', label: 'صورة شخصية' },
+  { value: 'historical_photo', label: 'صورة تاريخية' },
+  { value: 'rare_photo', label: 'صورة نادرة' },
+  { value: 'video_interview', label: 'مقابلة مرئية' },
+  { value: 'tv_interview', label: 'لقاء تلفزيوني' },
+  { value: 'documentary', label: 'وثائقي' },
+  { value: 'audio_recording', label: 'تسجيل صوتي / إلقاء' },
+  { value: 'press_material', label: 'مادة صحفية وإعلامية' },
+  { value: 'historical_document', label: 'وثيقة تاريخية أو مخطوطة' },
+];
 
 export interface ProfileFollowItem {
   id: string;

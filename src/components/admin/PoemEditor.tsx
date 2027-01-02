@@ -45,6 +45,7 @@ import {
   isVerticalHemistichType,
   normalizeClassicalPoetryForm,
   parsePoemMetaSubtitle,
+  POEM_FORM_OPTIONS,
   POETRY_SPECIALTIES,
   shouldShowMeter,
   shouldShowRhyme,
@@ -335,7 +336,19 @@ export function PoemEditor({
   const showMeterField = !isIraqi && shouldShowMeter(effectivePoetryType);
   const showRhymeFields = shouldShowRhyme(effectivePoetryType);
   const isVerticalForm = isVerticalHemistichType(effectivePoetryType);
-  const formOptions = isIraqi ? IRAQI_POETRY_TYPES : [...CLASSICAL_POETRY_TYPES, { value: 'أخرى', label: 'شكل شعري آخر', description: '' }];
+  const formOptions = useMemo(() => {
+    const base = [...POEM_FORM_OPTIONS];
+    const extras = isIraqi ? IRAQI_POETRY_TYPES : CLASSICAL_POETRY_TYPES;
+    for (const item of extras) {
+      if (!base.some((b) => b.value === item.value)) {
+        base.push(item);
+      }
+    }
+    if (!base.some((b) => b.value === 'أخرى')) {
+      base.push({ value: 'أخرى', label: 'شكل شعري آخر', description: '' });
+    }
+    return base;
+  }, [isIraqi]);
   const themeOptions = isIraqi ? IRAQI_POETRY_THEMES : CLASSICAL_POETRY_THEMES;
 
   useEffect(() => {
@@ -669,8 +682,10 @@ export function PoemEditor({
   // and returning back never wipes out the editor's work.
   const handleTrackChange = (nextTrack: PoetryTrack) => {
     setTrack(nextTrack);
-    const defaultForm = nextTrack === 'iraqi' ? 'الشعر الشعبي العمودي' : 'عمودي';
-    setSelectedForm(defaultForm);
+    // Do NOT force a default poetic form when switching track; keep existing choice or غير محدد
+    if (selectedForm === 'غير محدد' || !selectedForm) {
+      setSelectedForm('غير محدد');
+    }
     setCustomForm('');
     setSpecialty(suggestSpecialtyFor(nextTrack));
 
@@ -1881,9 +1896,9 @@ export function PoemEditor({
                 )}
               </div>
 
-              {/* Form */}
+              {/* Optional Form */}
               <div className="space-y-1.5">
-                <label className="text-xs text-ink-muted">الشكل الشعري</label>
+                <label className="text-xs text-ink-muted">شكل القصيدة (اختياري)</label>
                 <select
                   value={selectedForm}
                   onChange={(e) => handleFormChange(e.target.value)}

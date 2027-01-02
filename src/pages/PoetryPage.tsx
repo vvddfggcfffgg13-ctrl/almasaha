@@ -134,15 +134,6 @@ export function PoetryPage() {
         description="فهرس أدبي صافٍ للقصيدة العربية الفصيحة — العمودية وشعر التفعيلة وقصيدة النثر — دون بطاقات أو أغلفة مكررة."
         actions={
           <>
-            {showButton('submit_poem') && (
-              <Link
-                to="/submit-poem?track=classical"
-                className="ios-tap inline-flex items-center gap-2 h-10 px-4 rounded-full bg-accent text-white text-xs sm:text-sm font-semibold whitespace-nowrap"
-              >
-                <PenLine className="w-4 h-4" />
-                <span>قدّم قصيدة</span>
-              </Link>
-            )}
             {showButton('iraqi_poetry') && (
               <Link
                 to="/iraqi-poetry"

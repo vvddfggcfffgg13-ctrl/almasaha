@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Check, Copy, Languages, ShieldAlert } from 'lucide-react';
 import {
   formatPoemForCopy,
+  getPoemLayoutMode,
   hasArabicDiacritics,
   isIraqiPopularPoem,
   parsePoemLines,
@@ -25,9 +26,9 @@ interface PoemViewProps {
 }
 
 /**
- * Displays classical and Iraqi popular poems while strictly preserving
- * line breaks, Iraqi vernacular letters (گ چ ژ پ), and optional صدر / عجز pairing.
- * Supports a reversible display-only toggle to hide/show Arabic diacritics.
+ * Displays classical, modern, prose, and Iraqi/Arabic popular poems while strictly preserving
+ * line breaks, original dialect letters (گ چ ژ پ), and optional صدر / عجز pairing.
+ * Supports form-aware rendering and a reversible display-only diacritics toggle.
  */
 export function PoemView({
   title,
@@ -56,6 +57,8 @@ export function PoemView({
     [poetryType, categorySlug, tags]
   );
 
+  const layoutMode = useMemo(() => getPoemLayoutMode(poetryType), [poetryType]);
+
   const poemMeta = useMemo(
     () => meta ?? parsePoemMetaSubtitle(subtitle),
     [meta, subtitle]
@@ -72,6 +75,27 @@ export function PoemView({
     () => parsedLines.some((l) => l.type === 'hemistich'),
     [parsedLines]
   );
+
+  // Group prose poem paragraphs without rewriting or merging intentional breaks
+  const proseParagraphs = useMemo(() => {
+    if (layoutMode !== 'prose_poem') return [];
+    const groups: string[] = [];
+    let current: string[] = [];
+    for (const line of parsedLines) {
+      if (line.type === 'blank') {
+        if (current.length > 0) {
+          groups.push(current.join('\n'));
+          current = [];
+        }
+      } else if (line.type === 'hemistich') {
+        current.push(`${line.sadr}   ${line.ajuz}`);
+      } else {
+        current.push(line.text);
+      }
+    }
+    if (current.length > 0) groups.push(current.join('\n'));
+    return groups;
+  }, [layoutMode, parsedLines]);
 
   const copyToClipboard = async (text: string): Promise<boolean> => {
     try {
@@ -122,7 +146,7 @@ export function PoemView({
 
   const metadataParts = useMemo(() => {
     const parts: string[] = [];
-    const primaryTrack = isIraqi ? 'الشعر الشعبي العراقي' : 'الشعر الفصيح';
+    const primaryTrack = isIraqi ? 'الشعر الشعبي' : 'الشعر الفصيح';
     parts.push(primaryTrack);
     const cleanType = (poetryType ?? '').trim();
     if (
@@ -212,46 +236,109 @@ export function PoemView({
         <span className="w-12 h-px bg-line block" />
       </div>
 
-      {/* Poem lines */}
-      <div
-        dir="rtl"
-        lang={isIraqi ? 'ar-IQ' : 'ar'}
-        className={`poem-verse select-text text-ink ${
-          hasHemistichs ? 'max-w-[46rem]' : 'max-w-[39rem]'
-        } mx-auto py-5 sm:py-8 px-1 sm:px-5 space-y-2.5 sm:space-y-3.5`}
-        style={{ wordBreak: 'normal', overflowWrap: 'break-word' }}
-      >
-        {parsedLines.map((line, idx) => {
-          if (line.type === 'blank') {
-            return <div key={idx} className="h-6 sm:h-7" aria-hidden="true" />;
-          }
-
-          if (line.type === 'hemistich') {
-            return (
-              <div
-                key={idx}
-                className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-x-12 sm:gap-y-0 items-baseline text-center sm:text-right py-0.5 text-[1.14em] sm:text-[1.24em]"
-              >
-                <span className="block sm:text-left whitespace-pre-wrap leading-[2.2]">
-                  {line.sadr}
-                </span>
-                <span className="block sm:text-right whitespace-pre-wrap leading-[2.2]">
-                  {line.ajuz}
-                </span>
-              </div>
-            );
-          }
-
-          return (
+      {/* Form-aware poem body */}
+      {layoutMode === 'prose_poem' ? (
+        <div
+          dir="rtl"
+          lang={isIraqi ? 'ar-IQ' : 'ar'}
+          className="poem-verse select-text text-ink max-w-[42rem] mx-auto py-5 sm:py-8 px-1 sm:px-4 space-y-6"
+          style={{ wordBreak: 'normal', overflowWrap: 'break-word' }}
+        >
+          {proseParagraphs.map((para, idx) => (
             <p
               key={idx}
-              className="m-0 whitespace-pre-wrap text-center leading-[2.2] text-[1.22em] sm:text-[1.42em]"
+              className="m-0 whitespace-pre-wrap text-right leading-[2.15] text-[1.12em] sm:text-[1.24em]"
             >
-              {line.text}
+              {para}
             </p>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      ) : layoutMode === 'free_verse' ? (
+        <div
+          dir="rtl"
+          lang={isIraqi ? 'ar-IQ' : 'ar'}
+          className="poem-verse select-text text-ink max-w-[40rem] mx-auto py-5 sm:py-8 px-2 sm:px-6 space-y-2"
+          style={{ wordBreak: 'normal', overflowWrap: 'break-word' }}
+        >
+          {parsedLines.map((line, idx) => {
+            if (line.type === 'blank') {
+              return <div key={idx} className="h-7 sm:h-8" aria-hidden="true" />;
+            }
+            if (line.type === 'hemistich') {
+              return (
+                <p
+                  key={idx}
+                  className="m-0 whitespace-pre-wrap text-right leading-[2.18] text-[1.18em] sm:text-[1.32em]"
+                >
+                  <span>{line.sadr}</span>
+                  <span className="inline-block w-8" aria-hidden="true" />
+                  <span>{line.ajuz}</span>
+                </p>
+              );
+            }
+            return (
+              <p
+                key={idx}
+                className="m-0 whitespace-pre-wrap text-right leading-[2.18] text-[1.18em] sm:text-[1.32em]"
+              >
+                {line.text}
+              </p>
+            );
+          })}
+        </div>
+      ) : (
+        <div
+          dir="rtl"
+          lang={isIraqi ? 'ar-IQ' : 'ar'}
+          className={`poem-verse select-text text-ink ${
+            layoutMode === 'vertical_couplets' || hasHemistichs
+              ? 'max-w-[46rem]'
+              : 'max-w-[39rem]'
+          } mx-auto py-5 sm:py-8 px-1 sm:px-5 ${
+            layoutMode === 'muwashshah' ? 'space-y-3 sm:space-y-4' : 'space-y-2.5 sm:space-y-3.5'
+          }`}
+          style={{ wordBreak: 'normal', overflowWrap: 'break-word' }}
+        >
+          {parsedLines.map((line, idx) => {
+            if (line.type === 'blank') {
+              return (
+                <div
+                  key={idx}
+                  className={layoutMode === 'muwashshah' ? 'h-8 sm:h-9 flex items-center justify-center' : 'h-6 sm:h-7'}
+                  aria-hidden="true"
+                >
+                  {layoutMode === 'muwashshah' && <span className="w-8 h-px bg-line/70 block" />}
+                </div>
+              );
+            }
+
+            if (line.type === 'hemistich') {
+              return (
+                <div
+                  key={idx}
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-x-12 sm:gap-y-0 items-baseline text-center sm:text-right py-0.5 text-[1.14em] sm:text-[1.24em]"
+                >
+                  <span className="block sm:text-left whitespace-pre-wrap leading-[2.2]">
+                    {line.sadr}
+                  </span>
+                  <span className="block sm:text-right whitespace-pre-wrap leading-[2.2]">
+                    {line.ajuz}
+                  </span>
+                </div>
+              );
+            }
+
+            return (
+              <p
+                key={idx}
+                className="m-0 whitespace-pre-wrap text-center leading-[2.2] text-[1.22em] sm:text-[1.42em]"
+              >
+                {line.text}
+              </p>
+            );
+          })}
+        </div>
+      )}
 
       {/* Closing Ornament */}
       <div className="flex justify-center pt-2" aria-hidden="true">

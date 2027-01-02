@@ -12,9 +12,12 @@ import { resolveVerificationBadge } from '../lib/verification';
 import { FollowProfileButton } from '../components/ui/FollowProfileButton';
 import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
 import { QuotesSection } from '../components/editorial/QuotesSection';
+import { ProfileMediaGallery } from '../components/editorial/ProfileMediaGallery';
 import {
+  fetchMediaPosts,
   fetchQuotes,
   fetchVerificationBadges,
+  type MediaPostItem,
   type QuoteItem,
   type VerificationBadgeType,
 } from '../services/platformService';
@@ -28,7 +31,7 @@ interface PublicWorkSummary {
   language: string;
 }
 
-type PoetTab = 'overview' | 'bio' | 'works' | 'poems' | 'timeline';
+type PoetTab = 'overview' | 'bio' | 'works' | 'poems' | 'media' | 'timeline';
 
 export function PoetProfilePage() {
   const { slug } = useParams();
@@ -41,6 +44,7 @@ export function PoetProfilePage() {
   const [error, setError] = useState<string | null>(null);
   const [badgeType, setBadgeType] = useState<VerificationBadgeType | null>(null);
   const [quotes, setQuotes] = useState<QuoteItem[]>([]);
+  const [mediaItems, setMediaItems] = useState<MediaPostItem[]>([]);
 
   useEffect(() => {
     if (!slug) return;
@@ -77,6 +81,12 @@ export function PoetProfilePage() {
           .then((qRes) => {
             if (!active || !qRes.schemaReady) return;
             setQuotes(qRes.items || []);
+          })
+          .catch(() => {});
+        fetchMediaPosts({ poetId: res.poet.id, limit: 60 })
+          .then((mRes) => {
+            if (!active || !mRes.schemaReady) return;
+            setMediaItems(mRes.items || []);
           })
           .catch(() => {});
         applyPageSeo({
@@ -139,9 +149,10 @@ export function PoetProfilePage() {
     if (hasBio) list.push({ id: 'bio', label: 'السيرة والمسيرة الشعرية' });
     if (hasWorks) list.push({ id: 'works', label: 'الدواوين والمؤلفات' });
     list.push({ id: 'poems', label: `القصائد (${poems.length})` });
+    if (mediaItems.length > 0) list.push({ id: 'media', label: `المعرض الإعلامي (${mediaItems.length})` });
     if (hasTimeline) list.push({ id: 'timeline', label: 'التسلسل الزمني' });
     return list;
-  }, [hasBio, hasWorks, hasTimeline, poems.length]);
+  }, [hasBio, hasWorks, hasTimeline, poems.length, mediaItems.length]);
 
   if (loading) {
     return (
@@ -425,6 +436,15 @@ export function PoetProfilePage() {
             </ul>
           )}
         </section>
+      )}
+
+      {/* MEDIA GALLERY */}
+      {activeTab === 'media' && mediaItems.length > 0 && (
+        <ProfileMediaGallery
+          items={mediaItems}
+          ownerName={poet.full_name}
+          title="المعرض الإعلامي"
+        />
       )}
 
       {quotes.length > 0 && (

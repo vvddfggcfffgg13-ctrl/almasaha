@@ -263,7 +263,6 @@ async function main() {
     `- البودكاست: ${origin}/podcasts`,
     `- المرئيات: ${origin}/videos`,
     `- دليل الكتّاب والشعراء: ${origin}/authors`,
-    `- تقديم قصيدة للمراجعة: ${origin}/submit-poem`,
     `- الانضمام إلى الفريق والكتّاب: ${origin}/join`,
     `- من نحن: ${origin}/about`,
     `- هيئة التحرير: ${origin}/editorial-board`,

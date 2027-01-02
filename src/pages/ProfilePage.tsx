@@ -532,17 +532,27 @@ export function ProfilePage() {
       <section className="ios-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 hairline-b">
           <div>
-            <h2 className="text-base font-bold text-ink">قصائدي ونصوصي</h2>
+            <h2 className="text-base font-bold text-ink">قصائدي وكتاباتي</h2>
             <p className="text-xs text-ink-muted">
-              الأعمال التي أرسلتها أو نشرتها عبر حسابك تظهر هنا وفي البحث.
+              مشاركاتك وأعمالك المنشورة عبر حسابك تظهر في ملفك العام وفي البحث.
             </p>
           </div>
-          <Link
-            to="/submit-poem"
-            className="ios-tap px-4 py-1.5 rounded-full bg-accent-soft text-accent text-xs font-semibold hover:opacity-90"
-          >
-            إرسال نص أو قصيدة
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {user?.id && (
+              <Link
+                to={`/member/${encodeURIComponent(profile?.username || user.id)}`}
+                className="ios-tap px-3.5 py-1.5 rounded-full bg-surface-subtle hairline text-xs font-medium text-ink hover:text-accent"
+              >
+                ملفي العام
+              </Link>
+            )}
+            <Link
+              to="/publish"
+              className="ios-tap px-4 py-1.5 rounded-full bg-accent-soft text-accent text-xs font-semibold hover:opacity-90"
+            >
+              نشر كتابة أو قصيدة
+            </Link>
+          </div>
         </div>
         {myPosts.length === 0 ? (
           <p className="text-xs text-ink-muted">

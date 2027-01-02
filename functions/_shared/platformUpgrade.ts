@@ -1333,10 +1333,16 @@ export async function handleMediaPostCreateRequest(request: Request, env: AiRunt
   const thumbCheck = sanitizeOptionalUrl(body.thumbnail_url);
   if (!thumbCheck.ok) return json({ ok: false, error: thumbCheck.error }, 400);
 
-  const payload = {
+  const VALID_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document']);
+  const mediaType =
+    typeof body.media_type === 'string' && VALID_MEDIA_TYPES.has(body.media_type)
+      ? body.media_type
+      : 'image';
+
+  const basePayload: Record<string, unknown> = {
     title,
     caption: typeof body.caption === 'string' ? body.caption.trim().slice(0, 1200) : null,
-    media_type: body.media_type === 'video' ? 'video' : 'image',
+    media_type: mediaType,
     media_url: mediaUrlCheck.value,
     thumbnail_url: thumbCheck.value,
     alt_text: typeof body.alt_text === 'string' ? body.alt_text.trim().slice(0, 300) : null,
@@ -1352,15 +1358,32 @@ export async function handleMediaPostCreateRequest(request: Request, env: AiRunt
     published_at: new Date().toISOString(),
   };
 
-  const res = await fetch(`${cfg.url}/rest/v1/media_posts`, {
+  const extendedPayload: Record<string, unknown> = {
+    ...basePayload,
+    media_subtype: typeof body.media_subtype === 'string' ? body.media_subtype.trim().slice(0, 80) || null : null,
+    creator_credit: typeof body.creator_credit === 'string' ? body.creator_credit.trim().slice(0, 220) || null : null,
+    media_date: typeof body.media_date === 'string' ? body.media_date.trim().slice(0, 80) || null : null,
+  };
+
+  let res = await fetch(`${cfg.url}/rest/v1/media_posts`, {
     method: 'POST',
     headers: restHeaders(cfg.serviceKey || cfg.anonKey, cfg.serviceKey ? undefined : auth.session.token, 'return=representation'),
-    body: JSON.stringify(payload),
+    body: JSON.stringify(extendedPayload),
   });
   if (!res.ok) {
     const txt = await res.text();
     if (isMissingTableError(res.status, txt)) return json({ ok: false, schemaReady: false, error: MIGRATION_NOTICE }, 503);
-    return json({ ok: false, error: 'تعذّر حفظ منشور الوسائط.' }, 502);
+    // Graceful retry with base schema if migration 022 columns aren't applied yet
+    if (txt.includes('media_subtype') || txt.includes('creator_credit') || txt.includes('media_date')) {
+      res = await fetch(`${cfg.url}/rest/v1/media_posts`, {
+        method: 'POST',
+        headers: restHeaders(cfg.serviceKey || cfg.anonKey, cfg.serviceKey ? undefined : auth.session.token, 'return=representation'),
+        body: JSON.stringify(basePayload),
+      });
+      if (!res.ok) return json({ ok: false, error: 'تعذّر حفظ منشور الوسائط. تأكد من تطبيق التحديث (022) لدعم الصوت والوثائق.' }, 502);
+    } else {
+      return json({ ok: false, error: 'تعذّر حفظ منشور الوسائط.' }, 502);
+    }
   }
   const rows = (await res.json()) as unknown[];
   return json({ ok: true, item: rows?.[0] || null }, 201);
@@ -1381,10 +1404,11 @@ export async function handleMediaPostUpdateRequest(
   const body = await readJson<Record<string, unknown>>(request);
   if (!body) return json({ ok: false, error: 'البيانات المرسلة غير صالحة.' }, 400);
 
+  const VALID_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document']);
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (typeof body.title === 'string' && body.title.trim()) patch.title = body.title.trim().slice(0, 220);
   if ('caption' in body) patch.caption = typeof body.caption === 'string' ? body.caption.trim().slice(0, 1200) : null;
-  if (body.media_type === 'image' || body.media_type === 'video') patch.media_type = body.media_type;
+  if (typeof body.media_type === 'string' && VALID_MEDIA_TYPES.has(body.media_type)) patch.media_type = body.media_type;
   if ('media_url' in body) {
     const check = sanitizeOptionalUrl(body.media_url);
     if (!check.ok || !check.value) return json({ ok: false, error: check.error || 'رابط الوسائط غير صالح.' }, 400);
@@ -1397,6 +1421,9 @@ export async function handleMediaPostUpdateRequest(
   }
   if ('alt_text' in body) patch.alt_text = typeof body.alt_text === 'string' ? body.alt_text.trim().slice(0, 300) : null;
   if ('source_credit' in body) patch.source_credit = typeof body.source_credit === 'string' ? body.source_credit.trim().slice(0, 260) : null;
+  if ('media_subtype' in body) patch.media_subtype = typeof body.media_subtype === 'string' ? body.media_subtype.trim().slice(0, 80) || null : null;
+  if ('creator_credit' in body) patch.creator_credit = typeof body.creator_credit === 'string' ? body.creator_credit.trim().slice(0, 220) || null : null;
+  if ('media_date' in body) patch.media_date = typeof body.media_date === 'string' ? body.media_date.trim().slice(0, 80) || null : null;
   if (Number.isFinite(Number(body.display_order))) patch.display_order = Math.floor(Number(body.display_order));
   if ('article_id' in body) patch.article_id = isUuid(body.article_id) ? body.article_id : null;
   if ('poet_id' in body) patch.poet_id = isUuid(body.poet_id) ? body.poet_id : null;
@@ -1407,12 +1434,25 @@ export async function handleMediaPostUpdateRequest(
     patch.status = body.status;
   }
 
-  const res = await fetch(`${cfg.url}/rest/v1/media_posts?id=eq.${encodeURIComponent(id)}`, {
+  let res = await fetch(`${cfg.url}/rest/v1/media_posts?id=eq.${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: restHeaders(cfg.serviceKey || cfg.anonKey, cfg.serviceKey ? undefined : auth.session.token, 'return=representation'),
     body: JSON.stringify(patch),
   });
-  if (!res.ok) return json({ ok: false, error: 'تعذّر تحديث منشور الوسائط.' }, 502);
+  if (!res.ok) {
+    const txt = await res.text();
+    if (txt.includes('media_subtype') || txt.includes('creator_credit') || txt.includes('media_date')) {
+      const { media_subtype: _a, creator_credit: _b, media_date: _c, ...fallbackPatch } = patch;
+      res = await fetch(`${cfg.url}/rest/v1/media_posts?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: restHeaders(cfg.serviceKey || cfg.anonKey, cfg.serviceKey ? undefined : auth.session.token, 'return=representation'),
+        body: JSON.stringify(fallbackPatch),
+      });
+      if (!res.ok) return json({ ok: false, error: 'تعذّر تحديث منشور الوسائط.' }, 502);
+    } else {
+      return json({ ok: false, error: 'تعذّر تحديث منشور الوسائط.' }, 502);
+    }
+  }
   const rows = (await res.json()) as unknown[];
   return json({ ok: true, item: rows?.[0] || null });
 }

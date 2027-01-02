@@ -992,6 +992,9 @@ export interface SearchPoetItem {
   slug: string;
   full_name: string;
   english_name?: string | null;
+  literary_name?: string | null;
+  aliases?: string[] | null;
+  poetic_school?: string | null;
   era?: string | null;
   country?: string | null;
   short_bio?: string | null;
@@ -1003,7 +1006,10 @@ export interface SearchFigureItem {
   slug: string;
   full_name: string;
   english_name?: string | null;
+  original_name?: string | null;
+  aliases?: string[] | null;
   primary_role?: string | null;
+  primary_category?: string | null;
   nationality?: string | null;
   short_bio?: string | null;
   avatar_url?: string | null;
@@ -1021,6 +1027,14 @@ export interface SearchWorkItem {
   owner_slug?: string | null;
 }
 
+export interface SearchMemberItem {
+  id: string;
+  username?: string | null;
+  full_name: string;
+  avatar_url?: string | null;
+  bio?: string | null;
+}
+
 export interface SearchResults {
   articles: Article[];
   poems: Article[];
@@ -1028,6 +1042,7 @@ export interface SearchResults {
   figures: SearchFigureItem[];
   works: SearchWorkItem[];
   authors: Author[];
+  members: SearchMemberItem[];
   categories: Category[];
   episodes: PodcastEpisode[];
   videos: VideoItem[];
@@ -1048,20 +1063,61 @@ function sanitizePostgrestLike(raw: string): string {
   return (raw || '').replace(/[,()*%"\\]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  const dp: number[] = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return dp[b.length];
+}
+
+function fuzzyTokenMatch(haystackNorm: string, queryNorm: string): boolean {
+  if (!queryNorm) return true;
+  if (haystackNorm.includes(queryNorm)) return true;
+  const qTokens = queryNorm.split(' ').filter((w) => w.length >= 2);
+  if (qTokens.length === 0) return false;
+  const hTokens = haystackNorm.split(/\s+/).filter((w) => w.length >= 2);
+  let matched = 0;
+  for (const qt of qTokens) {
+    if (haystackNorm.includes(qt)) {
+      matched += 1;
+      continue;
+    }
+    const maxDist = qt.length >= 5 ? 2 : qt.length >= 3 ? 1 : 0;
+    if (maxDist > 0 && hTokens.some((ht) => levenshteinDistance(qt, ht) <= maxDist)) {
+      matched += 1;
+    }
+  }
+  return matched === qTokens.length || (qTokens.length >= 2 && matched >= Math.ceil(qTokens.length * 0.6));
+}
+
 function scoreArabicRelevance(targetText: string, queryNorm: string, secondaryText = ''): number {
   if (!queryNorm) return 1;
   const t = normalizeArabicSearch(targetText);
   const s = normalizeArabicSearch(secondaryText);
   if (t === queryNorm) return 100;
-  if (t.startsWith(queryNorm)) return 80;
-  if (t.includes(queryNorm)) return 60;
+  if (t.startsWith(queryNorm)) return 85;
+  if (t.includes(queryNorm)) return 65;
   const tokens = queryNorm.split(' ').filter((w) => w.length >= 2);
   if (tokens.length > 1) {
     const matchedTitle = tokens.filter((tok) => t.includes(tok)).length;
-    if (matchedTitle === tokens.length) return 55;
-    if (matchedTitle > 0) return 30 + matchedTitle * 5;
+    if (matchedTitle === tokens.length) return 58;
+    if (matchedTitle > 0) return 32 + matchedTitle * 5;
   }
-  if (s.includes(queryNorm)) return 25;
+  if (fuzzyTokenMatch(t, queryNorm)) return 42;
+  if (s.includes(queryNorm)) return 28;
+  if (fuzzyTokenMatch(s, queryNorm)) return 18;
   return 10;
 }
 
@@ -1082,6 +1138,7 @@ export async function searchAll(
     figures: [],
     works: [],
     authors: [],
+    members: [],
     categories: [],
     episodes: [],
     videos: [],
@@ -1096,71 +1153,218 @@ export async function searchAll(
   return dedupeFetch(
     key,
     async () => {
+      const qRawStripped = qRaw.replace(/^@+/, '').trim();
       const patternRaw = qRaw ? `%${qRaw}%` : '%';
+      const patternMember = qRawStripped ? `%${qRawStripped}%` : '%';
       const patternNorm = qNorm && qNorm !== qRaw.toLowerCase() ? `%${qNorm}%` : '';
 
       const orArticles = patternNorm
         ? `title.ilike.${patternRaw},title.ilike.${patternNorm},normalized_title.ilike.${patternNorm},subtitle.ilike.${patternRaw},excerpt.ilike.${patternRaw},body_text.ilike.${patternRaw},poetry_type.ilike.${patternRaw}`
         : `title.ilike.${patternRaw},subtitle.ilike.${patternRaw},excerpt.ilike.${patternRaw},body_text.ilike.${patternRaw},poetry_type.ilike.${patternRaw}`;
 
-      const orPoets = patternNorm
-        ? `full_name.ilike.${patternRaw},full_name.ilike.${patternNorm},normalized_name.ilike.${patternNorm},english_name.ilike.${patternRaw},short_bio.ilike.${patternRaw}`
-        : `full_name.ilike.${patternRaw},english_name.ilike.${patternRaw},short_bio.ilike.${patternRaw}`;
-
-      const orFigures = patternNorm
-        ? `full_name.ilike.${patternRaw},full_name.ilike.${patternNorm},normalized_name.ilike.${patternNorm},english_name.ilike.${patternRaw},primary_role.ilike.${patternRaw},short_bio.ilike.${patternRaw}`
-        : `full_name.ilike.${patternRaw},english_name.ilike.${patternRaw},primary_role.ilike.${patternRaw},short_bio.ilike.${patternRaw}`;
-
       const orWorks = patternNorm
         ? `title.ilike.${patternRaw},title.ilike.${patternNorm},normalized_title.ilike.${patternNorm},short_description.ilike.${patternRaw}`
         : `title.ilike.${patternRaw},short_description.ilike.${patternRaw}`;
 
-      const [articlesRes, poetsRes, figuresRes, worksRes, authorsRes, categoriesRes, videosRes] =
-        await Promise.allSettled([
-          client
-            .from('articles')
-            .select(ARTICLE_SUMMARY_COLUMNS)
-            .eq('status', 'published')
-            .eq('is_visible', true)
-            .or(orArticles)
-            .order('published_at', { ascending: false, nullsFirst: false })
-            .limit(45),
-          client
+      const orMembers = patternNorm
+        ? `full_name.ilike.${patternRaw},full_name.ilike.${patternNorm},username.ilike.${patternMember},bio.ilike.${patternRaw}`
+        : `full_name.ilike.${patternRaw},username.ilike.${patternMember},bio.ilike.${patternRaw}`;
+
+      const normalizeAliases = (val: unknown): string[] => {
+        if (!Array.isArray(val)) return [];
+        return val.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+      };
+
+      const buildPersonHaystack = (parts: Array<string | null | undefined>, aliases: string[]): string =>
+        normalizeArabicSearch([...parts, ...aliases].filter(Boolean).join(' '));
+
+      // Safe public member query (never selects email or sensitive columns)
+      const fetchMembers = async (): Promise<SearchMemberItem[]> => {
+        const viewRes = await client
+          .from('public_member_profiles')
+          .select('id, username, full_name, avatar_url, bio')
+          .or(orMembers)
+          .limit(30);
+        if (!viewRes.error && Array.isArray(viewRes.data)) {
+          return (viewRes.data as SearchMemberItem[])
+            .map((m) => ({
+              ...m,
+              full_name: m.full_name?.trim() || m.username || 'عضو المساحة',
+            }))
+            .filter((m) => Boolean(m.full_name?.trim()));
+        }
+        // Fallback to profiles if migration 022 view hasn't been applied yet
+        const profRes = await client
+          .from('profiles')
+          .select('id, username, full_name, avatar_url, bio')
+          .eq('is_banned', false)
+          .or(orMembers)
+          .limit(30);
+        if (!profRes.error && Array.isArray(profRes.data)) {
+          return (profRes.data as SearchMemberItem[])
+            .filter((m) => Boolean(m.full_name?.trim() || m.username?.trim()))
+            .map((m) => ({
+              ...m,
+              full_name: m.full_name?.trim() || m.username || 'عضو المساحة',
+            }));
+        }
+        return [];
+      };
+
+      // Resilient poets search: falls back gracefully if optional 016 columns (literary_name, aliases) are absent,
+      // and matches JSONB aliases + Arabic typos client-side
+      const fetchPoets = async (): Promise<SearchPoetItem[]> => {
+        const fullCols =
+          'id, slug, full_name, english_name, literary_name, aliases, era, country, poetic_school, short_bio, avatar_url';
+        const baseCols = 'id, slug, full_name, english_name, era, country, short_bio, avatar_url';
+
+        let allRows: SearchPoetItem[] = [];
+        const fullRes = await client
+          .from('poets')
+          .select(fullCols)
+          .eq('status', 'published')
+          .limit(200);
+        if (!fullRes.error && Array.isArray(fullRes.data)) {
+          allRows = fullRes.data as SearchPoetItem[];
+        } else {
+          const baseRes = await client
             .from('poets')
-            .select('id, slug, full_name, english_name, era, country, short_bio, avatar_url')
+            .select(baseCols)
             .eq('status', 'published')
-            .or(orPoets)
-            .limit(20),
-          client
+            .limit(200);
+          if (!baseRes.error && Array.isArray(baseRes.data)) {
+            allRows = baseRes.data as SearchPoetItem[];
+          }
+        }
+
+        const matched = qNorm
+          ? allRows.filter((p) => {
+              const aliases = normalizeAliases(p.aliases);
+              const hay = buildPersonHaystack(
+                [p.full_name, p.english_name, p.literary_name, p.poetic_school, p.country, p.era, p.short_bio],
+                aliases
+              );
+              return fuzzyTokenMatch(hay, qNorm);
+            })
+          : allRows;
+
+        return matched
+          .map((p) => ({
+            ...p,
+            aliases: normalizeAliases(p.aliases),
+          }))
+          .sort((a, b) => {
+            const aSec = `${a.literary_name || ''} ${(a.aliases || []).join(' ')} ${a.english_name || ''} ${a.poetic_school || ''} ${a.short_bio || ''}`;
+            const bSec = `${b.literary_name || ''} ${(b.aliases || []).join(' ')} ${b.english_name || ''} ${b.poetic_school || ''} ${b.short_bio || ''}`;
+            return scoreArabicRelevance(b.full_name, qNorm, bSec) - scoreArabicRelevance(a.full_name, qNorm, aSec);
+          })
+          .slice(0, 30);
+      };
+
+      // Resilient figures search: strictly separated from profiles table, safe against absent 016 columns,
+      // and matches JSONB aliases + Arabic typos client-side
+      const fetchFigures = async (): Promise<SearchFigureItem[]> => {
+        const fullCols =
+          'id, slug, full_name, english_name, original_name, aliases, primary_role, primary_category, nationality, short_bio, avatar_url';
+        const baseCols =
+          'id, slug, full_name, english_name, primary_role, nationality, short_bio, avatar_url';
+
+        let allRows: SearchFigureItem[] = [];
+        const fullRes = await client
+          .from('figures')
+          .select(fullCols)
+          .eq('status', 'published')
+          .limit(200);
+        if (!fullRes.error && Array.isArray(fullRes.data)) {
+          allRows = fullRes.data as SearchFigureItem[];
+        } else {
+          const baseRes = await client
             .from('figures')
-            .select('id, slug, full_name, english_name, primary_role, nationality, short_bio, avatar_url')
+            .select(baseCols)
             .eq('status', 'published')
-            .or(orFigures)
-            .limit(20),
-          client
-            .from('encyclopedia_works')
-            .select('id, title, work_type, year_info, short_description, owner_type, owner_id')
-            .eq('status', 'published')
-            .or(orWorks)
-            .limit(24),
-          client
-            .from('authors')
-            .select('*')
-            .or(`display_name.ilike.${patternRaw},bio.ilike.${patternRaw},title.ilike.${patternRaw}`)
-            .limit(20),
-          client
-            .from('categories')
-            .select('*')
-            .eq('is_active', true)
-            .or(`name_ar.ilike.${patternRaw},description.ilike.${patternRaw}`)
-            .limit(20),
-          client
-            .from('videos')
-            .select('*')
-            .eq('is_published', true)
-            .or(`title.ilike.${patternRaw},description.ilike.${patternRaw}`)
-            .limit(20),
-        ]);
+            .limit(200);
+          if (!baseRes.error && Array.isArray(baseRes.data)) {
+            allRows = baseRes.data as SearchFigureItem[];
+          }
+        }
+
+        const matched = qNorm
+          ? allRows.filter((f) => {
+              const aliases = normalizeAliases(f.aliases);
+              const hay = buildPersonHaystack(
+                [
+                  f.full_name,
+                  f.english_name,
+                  f.original_name,
+                  f.primary_role,
+                  f.primary_category,
+                  f.nationality,
+                  f.short_bio,
+                ],
+                aliases
+              );
+              return fuzzyTokenMatch(hay, qNorm);
+            })
+          : allRows;
+
+        return matched
+          .map((f) => ({
+            ...f,
+            aliases: normalizeAliases(f.aliases),
+          }))
+          .sort((a, b) => {
+            const aSec = `${a.original_name || ''} ${(a.aliases || []).join(' ')} ${a.english_name || ''} ${a.primary_role || ''} ${a.primary_category || ''} ${a.short_bio || ''}`;
+            const bSec = `${b.original_name || ''} ${(b.aliases || []).join(' ')} ${b.english_name || ''} ${b.primary_role || ''} ${b.primary_category || ''} ${b.short_bio || ''}`;
+            return scoreArabicRelevance(b.full_name, qNorm, bSec) - scoreArabicRelevance(a.full_name, qNorm, aSec);
+          })
+          .slice(0, 30);
+      };
+
+      const [
+        articlesRes,
+        poetsRes,
+        figuresRes,
+        worksRes,
+        authorsRes,
+        membersRes,
+        categoriesRes,
+        videosRes,
+      ] = await Promise.allSettled([
+        client
+          .from('articles')
+          .select(ARTICLE_SUMMARY_COLUMNS)
+          .eq('status', 'published')
+          .eq('is_visible', true)
+          .or(orArticles)
+          .order('published_at', { ascending: false, nullsFirst: false })
+          .limit(45),
+        fetchPoets(),
+        fetchFigures(),
+        client
+          .from('encyclopedia_works')
+          .select('id, title, work_type, year_info, short_description, owner_type, owner_id')
+          .eq('status', 'published')
+          .or(orWorks)
+          .limit(24),
+        client
+          .from('authors')
+          .select('*')
+          .or(`display_name.ilike.${patternRaw},bio.ilike.${patternRaw},title.ilike.${patternRaw}`)
+          .limit(20),
+        fetchMembers(),
+        client
+          .from('categories')
+          .select('*')
+          .eq('is_active', true)
+          .or(`name_ar.ilike.${patternRaw},description.ilike.${patternRaw}`)
+          .limit(20),
+        client
+          .from('videos')
+          .select('*')
+          .eq('is_published', true)
+          .or(`title.ilike.${patternRaw},description.ilike.${patternRaw}`)
+          .limit(20),
+      ]);
 
       const rawArts =
         articlesRes.status === 'fulfilled' && !articlesRes.value.error
@@ -1172,22 +1376,10 @@ export async function searchAll(
       }
 
       const poets: SearchPoetItem[] =
-        poetsRes.status === 'fulfilled' && !poetsRes.value.error
-          ? ((poetsRes.value.data ?? []) as SearchPoetItem[]).sort(
-              (a, b) =>
-                scoreArabicRelevance(b.full_name, qNorm, `${b.english_name || ''} ${b.short_bio || ''}`) -
-                scoreArabicRelevance(a.full_name, qNorm, `${a.english_name || ''} ${a.short_bio || ''}`)
-            )
-          : [];
+        poetsRes.status === 'fulfilled' ? poetsRes.value : [];
 
       const figures: SearchFigureItem[] =
-        figuresRes.status === 'fulfilled' && !figuresRes.value.error
-          ? ((figuresRes.value.data ?? []) as SearchFigureItem[]).sort(
-              (a, b) =>
-                scoreArabicRelevance(b.full_name, qNorm, `${b.primary_role || ''} ${b.short_bio || ''}`) -
-                scoreArabicRelevance(a.full_name, qNorm, `${a.primary_role || ''} ${a.short_bio || ''}`)
-            )
-          : [];
+        figuresRes.status === 'fulfilled' ? figuresRes.value : [];
 
       const rawWorks: SearchWorkItem[] =
         worksRes.status === 'fulfilled' && !worksRes.value.error
@@ -1251,6 +1443,14 @@ export async function searchAll(
         authors:
           authorsRes.status === 'fulfilled' && !authorsRes.value.error
             ? ((authorsRes.value.data ?? []) as Author[])
+            : [],
+        members:
+          membersRes.status === 'fulfilled'
+            ? membersRes.value.sort(
+                (a, b) =>
+                  scoreArabicRelevance(b.full_name, qNorm, `${b.username || ''} ${b.bio || ''}`) -
+                  scoreArabicRelevance(a.full_name, qNorm, `${a.username || ''} ${a.bio || ''}`)
+              )
             : [],
         categories:
           categoriesRes.status === 'fulfilled' && !categoriesRes.value.error

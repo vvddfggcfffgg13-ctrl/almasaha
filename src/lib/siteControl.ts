@@ -23,7 +23,6 @@ export type SiteControlId =
   | 'search'
   | 'ask'
   | 'smart_editor'
-  | 'submit_poem'
   | 'join'
   | 'about'
   | 'founder'
@@ -187,16 +186,6 @@ export const SITE_CONTROL_ITEMS: readonly SiteControlDefinition[] = [
     defaultSectionEnabled: true,
     defaultButtonVisible: true,
     founderTool: true,
-  },
-  {
-    id: 'submit_poem',
-    label: 'قدّم قصيدتك',
-    description: 'زر وصفحة إرسال القصائد /submit-poem.',
-    group: 'participation',
-    routes: ['/submit-poem'],
-    hasSection: true,
-    defaultSectionEnabled: true,
-    defaultButtonVisible: true,
   },
   {
     id: 'join',

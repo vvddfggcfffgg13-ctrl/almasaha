@@ -23,16 +23,17 @@ import { VerificationBadge } from '../components/ui/VerificationBadge';
 import { buildBadgeLookup, resolveVerificationBadge } from '../lib/verification';
 import { fetchVerificationBadges, type VerificationBadgeType } from '../services/platformService';
 
-const SUGGESTIONS = ['بغداد', 'الجواهري', 'السياب', 'الشعر الشعبي العراقي', 'الأبوذية', 'الفلسفة', 'الرواية'];
+const SUGGESTIONS = ['بغداد', 'الجواهري', 'السياب', 'الشعر الشعبي العراقي', 'الفلسفة', 'الرواية'];
 
 type SearchFilterTab =
   | 'all'
-  | 'articles'
-  | 'poems'
   | 'poets'
   | 'figures'
-  | 'works'
   | 'authors'
+  | 'members'
+  | 'articles'
+  | 'poems'
+  | 'works'
   | 'categories'
   | 'videos';
 
@@ -43,6 +44,7 @@ const EMPTY_RESULTS: SearchResults = {
   figures: [],
   works: [],
   authors: [],
+  members: [],
   categories: [],
   episodes: [],
   videos: [],
@@ -130,6 +132,7 @@ export function SearchPage() {
     results.figures.length +
     results.works.length +
     results.authors.length +
+    results.members.length +
     results.categories.length +
     results.videos.length;
 
@@ -137,9 +140,9 @@ export function SearchPage() {
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8 animate-soft-enter">
       <div className="space-y-5">
         <EditorialPageHeader
-          kicker="الأرشيف والموسوعة"
-          title="البحث الشامل"
-          description="ابحث في المقالات والقصائد والشعراء والشخصيات والدواوين والأعمال الأدبية والكتّاب والأقسام والمرئيات."
+          kicker="الأرشيف والموسوعة والمجتمع"
+          title="البحث الشامل عن الأشخاص والمحتوى"
+          description="ابحث عن الشعراء والكتّاب والفنانين والمفكرين والسياسيين والصحفيين والباحثين والشخصيات العامة والأعضاء المسجلين والقصائد والمقالات."
         />
         <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
@@ -148,7 +151,7 @@ export function SearchPage() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="ابحث باسم شاعر، شخصية، ديوان، قصيدة، مقال، أو موضوع..."
+              placeholder="ابحث بالاسم الكامل، اللقب، الاسم البديل، أو @اسم المستخدم..."
               className="w-full min-h-[48px] pr-11 pl-4 rounded-full bg-surface hairline text-sm text-ink outline-none focus:border-accent"
             />
           </div>
@@ -193,12 +196,13 @@ export function SearchPage() {
       <div className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-subtle overflow-x-auto no-scrollbar max-w-full">
         {([
           { id: 'all', label: hasSearched ? `الكل (${totalCount})` : 'الكل' },
+          { id: 'poets', label: hasSearched ? `شعراء (${results.poets.length})` : 'شعراء' },
+          { id: 'figures', label: hasSearched ? `شخصيات موسوعية (${results.figures.length})` : 'شخصيات موسوعية' },
+          { id: 'authors', label: hasSearched ? `كتّاب (${results.authors.length})` : 'كتّاب' },
+          { id: 'members', label: hasSearched ? `مستخدمون وقرّاء (${results.members.length})` : 'مستخدمون وقرّاء' },
           { id: 'articles', label: hasSearched ? `مقالات (${results.articles.length})` : 'مقالات' },
           { id: 'poems', label: hasSearched ? `قصائد (${results.poems.length})` : 'قصائد' },
-          { id: 'poets', label: hasSearched ? `شعراء (${results.poets.length})` : 'شعراء' },
-          { id: 'figures', label: hasSearched ? `شخصيات (${results.figures.length})` : 'شخصيات' },
           { id: 'works', label: hasSearched ? `دواوين وأعمال (${results.works.length})` : 'دواوين وأعمال' },
-          { id: 'authors', label: hasSearched ? `كتّاب (${results.authors.length})` : 'كتّاب' },
           { id: 'categories', label: hasSearched ? `أقسام (${results.categories.length})` : 'أقسام' },
           { id: 'videos', label: hasSearched ? `مرئيات (${results.videos.length})` : 'مرئيات' },
         ] as const).map((tab) => (
@@ -265,7 +269,7 @@ export function SearchPage() {
                     </div>
                     <div className="min-w-0 flex-1 space-y-1">
                       <p className="text-[11px] font-semibold text-accent">
-                        شاعر{poet.era ? ` · ${poet.era}` : ''}{poet.country ? ` · ${poet.country}` : ''}
+                        شخصية موسوعية · شاعر{poet.era ? ` · ${poet.era}` : ''}{poet.country ? ` · ${poet.country}` : ''}
                       </p>
                       <div className="flex items-center gap-1.5 min-w-0">
                         <h3 className="font-bold text-base text-ink group-hover:text-accent transition-colors truncate">
@@ -319,8 +323,8 @@ export function SearchPage() {
                       )}
                     </div>
                     <div className="min-w-0 flex-1 space-y-1">
-                      <p className="text-[11px] font-semibold text-ink-muted">
-                        شخصية{fig.primary_role ? ` · ${fig.primary_role}` : ''}{fig.nationality ? ` · ${fig.nationality}` : ''}
+                      <p className="text-[11px] font-semibold text-accent">
+                        شخصية موسوعية{fig.primary_role ? ` · ${fig.primary_role}` : ''}{fig.nationality ? ` · ${fig.nationality}` : ''}
                       </p>
                       <div className="flex items-center gap-1.5 min-w-0">
                         <h3 className="font-bold text-base text-ink group-hover:text-accent transition-colors truncate">
@@ -465,14 +469,63 @@ export function SearchPage() {
           {/* Authors */}
           {(typeFilter === 'all' || typeFilter === 'authors') && results.authors.length > 0 && (
             <section className="space-y-4">
-              <h2 className="font-display text-2xl font-bold text-ink">الكتّاب</h2>
+              <h2 className="font-display text-2xl font-bold text-ink">الكتّاب والأدباء</h2>
               <div className="grid sm:grid-cols-2 gap-4">
                 {results.authors.map((a) => (
                   <EditorialAuthorCard
                     key={a.id}
                     author={a}
+                    metaLine="كاتب معتمد في المجلة"
                     badgeType={badgeMap[`author:${a.id}`] ?? null}
                   />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Registered Members & Readers — strictly separated from encyclopedic figures */}
+          {(typeFilter === 'all' || typeFilter === 'members') && results.members.length > 0 && (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="font-display text-2xl font-bold text-ink flex items-center gap-2">
+                  <UserRound className="w-5 h-5 text-ink-muted" />
+                  <span>المستخدمون والقرّاء المسجلون</span>
+                </h2>
+                <span className="text-[11px] text-ink-muted">حسابات أعضاء المجتمع</span>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-4">
+                {results.members.map((m) => (
+                  <Link
+                    key={m.id}
+                    to={`/member/${encodeURIComponent(m.username || m.id)}`}
+                    className="ios-tap editorial-card-hover ios-card group flex items-start gap-4 p-4"
+                  >
+                    <div className="w-12 h-12 rounded-full bg-surface-subtle hairline flex items-center justify-center font-bold text-base text-ink shrink-0 overflow-hidden">
+                      {m.avatar_url ? (
+                        <img
+                          src={m.avatar_url}
+                          alt={m.full_name}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        m.full_name.slice(0, 1)
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-[11px] font-medium text-ink-muted">
+                        عضو مسجل في المجلة{m.username ? <span className="mr-1 font-mono" dir="ltr">@{m.username}</span> : null}
+                      </p>
+                      <h3 className="font-bold text-base text-ink group-hover:text-accent transition-colors truncate">
+                        {m.full_name}
+                      </h3>
+                      {m.bio && (
+                        <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">{m.bio}</p>
+                      )}
+                    </div>
+                  </Link>
                 ))}
               </div>
             </section>

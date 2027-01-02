@@ -331,7 +331,7 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
           )}
 
           {/* 3. شارك معنا */}
-          {(showButton('submit_poem') || showButton('join')) && (
+          {showButton('join') && (
             <section className="space-y-1 pt-2.5 hairline-t">
               <button
                 type="button"
@@ -348,18 +348,14 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
               </button>
               {openGroups.participate && (
                 <div className="space-y-0.5 pt-0.5">
-                  {showButton('submit_poem') && (
-                    <NavLink to="/submit-poem" onClick={onClose} className={linkClass}>
-                      <Send className="w-[18px] h-[18px] shrink-0" strokeWidth={1.85} />
-                      <span>قدّم قصيدتك</span>
-                    </NavLink>
-                  )}
-                  {showButton('join') && (
-                    <NavLink to="/join" onClick={onClose} className={linkClass}>
-                      <PenLine className="w-[18px] h-[18px] shrink-0" strokeWidth={1.85} />
-                      <span>انضم إلى المساحة</span>
-                    </NavLink>
-                  )}
+                  <NavLink to="/publish" onClick={onClose} className={linkClass}>
+                    <PenLine className="w-[18px] h-[18px] shrink-0" strokeWidth={1.85} />
+                    <span>انشر كتاباتك</span>
+                  </NavLink>
+                  <NavLink to="/join" onClick={onClose} className={linkClass}>
+                    <Send className="w-[18px] h-[18px] shrink-0" strokeWidth={1.85} />
+                    <span>انضم إلى المساحة</span>
+                  </NavLink>
                 </div>
               )}
             </section>

@@ -23,14 +23,17 @@ import { resolveVerificationBadge } from '../lib/verification';
 import { FollowProfileButton } from '../components/ui/FollowProfileButton';
 import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
 import { QuotesSection } from '../components/editorial/QuotesSection';
+import { ProfileMediaGallery } from '../components/editorial/ProfileMediaGallery';
 import {
+  fetchMediaPosts,
   fetchQuotes,
   fetchVerificationBadges,
+  type MediaPostItem,
   type QuoteItem,
   type VerificationBadgeType,
 } from '../services/platformService';
 
-type TabKey = 'overview' | 'bio' | 'poems' | 'works' | 'positions' | 'achievements' | 'timeline' | 'articles';
+type TabKey = 'overview' | 'bio' | 'poems' | 'works' | 'positions' | 'achievements' | 'timeline' | 'articles' | 'media';
 
 function safeExternalUrl(raw?: string | null): string | null {
   const value = (raw ?? '').trim();
@@ -53,6 +56,7 @@ const TAB_LABELS: Record<TabKey, string> = {
   achievements: 'الإنجازات والجوائز',
   timeline: 'التسلسل الزمني',
   articles: 'المقالات المرتبطة',
+  media: 'المعرض الإعلامي',
 };
 
 export function FigureProfilePage() {
@@ -66,6 +70,7 @@ export function FigureProfilePage() {
   const [error, setError] = useState<string | null>(null);
   const [badgeType, setBadgeType] = useState<VerificationBadgeType | null>(null);
   const [quotes, setQuotes] = useState<QuoteItem[]>([]);
+  const [mediaItems, setMediaItems] = useState<MediaPostItem[]>([]);
 
   useEffect(() => {
     if (!slug) return;
@@ -106,6 +111,12 @@ export function FigureProfilePage() {
           .then((qRes) => {
             if (!active || !qRes.schemaReady) return;
             setQuotes(qRes.items || []);
+          })
+          .catch(() => {});
+        fetchMediaPosts({ figureId: res.figure.id, limit: 60 })
+          .then((mRes) => {
+            if (!active || !mRes.schemaReady) return;
+            setMediaItems(mRes.items || []);
           })
           .catch(() => {});
         applyPageSeo({
@@ -164,12 +175,16 @@ export function FigureProfilePage() {
       if (t === 'articles') return hasArticles;
       return false;
     }) as TabKey[];
+    let result = base;
     if (hasPoems) {
-      const insertAt = Math.min(2, base.length);
-      return [...base.slice(0, insertAt), 'poems', ...base.slice(insertAt)];
+      const insertAt = Math.min(2, result.length);
+      result = [...result.slice(0, insertAt), 'poems', ...result.slice(insertAt)];
     }
-    return base;
-  }, [figure, layout, hasBio, hasWorks, hasPositions, hasAchievements, hasTimeline, hasPoems, hasArticles]);
+    if (mediaItems.length > 0) {
+      result = [...result, 'media'];
+    }
+    return result;
+  }, [figure, layout, hasBio, hasWorks, hasPositions, hasAchievements, hasTimeline, hasPoems, hasArticles, mediaItems.length]);
 
   if (loading) {
     return (
@@ -633,6 +648,15 @@ export function FigureProfilePage() {
             ))}
           </div>
         </section>
+      )}
+
+      {/* MEDIA GALLERY */}
+      {activeTab === 'media' && mediaItems.length > 0 && (
+        <ProfileMediaGallery
+          items={mediaItems}
+          ownerName={figure.full_name}
+          title="المعرض الإعلامي"
+        />
       )}
 
       {quotes.length > 0 && (

@@ -881,16 +881,6 @@ export function HomePage() {
               subtitle="مساحة مخصّصة للقصيدة العراقية الشعبية بلهجتها وحروفها الأصيلة (گ، چ، ژ)"
               to="/iraqi-poetry"
               linkLabel="عرض الكل"
-              actions={
-                showButton('submit_poem') ? (
-                  <Link
-                    to="/submit-poem?track=iraqi"
-                    className="ios-tap inline-flex items-center h-9 px-3.5 rounded-full bg-surface hairline text-xs font-medium text-ink hover:text-accent hover:border-accent/40 whitespace-nowrap"
-                  >
-                    قدّم قصيدة
-                  </Link>
-                ) : undefined
-              }
             />
             {iraqiPoems.length > 0 ? (
               <HorizontalEditorialRail ariaLabel="الشعر الشعبي العراقي">
@@ -900,9 +890,9 @@ export function HomePage() {
               </HorizontalEditorialRail>
             ) : (
               <EmptyRailNotice
-                message="لا توجد قصائد شعر شعبي عراقي منشورة حالياً. يمكنك تقديم قصيدة للمراجعة التحريرية."
-                to="/submit-poem?track=iraqi"
-                actionLabel="قدّم قصيدة"
+                message="لا توجد قصائد شعر شعبي منشورة حالياً. يمكنك تصفح القسم أو العودة لاحقاً."
+                to="/iraqi-poetry"
+                actionLabel="تصفّح الشعر الشعبي"
               />
             )}
           </section>

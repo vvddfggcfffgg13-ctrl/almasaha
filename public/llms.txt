@@ -30,7 +30,6 @@
 - [البودكاست](https://almasaha.pages.dev/podcasts): الحوارات والبرامج الصوتية
 - [المرئيات](https://almasaha.pages.dev/videos): التقارير البصرية واللقاءات المصوّرة
 - [الكتّاب والشعراء](https://almasaha.pages.dev/authors): دليل الكتّاب والشعراء والباحثين المساهمين
-- [تقديم قصيدة](https://almasaha.pages.dev/submit-poem): نموذج إرسال القصائد للمراجعة التحريرية
 - [انضم إلى المساحة](https://almasaha.pages.dev/join): الانضمام إلى كتّاب وفريق المجلة
 
 ## الأقسام التحريرية التخصصية

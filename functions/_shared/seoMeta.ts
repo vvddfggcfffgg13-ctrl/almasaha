@@ -249,7 +249,6 @@ export function renderNoscriptNav(origin: string): string {
   <a href="${escapeHtml(origin)}/founder">المؤسس والمدير</a> |
   <a href="${escapeHtml(origin)}/editorial-board">هيئة التحرير</a> |
   <a href="${escapeHtml(origin)}/editorial-policy">سياسة النشر</a> |
-  <a href="${escapeHtml(origin)}/submit-poem">تقديم قصيدة</a> |
   <a href="${escapeHtml(origin)}/join">انضم إلى المساحة</a> |
   <a href="${escapeHtml(origin)}/contact">اتصل بنا</a> |
   <a href="${escapeHtml(origin)}/sitemap-index.xml">خريطة الموقع</a> |

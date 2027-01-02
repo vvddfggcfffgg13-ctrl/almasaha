@@ -4,6 +4,64 @@ export interface PoetryTypeOption {
   description: string;
 }
 
+/** Unified optional poem form selector (all 10 standard ALMASAHA forms, default: غير محدد) */
+export const POEM_FORM_OPTIONS: PoetryTypeOption[] = [
+  { value: 'غير محدد', label: 'غير محدد', description: 'بدون تحديد شكل شعري مسبق.' },
+  { value: 'عمودي', label: 'الشعر العمودي', description: 'قصائد موزونة بشطرين (صدر وعجز) وقافية موحّدة.' },
+  { value: 'تفعيلة', label: 'شعر التفعيلة', description: 'قصيدة قائمة على وحدة التفعيلة والإيقاع الداخلي.' },
+  { value: 'حر', label: 'الشعر الحر', description: 'قصيدة حديثة متحررة من الشكل التقليدي.' },
+  { value: 'قصيدة النثر', label: 'قصيدة النثر', description: 'نص شعري نثري يحتفظ بكثافته وإيقاعه الداخلي.' },
+  { value: 'الشعر الشعبي', label: 'الشعر الشعبي', description: 'قصائد شعبية عراقية وعربية بلهجاتها الأصيلة.' },
+  { value: 'الدارمي', label: 'الدارمي', description: 'بيت شعبي مكثّف من شطرين ذي وقع وجداني أو حكمي.' },
+  { value: 'الأبوذية', label: 'الأبوذية', description: 'رباعية شعبية عراقية تقوم على الجناس وتُختم بشطر مميز.' },
+  { value: 'الموشح', label: 'الموشح', description: 'فن شعري أندلسي وعربي متعدد الأدوار والأقفال.' },
+  { value: 'الزجل', label: 'الزجل', description: 'شعر شعبي عربي غنائي متعدد القوالب والأوزان.' },
+];
+
+export type PoemLayoutMode =
+  | 'vertical_couplets'
+  | 'free_verse'
+  | 'prose_poem'
+  | 'folk_verse'
+  | 'muwashshah'
+  | 'default';
+
+/** Returns the display layout mode for a poem form without rewriting any text */
+export function getPoemLayoutMode(poetryType?: string | null): PoemLayoutMode {
+  const t = (poetryType ?? '').trim();
+  if (!t || t === 'غير محدد') return 'default';
+  if (t === 'قصيدة النثر' || t === 'نثر' || t === 'نثرية') return 'prose_poem';
+  if (t === 'الموشح' || t === 'موشح') return 'muwashshah';
+  if (t === 'عمودي' || t === 'العمودي' || t === 'الشعر العمودي' || t === 'الشعر الشعبي العمودي') {
+    return 'vertical_couplets';
+  }
+  if (
+    t === 'تفعيلة' ||
+    t === 'التفعيلة' ||
+    t === 'شعر التفعيلة' ||
+    t === 'شعر التفعيلة (الحر)' ||
+    t === 'حر' ||
+    t === 'شعر حر' ||
+    t === 'الشعر الحر' ||
+    t === 'الشعر الشعبي الحر'
+  ) {
+    return 'free_verse';
+  }
+  if (
+    t.includes('شعبي') ||
+    t.includes('دارمي') ||
+    t.includes('أبوذية') ||
+    t.includes('ابوذية') ||
+    t.includes('زهيري') ||
+    t.includes('نصاوي') ||
+    t.includes('عتابة') ||
+    t.includes('زجل')
+  ) {
+    return 'folk_verse';
+  }
+  return 'default';
+}
+
 /** Classical Arabic poetry forms unified cleanly for /poetry and the poetry editor */
 export const CLASSICAL_POETRY_TYPES: PoetryTypeOption[] = [
   {
@@ -13,18 +71,28 @@ export const CLASSICAL_POETRY_TYPES: PoetryTypeOption[] = [
   },
   {
     value: 'عمودي',
-    label: 'عمودي',
+    label: 'الشعر العمودي',
     description: 'قصائد موزونة بشطرين وقافية موحّدة.',
   },
   {
+    value: 'تفعيلة',
+    label: 'شعر التفعيلة',
+    description: 'قصيدة قائمة على وحدة التفعيلة والإيقاع الداخلي وتنويع القافية.',
+  },
+  {
     value: 'حر',
-    label: 'حر',
+    label: 'الشعر الحر',
     description: 'قصيدة حديثة متحررة من الشكل التقليدي.',
   },
   {
-    value: 'تفعيلة',
-    label: 'تفعيلة',
-    description: 'قصيدة قائمة على وحدة التفعيلة والإيقاع الداخلي وتنويع القافية.',
+    value: 'قصيدة النثر',
+    label: 'قصيدة النثر',
+    description: 'نص شعري نثري متماسك يعتمد الصورة والإيقاع الداخلي.',
+  },
+  {
+    value: 'الموشح',
+    label: 'الموشح',
+    description: 'قالب شعري عربي وأندلسي متعدد الأدوار والأقفال.',
   },
 ];
 
@@ -76,8 +144,13 @@ export function matchesClassicalPoetryFilter(
   return raw === filterValue;
 }
 
-/** Iraqi popular (vernacular) poetry forms for /iraqi-poetry */
+/** Iraqi & Arabic popular (vernacular) poetry forms for /iraqi-poetry */
 export const IRAQI_POETRY_TYPES: PoetryTypeOption[] = [
+  {
+    value: 'الشعر الشعبي',
+    label: 'الشعر الشعبي',
+    description: 'قصائد شعبية عراقية وعربية بلهجاتها وأوزانها الأصيلة.',
+  },
   {
     value: 'الشعر الشعبي العمودي',
     label: 'الشعر الشعبي العمودي',
@@ -99,6 +172,11 @@ export const IRAQI_POETRY_TYPES: PoetryTypeOption[] = [
     description: 'بيت شعبي مكثّف من شطرين يحمل خلاصة وجدانية أو حكمية أو غزلية لاذعة.',
   },
   {
+    value: 'الزجل',
+    label: 'الزجل',
+    description: 'شعر شعبي عربي غنائي متعدد القوالب والأوزان.',
+  },
+  {
     value: 'الزهيري',
     label: 'الزهيري',
     description: 'سباعية عراقية عريقة ذات جناس مركّب ونَفَس سردي وإيقاعي متماسك.',
@@ -116,7 +194,7 @@ export const IRAQI_POETRY_TYPES: PoetryTypeOption[] = [
   {
     value: 'أخرى',
     label: 'أشكال شعبية أخرى',
-    description: 'تجارب وقوالب عراقية محلية أخرى قابلة للتوسيع والتوثيق.',
+    description: 'تجارب وقوالب عراقية وعربية محلية أخرى قابلة للتوسيع والتوثيق.',
   },
 ];
 
@@ -157,6 +235,7 @@ const NORMALIZED_IRAQI_KEYWORDS = [
   'الشعر الشعبي',
   'شعبي عراقي',
   'شعر شعبي',
+  'شعبي',
   'أبوذية',
   'ابوذية',
   'الأبوذية',
@@ -169,6 +248,8 @@ const NORMALIZED_IRAQI_KEYWORDS = [
   'النصاوي',
   'عتابة',
   'العتابة',
+  'زجل',
+  'الزجل',
 ];
 
 /**
@@ -227,6 +308,9 @@ export function isIraqiPopularPoem(article: {
 
   return false;
 }
+
+/** Alias covering Iraqi and Arabic popular/folk poetry */
+export const isPopularPoem = isIraqiPopularPoem;
 
 export type ParsedPoemLine =
   | { type: 'blank' }
