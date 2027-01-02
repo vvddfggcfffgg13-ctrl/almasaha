@@ -6,6 +6,8 @@ import { formatNumber } from '../lib/utils';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
 import { EditorialAuthorCard, EditorialPageHeader } from '../components/editorial/EditorialCard';
+import { buildBadgeLookup } from '../lib/verification';
+import { fetchVerificationBadges, type VerificationBadgeType } from '../services/platformService';
 import type { Author } from '../types/database';
 
 export function AuthorsPage() {
@@ -13,6 +15,7 @@ export function AuthorsPage() {
   const [authors, setAuthors] = useState<Author[]>(() => cachedAuthors ?? []);
   const [filter, setFilter] = useState<'all' | 'board' | 'poets'>('all');
   const [loading, setLoading] = useState<boolean>(() => cachedAuthors === undefined);
+  const [badgeMap, setBadgeMap] = useState<Record<string, VerificationBadgeType>>({});
 
   useEffect(() => {
     applyPageSeo({
@@ -27,6 +30,9 @@ export function AuthorsPage() {
         // Preserve already-rendered cached list if refresh fails transiently
       })
       .finally(() => setLoading(false));
+    fetchVerificationBadges('author')
+      .then((res) => setBadgeMap(buildBadgeLookup(res.items)))
+      .catch(() => {});
   }, []);
 
   const filtered = authors.filter((a) => {
@@ -81,6 +87,7 @@ export function AuthorsPage() {
             <EditorialAuthorCard
               key={author.id}
               author={author}
+              badgeType={badgeMap[`author:${author.id}`] ?? null}
               footerLine={`${formatNumber(author.followers_count ?? 0)} متابع · ${author.articles_count ?? 0} مادة`}
             />
           ))}

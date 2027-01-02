@@ -19,6 +19,9 @@ import {
 } from '../lib/poetryConfig';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { EditorialAuthorCard, EditorialPageHeader } from '../components/editorial/EditorialCard';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { buildBadgeLookup, resolveVerificationBadge } from '../lib/verification';
+import { fetchVerificationBadges, type VerificationBadgeType } from '../services/platformService';
 
 const SUGGESTIONS = ['بغداد', 'الجواهري', 'السياب', 'الشعر الشعبي العراقي', 'الأبوذية', 'الفلسفة', 'الرواية'];
 
@@ -58,6 +61,7 @@ export function SearchPage() {
   const [results, setResults] = useState<SearchResults>(() => initialCached ?? EMPTY_RESULTS);
   const [loading, setLoading] = useState<boolean>(() => !initialCached);
   const [hasSearched, setHasSearched] = useState<boolean>(() => Boolean(initialCached));
+  const [badgeMap, setBadgeMap] = useState<Record<string, VerificationBadgeType>>({});
 
   useEffect(() => {
     applyPageSeo({
@@ -67,6 +71,9 @@ export function SearchPage() {
       robots: 'noindex, follow',
     });
     fetchCategories().then(setCategories).catch(() => {});
+    fetchVerificationBadges()
+      .then((res) => setBadgeMap(buildBadgeLookup(res.items)))
+      .catch(() => {});
   }, []);
 
   // Keep input in sync when navigating from header / bottom nav
@@ -260,9 +267,19 @@ export function SearchPage() {
                       <p className="text-[11px] font-semibold text-accent">
                         شاعر{poet.era ? ` · ${poet.era}` : ''}{poet.country ? ` · ${poet.country}` : ''}
                       </p>
-                      <h3 className="font-bold text-base text-ink group-hover:text-accent transition-colors truncate">
-                        {poet.full_name}
-                      </h3>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <h3 className="font-bold text-base text-ink group-hover:text-accent transition-colors truncate">
+                          {poet.full_name}
+                        </h3>
+                        <VerificationBadge
+                          type={resolveVerificationBadge({
+                            explicitBadge: badgeMap[`poet:${poet.id}`] ?? null,
+                            targetType: 'poet',
+                            poetSchoolOrCountry: `${poet.country || ''} ${poet.era || ''}`,
+                          })}
+                          size="sm"
+                        />
+                      </div>
                       {poet.short_bio && (
                         <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">{poet.short_bio}</p>
                       )}
@@ -305,9 +322,18 @@ export function SearchPage() {
                       <p className="text-[11px] font-semibold text-ink-muted">
                         شخصية{fig.primary_role ? ` · ${fig.primary_role}` : ''}{fig.nationality ? ` · ${fig.nationality}` : ''}
                       </p>
-                      <h3 className="font-bold text-base text-ink group-hover:text-accent transition-colors truncate">
-                        {fig.full_name}
-                      </h3>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <h3 className="font-bold text-base text-ink group-hover:text-accent transition-colors truncate">
+                          {fig.full_name}
+                        </h3>
+                        <VerificationBadge
+                          type={resolveVerificationBadge({
+                            explicitBadge: badgeMap[`figure:${fig.id}`] ?? null,
+                            targetType: 'figure',
+                          })}
+                          size="sm"
+                        />
+                      </div>
                       {fig.short_bio && (
                         <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">{fig.short_bio}</p>
                       )}
@@ -441,7 +467,11 @@ export function SearchPage() {
               <h2 className="font-display text-2xl font-bold text-ink">الكتّاب</h2>
               <div className="grid sm:grid-cols-2 gap-4">
                 {results.authors.map((a) => (
-                  <EditorialAuthorCard key={a.id} author={a} />
+                  <EditorialAuthorCard
+                    key={a.id}
+                    author={a}
+                    badgeType={badgeMap[`author:${a.id}`] ?? null}
+                  />
                 ))}
               </div>
             </section>

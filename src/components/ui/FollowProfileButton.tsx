@@ -55,7 +55,7 @@ export const FollowProfileButton: React.FC<FollowProfileButtonProps> = ({
 
   const handleToggle = async () => {
     if (!user) {
-      navigate('/login');
+      navigate('/auth');
       return;
     }
     if (loading || !targetId) return;
@@ -64,22 +64,43 @@ export const FollowProfileButton: React.FC<FollowProfileButtonProps> = ({
     try {
       const res = await toggleProfileFollow(targetType, targetId);
       if (!res.ok) {
-        setNotice(res.error || 'تعذّر تحديث المتابعة حالياً.');
+        setNotice(res.error || 'تعذّر تحديث حالة المتابعة حالياً، يرجى المحاولة لاحقاً.');
         return;
       }
       const nextFollowing = Boolean(res.following);
-      const nextCount = typeof res.followerCount === 'number' ? res.followerCount : count;
+      const nextCount =
+        typeof res.followerCount === 'number'
+          ? res.followerCount
+          : Math.max(0, count + (nextFollowing === following ? 0 : nextFollowing ? 1 : -1));
       setFollowing(nextFollowing);
       setCount(nextCount);
       onChange?.({ following: nextFollowing, followerCount: nextCount });
     } catch {
-      setNotice('حدث خطأ أثناء الاتصال بالخادم.');
+      setNotice('تعذّر إتمام عملية المتابعة حالياً. تحقق من الاتصال ثم حاول مجدداً.');
     } finally {
       setLoading(false);
     }
   };
 
-  if (!schemaReady && count === 0) return null;
+  if (!schemaReady && targetType !== 'author' && count === 0) {
+    return (
+      <div className="inline-flex flex-col items-start gap-1">
+        <button
+          type="button"
+          onClick={() =>
+            setNotice('ميزة متابعة هذا الملف بانتظار تفعيل تحديث قاعدة البيانات (019).')
+          }
+          className={`inline-flex items-center gap-2 rounded-full border border-hairline bg-surface text-ink-secondary font-semibold cursor-pointer ${
+            compact ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-xs sm:text-sm'
+          }`}
+        >
+          <UserPlus className="w-3.5 h-3.5" />
+          <span>متابعة</span>
+        </button>
+        {notice && <span className="text-[11px] text-amber-700 dark:text-amber-300 max-w-xs leading-relaxed">{notice}</span>}
+      </div>
+    );
+  }
 
   return (
     <div className="inline-flex flex-col items-start gap-1">
@@ -104,7 +125,7 @@ export const FollowProfileButton: React.FC<FollowProfileButtonProps> = ({
         ) : (
           <UserPlus className="w-3.5 h-3.5" />
         )}
-        <span>{following ? 'متابَع' : 'متابعة'}</span>
+        <span>{following ? 'تتابع' : 'متابعة'}</span>
         <span
           className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${
             following ? 'bg-white/20 text-white' : 'bg-surface-subtle text-ink-secondary'
@@ -113,7 +134,7 @@ export const FollowProfileButton: React.FC<FollowProfileButtonProps> = ({
           {count}
         </span>
       </button>
-      {notice && <span className="text-[11px] text-amber-700 dark:text-amber-300">{notice}</span>}
+      {notice && <span className="text-[11px] text-amber-700 dark:text-amber-300 max-w-xs leading-relaxed">{notice}</span>}
     </div>
   );
 };

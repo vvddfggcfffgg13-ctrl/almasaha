@@ -322,9 +322,17 @@ export interface NotificationItem {
   user_id: string;
   type:
     | 'comment_reply'
+    | 'new_comment'
     | 'article_approved'
     | 'article_rejected'
     | 'followed_author_post'
+    | 'new_follower'
+    | 'follow_confirmation'
+    | 'content_reaction'
+    | 'mention'
+    | 'admin_update'
+    | 'new_published_content'
+    | 'correction_suggestion'
     | 'editorial_notice'
     | 'system';
   title: string;

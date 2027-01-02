@@ -756,7 +756,9 @@ export function MobileTopBar({ menuOpen, onOpenMenu }: TopBarProps) {
             >
               <Bell className="w-[17px] h-[17px]" />
               {unreadNotifications > 0 && (
-                <span className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-accent" />
+                <span className="absolute -top-0.5 -left-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-accent text-white text-[9px] font-bold inline-flex items-center justify-center tabular-nums leading-none">
+                  {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                </span>
               )}
             </Link>
           )}

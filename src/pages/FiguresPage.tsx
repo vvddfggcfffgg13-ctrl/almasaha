@@ -19,6 +19,9 @@ import {
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EditorialPageHeader } from '../components/editorial/EditorialCard';
 import { EmptyState } from '../components/ui/EmptyState';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { buildBadgeLookup, resolveVerificationBadge } from '../lib/verification';
+import { fetchVerificationBadges, type VerificationBadgeType } from '../services/platformService';
 
 function resolvePrimaryCategory(f: FigureRecord): string {
   if (f.primary_category && FIGURE_MAIN_TAXONOMY.some((c) => c.id === f.primary_category)) {
@@ -44,6 +47,7 @@ export function FiguresPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [schemaReady, setSchemaReady] = useState(true);
+  const [badgeMap, setBadgeMap] = useState<Record<string, VerificationBadgeType>>({});
 
   const [query, setQuery] = useState('');
   const [scopeFilter, setScopeFilter] = useState<'all' | 'iraqi' | 'arab' | 'global'>('all');
@@ -89,6 +93,11 @@ export function FiguresPage() {
       .finally(() => {
         if (active) setLoading(false);
       });
+    fetchVerificationBadges('figure')
+      .then((bRes) => {
+        if (active) setBadgeMap(buildBadgeLookup(bRes.items));
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -369,9 +378,18 @@ export function FiguresPage() {
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <div className="min-w-0">
-                        <h2 className="font-display text-lg sm:text-xl font-bold text-ink group-hover:text-accent transition-colors leading-snug">
-                          {figure.full_name}
-                        </h2>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h2 className="font-display text-lg sm:text-xl font-bold text-ink group-hover:text-accent transition-colors leading-snug">
+                            {figure.full_name}
+                          </h2>
+                          <VerificationBadge
+                            type={resolveVerificationBadge({
+                              explicitBadge: badgeMap[`figure:${figure.id}`] ?? null,
+                              targetType: 'figure',
+                            })}
+                            size="md"
+                          />
+                        </div>
                         {figure.english_name && (
                           <p className="text-[11px] font-mono text-ink-muted" dir="ltr">{figure.english_name}</p>
                         )}

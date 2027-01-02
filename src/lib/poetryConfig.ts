@@ -533,7 +533,14 @@ export function getPoemDisplaySubtitle(article?: {
 } | null): string | undefined {
   if (!article?.subtitle) return undefined;
   const parsed = parsePoemMetaSubtitle(article.subtitle);
-  const formatted = formatPoemMetaSubtitle({ ...parsed, poetName: undefined });
+  const formatted = formatPoemMetaSubtitle({
+    ...parsed,
+    poetName: undefined,
+    meter: undefined,
+    rhyme: undefined,
+    rawi: undefined,
+    extraNote: parsed.extraNote ? stripInternalMetadataText(parsed.extraNote) || undefined : undefined,
+  });
   return formatted || undefined;
 }
 

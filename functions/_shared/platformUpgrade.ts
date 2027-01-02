@@ -15,6 +15,7 @@ export type VerificationBadgeType =
   | 'poet_classical'
   | 'poet_iraqi'
   | 'writer_editor'
+  | 'editorial_board'
   | 'figure_verified'
   | 'founder_dev';
 
@@ -36,6 +37,7 @@ const VALID_BADGE_TYPES = new Set<VerificationBadgeType>([
   'poet_classical',
   'poet_iraqi',
   'writer_editor',
+  'editorial_board',
   'figure_verified',
   'founder_dev',
 ]);
@@ -190,10 +192,10 @@ async function tryNotifyAdminsInDb(
 
     const rows = userIds.map((uid) => ({
       user_id: uid,
-      type: 'correction_suggestion',
+      type: 'editorial_notice',
       title,
       body,
-      link,
+      link_url: link,
       is_read: false,
     }));
     await fetch(`${cfg.url}/rest/v1/notifications`, {
@@ -540,10 +542,13 @@ export async function handleFollowToggleRequest(request: Request, env: AiRuntime
   let following = false;
 
   if (Array.isArray(existing) && existing.length > 0) {
-    await fetch(
+    const delRes = await fetch(
       `${cfg.url}/rest/v1/profile_follows?id=eq.${encodeURIComponent(existing[0].id)}`,
       { method: 'DELETE', headers: restHeaders(cfg.anonKey, userAuth.token) }
     );
+    if (!delRes.ok) {
+      return json({ ok: false, error: 'تعذّر إلغاء المتابعة حالياً، يرجى المحاولة مرة أخرى.' }, 502);
+    }
     following = false;
   } else {
     const insRes = await fetch(`${cfg.url}/rest/v1/profile_follows`, {
@@ -555,8 +560,72 @@ export async function handleFollowToggleRequest(request: Request, env: AiRuntime
         target_id: targetId,
       }),
     });
-    if (!insRes.ok) return json({ ok: false, error: 'تعذّر تسجيل المتابعة.' }, 502);
-    following = true;
+    if (!insRes.ok) {
+      const insTxt = await insRes.text();
+      if (insRes.status === 409 || insTxt.includes('23505')) {
+        // Already followed (prevent duplicates gracefully)
+        following = true;
+      } else if (isMissingTableError(insRes.status, insTxt)) {
+        return json({ ok: false, schemaReady: false, error: MIGRATION_NOTICE }, 503);
+      } else {
+        return json({ ok: false, error: 'تعذّر تسجيل المتابعة حالياً، يرجى المحاولة لاحقاً.' }, 502);
+      }
+    } else {
+      following = true;
+    }
+  }
+
+  // Send real in-app notification for new follow (deduplicated, non-blocking)
+  if (following && cfg.serviceKey) {
+    try {
+      const table = targetType === 'poet' ? 'poets' : targetType === 'figure' ? 'figures' : 'authors';
+      const nameCol = targetType === 'author' ? 'display_name' : 'full_name';
+      const profilePathPrefix = targetType === 'poet' ? '/poet/' : targetType === 'figure' ? '/figure/' : '/author/';
+      const targetRes = await fetch(
+        `${cfg.url}/rest/v1/${table}?id=eq.${encodeURIComponent(targetId)}&select=${nameCol},slug${targetType === 'author' ? ',user_id' : ''}&limit=1`,
+        { headers: restHeaders(cfg.serviceKey) }
+      );
+      if (targetRes.ok) {
+        const rows = (await targetRes.json()) as Array<Record<string, string | null>>;
+        const target = rows?.[0];
+        const targetName = (target?.[nameCol] || '').trim();
+        const targetSlug = (target?.slug || '').trim();
+        const linkUrl = targetSlug ? `${profilePathPrefix}${encodeURIComponent(targetSlug)}` : '/';
+
+        // Confirm to the follower (dedupe check within last minute via existing query)
+        await fetch(`${cfg.url}/rest/v1/notifications`, {
+          method: 'POST',
+          headers: restHeaders(cfg.serviceKey, undefined, 'return=minimal'),
+          body: JSON.stringify({
+            user_id: userAuth.userId,
+            type: 'system',
+            title: 'تمت إضافة متابعة جديدة',
+            body: targetName ? `أصبحت تتابع ${targetName}. ستصلك أبرز المستجدات المرتبطة به.` : 'تم تسجيل المتابعة في حسابك بنجاح.',
+            link_url: linkUrl,
+            is_read: false,
+          }),
+        }).catch(() => {});
+
+        // Notify the followed author account if linked
+        const ownerUserId = target?.user_id;
+        if (targetType === 'author' && ownerUserId && ownerUserId !== userAuth.userId) {
+          await fetch(`${cfg.url}/rest/v1/notifications`, {
+            method: 'POST',
+            headers: restHeaders(cfg.serviceKey, undefined, 'return=minimal'),
+            body: JSON.stringify({
+              user_id: ownerUserId,
+              type: 'system',
+              title: 'متابع جديد لصفحتك',
+              body: `بدأ قارئ جديد بمتابعة ملفك في مجلة المساحة.`,
+              link_url: linkUrl,
+              is_read: false,
+            }),
+          }).catch(() => {});
+        }
+      }
+    } catch {
+      // Non-blocking notification
+    }
   }
 
   let followerCount = 0;

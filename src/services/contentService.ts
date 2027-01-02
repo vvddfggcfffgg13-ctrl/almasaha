@@ -47,6 +47,7 @@ export interface FetchArticlesOptions {
   categorySlug?: string;
   authorSlug?: string;
   kind?: ContentKind;
+  excludeKind?: ContentKind;
   featuredOnly?: boolean;
   editorsPickOnly?: boolean;
   sortBy?: 'latest' | 'popular';
@@ -62,6 +63,7 @@ function articlesCacheKey(options?: FetchArticlesOptions): string {
     c: options?.categorySlug ?? '',
     a: options?.authorSlug ?? '',
     k: options?.kind ?? '',
+    ek: options?.excludeKind ?? '',
     f: Boolean(options?.featuredOnly),
     e: Boolean(options?.editorsPickOnly),
     s: options?.sortBy ?? 'latest',
@@ -78,6 +80,7 @@ function shouldPersistArticlesQuery(options?: FetchArticlesOptions): boolean {
   if (options.offset && options.offset > 0) return false;
   if (options.excludeId) return false;
   if (options.kind === 'poem') return true;
+  if (options.excludeKind === 'poem') return true;
   if (options.includeBody !== false) return false;
   return (options.limit ?? 0) > 0 && (options.limit ?? 0) <= 60;
 }
@@ -472,6 +475,7 @@ export async function fetchArticles(options?: FetchArticlesOptions): Promise<Art
         .eq('is_visible', true);
 
       if (options?.kind) q = q.eq('kind', options.kind);
+      if (options?.excludeKind) q = q.neq('kind', options.excludeKind);
       if (options?.featuredOnly) q = q.eq('is_featured', true);
       if (options?.editorsPickOnly) q = q.eq('is_editors_pick', true);
       if (options?.excludeId) q = q.neq('id', options.excludeId);

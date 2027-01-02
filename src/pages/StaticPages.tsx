@@ -16,6 +16,8 @@ import {
   SITE_ORIGIN,
 } from '../lib/seo';
 import { EmptyState } from '../components/ui/EmptyState';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { resolveVerificationBadge } from '../lib/verification';
 import { EditorialPageHeader } from '../components/editorial/EditorialCard';
 import type { Author } from '../types/database';
 
@@ -187,7 +189,17 @@ export function StaticPage({
                   )}
                 </div>
                 <div className="space-y-1">
-                  <h2 className="font-bold text-lg text-ink">{m.display_name}</h2>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <h2 className="font-bold text-lg text-ink">{m.display_name}</h2>
+                    <VerificationBadge
+                      type={resolveVerificationBadge({
+                        explicitBadge: null,
+                        targetType: 'author',
+                        isEditorialBoard: true,
+                      })}
+                      size="md"
+                    />
+                  </div>
                   {m.title && <p className="text-xs text-accent font-semibold">{m.title}</p>}
                 </div>
                 {m.bio && (
@@ -201,7 +213,10 @@ export function StaticPage({
         <section className="ios-card p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <p className="text-xs font-semibold text-accent">المؤسس والإدارة</p>
-            <h2 className="text-lg font-bold text-ink">{FOUNDER_FULL_NAME}</h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg font-bold text-ink">{FOUNDER_FULL_NAME}</h2>
+              <VerificationBadge type="founder_dev" size="md" showLabel />
+            </div>
             <p className="text-sm text-ink-secondary">{FOUNDER_ROLE}</p>
           </div>
           <div className="flex flex-wrap gap-2.5 shrink-0">

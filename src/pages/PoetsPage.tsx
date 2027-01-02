@@ -6,12 +6,16 @@ import { POET_COUNTRIES, POET_ERAS, POET_SCHOOLS, type PoetRecord } from '../lib
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { EditorialPageHeader } from '../components/editorial/EditorialCard';
 import { EmptyState } from '../components/ui/EmptyState';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { buildBadgeLookup, resolveVerificationBadge } from '../lib/verification';
+import { fetchVerificationBadges, type VerificationBadgeType } from '../services/platformService';
 
 export function PoetsPage() {
   const [poets, setPoets] = useState<PoetRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [schemaReady, setSchemaReady] = useState(true);
+  const [badgeMap, setBadgeMap] = useState<Record<string, VerificationBadgeType>>({});
   const [query, setQuery] = useState('');
   const [eraFilter, setEraFilter] = useState('all');
   const [countryFilter, setCountryFilter] = useState('all');
@@ -40,6 +44,9 @@ export function PoetsPage() {
         setError(err instanceof Error ? err.message : 'تعذّر تحميل موسوعة الشعراء حالياً.');
       })
       .finally(() => setLoading(false));
+    fetchVerificationBadges('poet')
+      .then((res) => setBadgeMap(buildBadgeLookup(res.items)))
+      .catch(() => {});
   }, []);
 
   const filtered = useMemo(() => {
@@ -216,9 +223,19 @@ export function PoetsPage() {
                         </div>
                       )}
                       <div className="min-w-0 space-y-1">
-                        <h2 className="font-display text-lg font-bold text-ink group-hover:text-accent transition-colors leading-snug">
-                          {poet.full_name}
-                        </h2>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <h2 className="font-display text-lg font-bold text-ink group-hover:text-accent transition-colors leading-snug truncate">
+                            {poet.full_name}
+                          </h2>
+                          <VerificationBadge
+                            type={resolveVerificationBadge({
+                              explicitBadge: badgeMap[`poet:${poet.id}`] ?? null,
+                              targetType: 'poet',
+                              poetSchoolOrCountry: `${poet.poetic_school || ''} ${poet.era || ''}`,
+                            })}
+                            size="sm"
+                          />
+                        </div>
                         {metaParts.length > 0 && (
                           <p className="text-[11px] text-ink-muted leading-relaxed">
                             {metaParts.join(' · ')}

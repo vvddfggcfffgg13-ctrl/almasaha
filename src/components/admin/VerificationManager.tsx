@@ -8,6 +8,7 @@ import {
   type VerificationBadgeType,
 } from '../../services/platformService';
 import { VerificationBadge } from '../ui/VerificationBadge';
+import { buildBadgeLookup, resolveVerificationBadge } from '../../lib/verification';
 import { fetchPublicPoets } from '../../services/poetsService';
 import { fetchPublicFigures } from '../../services/encyclopediaService';
 import type { Author } from '../../types/database';
@@ -35,15 +36,11 @@ export const VerificationManager: React.FC<VerificationManagerProps> = ({ author
         fetchPublicPoets().catch(() => ({ poets: [] as PoetRecord[], schemaReady: false })),
         fetchPublicFigures({ limit: 150 }).catch(() => ({ ok: false, figures: [] as FigureRecord[] })),
       ]);
-      const map: Record<string, VerificationBadgeType> = {};
-      for (const b of bRes.items || []) {
-        map[`${b.target_type}:${b.target_id}`] = b.badge_type;
-      }
-      setBadgeMap(map);
+      setBadgeMap(buildBadgeLookup(bRes.items));
       setPoets(pRes.poets || []);
       setFigures(fRes.figures || []);
       if (!bRes.schemaReady) {
-        setMsg('يرجى تشغيل supabase/migrations/019_editorial_platform_upgrade.sql لتفعيل نظام شارات التوثيق.');
+        setMsg('تظهر الآن الشارات الافتراضية المعتمدة تلقائياً للملفات الموثّقة. لتخصيصها أو سحبها يدوياً، يرجى تشغيل supabase/migrations/019_editorial_platform_upgrade.sql.');
       }
     } finally {
       setLoading(false);
@@ -56,10 +53,28 @@ export const VerificationManager: React.FC<VerificationManagerProps> = ({ author
 
   const rows =
     targetType === 'poet'
-      ? poets.map((p) => ({ id: p.id, name: p.full_name, sub: p.era || 'شاعر' }))
+      ? poets.map((p) => ({
+          id: p.id,
+          name: p.full_name,
+          sub: p.era || 'شاعر',
+          isEditorialBoard: false,
+          schoolOrCountry: `${p.poetic_school || ''} ${p.era || ''}`,
+        }))
       : targetType === 'figure'
-      ? figures.map((f) => ({ id: f.id, name: f.full_name, sub: f.primary_role || f.nationality || 'شخصية' }))
-      : authors.map((a) => ({ id: a.id, name: a.display_name, sub: a.title || 'كاتب/محرر' }));
+      ? figures.map((f) => ({
+          id: f.id,
+          name: f.full_name,
+          sub: f.primary_role || f.nationality || 'شخصية',
+          isEditorialBoard: false,
+          schoolOrCountry: null,
+        }))
+      : authors.map((a) => ({
+          id: a.id,
+          name: a.display_name,
+          sub: a.is_editorial_board ? `هيئة التحرير · ${a.title || ''}` : a.title || 'كاتب/محرر',
+          isEditorialBoard: Boolean(a.is_editorial_board),
+          schoolOrCountry: null,
+        }));
 
   const handleAssign = async (id: string, badge: VerificationBadgeType) => {
     setBusyId(id);
@@ -134,13 +149,27 @@ export const VerificationManager: React.FC<VerificationManagerProps> = ({ author
           <div className="p-8 text-center text-sm text-ink-muted">لا توجد سجلات ضمن هذا القسم.</div>
         ) : (
           rows.map((r) => {
-            const current = badgeMap[`${targetType}:${r.id}`] || 'none';
+            const explicit = badgeMap[`${targetType}:${r.id}`];
+            const current =
+              explicit ??
+              resolveVerificationBadge({
+                explicitBadge: null,
+                targetType,
+                isEditorialBoard: r.isEditorialBoard,
+                poetSchoolOrCountry: r.schoolOrCountry,
+              }) ??
+              'none';
             return (
               <div key={r.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="font-semibold text-sm text-ink truncate">{r.name}</span>
                   <VerificationBadge type={current} size="md" />
                   <span className="text-xs text-ink-muted truncate">{r.sub}</span>
+                  {!explicit && current !== 'none' && (
+                    <span className="text-[10px] text-ink-muted border border-hairline rounded-full px-2 py-0.5 shrink-0">
+                      تلقائي
+                    </span>
+                  )}
                 </div>
                 <select
                   value={current}

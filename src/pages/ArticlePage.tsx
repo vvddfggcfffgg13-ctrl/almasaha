@@ -30,6 +30,8 @@ import { applyPageSeo, buildArticleSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { resolveVerificationBadge } from '../lib/verification';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
 import { RichInlineText } from '../components/articles/RichInlineText';
@@ -536,6 +538,15 @@ export function ArticlePage() {
                 )}
               </span>
               <span className="font-semibold">{resolvedPoetName || article.author.display_name}</span>
+              <VerificationBadge
+                type={resolveVerificationBadge({
+                  explicitBadge: null,
+                  targetType: 'author',
+                  isEditorialBoard: Boolean(article.author.is_editorial_board),
+                  isPublishedAuthor: true,
+                })}
+                size="sm"
+              />
             </Link>
           ) : linkedFigure ? (
             <Link
@@ -558,6 +569,13 @@ export function ArticlePage() {
                 )}
               </span>
               <span className="font-semibold">{linkedFigure.full_name}</span>
+              <VerificationBadge
+                type={resolveVerificationBadge({
+                  explicitBadge: null,
+                  targetType: 'figure',
+                })}
+                size="sm"
+              />
             </Link>
           ) : resolvedPoetName ? (
             <span className="font-semibold" style={{ color: surface.fg }}>{resolvedPoetName}</span>

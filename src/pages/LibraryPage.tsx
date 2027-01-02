@@ -14,13 +14,22 @@ import {
 import { formatArabicDate, kindLabel } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 import { EditorialPageHeader } from '../components/editorial/EditorialCard';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { resolveVerificationBadge } from '../lib/verification';
+import { fetchMyProfileFollows } from '../services/platformService';
+import { fetchPublicPoets } from '../services/poetsService';
+import { fetchPublicFigures } from '../services/encyclopediaService';
 import type { Article, Author } from '../types/database';
+import type { PoetRecord } from '../lib/poetsConfig';
+import type { FigureRecord } from '../lib/figuresConfig';
 
 type LibraryTab = 'articles' | 'poems' | 'following';
 
 interface LibrarySnapshot {
   bookmarks: Array<{ id: string; note: string; article: Article }>;
   followedAuthors: Author[];
+  followedPoets: PoetRecord[];
+  followedFigures: FigureRecord[];
   followingFeed: Article[];
 }
 
@@ -38,6 +47,12 @@ export function LibraryPage() {
   );
   const [followedAuthors, setFollowedAuthors] = useState<Author[]>(
     () => initialCache?.followedAuthors ?? []
+  );
+  const [followedPoets, setFollowedPoets] = useState<PoetRecord[]>(
+    () => initialCache?.followedPoets ?? []
+  );
+  const [followedFigures, setFollowedFigures] = useState<FigureRecord[]>(
+    () => initialCache?.followedFigures ?? []
   );
   const [followingFeed, setFollowingFeed] = useState<Article[]>(
     () => initialCache?.followingFeed ?? []
@@ -59,19 +74,38 @@ export function LibraryPage() {
       setLoading(true);
     }
     try {
-      const [bms, authors, feed] = await Promise.all([
+      const [bms, authors, feed, profileFollowsRes, allPoetsRes, allFiguresRes] = await Promise.all([
         fetchUserBookmarks(user.id),
         fetchFollowedAuthors(user.id),
         fetchFollowingFeed(user.id),
+        fetchMyProfileFollows().catch(() => ({ ok: false, schemaReady: false, items: [] })),
+        fetchPublicPoets().catch(() => ({ poets: [] as PoetRecord[] })),
+        fetchPublicFigures({ limit: 200 }).catch(() => ({ figures: [] as FigureRecord[] })),
       ]);
+      const poetIds = new Set(
+        (profileFollowsRes.items || [])
+          .filter((i) => i.target_type === 'poet')
+          .map((i) => i.target_id)
+      );
+      const figureIds = new Set(
+        (profileFollowsRes.items || [])
+          .filter((i) => i.target_type === 'figure')
+          .map((i) => i.target_id)
+      );
+      const fPoets = (allPoetsRes.poets || []).filter((p) => poetIds.has(p.id));
+      const fFigures = (allFiguresRes.figures || []).filter((f) => figureIds.has(f.id));
       const cleanBookmarks = bms.filter((b) => Boolean(b.article));
       setBookmarks(cleanBookmarks);
       setFollowedAuthors(authors);
+      setFollowedPoets(fPoets);
+      setFollowedFigures(fFigures);
       setFollowingFeed(feed);
       setHasLoaded(true);
       persistSnapshot(user.id, {
         bookmarks: cleanBookmarks,
         followedAuthors: authors,
+        followedPoets: fPoets,
+        followedFigures: fFigures,
         followingFeed: feed,
       });
     } catch {
@@ -124,6 +158,8 @@ export function LibraryPage() {
       persistSnapshot(user.id, {
         bookmarks: nextBookmarks,
         followedAuthors,
+        followedPoets,
+        followedFigures,
         followingFeed,
       });
       toast('أُزيلت المادة من مكتبتك.', 'success');
@@ -169,7 +205,7 @@ export function LibraryPage() {
           القصائد<span className="tabular-nums">{formatCount(savedPoems.length)}</span>
         </button>
         <button type="button" onClick={() => setTab('following')} className={`px-4 py-1.5 text-xs font-medium rounded-full whitespace-nowrap cursor-pointer ${tab === 'following' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'}`}>
-          من أتابع<span className="tabular-nums">{formatCount(followedAuthors.length)}</span>
+          من أتابع<span className="tabular-nums">{formatCount(followedAuthors.length + followedPoets.length + followedFigures.length)}</span>
         </button>
       </div>
 
@@ -216,28 +252,76 @@ export function LibraryPage() {
         })()
       ) : (
         <div className="space-y-10">
-          {followedAuthors.length === 0 ? (
-            <p className="text-sm text-ink-muted">لا تتابع أي كاتب حالياً.</p>
+          {followedAuthors.length === 0 && followedPoets.length === 0 && followedFigures.length === 0 ? (
+            <p className="text-sm text-ink-muted">لا تتابع أي كاتب أو شاعر أو شخصية حالياً.</p>
           ) : (
             <>
               <div className="flex flex-wrap gap-3">
                 {followedAuthors.map((a) => (
-                  <Link key={a.id} to={`/author/${a.slug}`} className="px-4 py-2 rounded-lg bg-surface hairline text-sm text-ink hover:border-[var(--border-strong)]">
-                    {a.display_name}
+                  <Link
+                    key={`author-${a.id}`}
+                    to={`/author/${a.slug}`}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-surface hairline text-sm text-ink hover:border-[var(--border-strong)]"
+                  >
+                    <span>{a.display_name}</span>
+                    <VerificationBadge
+                      type={resolveVerificationBadge({
+                        explicitBadge: null,
+                        targetType: 'author',
+                        isEditorialBoard: Boolean(a.is_editorial_board),
+                        isPublishedAuthor: true,
+                      })}
+                      size="sm"
+                    />
+                  </Link>
+                ))}
+                {followedPoets.map((p) => (
+                  <Link
+                    key={`poet-${p.id}`}
+                    to={`/poet/${p.slug}`}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-surface hairline text-sm text-ink hover:border-[var(--border-strong)]"
+                  >
+                    <span>{p.full_name}</span>
+                    <VerificationBadge
+                      type={resolveVerificationBadge({
+                        explicitBadge: null,
+                        targetType: 'poet',
+                        poetSchoolOrCountry: `${p.poetic_school || ''} ${p.era || ''}`,
+                      })}
+                      size="sm"
+                    />
+                  </Link>
+                ))}
+                {followedFigures.map((f) => (
+                  <Link
+                    key={`figure-${f.id}`}
+                    to={`/figure/${f.slug}`}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-surface hairline text-sm text-ink hover:border-[var(--border-strong)]"
+                  >
+                    <span>{f.full_name}</span>
+                    <VerificationBadge
+                      type={resolveVerificationBadge({
+                        explicitBadge: null,
+                        targetType: 'figure',
+                      })}
+                      size="sm"
+                    />
                   </Link>
                 ))}
               </div>
-              <div className="space-y-4">
-                <h2 className="font-display text-2xl font-bold text-ink">أحدث مواد الكتّاب الذين تتابعهم</h2>
-                <div className="divide-y divide-[var(--border-hairline)]">
-                  {followingFeed.map((art) => (
-                    <Link key={art.id} to={`/article/${art.slug}`} className="block py-4 group space-y-1">
-                      <p className="text-xs text-ink-muted">{art.author?.display_name} · {formatArabicDate(art.published_at)}</p>
-                      <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{art.title}</h3>
-                    </Link>
-                  ))}
+              {followingFeed.length > 0 && (
+                <div className="space-y-4">
+                  <h2 className="font-display text-2xl font-bold text-ink">أحدث مواد الكتّاب الذين تتابعهم</h2>
+                  <div className="divide-y divide-[var(--border-hairline)]">
+                    {followingFeed.map((art) => (
+                      <Link key={art.id} to={`/article/${art.slug}`} className="block py-4 group space-y-1">
+                        <p className="text-xs text-ink-muted">{art.author?.display_name} · {formatArabicDate(art.published_at)}</p>
+                        <h3 className="font-display text-xl font-bold text-ink group-hover:text-accent">{art.title}</h3>
+                      </Link>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </>
           )}
         </div>

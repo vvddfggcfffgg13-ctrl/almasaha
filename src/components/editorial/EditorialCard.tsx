@@ -1,9 +1,12 @@
 import { memo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { isIraqiPopularPoem, resolvePoemPoetName } from '../../lib/poetryConfig';
+import { isIraqiPopularPoem, resolvePoemPoetName, stripInternalMetadataText } from '../../lib/poetryConfig';
 import { formatArabicDate, kindLabel } from '../../lib/utils';
 import { EditorialImage } from '../ui/EditorialImage';
+import { VerificationBadge } from '../ui/VerificationBadge';
+import { resolveVerificationBadge } from '../../lib/verification';
+import type { VerificationBadgeType } from '../../services/platformService';
 import type { Article, Author } from '../../types/database';
 
 /* -------------------------------------------------------------------------- */
@@ -260,9 +263,9 @@ export const EditorialCard = memo(function EditorialCard({
           {article.title}
         </h3>
 
-        {showExcerpt && article.excerpt && (
+        {showExcerpt && article.excerpt && stripInternalMetadataText(article.excerpt) && (
           <p className="hidden sm:block text-xs text-ink-muted leading-relaxed line-clamp-2">
-            {article.excerpt}
+            {stripInternalMetadataText(article.excerpt)}
           </p>
         )}
 
@@ -284,12 +287,21 @@ export const EditorialAuthorCard = memo(function EditorialAuthorCard({
   subtitle,
   metaLine,
   footerLine,
+  badgeType,
 }: {
   author: Author;
   subtitle?: string | null;
   metaLine?: string | null;
   footerLine?: string | null;
+  badgeType?: VerificationBadgeType | null;
 }) {
+  const effectiveBadge = resolveVerificationBadge({
+    explicitBadge: badgeType ?? null,
+    targetType: 'author',
+    isEditorialBoard: Boolean(author.is_editorial_board),
+    isPublishedAuthor: true,
+  });
+
   return (
     <Link
       to={`/author/${author.slug}`}
@@ -310,9 +322,12 @@ export const EditorialAuthorCard = memo(function EditorialAuthorCard({
         )}
       </div>
       <div className="space-y-1 min-w-0 flex-1">
-        <h3 className="font-bold text-base text-ink group-hover:text-accent transition-colors truncate">
-          {author.display_name}
-        </h3>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <h3 className="font-bold text-base text-ink group-hover:text-accent transition-colors truncate">
+            {author.display_name}
+          </h3>
+          <VerificationBadge type={effectiveBadge} size="sm" />
+        </div>
         {(subtitle || author.title) && (
           <p className="text-xs font-medium text-accent truncate">{subtitle || author.title}</p>
         )}

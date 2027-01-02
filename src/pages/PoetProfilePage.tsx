@@ -8,6 +8,7 @@ import { applyPageSeo, buildArabicSeoKeywords, buildPoetSchema } from '../lib/se
 import { formatArabicDate } from '../lib/utils';
 import { EmptyState } from '../components/ui/EmptyState';
 import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { resolveVerificationBadge } from '../lib/verification';
 import { FollowProfileButton } from '../components/ui/FollowProfileButton';
 import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
 import { QuotesSection } from '../components/editorial/QuotesSection';
@@ -53,11 +54,23 @@ export function PoetProfilePage() {
         setPoet(res.poet);
         setPoems(res.poems);
         setPublishedWorks(res.publishedWorks || []);
+        const fallbackBadge = resolveVerificationBadge({
+          explicitBadge: null,
+          targetType: 'poet',
+          poetSchoolOrCountry: `${res.poet.poetic_school || ''} ${res.poet.era || ''}`,
+        });
+        setBadgeType(fallbackBadge);
         fetchVerificationBadges('poet', [res.poet.id])
           .then((bRes) => {
-            if (!active || !bRes.schemaReady) return;
+            if (!active) return;
             const found = bRes.items.find((i) => i.target_id === res.poet.id);
-            setBadgeType(found?.badge_type || null);
+            setBadgeType(
+              resolveVerificationBadge({
+                explicitBadge: found?.badge_type || null,
+                targetType: 'poet',
+                poetSchoolOrCountry: `${res.poet.poetic_school || ''} ${res.poet.era || ''}`,
+              })
+            );
           })
           .catch(() => {});
         fetchQuotes({ poetId: res.poet.id, limit: 20 })

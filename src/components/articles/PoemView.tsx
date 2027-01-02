@@ -122,15 +122,21 @@ export function PoemView({
 
   const metadataParts = useMemo(() => {
     const parts: string[] = [];
+    const primaryTrack = isIraqi ? 'الشعر الشعبي العراقي' : 'الشعر الفصيح';
+    parts.push(primaryTrack);
     const cleanType = (poetryType ?? '').trim();
-    if (cleanType && cleanType !== 'غير محدد') parts.push(cleanType);
-    if (isIraqi && (!cleanType || !cleanType.includes('شعبي'))) parts.push('شعر شعبي عراقي');
-    if (poemMeta.meter) parts.push(`بحر ${poemMeta.meter}`);
-    if (poemMeta.rhyme) parts.push(`القافية: ${poemMeta.rhyme}`);
-    if (poemMeta.rawi) parts.push(`الروي: ${poemMeta.rawi}`);
+    if (
+      cleanType &&
+      cleanType !== 'غير محدد' &&
+      !cleanType.includes('الشعر الشعبي') &&
+      !cleanType.includes('شعبي عراقي') &&
+      cleanType !== primaryTrack
+    ) {
+      parts.push(cleanType);
+    }
     if (poemMeta.theme) parts.push(poemMeta.theme);
     return parts;
-  }, [poetryType, isIraqi, poemMeta.meter, poemMeta.rhyme, poemMeta.rawi, poemMeta.theme]);
+  }, [poetryType, isIraqi, poemMeta.theme]);
 
   return (
     <div className={className}>

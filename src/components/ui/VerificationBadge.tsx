@@ -68,6 +68,14 @@ const SEAL_STYLE: Record<
     innerR: 9.1,
     labelClass: 'text-[#0F766E] dark:text-[#5EEAD4] bg-[#0F766E]/10 border-[#0F766E]/25',
   },
+  editorial_board: {
+    fill: '#9F1239',
+    stroke: '#881337',
+    ring: '#FFE4E6',
+    teeth: 12,
+    innerR: 8.9,
+    labelClass: 'text-[#9F1239] dark:text-[#FDA4AF] bg-[#9F1239]/10 border-[#9F1239]/30',
+  },
   figure_verified: {
     fill: '#5B21B6',
     stroke: '#4C1D95',
@@ -114,6 +122,15 @@ function renderInnerGlyph(type: Exclude<VerificationBadgeType, 'none'>) {
         <path
           d="M12 6.8l3.2 5.4-1.7 4.4h-3L8.8 12.2 12 6.8zm0 4.3a1 1 0 100 2 1 1 0 000-2z"
           fill="#FFFFFF"
+        />
+      );
+    case 'editorial_board':
+      // Editorial seal ribbon / open book check
+      return (
+        <path
+          d="M7.6 9.1h3.6c.5 0 .8.3.8.8v6.2c-.3-.2-.8-.3-1.4-.3H7.6V9.1zm8.8 0h-3.6c-.5 0-.8.3-.8.8v6.2c.3-.2.8-.3 1.4-.3h3V9.1z"
+          fill="#FFFFFF"
+          fillOpacity="0.95"
         />
       );
     case 'figure_verified':

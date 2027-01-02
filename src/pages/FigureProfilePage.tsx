@@ -19,6 +19,7 @@ import { applyPageSeo, buildArabicSeoKeywords, buildFigureSchema } from '../lib/
 import { formatArabicDate } from '../lib/utils';
 import { EmptyState } from '../components/ui/EmptyState';
 import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { resolveVerificationBadge } from '../lib/verification';
 import { FollowProfileButton } from '../components/ui/FollowProfileButton';
 import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
 import { QuotesSection } from '../components/editorial/QuotesSection';
@@ -83,11 +84,22 @@ export function FigureProfilePage() {
         setArticles(res.articles);
         setPoems(res.poems || []);
         setPublishedWorks(res.publishedWorks || []);
+        setBadgeType(
+          resolveVerificationBadge({
+            explicitBadge: null,
+            targetType: 'figure',
+          })
+        );
         fetchVerificationBadges('figure', [res.figure.id])
           .then((bRes) => {
-            if (!active || !bRes.schemaReady) return;
+            if (!active) return;
             const found = bRes.items.find((i) => i.target_id === res.figure!.id);
-            setBadgeType(found?.badge_type || null);
+            setBadgeType(
+              resolveVerificationBadge({
+                explicitBadge: found?.badge_type || null,
+                targetType: 'figure',
+              })
+            );
           })
           .catch(() => {});
         fetchQuotes({ figureId: res.figure.id, limit: 20 })
@@ -231,7 +243,10 @@ export function FigureProfilePage() {
           <p className="text-[11px] font-semibold tracking-wider text-accent">
             {primaryCatDef.label} · {getFigureScopeLabel(figure.origin_scope)}
           </p>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">{figure.full_name}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">{figure.full_name}</h1>
+            <VerificationBadge type={badgeType} size="lg" showLabel />
+          </div>
           {(figure.english_name || figure.original_name) && (
             <p className="text-xs font-mono text-ink-muted" dir="ltr">
               {figure.english_name || figure.original_name}
@@ -252,7 +267,6 @@ export function FigureProfilePage() {
             </div>
           )}
           <div className="pt-2 flex flex-wrap items-center gap-2.5">
-            {badgeType && <VerificationBadge type={badgeType} size="md" showLabel />}
             <FollowProfileButton targetType="figure" targetId={figure.id} targetName={figure.full_name} />
             <CorrectionSuggestionModal
               targetType="figure"

@@ -24,6 +24,9 @@ import { validateUsername } from '../lib/username';
 import { uploadUserAvatar } from '../services/adminService';
 import { canAccessAdmin, roleLabel } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { resolveVerificationBadge } from '../lib/verification';
+import { fetchVerificationBadges, type VerificationBadgeType } from '../services/platformService';
 
 export function ProfilePage() {
   const { showButton } = useSiteControl();
@@ -54,6 +57,7 @@ export function ProfilePage() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarError, setAvatarError] = useState('');
   const [copiedUid, setCopiedUid] = useState(false);
+  const [explicitBadge, setExplicitBadge] = useState<VerificationBadgeType | null>(null);
 
   useEffect(() => {
     applyPageSeo({
@@ -62,6 +66,24 @@ export function ProfilePage() {
       noindex: true,
     });
   }, []);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setExplicitBadge(null);
+      return;
+    }
+    let active = true;
+    fetchVerificationBadges('profile', [user.id])
+      .then((res) => {
+        if (!active) return;
+        const found = res.items.find((i) => i.target_id === user.id);
+        setExplicitBadge(found?.badge_type || null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     if (profile && !isEditing) {
@@ -234,7 +256,18 @@ export function ProfilePage() {
         <div className="flex-1 space-y-2.5 min-w-0">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="text-2xl sm:text-3xl font-bold text-ink truncate">{displayName}</h1>
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                <h1 className="text-2xl sm:text-3xl font-bold text-ink truncate">{displayName}</h1>
+                <VerificationBadge
+                  type={resolveVerificationBadge({
+                    explicitBadge,
+                    targetType: 'profile',
+                    isFounder: role === 'founder',
+                  })}
+                  size="md"
+                  showLabel
+                />
+              </div>
               {displayUsername && (
                 <p className="text-xs text-ink-muted font-mono mt-0.5" dir="ltr">
                   @{displayUsername}

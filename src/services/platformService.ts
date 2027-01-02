@@ -13,6 +13,7 @@ export type VerificationBadgeType =
   | 'poet_classical'
   | 'poet_iraqi'
   | 'writer_editor'
+  | 'editorial_board'
   | 'figure_verified'
   | 'founder_dev';
 
@@ -109,11 +110,12 @@ export const QUOTE_TYPE_LABELS: Record<QuoteType, string> = {
 
 export const BADGE_LABELS: Record<VerificationBadgeType, string> = {
   none: 'بدون توثيق',
-  poet_classical: 'شاعر فصيح موثّق',
+  poet_classical: 'شاعر موثّق',
   poet_iraqi: 'شاعر شعبي عراقي موثّق',
-  writer_editor: 'كاتب أو محرر موثّق',
+  writer_editor: 'كاتب معتمد في المساحة',
+  editorial_board: 'عضو هيئة التحرير',
   figure_verified: 'شخصية موثّقة',
-  founder_dev: 'مؤسس ومطوّر المجلة',
+  founder_dev: 'المؤسس والمطوّر الرئيسي',
 };
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -193,35 +195,246 @@ export async function deleteQuote(id: string): Promise<{ ok: boolean; error?: st
 
 /* ==================== PROFILE FOLLOWS ==================== */
 
+function isMissingRelationError(err: unknown): boolean {
+  const msg = String((err as { message?: string; code?: string } | null)?.message || '').toLowerCase();
+  const code = String((err as { code?: string } | null)?.code || '').toUpperCase();
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    msg.includes('could not find the table') ||
+    msg.includes('does not exist')
+  );
+}
+
+async function fetchFollowSummaryFromSupabase(
+  targetType: FollowTargetType,
+  ids: string[]
+): Promise<{ ok: boolean; schemaReady: boolean; counts: Record<string, number>; following: string[] }> {
+  if (!supabase) return { ok: true, schemaReady: false, counts: {}, following: [] };
+  const counts: Record<string, number> = {};
+  const following: string[] = [];
+
+  if (targetType === 'author') {
+    const [{ data: rows, error: rowsErr }, { data: authData }] = await Promise.all([
+      supabase.from('author_follows').select('author_id, user_id').in('author_id', ids),
+      supabase.auth.getUser(),
+    ]);
+    if (rowsErr) {
+      return { ok: true, schemaReady: !isMissingRelationError(rowsErr), counts: {}, following: [] };
+    }
+    const uid = authData?.user?.id || null;
+    for (const r of (rows || []) as Array<{ author_id: string; user_id: string }>) {
+      counts[r.author_id] = (counts[r.author_id] || 0) + 1;
+      if (uid && r.user_id === uid && !following.includes(r.author_id)) {
+        following.push(r.author_id);
+      }
+    }
+    return { ok: true, schemaReady: true, counts, following };
+  }
+
+  const [{ data: countRows, error: rpcErr }, { data: authData }] = await Promise.all([
+    supabase.rpc('get_profile_follower_counts', {
+      p_target_type: targetType,
+      p_target_ids: ids,
+    }),
+    supabase.auth.getUser(),
+  ]);
+  if (rpcErr && isMissingRelationError(rpcErr)) {
+    return { ok: true, schemaReady: false, counts: {}, following: [] };
+  }
+  for (const r of (countRows || []) as Array<{ target_id: string; follower_count: number }>) {
+    counts[r.target_id] = Number(r.follower_count) || 0;
+  }
+
+  const uid = authData?.user?.id || null;
+  if (uid) {
+    const { data: myRows, error: myErr } = await supabase
+      .from('profile_follows')
+      .select('target_id')
+      .eq('user_id', uid)
+      .eq('target_type', targetType)
+      .in('target_id', ids);
+    if (!myErr) {
+      for (const r of (myRows || []) as Array<{ target_id: string }>) {
+        if (!following.includes(r.target_id)) following.push(r.target_id);
+      }
+    }
+  }
+  return { ok: true, schemaReady: true, counts, following };
+}
+
 export async function fetchFollowSummary(
   targetType: FollowTargetType,
   ids: string[]
 ): Promise<{ ok: boolean; schemaReady: boolean; counts: Record<string, number>; following: string[] }> {
   if (ids.length === 0) return { ok: true, schemaReady: true, counts: {}, following: [] };
-  const qs = new URLSearchParams({ targetType, ids: ids.join(',') });
-  const res = await fetch(`/api/follows/summary?${qs.toString()}`, {
-    headers: await authHeaders(),
-  });
-  return parseJson(res);
+  try {
+    const qs = new URLSearchParams({ targetType, ids: ids.join(',') });
+    const res = await fetch(`/api/follows/summary?${qs.toString()}`, {
+      headers: await authHeaders(),
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      const parsed = (await res.json()) as {
+        ok: boolean;
+        schemaReady: boolean;
+        counts: Record<string, number>;
+        following: string[];
+      };
+      if (parsed.ok) return parsed;
+    }
+  } catch {
+    // Fall through to direct Supabase client query
+  }
+  return fetchFollowSummaryFromSupabase(targetType, ids);
 }
 
 export async function fetchMyProfileFollows(): Promise<{ ok: boolean; schemaReady: boolean; items: ProfileFollowItem[] }> {
-  const res = await fetch('/api/follows/mine', {
-    headers: await authHeaders(),
+  try {
+    const res = await fetch('/api/follows/mine', {
+      headers: await authHeaders(),
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      const parsed = (await res.json()) as { ok: boolean; schemaReady: boolean; items: ProfileFollowItem[] };
+      if (parsed.ok) return parsed;
+    }
+  } catch {
+    // Fall through to direct Supabase client query
+  }
+  if (!supabase) return { ok: true, schemaReady: false, items: [] };
+  const { data: authData } = await supabase.auth.getUser();
+  const uid = authData?.user?.id;
+  if (!uid) return { ok: true, schemaReady: true, items: [] };
+  const { data, error } = await supabase
+    .from('profile_follows')
+    .select('id,target_type,target_id,created_at')
+    .eq('user_id', uid)
+    .order('created_at', { ascending: false });
+  if (error) {
+    return { ok: true, schemaReady: !isMissingRelationError(error), items: [] };
+  }
+  return { ok: true, schemaReady: true, items: (data || []) as ProfileFollowItem[] };
+}
+
+async function toggleProfileFollowDirect(
+  targetType: FollowTargetType,
+  targetId: string
+): Promise<{ ok: boolean; following?: boolean; followerCount?: number; error?: string }> {
+  if (!supabase) return { ok: false, error: 'تعذّر الاتصال بقاعدة البيانات.' };
+  const { data: authData } = await supabase.auth.getUser();
+  const uid = authData?.user?.id;
+  if (!uid) return { ok: false, error: 'يرجى تسجيل الدخول أولاً لمتابعة هذا الملف.' };
+
+  if (targetType === 'author') {
+    const { data: existing, error: chkErr } = await supabase
+      .from('author_follows')
+      .select('id')
+      .eq('user_id', uid)
+      .eq('author_id', targetId)
+      .maybeSingle();
+    if (chkErr) {
+      return { ok: false, error: 'تعذّر التحقق من حالة المتابعة حالياً.' };
+    }
+    let following = false;
+    if (existing?.id) {
+      const { error: delErr } = await supabase.from('author_follows').delete().eq('id', existing.id);
+      if (delErr) return { ok: false, error: 'تعذّر إلغاء المتابعة حالياً.' };
+      following = false;
+    } else {
+      const { error: insErr } = await supabase
+        .from('author_follows')
+        .insert({ user_id: uid, author_id: targetId });
+      if (insErr && insErr.code !== '23505') {
+        return { ok: false, error: 'تعذّر تسجيل المتابعة حالياً.' };
+      }
+      following = true;
+    }
+    const { count } = await supabase
+      .from('author_follows')
+      .select('id', { count: 'exact', head: true })
+      .eq('author_id', targetId);
+    return { ok: true, following, followerCount: Number(count || 0) };
+  }
+
+  const { data: existing, error: chkErr } = await supabase
+    .from('profile_follows')
+    .select('id')
+    .eq('user_id', uid)
+    .eq('target_type', targetType)
+    .eq('target_id', targetId)
+    .maybeSingle();
+
+  if (chkErr) {
+    if (isMissingRelationError(chkErr)) {
+      return {
+        ok: false,
+        error: 'ميزة متابعة الشعراء والشخصيات بانتظار تطبيق تحديث قاعدة البيانات (019_editorial_platform_upgrade.sql).',
+      };
+    }
+    return { ok: false, error: 'تعذّر التحقق من حالة المتابعة حالياً.' };
+  }
+
+  let following = false;
+  if (existing?.id) {
+    const { error: delErr } = await supabase.from('profile_follows').delete().eq('id', existing.id);
+    if (delErr) return { ok: false, error: 'تعذّر إلغاء المتابعة حالياً.' };
+    following = false;
+  } else {
+    const { error: insErr } = await supabase
+      .from('profile_follows')
+      .insert({ user_id: uid, target_type: targetType, target_id: targetId });
+    if (insErr && insErr.code !== '23505') {
+      if (isMissingRelationError(insErr)) {
+        return {
+          ok: false,
+          error: 'ميزة متابعة الشعراء والشخصيات بانتظار تطبيق تحديث قاعدة البيانات (019_editorial_platform_upgrade.sql).',
+        };
+      }
+      return { ok: false, error: 'تعذّر تسجيل المتابعة حالياً.' };
+    }
+    following = true;
+  }
+
+  let followerCount = 0;
+  const { data: countRows } = await supabase.rpc('get_profile_follower_counts', {
+    p_target_type: targetType,
+    p_target_ids: [targetId],
   });
-  return parseJson(res);
+  if (Array.isArray(countRows) && countRows[0]) {
+    followerCount = Number((countRows[0] as { follower_count?: number }).follower_count || 0);
+  }
+  return { ok: true, following, followerCount };
 }
 
 export async function toggleProfileFollow(
   targetType: FollowTargetType,
   targetId: string
 ): Promise<{ ok: boolean; following?: boolean; followerCount?: number; error?: string }> {
-  const res = await fetch('/api/follows/toggle', {
-    method: 'POST',
-    headers: await authHeaders(),
-    body: JSON.stringify({ targetType, targetId }),
-  });
-  return parseJson(res);
+  try {
+    const res = await fetch('/api/follows/toggle', {
+      method: 'POST',
+      headers: await authHeaders(),
+      body: JSON.stringify({ targetType, targetId }),
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const parsed = (await res.json()) as {
+        ok: boolean;
+        schemaReady?: boolean;
+        following?: boolean;
+        followerCount?: number;
+        error?: string;
+      };
+      // If API explicitly succeeded or returned an auth/validation error, return it directly
+      if (parsed.ok || res.status === 400 || res.status === 401 || res.status === 403 || parsed.schemaReady === false) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Fall through to direct Supabase fallback
+  }
+  return toggleProfileFollowDirect(targetType, targetId);
 }
 
 /* ==================== VERIFICATION BADGES ==================== */
@@ -230,11 +443,35 @@ export async function fetchVerificationBadges(
   targetType?: BadgeTargetType,
   ids?: string[]
 ): Promise<{ ok: boolean; schemaReady: boolean; items: VerificationBadgeRecord[] }> {
-  const qs = new URLSearchParams();
-  if (targetType) qs.set('targetType', targetType);
-  if (ids && ids.length > 0) qs.set('ids', ids.join(','));
-  const res = await fetch(`/api/verification?${qs.toString()}`);
-  return parseJson(res);
+  try {
+    const qs = new URLSearchParams();
+    if (targetType) qs.set('targetType', targetType);
+    if (ids && ids.length > 0) qs.set('ids', ids.join(','));
+    const res = await fetch(`/api/verification?${qs.toString()}`);
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      const parsed = (await res.json()) as {
+        ok: boolean;
+        schemaReady: boolean;
+        items: VerificationBadgeRecord[];
+      };
+      if (parsed.ok) return parsed;
+    }
+  } catch {
+    // Fall through to direct Supabase client query
+  }
+  if (!supabase) return { ok: true, schemaReady: false, items: [] };
+  let q = supabase
+    .from('verification_badges')
+    .select('id,target_type,target_id,badge_type,note,granted_at,updated_at')
+    .limit(500);
+  if (targetType) q = q.eq('target_type', targetType);
+  if (ids && ids.length > 0) q = q.in('target_id', ids);
+  const { data, error } = await q;
+  if (error) {
+    return { ok: true, schemaReady: !isMissingRelationError(error), items: [] };
+  }
+  return { ok: true, schemaReady: true, items: (data || []) as VerificationBadgeRecord[] };
 }
 
 export async function setVerificationBadge(payload: {

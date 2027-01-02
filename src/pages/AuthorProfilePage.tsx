@@ -20,6 +20,7 @@ import { isIraqiPopularPoem } from '../lib/poetryConfig';
 import { EditorialCard, EditorialSectionHeader } from '../components/editorial/EditorialCard';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { resolveVerificationBadge } from '../lib/verification';
 import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
 import { QuotesSection } from '../components/editorial/QuotesSection';
 import {
@@ -127,11 +128,26 @@ export function AuthorProfilePage() {
   useEffect(() => {
     if (!author?.id) return;
     let active = true;
+    setBadgeType(
+      resolveVerificationBadge({
+        explicitBadge: null,
+        targetType: 'author',
+        isEditorialBoard: Boolean(author.is_editorial_board),
+        isPublishedAuthor: true,
+      })
+    );
     fetchVerificationBadges('author', [author.id])
       .then((res) => {
-        if (!active || !res.schemaReady) return;
+        if (!active) return;
         const found = res.items.find((i) => i.target_id === author.id);
-        setBadgeType(found?.badge_type || null);
+        setBadgeType(
+          resolveVerificationBadge({
+            explicitBadge: found?.badge_type || null,
+            targetType: 'author',
+            isEditorialBoard: Boolean(author.is_editorial_board),
+            isPublishedAuthor: true,
+          })
+        );
       })
       .catch(() => {});
     fetchQuotes({ authorId: author.id, limit: 20 })
@@ -143,7 +159,7 @@ export function AuthorProfilePage() {
     return () => {
       active = false;
     };
-  }, [author?.id]);
+  }, [author?.id, author?.is_editorial_board]);
 
   const handleFollow = async () => {
     if (!author) return;
@@ -278,7 +294,7 @@ export function AuthorProfilePage() {
               }`}
             >
               {following ? <UserCheck className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
-              <span>{following ? 'متابَع' : 'متابعة الكاتب'}</span>
+              <span>{following ? 'تتابع' : 'متابعة الكاتب'}</span>
             </button>
             <button
               type="button"

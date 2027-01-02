@@ -15,6 +15,7 @@ import {
   SITE_NAME_FULL,
 } from '../lib/seo';
 import { ShareButtons } from '../components/ui/ShareButtons';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
 
 const FOUNDER_SEO_TITLE = `${FOUNDER_FULL_NAME} - ${FOUNDER_ROLE}`;
 const FOUNDER_SEO_DESCRIPTION = FOUNDER_DESCRIPTION;
@@ -88,9 +89,12 @@ export function FounderPage() {
 
           <div className="space-y-2 min-w-0 flex-1">
             <p className="editorial-kicker">المؤسس والإدارة</p>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-ink leading-[1.22]">
-              {FOUNDER_FULL_NAME}
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-ink leading-[1.22]">
+                {FOUNDER_FULL_NAME}
+              </h1>
+              <VerificationBadge type="founder_dev" size="lg" showLabel />
+            </div>
             <p className="text-base sm:text-lg font-medium text-ink-secondary">
               {FOUNDER_ROLE}
             </p>
