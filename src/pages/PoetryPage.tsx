@@ -52,7 +52,7 @@ export function PoetryPage() {
         '/poetry'
       ),
     });
-    fetchArticles({ kind: 'poem' })
+    fetchArticles({ kind: 'poem', excludeUserSubmitted: true })
       .then((data) => setAllPoems(data))
       .catch(() => {})
       .finally(() => setLoading(false));

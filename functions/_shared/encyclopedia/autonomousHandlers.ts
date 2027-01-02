@@ -10,7 +10,7 @@
  *   is explicitly `'approved'` (set previously by an admin).
  */
 
-import { verifyStaffRequest } from '../ai/auth.ts';
+import { verifyFounderRequest } from '../ai/auth.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import type { GlobalMediaRuntimeEnv } from '../media/globalSearch.ts';
 import {
@@ -78,7 +78,7 @@ export async function handleAutonomousOverviewRequest(
   request: Request,
   env: CombinedEnv
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
 
@@ -107,7 +107,7 @@ export async function handleAutonomousMasterToggleRequest(
   request: Request,
   env: CombinedEnv
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   if (!isAdminRole(auth.session.role)) {
     return json({ ok: false, error: 'التحكم بالمفتاح الرئيسي متاح للمدير أو المؤسس فقط.' }, 403);
@@ -129,7 +129,7 @@ export async function handleAutonomousEngineUpdateRequest(
   env: CombinedEnv,
   engineIdParam: string
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   if (!isAdminRole(auth.session.role)) {
     return json({ ok: false, error: 'تعديل إعدادات المحركات متاح للمدير أو المؤسس فقط.' }, 403);
@@ -161,7 +161,7 @@ export async function handleAutonomousEngineRunRequest(
   env: CombinedEnv,
   engineIdParam: string
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   if (!(engineIdParam in AUTONOMOUS_ENGINE_MAP)) {
     return json({ ok: false, error: 'معرّف المحرك غير معروف.' }, 404);
@@ -194,7 +194,7 @@ export async function handleAutonomousRunControlRequest(
   env: CombinedEnv,
   runId: string
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const body = await readJson<{ action?: 'pause' | 'resume' | 'cancel' }>(request);
   const action = body?.action;
@@ -241,7 +241,7 @@ export async function handleAutonomousReviewQueueRequest(
   request: Request,
   env: CombinedEnv
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const url = new URL(request.url);
   const domainParam = url.searchParams.get('domain') || 'poets';
@@ -266,7 +266,7 @@ export async function handleAutonomousReviewActionRequest(
   request: Request,
   env: CombinedEnv
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const body = await readJson<{
     domain?: ReviewQueueDomain;

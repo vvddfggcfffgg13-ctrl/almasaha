@@ -55,6 +55,7 @@ export interface FetchArticlesOptions {
   offset?: number;
   includeBody?: boolean;
   excludeId?: string;
+  excludeUserSubmitted?: boolean;
   forceRefresh?: boolean;
 }
 
@@ -71,6 +72,7 @@ function articlesCacheKey(options?: FetchArticlesOptions): string {
     o: options?.offset ?? 0,
     b: options?.includeBody === false ? 0 : 1,
     x: options?.excludeId ?? '',
+    eu: options?.excludeUserSubmitted ? 1 : 0,
   };
   return `pub:articles:${JSON.stringify(normalized)}`;
 }
@@ -467,52 +469,80 @@ export async function fetchArticles(options?: FetchArticlesOptions): Promise<Art
   return dedupeFetch(
     cacheKey,
     async () => {
-      const columns = options?.includeBody === false ? ARTICLE_SUMMARY_COLUMNS : '*';
-      let q = client
-        .from('articles')
-        .select(columns)
-        .eq('status', 'published')
-        .eq('is_visible', true);
+      const summaryColsWithUserFlag = `${ARTICLE_SUMMARY_COLUMNS},is_user_submitted`;
+      const buildQuery = (columns: string) => {
+        let q = client
+          .from('articles')
+          .select(columns)
+          .eq('status', 'published')
+          .eq('is_visible', true);
 
-      if (options?.kind) q = q.eq('kind', options.kind);
-      if (options?.excludeKind) q = q.neq('kind', options.excludeKind);
-      if (options?.featuredOnly) q = q.eq('is_featured', true);
-      if (options?.editorsPickOnly) q = q.eq('is_editors_pick', true);
-      if (options?.excludeId) q = q.neq('id', options.excludeId);
+        if (options?.kind) q = q.eq('kind', options.kind);
+        if (options?.excludeKind) q = q.neq('kind', options.excludeKind);
+        if (options?.featuredOnly) q = q.eq('is_featured', true);
+        if (options?.editorsPickOnly) q = q.eq('is_editors_pick', true);
+        if (options?.excludeId) q = q.neq('id', options.excludeId);
+        return q;
+      };
 
+      const preferredColumns =
+        options?.includeBody === false
+          ? options?.excludeUserSubmitted
+            ? summaryColsWithUserFlag
+            : ARTICLE_SUMMARY_COLUMNS
+          : '*';
+
+      let categoryFilterId: string | null = null;
       if (options?.categorySlug) {
         const categories = await fetchCategories(true);
         const cat = categories.find((c) => c.slug === options.categorySlug);
         if (!cat) return [];
-        q = q.eq('category_id', cat.id);
+        categoryFilterId = cat.id;
       }
 
+      let authorFilterId: string | null = null;
       if (options?.authorSlug) {
         const authors = await fetchAuthors({ includeCounts: false });
         const authRow = authors.find((a) => a.slug === options.authorSlug);
         if (!authRow) return [];
-        q = q.eq('author_id', authRow.id);
+        authorFilterId = authRow.id;
       }
 
-      if (options?.sortBy === 'popular') {
-        q = q.order('views_count', { ascending: false });
-      } else {
-        q = q.order('published_at', { ascending: false, nullsFirst: false });
-      }
+      const executeQuery = (columns: string) => {
+        let q = buildQuery(columns);
+        if (categoryFilterId) q = q.eq('category_id', categoryFilterId);
+        if (authorFilterId) q = q.eq('author_id', authorFilterId);
+        if (options?.sortBy === 'popular') {
+          q = q.order('views_count', { ascending: false });
+        } else {
+          q = q.order('published_at', { ascending: false, nullsFirst: false });
+        }
+        if (typeof options?.offset === 'number' && options.offset >= 0 && options?.limit) {
+          q = q.range(options.offset, options.offset + options.limit - 1);
+        } else if (options?.limit) {
+          q = q.limit(options.limit);
+        }
+        return q;
+      };
 
-      if (typeof options?.offset === 'number' && options.offset >= 0 && options?.limit) {
-        q = q.range(options.offset, options.offset + options.limit - 1);
-      } else if (options?.limit) {
-        q = q.limit(options.limit);
+      let { data, error } = await executeQuery(preferredColumns);
+      // Graceful fallback if migration 021 (is_user_submitted) has not been applied yet
+      if (
+        error &&
+        preferredColumns === summaryColsWithUserFlag &&
+        (error.code === '42703' || (error.message ?? '').toLowerCase().includes('is_user_submitted'))
+      ) {
+        const retry = await executeQuery(ARTICLE_SUMMARY_COLUMNS);
+        data = retry.data;
+        error = retry.error;
       }
-
-      const { data, error } = await q;
       if (error) throw error;
       const articles = (data ?? []) as unknown as Article[];
 
-      // Filter out scheduled future posts safely on client side if scheduled_at is set in future
+      // Filter out scheduled future posts (and user-submitted items when excluded) safely client-side
       const now = Date.now();
       const visible = articles.filter((a) => {
+        if (options?.excludeUserSubmitted && a.is_user_submitted) return false;
         if (!a.scheduled_at) return true;
         const t = new Date(a.scheduled_at).getTime();
         return Number.isNaN(t) || t <= now;

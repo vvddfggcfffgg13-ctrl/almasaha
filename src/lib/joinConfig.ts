@@ -70,7 +70,23 @@ export interface JoinTrackDefinition {
   items: string[];
 }
 
+export const POET_SPECIALTIES = [
+  'الشعر الفصيح',
+  'الشعر الشعبي العراقي',
+];
+
 export const JOIN_TRACKS: JoinTrackDefinition[] = [
+  {
+    id: 'poet',
+    title: 'الانضمام كشاعر',
+    shortTitle: 'شاعر',
+    summary:
+      'للشعراء الراغبين في اعتماد ملف شعري موثّق في موسوعة الشعراء ونشر قصائدهم الفصيحة أو الشعبية العراقية بعد مراجعة الإدارة.',
+    buttonLabel: 'التقديم كشاعر',
+    note: 'لا يُمنح التوثيق ولا يُنشأ ملف الشاعر تلقائياً؛ تتم المراجعة والاعتماد يدوياً من إدارة المجلة.',
+    itemsHeading: 'المسارات الشعرية',
+    items: POET_SPECIALTIES,
+  },
   {
     id: 'writer',
     title: 'الانضمام ككاتب',
@@ -109,7 +125,7 @@ export const JOIN_TRACKS: JoinTrackDefinition[] = [
 export const JOIN_STEPS = [
   {
     title: 'اختيار المسار',
-    description: 'حدّد المسار الأنسب لمساهمتك (كاتب، محرر، أو متطوع) واقرأ طبيعة المشاركة التطوعية.',
+    description: 'حدّد المسار الأنسب لمساهمتك (شاعر، كاتب، محرر، أو متطوع) واقرأ طبيعة المشاركة التطوعية.',
   },
   {
     title: 'إرسال الطلب',

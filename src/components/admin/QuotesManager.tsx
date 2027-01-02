@@ -6,7 +6,6 @@ import {
   fetchQuotes,
   QUOTE_TYPE_LABELS,
   updateQuote,
-  type FollowTargetType,
   type QuoteItem,
   type QuoteType,
 } from '../../services/platformService';
@@ -32,7 +31,7 @@ export const QuotesManager: React.FC<QuotesManagerProps> = ({ authors, canDelete
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [quoteType, setQuoteType] = useState<QuoteType>('literary_quote');
-  const [ownerType, setOwnerType] = useState<FollowTargetType>('poet');
+  const [ownerType, setOwnerType] = useState<QuoteItem['owner_type']>('poet');
   const [ownerId, setOwnerId] = useState('');
   const [body, setBody] = useState('');
   const [sourceTitle, setSourceTitle] = useState('');
@@ -217,7 +216,7 @@ export const QuotesManager: React.FC<QuotesManagerProps> = ({ authors, canDelete
             <select
               value={ownerType}
               onChange={(e) => {
-                setOwnerType(e.target.value as FollowTargetType);
+                setOwnerType(e.target.value as QuoteItem['owner_type']);
                 setOwnerId('');
               }}
               className="w-full rounded-xl border border-hairline bg-canvas px-3 py-2 text-sm text-ink"

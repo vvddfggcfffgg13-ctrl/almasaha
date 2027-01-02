@@ -208,7 +208,7 @@ export function PoetProfilePage() {
           <p className="text-[11px] font-semibold tracking-wider text-accent">موسوعة الشعراء</p>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">{poet.full_name}</h1>
-            <VerificationBadge type={badgeType} size="lg" showLabel />
+            <VerificationBadge type={badgeType} size="lg" />
           </div>
           {(poet.english_name || poet.extra_info?.englishName) && (
             <p className="text-xs text-ink-muted font-mono" dir="ltr">

@@ -22,6 +22,7 @@ import {
   updateSubmissionVolunteerStatus,
   type VerifiedSubmissionAccount,
 } from '../../services/adminService';
+import { reviewPoetApplication } from '../../services/platformService';
 import { useToast } from '../../contexts/ToastContext';
 import { formatSupabaseError } from '../../lib/supabase';
 import {
@@ -742,8 +743,8 @@ export function SubmissionsManager({
             إدارة طلبات الانضمام ({submissions.length})
           </h2>
           <p className="text-xs text-ink-muted">
-            كتّاب: {counts.byType.writer ?? 0} · محررون: {counts.byType.editor ?? 0} · متطوعون:{' '}
-            {counts.byType.volunteer ?? 0}
+            شعراء: {counts.byType.poet ?? 0} · كتّاب: {counts.byType.writer ?? 0} · محررون:{' '}
+            {counts.byType.editor ?? 0} · متطوعون: {counts.byType.volunteer ?? 0}
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-xs">
@@ -801,6 +802,7 @@ export function SubmissionsManager({
           className="min-h-[40px] px-3 rounded-xl bg-canvas hairline text-xs text-ink outline-none"
         >
           <option value="all">جميع المسارات</option>
+          <option value="poet">شاعر</option>
           <option value="writer">كاتب</option>
           <option value="editor">محرر</option>
           <option value="volunteer">متطوع</option>
@@ -944,7 +946,8 @@ export function SubmissionsManager({
                     ? '✓ أقرّ بطبيعة المشاركة التطوعية'
                     : 'طلب سابق قبل إضافة إقرار العمل التطوعي'}
                 </span>
-                {(selected.application_type ?? 'writer') === 'writer' && (
+                {((selected.application_type ?? 'writer') === 'writer' ||
+                  selected.application_type === 'poet') && (
                   <span
                     className={`px-3 py-1 rounded-full font-medium ${
                       selected.publishing_policy_ack
@@ -958,6 +961,79 @@ export function SubmissionsManager({
                   </span>
                 )}
               </div>
+
+              {selected.application_type === 'poet' &&
+                selected.application_meta &&
+                Object.keys(selected.application_meta).length > 0 && (
+                  <div className="p-4 rounded-2xl bg-surface-subtle hairline space-y-2.5 text-xs">
+                    <h4 className="font-bold text-ink">بيانات ملف الشاعر المقترح</h4>
+                    <dl className="grid sm:grid-cols-2 gap-2.5 text-ink-secondary">
+                      {selected.application_meta.literary_name ? (
+                        <div>
+                          <dt className="text-[11px] text-ink-muted">الاسم الأدبي</dt>
+                          <dd className="font-semibold text-ink">
+                            {String(selected.application_meta.literary_name)}
+                          </dd>
+                        </div>
+                      ) : null}
+                      {selected.application_meta.username ? (
+                        <div>
+                          <dt className="text-[11px] text-ink-muted">اسم المستخدم</dt>
+                          <dd dir="ltr" className="font-mono text-ink text-right">
+                            @{String(selected.application_meta.username)}
+                          </dd>
+                        </div>
+                      ) : null}
+                      {selected.application_meta.country ? (
+                        <div>
+                          <dt className="text-[11px] text-ink-muted">الدولة / الجنسية</dt>
+                          <dd className="text-ink">{String(selected.application_meta.country)}</dd>
+                        </div>
+                      ) : null}
+                      {selected.application_meta.birth_year ? (
+                        <div>
+                          <dt className="text-[11px] text-ink-muted">سنة الميلاد</dt>
+                          <dd className="tabular-nums text-ink">
+                            {String(selected.application_meta.birth_year)}
+                          </dd>
+                        </div>
+                      ) : null}
+                      {selected.application_meta.poetry_track ? (
+                        <div>
+                          <dt className="text-[11px] text-ink-muted">المسار الشعري</dt>
+                          <dd className="font-semibold text-accent">
+                            {selected.application_meta.poetry_track === 'iraqi'
+                              ? 'الشعر الشعبي العراقي'
+                              : 'الشعر الفصيح'}
+                          </dd>
+                        </div>
+                      ) : null}
+                      {selected.application_meta.avatar_url ? (
+                        <div>
+                          <dt className="text-[11px] text-ink-muted">رابط الصورة</dt>
+                          <dd dir="ltr" className="truncate text-right">
+                            <a
+                              href={sanitizeUrl(String(selected.application_meta.avatar_url))}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-accent hover:underline"
+                            >
+                              {String(selected.application_meta.avatar_url)}
+                            </a>
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                    {selected.application_meta.literary_bio ? (
+                      <div className="pt-2 hairline-t space-y-1">
+                        <h5 className="text-[11px] font-semibold text-ink-muted">النبذة الأدبية</h5>
+                        <p className="text-ink-secondary leading-relaxed whitespace-pre-line bg-canvas p-3 rounded-xl">
+                          {String(selected.application_meta.literary_bio)}
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
 
               {/* Applicant Details */}
               <div className="space-y-4 text-sm">
@@ -1171,8 +1247,103 @@ export function SubmissionsManager({
                 >
                   <ShieldAlert className="w-3.5 h-3.5" /> طلب معلومات إضافية
                 </button>
-                {(selected.application_type ?? 'writer') === 'writer' &&
-                selected.status !== 'approved' ? (
+                {selected.application_type === 'poet' ? (
+                  <>
+                    {selected.status !== 'approved' && (
+                      <button
+                        type="button"
+                        disabled={busyId === selected.id}
+                        onClick={() => {
+                          onConfirm({
+                            title: `اعتماد ملف الشاعر «${selected.full_name}»؟`,
+                            description:
+                              'سيتم إنشاء أو ربط ملف الشاعر في موسوعة الشعراء، ومنحه شارة توثيق الشعراء المعتمدة، وإرسال إشعار بالقبول إلى حسابه.',
+                            confirmLabel: 'تأكيد الاعتماد وإنشاء الملف',
+                            onConfirm: async () => {
+                              setBusyId(selected.id);
+                              try {
+                                const note = (
+                                  applicantMessages[selected.id] ??
+                                  notes[selected.id] ??
+                                  ''
+                                ).trim();
+                                const res = await reviewPoetApplication(
+                                  selected.id,
+                                  'approved',
+                                  note || undefined
+                                );
+                                if (!res.ok) {
+                                  toast(res.error || 'تعذّر اعتماد طلب الشاعر.', 'error');
+                                  return;
+                                }
+                                toast(
+                                  'تم اعتماد ملف الشاعر ومنحه شارة التوثيق وإشعار المتقدم.',
+                                  'success'
+                                );
+                                await onRefresh();
+                              } catch (err) {
+                                toast(
+                                  formatSupabaseError(err, 'تعذّر اعتماد طلب الشاعر.'),
+                                  'error'
+                                );
+                              } finally {
+                                setBusyId(null);
+                              }
+                            },
+                          });
+                        }}
+                        className="ios-tap px-4 py-2 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" /> اعتماد الشاعر ومنح الشارة
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyId === selected.id}
+                      onClick={() => {
+                        onConfirm({
+                          title: `رفض طلب الشاعر «${selected.full_name}»؟`,
+                          description:
+                            'سيُحدَّث الطلب إلى «مرفوض» وسيصل للمتقدم إشعار بالقرار مع الملاحظة الاختيارية إن وُجدت.',
+                          confirmLabel: 'تأكيد الرفض',
+                          destructive: true,
+                          onConfirm: async () => {
+                            setBusyId(selected.id);
+                            try {
+                              const note = (
+                                applicantMessages[selected.id] ??
+                                notes[selected.id] ??
+                                ''
+                              ).trim();
+                              const res = await reviewPoetApplication(
+                                selected.id,
+                                'rejected',
+                                note || undefined
+                              );
+                              if (!res.ok) {
+                                toast(res.error || 'تعذّر رفض طلب الشاعر.', 'error');
+                                return;
+                              }
+                              toast('تم تحديث طلب الشاعر إلى مرفوض وإشعار المتقدم.', 'info');
+                              await onRefresh();
+                            } catch (err) {
+                              toast(
+                                formatSupabaseError(err, 'تعذّر رفض طلب الشاعر.'),
+                                'error'
+                              );
+                            } finally {
+                              setBusyId(null);
+                            }
+                          },
+                        });
+                      }}
+                      className="ios-tap px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <XCircle className="w-3.5 h-3.5" /> رفض
+                    </button>
+                  </>
+                ) : (selected.application_type ?? 'writer') === 'writer' &&
+                  selected.status !== 'approved' ? (
                   <>
                     <button
                       type="button"
@@ -1190,25 +1361,35 @@ export function SubmissionsManager({
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" /> قبول فقط
                     </button>
+                    <button
+                      type="button"
+                      disabled={busyId === selected.id}
+                      onClick={() => handleStatusChange(selected, 'rejected')}
+                      className="ios-tap px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <XCircle className="w-3.5 h-3.5" /> رفض
+                    </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={busyId === selected.id}
-                    onClick={() => handleStatusChange(selected, 'approved')}
-                    className="ios-tap px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" /> قبول
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyId === selected.id}
+                      onClick={() => handleStatusChange(selected, 'approved')}
+                      className="ios-tap px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" /> قبول
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === selected.id}
+                      onClick={() => handleStatusChange(selected, 'rejected')}
+                      className="ios-tap px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <XCircle className="w-3.5 h-3.5" /> رفض
+                    </button>
+                  </>
                 )}
-                <button
-                  type="button"
-                  disabled={busyId === selected.id}
-                  onClick={() => handleStatusChange(selected, 'rejected')}
-                  className="ios-tap px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <XCircle className="w-3.5 h-3.5" /> رفض
-                </button>
                 <button
                   type="button"
                   disabled={busyId === selected.id}

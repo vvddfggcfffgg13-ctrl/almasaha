@@ -401,6 +401,7 @@ export function SearchPage() {
                           </span>
                           {iraqi ? ' · شعر شعبي عراقي' : ''}
                           {poetName ? ` · ${poetName}` : ''}
+                          {p.is_user_submitted ? ' · مشاركة عضو' : ''}
                         </p>
                         <h3 className="font-poetry text-xl font-bold text-ink group-hover:text-accent transition-colors">
                           {p.title}

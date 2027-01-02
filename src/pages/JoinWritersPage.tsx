@@ -4,6 +4,7 @@ import {
   BookOpenCheck,
   Check,
   ChevronDown,
+  Feather,
   HandHeart,
   Info,
   Lock,
@@ -20,6 +21,7 @@ import {
   JOIN_FAQ,
   JOIN_STEPS,
   JOIN_TRACKS,
+  POET_SPECIALTIES,
   PUBLISHING_POLICY_ACK_LABEL,
   VOLUNTARY_ACK_LABEL,
   VOLUNTARY_NOTICE_PARAGRAPHS,
@@ -27,13 +29,18 @@ import {
   VOLUNTEER_DOMAINS,
   WRITER_SPECIALTIES,
 } from '../lib/joinConfig';
-import { fetchActiveWriterSubmission, submitApplication } from '../services/interactionService';
+import {
+  fetchActivePoetSubmission,
+  fetchActiveWriterSubmission,
+  submitApplication,
+} from '../services/interactionService';
 import { applyPageSeo, buildBreadcrumbSchema, SITE_ORIGIN } from '../lib/seo';
 import { sanitizeUrl } from '../lib/utils';
 import { clearJoinDraft, loadJoinDraft, saveJoinDraft } from '../lib/username';
 import type { ApplicationType } from '../types/database';
 
 const TRACK_ICONS: Record<ApplicationType, typeof PenLine> = {
+  poet: Feather,
   writer: PenLine,
   editor: BookOpenCheck,
   volunteer: HandHeart,
@@ -69,11 +76,25 @@ export function JoinWritersPage() {
   const [writingSamples, setWritingSamples] = useState(initialDraft?.writingSamples ?? '');
   const [portfolioLinks, setPortfolioLinks] = useState(initialDraft?.portfolioLinks ?? '');
   const [messageToEditors, setMessageToEditors] = useState(initialDraft?.messageToEditors ?? '');
+  const [literaryName, setLiteraryName] = useState(initialDraft?.literaryName ?? '');
+  const [poetUsername, setPoetUsername] = useState(initialDraft?.username ?? '');
+  const [avatarUrl, setAvatarUrl] = useState(initialDraft?.avatarUrl ?? '');
+  const [country, setCountry] = useState(initialDraft?.country ?? '');
+  const [birthYear, setBirthYear] = useState(initialDraft?.birthYear ?? '');
+  const [literaryBio, setLiteraryBio] = useState(initialDraft?.literaryBio ?? '');
+  const [poetryTrack, setPoetryTrack] = useState<'classical' | 'iraqi'>(
+    initialDraft?.poetryTrack ?? 'classical'
+  );
   const [volunteerAck, setVolunteerAck] = useState(false);
   const [publishingPolicyAck, setPublishingPolicyAck] = useState(false);
   const [honeypot, setHoneypot] = useState('');
 
   const [activeWriterSub, setActiveWriterSub] = useState<{
+    id: string;
+    status: string;
+    created_at: string;
+  } | null>(null);
+  const [activePoetSub, setActivePoetSub] = useState<{
     id: string;
     status: string;
     created_at: string;
@@ -99,6 +120,13 @@ export function JoinWritersPage() {
       writingSamples,
       portfolioLinks,
       messageToEditors,
+      literaryName,
+      username: poetUsername,
+      avatarUrl,
+      country,
+      birthYear,
+      literaryBio,
+      poetryTrack,
     });
   }, [
     done,
@@ -113,6 +141,13 @@ export function JoinWritersPage() {
     writingSamples,
     portfolioLinks,
     messageToEditors,
+    literaryName,
+    poetUsername,
+    avatarUrl,
+    country,
+    birthYear,
+    literaryBio,
+    poetryTrack,
   ]);
 
   useEffect(() => {
@@ -122,17 +157,27 @@ export function JoinWritersPage() {
     if (profile?.full_name && !fullName) {
       setFullName(profile.full_name);
     }
+    if (profile?.username && !poetUsername) {
+      setPoetUsername(profile.username);
+    }
+    if (profile?.avatar_url && !avatarUrl) {
+      setAvatarUrl(profile.avatar_url);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.email, profile?.full_name]);
+  }, [user?.email, profile?.full_name, profile?.username, profile?.avatar_url]);
 
   useEffect(() => {
     let active = true;
     if (!user?.id) {
       setActiveWriterSub(null);
+      setActivePoetSub(null);
       return;
     }
     fetchActiveWriterSubmission(user.id).then((sub) => {
       if (active) setActiveWriterSub(sub);
+    });
+    fetchActivePoetSubmission(user.id).then((sub) => {
+      if (active) setActivePoetSub(sub);
     });
     return () => {
       active = false;
@@ -141,9 +186,9 @@ export function JoinWritersPage() {
 
   useEffect(() => {
     const desc =
-      'انضم إلى مجلة المساحة ككاتب أو محرر أو متطوع للمساهمة في مشروع ثقافي وفكري عربي مستقل.';
+      'انضم إلى مجلة المساحة كشاعر أو كاتب أو محرر أو متطوع للمساهمة في مشروع ثقافي وفكري عربي مستقل.';
     applyPageSeo({
-      title: 'انضم إلى المساحة | كاتب، محرر، متطوع',
+      title: 'انضم إلى المساحة | شاعر، كاتب، محرر، متطوع',
       description: desc,
       path: '/join',
       jsonLd: [
@@ -167,7 +212,8 @@ export function JoinWritersPage() {
     setTrack(next);
     setError('');
     setDone(false);
-    if (next === 'writer') setSpecialty(WRITER_SPECIALTIES[0]);
+    if (next === 'poet') setSpecialty(POET_SPECIALTIES[0]);
+    else if (next === 'writer') setSpecialty(WRITER_SPECIALTIES[0]);
     else if (next === 'editor') setSpecialty(EDITOR_DOMAINS[0]);
     else setSpecialty(VOLUNTEER_DOMAINS[0]);
 
@@ -190,8 +236,15 @@ export function JoinWritersPage() {
       return;
     }
 
-    if (track === 'writer' && !user) {
-      setError('يجب تسجيل الدخول أو إنشاء حساب أولاً قبل إرسال طلب الانضمام ككاتب.');
+    const requiresAccount = track === 'writer' || track === 'poet';
+    const requiresPolicy = track === 'writer' || track === 'poet';
+
+    if (requiresAccount && !user) {
+      setError(
+        track === 'poet'
+          ? 'يجب تسجيل الدخول أو إنشاء حساب أولاً قبل التقديم كشاعر.'
+          : 'يجب تسجيل الدخول أو إنشاء حساب أولاً قبل إرسال طلب الانضمام ككاتب.'
+      );
       return;
     }
 
@@ -200,7 +253,7 @@ export function JoinWritersPage() {
       return;
     }
 
-    const cleanedEmail = normalizeEmailInput(track === 'writer' && user?.email ? user.email : email);
+    const cleanedEmail = normalizeEmailInput(requiresAccount && user?.email ? user.email : email);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanedEmail)) {
       setError('يرجى إدخال بريد إلكتروني صحيح.');
       return;
@@ -211,7 +264,40 @@ export function JoinWritersPage() {
       return;
     }
 
-    if (track === 'writer') {
+    if (track === 'poet') {
+      if (country.trim().length < 2) {
+        setError('يرجى إدخال الدولة أو الجنسية.');
+        return;
+      }
+      if (bio.trim().length < 20) {
+        setError('يرجى كتابة نبذة شخصية واضحة (20 حرفاً على الأقل).');
+        return;
+      }
+      if (literaryBio.trim().length < 20) {
+        setError('يرجى كتابة نبذة أدبية عن تجربتك الشعرية (20 حرفاً على الأقل).');
+        return;
+      }
+      if (writingSamples.trim().length < 30) {
+        setError('يرجى إرفاق نماذج من قصائدك أو أعمالك الشعرية (30 حرفاً على الأقل).');
+        return;
+      }
+      if (avatarUrl.trim() && !sanitizeUrl(avatarUrl.trim())) {
+        setError('تأكد من أن رابط الصورة الشخصية يبدأ بـ https:// أو http:// بشكل صحيح.');
+        return;
+      }
+      if (birthYear.trim()) {
+        const y = Number(birthYear.trim());
+        const currentYear = new Date().getFullYear();
+        if (!Number.isInteger(y) || y < 1900 || y > currentYear) {
+          setError('يرجى إدخال سنة ميلاد صحيحة.');
+          return;
+        }
+      }
+      if (!publishingPolicyAck) {
+        setError('يجب الموافقة على سياسة النشر قبل إرسال طلب الشاعر.');
+        return;
+      }
+    } else if (track === 'writer') {
       if (bio.trim().length < 20) {
         setError('يرجى كتابة نبذة تعريفية واضحة (20 حرفاً على الأقل).');
         return;
@@ -241,6 +327,22 @@ export function JoinWritersPage() {
       return;
     }
 
+    const effectivePoetryTrack: 'classical' | 'iraqi' =
+      specialty.includes('الشعبي') || poetryTrack === 'iraqi' ? 'iraqi' : 'classical';
+
+    const applicationMeta: Record<string, unknown> | undefined =
+      track === 'poet'
+        ? {
+            literary_name: literaryName.trim() || fullName.trim(),
+            username: poetUsername.trim(),
+            avatar_url: avatarUrl.trim(),
+            country: country.trim(),
+            birth_year: birthYear.trim() ? Number(birthYear.trim()) : null,
+            literary_bio: literaryBio.trim(),
+            poetry_track: effectivePoetryTrack,
+          }
+        : undefined;
+
     setBusy(true);
     try {
       const result = await submitApplication({
@@ -249,18 +351,24 @@ export function JoinWritersPage() {
         fullName,
         email: cleanedEmail,
         phone,
-        specialty,
+        specialty:
+          track === 'poet'
+            ? effectivePoetryTrack === 'iraqi'
+              ? 'الشعر الشعبي العراقي'
+              : 'الشعر الفصيح'
+            : specialty,
         bio,
         experience,
         skills,
         availability: track === 'volunteer' ? availability : '',
-        writingSamples: track === 'writer' ? writingSamples : '',
+        writingSamples: track === 'writer' || track === 'poet' ? writingSamples : '',
         portfolioLinks,
         messageToEditors,
+        applicationMeta,
         volunteerAck,
-        publishingPolicyAck: track === 'writer' ? publishingPolicyAck : false,
+        publishingPolicyAck: requiresPolicy ? publishingPolicyAck : false,
         websiteHp: honeypot,
-        requireAuthSession: track === 'writer',
+        requireAuthSession: requiresAccount,
       });
       if (!result.saved) {
         setError(
@@ -273,6 +381,8 @@ export function JoinWritersPage() {
       setDone(true);
       if (track === 'writer' && user?.id) {
         setActiveWriterSub({ id: 'submitted', status: 'pending', created_at: new Date().toISOString() });
+      } else if (track === 'poet' && user?.id) {
+        setActivePoetSub({ id: 'submitted', status: 'pending', created_at: new Date().toISOString() });
       }
       if (formRef.current) {
         formRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -285,11 +395,16 @@ export function JoinWritersPage() {
   };
 
   const domainOptions =
-    track === 'writer'
+    track === 'poet'
+      ? POET_SPECIALTIES
+      : track === 'writer'
       ? WRITER_SPECIALTIES
       : track === 'editor'
       ? EDITOR_DOMAINS
       : VOLUNTEER_DOMAINS;
+
+  const isAuthRequiredTrack = track === 'writer' || track === 'poet';
+  const activeExistingSub = track === 'poet' ? activePoetSub : track === 'writer' ? activeWriterSub : null;
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 space-y-12 animate-soft-enter">
@@ -316,7 +431,7 @@ export function JoinWritersPage() {
           </p>
         </div>
 
-        <div className="grid md:grid-cols-3 gap-5">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {JOIN_TRACKS.map((item) => {
             const Icon = TRACK_ICONS[item.id];
             const selected = track === item.id;
@@ -446,7 +561,9 @@ export function JoinWritersPage() {
             <h3 className="text-2xl font-bold text-ink">تم استلام طلبك بنجاح</h3>
             <p className="text-sm text-ink-secondary leading-relaxed max-w-xl mx-auto">
               حُفظ طلبك ضمن مسار «
-              {submittedTrack === 'editor'
+              {submittedTrack === 'poet'
+                ? 'شاعر'
+                : submittedTrack === 'editor'
                 ? 'محرر'
                 : submittedTrack === 'volunteer'
                 ? 'متطوع'
@@ -487,17 +604,21 @@ export function JoinWritersPage() {
               </Link>
             </div>
           </div>
-        ) : track === 'writer' && !authLoading && !user ? (
+        ) : isAuthRequiredTrack && !authLoading && !user ? (
           <div className="ios-card-lg p-7 sm:p-10 text-center space-y-5">
             <div className="w-14 h-14 rounded-2xl bg-accent-soft text-accent inline-flex items-center justify-center mx-auto">
               <Lock className="w-6 h-6" />
             </div>
             <div className="space-y-2 max-w-lg mx-auto">
               <h3 className="text-xl sm:text-2xl font-bold text-ink">
-                يلزم تسجيل الدخول للتقديم ككاتب
+                {track === 'poet'
+                  ? 'يلزم تسجيل الدخول للتقديم كشاعر'
+                  : 'يلزم تسجيل الدخول للتقديم ككاتب'}
               </h3>
               <p className="text-sm text-ink-secondary leading-relaxed">
-                لضمان ربط طلب الانضمام بحسابك الفعلي ومنع تضارب البريد الإلكتروني عند الموافقة ومنح صلاحية الكاتب، يجب إنشاء حساب أو تسجيل الدخول أولاً قبل تقديم الطلب.
+                {track === 'poet'
+                  ? 'لضمان ربط طلب اعتماد ملف الشاعر بحسابك الفعلي ومنح شارة الشعراء لك وإرسال الإشعارات فور مراجعة الإدارة، يجب إنشاء حساب أو تسجيل الدخول أولاً.'
+                  : 'لضمان ربط طلب الانضمام بحسابك الفعلي ومنع تضارب البريد الإلكتروني عند الموافقة ومنح صلاحية الكاتب، يجب إنشاء حساب أو تسجيل الدخول أولاً قبل تقديم الطلب.'}
               </p>
               <p className="text-xs text-ink-muted">
                 بعد تسجيل الدخول أو إنشاء حساب جديد ستعود مباشرةً إلى نموذج التقديم دون فقدان اختياراتك.
@@ -520,14 +641,18 @@ export function JoinWritersPage() {
               </Link>
             </div>
           </div>
-        ) : track === 'writer' && activeWriterSub ? (
+        ) : isAuthRequiredTrack && activeExistingSub ? (
           <div className="ios-card-lg p-7 sm:p-10 text-center space-y-4">
             <div className="w-12 h-12 rounded-2xl bg-accent-soft text-accent inline-flex items-center justify-center mx-auto">
               <Info className="w-6 h-6" />
             </div>
-            <h3 className="text-xl font-bold text-ink">لديك طلب انضمام ككاتب قيد المراجعة</h3>
+            <h3 className="text-xl font-bold text-ink">
+              {track === 'poet'
+                ? 'لديك طلب انضمام كشاعر قيد المراجعة'
+                : 'لديك طلب انضمام ككاتب قيد المراجعة'}
+            </h3>
             <p className="text-sm text-ink-secondary leading-relaxed max-w-lg mx-auto">
-              لا حاجة لإرسال طلب مكرر؛ طلبك المرتبط بحسابك مسجّل لدى هيئة التحرير وسيصلك إشعار فور اتخاذ القرار.
+              لا حاجة لإرسال طلب مكرر؛ طلبك المرتبط بحسابك مسجّل لدى إدارة المجلة وسيصلك إشعار فور اتخاذ القرار.
             </p>
             <div className="pt-2 flex flex-wrap justify-center gap-3">
               <Link
@@ -596,23 +721,23 @@ export function JoinWritersPage() {
                   autoCapitalize="none"
                   autoCorrect="off"
                   required
-                  readOnly={track === 'writer' && Boolean(user?.email)}
+                  readOnly={isAuthRequiredTrack && Boolean(user?.email)}
                   maxLength={254}
-                  value={track === 'writer' && user?.email ? user.email : email}
+                  value={isAuthRequiredTrack && user?.email ? user.email : email}
                   onChange={(e) => {
-                    if (track === 'writer' && user?.email) return;
+                    if (isAuthRequiredTrack && user?.email) return;
                     setEmail(e.target.value);
                   }}
                   onBlur={() => {
-                    if (track === 'writer' && user?.email) return;
+                    if (isAuthRequiredTrack && user?.email) return;
                     setEmail((prev) => normalizeEmailInput(prev));
                   }}
                   placeholder="name@example.com"
                   className={`w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink text-right [unicode-bidi:isolate] outline-none focus:border-accent ${
-                    track === 'writer' && user?.email ? 'opacity-80 cursor-not-allowed' : ''
+                    isAuthRequiredTrack && user?.email ? 'opacity-80 cursor-not-allowed' : ''
                   }`}
                 />
-                {track === 'writer' && user?.email && (
+                {isAuthRequiredTrack && user?.email && (
                   <p className="text-[11px] text-ink-muted">
                     مرتبط تلقائياً بحسابك المسجّل الموثّق ولا يمكن تغييره لضمان سلامة ملكية الطلب.
                   </p>
@@ -642,7 +767,9 @@ export function JoinWritersPage() {
 
               <div className="space-y-1.5">
                 <label htmlFor="jw-spec" className="text-xs font-medium text-ink-secondary">
-                  {track === 'writer'
+                  {track === 'poet'
+                    ? 'المسار الشعري *'
+                    : track === 'writer'
                     ? 'التخصص الثقافي *'
                     : track === 'editor'
                     ? 'مجال التحرير *'
@@ -651,7 +778,13 @@ export function JoinWritersPage() {
                 <select
                   id="jw-spec"
                   value={specialty}
-                  onChange={(e) => setSpecialty(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSpecialty(val);
+                    if (track === 'poet') {
+                      setPoetryTrack(val.includes('الشعبي') ? 'iraqi' : 'classical');
+                    }
+                  }}
                   className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
                 >
                   {domainOptions.map((opt) => (
@@ -662,6 +795,155 @@ export function JoinWritersPage() {
                 </select>
               </div>
             </div>
+
+            {/* Poet-specific fields */}
+            {track === 'poet' && (
+              <>
+                <div className="grid sm:grid-cols-2 gap-5">
+                  <div className="space-y-1.5">
+                    <label htmlFor="jw-poet-literary" className="text-xs font-medium text-ink-secondary">
+                      الاسم الأدبي أو اللقب الشعري (اختياري)
+                    </label>
+                    <input
+                      id="jw-poet-literary"
+                      type="text"
+                      maxLength={120}
+                      value={literaryName}
+                      onChange={(e) => setLiteraryName(e.target.value)}
+                      placeholder="الاسم الذي يظهر في ملف الشاعر"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="jw-poet-user" className="text-xs font-medium text-ink-secondary">
+                      اسم المستخدم (اختياري)
+                    </label>
+                    <input
+                      id="jw-poet-user"
+                      type="text"
+                      dir="ltr"
+                      maxLength={40}
+                      value={poetUsername}
+                      onChange={(e) => setPoetUsername(e.target.value)}
+                      placeholder="poet_username"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-3 gap-5">
+                  <div className="space-y-1.5">
+                    <label htmlFor="jw-poet-country" className="text-xs font-medium text-ink-secondary">
+                      الدولة / الجنسية *
+                    </label>
+                    <input
+                      id="jw-poet-country"
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={country}
+                      onChange={(e) => setCountry(e.target.value)}
+                      placeholder="مثال: العراق"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="jw-poet-birth" className="text-xs font-medium text-ink-secondary">
+                      سنة الميلاد (اختياري)
+                    </label>
+                    <input
+                      id="jw-poet-birth"
+                      type="number"
+                      min={1900}
+                      max={new Date().getFullYear()}
+                      dir="ltr"
+                      value={birthYear}
+                      onChange={(e) => setBirthYear(e.target.value)}
+                      placeholder="1995"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="jw-poet-avatar" className="text-xs font-medium text-ink-secondary">
+                      رابط الصورة الشخصية (اختياري)
+                    </label>
+                    <input
+                      id="jw-poet-avatar"
+                      type="url"
+                      dir="ltr"
+                      maxLength={500}
+                      value={avatarUrl}
+                      onChange={(e) => setAvatarUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full min-h-[44px] px-3.5 rounded-xl bg-canvas hairline text-sm text-ink text-right outline-none focus:border-accent"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="jw-poet-bio" className="text-xs font-medium text-ink-secondary">
+                    النبذة الشخصية *
+                  </label>
+                  <textarea
+                    id="jw-poet-bio"
+                    rows={3}
+                    required
+                    maxLength={4000}
+                    value={bio}
+                    onChange={(e) => setBio(e.target.value)}
+                    placeholder="تعريف مختصر بك، المدينة، الدراسة، أو الاهتمامات..."
+                    className="w-full p-3.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="jw-poet-litbio" className="text-xs font-medium text-ink-secondary">
+                    النبذة الأدبية والشعرية *
+                  </label>
+                  <textarea
+                    id="jw-poet-litbio"
+                    rows={4}
+                    required
+                    maxLength={4000}
+                    value={literaryBio}
+                    onChange={(e) => setLiteraryBio(e.target.value)}
+                    placeholder="ملخص تجربتك الشعرية، الدواوين، الجوائز، أو الأمسيات الأدبية..."
+                    className="w-full p-3.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="jw-poet-exp" className="text-xs font-medium text-ink-secondary">
+                    التجربة الشعرية والمشاركات السابقة (اختياري)
+                  </label>
+                  <textarea
+                    id="jw-poet-exp"
+                    rows={3}
+                    maxLength={4000}
+                    value={experience}
+                    onChange={(e) => setExperience(e.target.value)}
+                    placeholder="مهرجانات، مجلات، منصات، أو إصدارات سابقة..."
+                    className="w-full p-3.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="jw-poet-samples" className="text-xs font-medium text-ink-secondary">
+                    نماذج من قصائدك أو أعمالك الشعرية *
+                  </label>
+                  <textarea
+                    id="jw-poet-samples"
+                    rows={6}
+                    required
+                    maxLength={12000}
+                    value={writingSamples}
+                    onChange={(e) => setWritingSamples(e.target.value)}
+                    placeholder="اكتب قصيدة أو مختارات تمثل تجربتك الشعرية كما تحب أن تُقرأ دون تعديل..."
+                    className="w-full p-3.5 rounded-xl bg-canvas hairline text-sm text-ink outline-none focus:border-accent font-poetry"
+                  />
+                </div>
+              </>
+            )}
 
             {/* Writer-specific fields */}
             {track === 'writer' && (
@@ -824,7 +1106,9 @@ export function JoinWritersPage() {
             {/* Shared optional links & message */}
             <div className="space-y-1.5">
               <label htmlFor="jw-links" className="text-xs font-medium text-ink-secondary">
-                {track === 'writer'
+                {track === 'poet'
+                  ? 'روابط المصادر والمراجع أو الدواوين والمنصات (اختياري)'
+                  : track === 'writer'
                   ? 'روابط الأعمال المنشورة إن وجدت (اختياري)'
                   : 'روابط الأعمال أو نماذج سابقة إن وجدت (اختياري)'}
               </label>
@@ -870,7 +1154,7 @@ export function JoinWritersPage() {
                 <span>{VOLUNTARY_ACK_LABEL}</span>
               </label>
 
-              {track === 'writer' && (
+              {(track === 'writer' || track === 'poet') && (
                 <label className="flex items-start gap-3 text-xs sm:text-sm text-ink-secondary cursor-pointer leading-relaxed pt-2 hairline-t">
                   <input
                     type="checkbox"
@@ -898,7 +1182,7 @@ export function JoinWritersPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <button
                 type="submit"
-                disabled={busy || !volunteerAck || (track === 'writer' && !publishingPolicyAck)}
+                disabled={busy || !volunteerAck || ((track === 'writer' || track === 'poet') && !publishingPolicyAck)}
                 className="ios-tap px-8 min-h-[46px] rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
               >
                 {busy ? 'جارٍ إرسال الطلب...' : 'إرسال الطلب'}

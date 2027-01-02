@@ -245,7 +245,7 @@ export function FigureProfilePage() {
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">{figure.full_name}</h1>
-            <VerificationBadge type={badgeType} size="lg" showLabel />
+            <VerificationBadge type={badgeType} size="lg" />
           </div>
           {(figure.english_name || figure.original_name) && (
             <p className="text-xs font-mono text-ink-muted" dir="ltr">

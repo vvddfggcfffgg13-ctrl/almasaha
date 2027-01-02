@@ -215,7 +215,7 @@ export function StaticPage({
             <p className="text-xs font-semibold text-accent">المؤسس والإدارة</p>
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-lg font-bold text-ink">{FOUNDER_FULL_NAME}</h2>
-              <VerificationBadge type="founder_dev" size="md" showLabel />
+              <VerificationBadge type="founder_dev" size="md" />
             </div>
             <p className="text-sm text-ink-secondary">{FOUNDER_ROLE}</p>
           </div>

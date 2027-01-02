@@ -34,6 +34,8 @@ import {
   handleCorrectionReviewRequest,
   handleCorrectionsListRequest,
   handleCorrectionSubmitRequest,
+  handleFollowCreateRequest,
+  handleFollowDeleteRequest,
   handleFollowSummaryRequest,
   handleFollowToggleRequest,
   handleMediaPostCreateRequest,
@@ -42,6 +44,7 @@ import {
   handleMediaPostsReorderRequest,
   handleMediaPostUpdateRequest,
   handleMyFollowsRequest,
+  handlePoetApplicationReviewRequest,
   handleQuoteCreateRequest,
   handleQuoteDeleteRequest,
   handleQuotesListRequest,
@@ -719,11 +722,43 @@ async function startServer() {
       res.status(500).json({ ok: false, error: 'تعذّر جلب قائمة المتابعة.' });
     }
   });
+  app.post('/api/follows', async (req, res) => {
+    try {
+      await sendWebResponse(res, await handleFollowCreateRequest(toWebRequest(req), buildRuntimeEnv()));
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تسجيل المتابعة.' });
+    }
+  });
+  app.delete('/api/follows', async (req, res) => {
+    try {
+      await sendWebResponse(res, await handleFollowDeleteRequest(toWebRequest(req), buildRuntimeEnv()));
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر إلغاء المتابعة.' });
+    }
+  });
   app.post('/api/follows/toggle', async (req, res) => {
     try {
       await sendWebResponse(res, await handleFollowToggleRequest(toWebRequest(req), buildRuntimeEnv()));
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر تحديث حالة المتابعة.' });
+    }
+  });
+  app.delete('/api/follows/toggle', async (req, res) => {
+    try {
+      await sendWebResponse(res, await handleFollowDeleteRequest(toWebRequest(req), buildRuntimeEnv()));
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر إلغاء المتابعة.' });
+    }
+  });
+
+  app.post('/api/submissions/:id/review-poet', async (req, res) => {
+    try {
+      await sendWebResponse(
+        res,
+        await handlePoetApplicationReviewRequest(toWebRequest(req), buildRuntimeEnv(), String(req.params.id))
+      );
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّرت مراجعة طلب الشاعر.' });
     }
   });
 

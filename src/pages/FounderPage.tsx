@@ -93,7 +93,7 @@ export function FounderPage() {
               <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-ink leading-[1.22]">
                 {FOUNDER_FULL_NAME}
               </h1>
-              <VerificationBadge type="founder_dev" size="lg" showLabel />
+              <VerificationBadge type="founder_dev" size="lg" />
             </div>
             <p className="text-base sm:text-lg font-medium text-ink-secondary">
               {FOUNDER_ROLE}

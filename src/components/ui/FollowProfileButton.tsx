@@ -82,13 +82,21 @@ export const FollowProfileButton: React.FC<FollowProfileButtonProps> = ({
     }
   };
 
+  if (targetType === 'profile' && user?.id === targetId) {
+    return null;
+  }
+
   if (!schemaReady && targetType !== 'author' && count === 0) {
     return (
       <div className="inline-flex flex-col items-start gap-1">
         <button
           type="button"
           onClick={() =>
-            setNotice('ميزة متابعة هذا الملف بانتظار تفعيل تحديث قاعدة البيانات (019).')
+            setNotice(
+              targetType === 'profile'
+                ? 'ميزة متابعة الحسابات الشخصية بانتظار تطبيق تحديث قاعدة البيانات (021).'
+                : 'ميزة متابعة هذا الملف بانتظار تفعيل تحديث قاعدة البيانات (019).'
+            )
           }
           className={`inline-flex items-center gap-2 rounded-full border border-hairline bg-surface text-ink-secondary font-semibold cursor-pointer ${
             compact ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-xs sm:text-sm'
@@ -96,6 +104,9 @@ export const FollowProfileButton: React.FC<FollowProfileButtonProps> = ({
         >
           <UserPlus className="w-3.5 h-3.5" />
           <span>متابعة</span>
+          <span className="inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums bg-surface-subtle text-ink-secondary">
+            {count}
+          </span>
         </button>
         {notice && <span className="text-[11px] text-amber-700 dark:text-amber-300 max-w-xs leading-relaxed">{notice}</span>}
       </div>
@@ -125,7 +136,7 @@ export const FollowProfileButton: React.FC<FollowProfileButtonProps> = ({
         ) : (
           <UserPlus className="w-3.5 h-3.5" />
         )}
-        <span>{following ? 'تتابع' : 'متابعة'}</span>
+        <span>{following ? 'إلغاء المتابعة' : 'متابعة'}</span>
         <span
           className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${
             following ? 'bg-white/20 text-white' : 'bg-surface-subtle text-ink-secondary'

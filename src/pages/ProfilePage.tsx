@@ -27,6 +27,8 @@ import { applyPageSeo } from '../lib/seo';
 import { VerificationBadge } from '../components/ui/VerificationBadge';
 import { resolveVerificationBadge } from '../lib/verification';
 import { fetchVerificationBadges, type VerificationBadgeType } from '../services/platformService';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import type { Article } from '../types/database';
 
 export function ProfilePage() {
   const { showButton } = useSiteControl();
@@ -58,6 +60,7 @@ export function ProfilePage() {
   const [avatarError, setAvatarError] = useState('');
   const [copiedUid, setCopiedUid] = useState(false);
   const [explicitBadge, setExplicitBadge] = useState<VerificationBadgeType | null>(null);
+  const [myPosts, setMyPosts] = useState<Array<Pick<Article, 'id' | 'slug' | 'title' | 'kind' | 'status' | 'poetry_type' | 'created_at'>>>([]);
 
   useEffect(() => {
     applyPageSeo({
@@ -70,6 +73,7 @@ export function ProfilePage() {
   useEffect(() => {
     if (!user?.id) {
       setExplicitBadge(null);
+      setMyPosts([]);
       return;
     }
     let active = true;
@@ -80,6 +84,18 @@ export function ProfilePage() {
         setExplicitBadge(found?.badge_type || null);
       })
       .catch(() => {});
+    if (isSupabaseConfigured && supabase) {
+      supabase
+        .from('articles')
+        .select('id,slug,title,kind,status,poetry_type,created_at')
+        .eq('created_by', user.id)
+        .order('created_at', { ascending: false })
+        .limit(20)
+        .then(({ data, error }) => {
+          if (!active || error || !Array.isArray(data)) return;
+          setMyPosts(data as Array<Pick<Article, 'id' | 'slug' | 'title' | 'kind' | 'status' | 'poetry_type' | 'created_at'>>);
+        });
+    }
     return () => {
       active = false;
     };
@@ -265,7 +281,6 @@ export function ProfilePage() {
                     isFounder: role === 'founder',
                   })}
                   size="md"
-                  showLabel
                 />
               </div>
               {displayUsername && (
@@ -510,6 +525,64 @@ export function ProfilePage() {
                 : 'لوحة التحرير والإدارة'}
             </span>
           </Link>
+        )}
+      </section>
+
+      {/* User's own submitted/published poems & texts */}
+      <section className="ios-card p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 hairline-b">
+          <div>
+            <h2 className="text-base font-bold text-ink">قصائدي ونصوصي</h2>
+            <p className="text-xs text-ink-muted">
+              الأعمال التي أرسلتها أو نشرتها عبر حسابك تظهر هنا وفي البحث.
+            </p>
+          </div>
+          <Link
+            to="/submit-poem"
+            className="ios-tap px-4 py-1.5 rounded-full bg-accent-soft text-accent text-xs font-semibold hover:opacity-90"
+          >
+            إرسال نص أو قصيدة
+          </Link>
+        </div>
+        {myPosts.length === 0 ? (
+          <p className="text-xs text-ink-muted">
+            لم تنشر أي قصيدة أو نص بعد من خلال حسابك.
+          </p>
+        ) : (
+          <ul className="divide-y divide-[var(--border-hairline)]">
+            {myPosts.map((post) => {
+              const statusLabel =
+                post.status === 'published'
+                  ? 'منشور'
+                  : post.status === 'in_review'
+                  ? 'قيد المراجعة'
+                  : post.status === 'archived'
+                  ? 'مؤرشف'
+                  : 'مسودة';
+              return (
+                <li key={post.id} className="py-3 flex items-center justify-between gap-3 text-sm">
+                  <div className="min-w-0">
+                    {post.status === 'published' ? (
+                      <Link
+                        to={`/article/${post.slug}`}
+                        className="font-semibold text-ink hover:text-accent truncate block"
+                      >
+                        {post.title}
+                      </Link>
+                    ) : (
+                      <p className="font-semibold text-ink truncate">{post.title}</p>
+                    )}
+                    <p className="text-[11px] text-ink-muted">
+                      {post.kind === 'poem' ? post.poetry_type || 'قصيدة' : 'نص / مقال'}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-medium text-ink-secondary shrink-0">
+                    {statusLabel}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </section>
 

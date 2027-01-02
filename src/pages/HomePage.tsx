@@ -184,6 +184,7 @@ export function HomePage() {
       limit: INITIAL_NON_POEM_FETCH,
       offset: 0,
       includeBody: false,
+      excludeUserSubmitted: true,
     }),
     []
   );
@@ -195,6 +196,7 @@ export function HomePage() {
       limit: INITIAL_POEMS_FETCH,
       offset: 0,
       includeBody: false,
+      excludeUserSubmitted: true,
     }),
     []
   );
@@ -382,6 +384,7 @@ export function HomePage() {
         limit: ARTICLES_PAGE_SIZE,
         offset: articles.length,
         includeBody: false,
+        excludeUserSubmitted: true,
       });
       setArticles((prev) => {
         const seen = new Set(prev.map((a) => a.id));
@@ -1029,30 +1032,6 @@ export function HomePage() {
             </section>
           )}
 
-          {/* 6. أحدث القصائد المنشورة */}
-          <section className="home-section-cv space-y-4" aria-label="أحدث القصائد المنشورة">
-            <EditorialSectionHeader
-              kicker="إصدارات الديوان"
-              title="أحدث القصائد المنشورة"
-              subtitle="آخر القصائد الفصيحة والشعبية العراقية المنشورة في المجلة"
-              to="/poetry"
-              linkLabel="عرض الكل"
-            />
-            {poems.length > 0 ? (
-              <HorizontalEditorialRail ariaLabel="أحدث القصائد المنشورة">
-                {poems.slice(0, 12).map((poem) => (
-                  <PoemRailCard key={`latest-poem-${poem.id}`} poem={poem} />
-                ))}
-              </HorizontalEditorialRail>
-            ) : (
-              <EmptyRailNotice
-                message="لم تُنشر قصائد بعد. يمكنك تصفّح الديوان أو إرسال نص جديد."
-                to="/submit-poem"
-                actionLabel="قدّم قصيدة"
-              />
-            )}
-          </section>
-
           {/* 7. أبرز الكتّاب وهيئة التحرير */}
           {sectionEnabled('authors') && (
             <section className="home-section-cv space-y-6" aria-label="أبرز الكتّاب وهيئة التحرير">
@@ -1167,17 +1146,17 @@ export function HomePage() {
             </section>
           )}
 
-          {/* 8. أحدث الأعمال الأدبية */}
-          <section className="home-section-cv space-y-4" aria-label="أحدث الأعمال الأدبية">
+          {/* 8. الدواوين والأعمال الأدبية (منفصلة عن الحوارات والملفات) */}
+          <section className="home-section-cv space-y-4" aria-label="الدواوين والأعمال الأدبية">
             <EditorialSectionHeader
-              kicker="إصدارات وملفات"
-              title="أحدث الأعمال الأدبية"
-              subtitle="دواوين ومؤلفات وملفات وحوارات وتحقيقات ثقافية منشورة"
+              kicker="إصدارات"
+              title="الدواوين والأعمال الأدبية"
+              subtitle="مؤلفات ودواوين موثّقة في موسوعة المجلة"
               to="/search"
               linkLabel="عرض الكل"
             />
-            {works.length > 0 || editorialWorks.length > 0 ? (
-              <HorizontalEditorialRail ariaLabel="أحدث الأعمال الأدبية">
+            {works.length > 0 ? (
+              <HorizontalEditorialRail ariaLabel="الدواوين والأعمال الأدبية">
                 {works.map((work) => {
                   const owner =
                     work.owner_type === 'poet' && work.poet_id
@@ -1227,6 +1206,27 @@ export function HomePage() {
                     </Link>
                   );
                 })}
+              </HorizontalEditorialRail>
+            ) : (
+              <EmptyRailNotice
+                message="لا توجد دواوين أو مؤلفات منشورة في هذا القسم حالياً."
+                to="/poets"
+                actionLabel="تصفّح ملفات الشعراء"
+              />
+            )}
+          </section>
+
+          {/* 8b. الحوارات والملفات والتحقيقات الثقافية */}
+          {editorialWorks.length > 0 && (
+            <section className="home-section-cv space-y-4" aria-label="الحوارات والملفات الثقافية">
+              <EditorialSectionHeader
+                kicker="تحرير"
+                title="الحوارات والملفات والتحقيقات"
+                subtitle="حوارات وملفات وتحقيقات ثقافية مختارة من هيئة التحرير"
+                to="/search"
+                linkLabel="عرض الكل"
+              />
+              <HorizontalEditorialRail ariaLabel="الحوارات والملفات والتحقيقات">
                 {editorialWorks.map((art) => (
                   <div
                     key={`edwork-${art.id}`}
@@ -1236,14 +1236,8 @@ export function HomePage() {
                   </div>
                 ))}
               </HorizontalEditorialRail>
-            ) : (
-              <EmptyRailNotice
-                message="لا توجد أعمال أدبية أو ملفات منشورة في هذا القسم حالياً."
-                to="/poets"
-                actionLabel="تصفّح ملفات الشعراء"
-              />
-            )}
-          </section>
+            </section>
+          )}
 
           {/* 9. الاقتباسات والأبيات المختارة */}
           <section className="home-section-cv space-y-4" aria-label="الاقتباسات والأبيات المختارة">

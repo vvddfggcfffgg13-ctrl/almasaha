@@ -53,12 +53,12 @@ const SEAL_STYLE: Record<
     labelClass: 'text-[#1552B0] dark:text-[#7BB4FF] bg-[#1D6FE2]/10 border-[#1D6FE2]/25',
   },
   poet_iraqi: {
-    fill: '#B45309',
-    stroke: '#92400E',
-    ring: '#FEF3C7',
+    fill: '#1D6FE2',
+    stroke: '#1552B0',
+    ring: '#DCEBFF',
     teeth: 12,
     innerR: 8.6,
-    labelClass: 'text-[#92400E] dark:text-[#FCD34D] bg-[#B45309]/10 border-[#B45309]/25',
+    labelClass: 'text-[#1552B0] dark:text-[#7BB4FF] bg-[#1D6FE2]/10 border-[#1D6FE2]/25',
   },
   writer_editor: {
     fill: '#0F766E',

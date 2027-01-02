@@ -998,53 +998,31 @@ html[data-bg-preset] body {
   box-shadow: -12px 0 40px rgba(4, 18, 42, 0.24);
 }
 
-/* Scoped blue-glass CSS variables for the portaled mobile admin drawer (zero canvas background) */
+/* Scoped CSS variables for the portaled mobile admin drawer — synced with active magazine theme */
 .admin-glass-drawer-tokens {
-  --bg-canvas: #eaf2fc;
-  --bg-surface: rgba(255, 255, 255, 0.86);
-  --bg-surface-subtle: rgba(219, 234, 254, 0.62);
-  --text-ink: #0f172a;
-  --text-secondary: #243b5c;
-  --text-muted: #4b6587;
-  --border-hairline: rgba(37, 99, 235, 0.14);
-  --border-strong: rgba(37, 99, 235, 0.26);
-  --brand-accent: #1d4ed8;
-  --brand-accent-hover: #1e40af;
-  --brand-accent-soft: rgba(29, 78, 216, 0.11);
-  --admin-glass-strong-bg: rgba(244, 249, 255, 0.96);
-  --admin-glass-hover: rgba(37, 99, 235, 0.08);
-  --admin-glass-active-bg: rgba(29, 108, 242, 0.14);
-  --admin-glass-active-border: rgba(29, 108, 242, 0.28);
-  --admin-glass-active-text: #0f4cb5;
-  --admin-glass-border: rgba(37, 99, 235, 0.14);
-  --admin-glass-border-strong: rgba(37, 99, 235, 0.24);
-  --admin-glass-divider: rgba(37, 99, 235, 0.12);
-  --admin-subtle-bg: rgba(226, 238, 252, 0.78);
-  color: #0f172a;
+  --admin-glass-strong-bg: var(--bg-surface);
+  --admin-glass-hover: var(--brand-accent-soft);
+  --admin-glass-active-bg: var(--brand-accent-soft);
+  --admin-glass-active-border: var(--border-strong);
+  --admin-glass-active-text: var(--brand-accent);
+  --admin-glass-border: var(--border-hairline);
+  --admin-glass-border-strong: var(--border-strong);
+  --admin-glass-divider: var(--border-hairline);
+  --admin-subtle-bg: var(--bg-surface-subtle);
+  color: var(--text-ink);
 }
 
 .dark .admin-glass-drawer-tokens {
-  --bg-canvas: #071120;
-  --bg-surface: rgba(14, 30, 56, 0.86);
-  --bg-surface-subtle: rgba(24, 48, 86, 0.65);
-  --text-ink: #f1f5f9;
-  --text-secondary: #cbd5e1;
-  --text-muted: #93a7c4;
-  --border-hairline: rgba(125, 175, 245, 0.17);
-  --border-strong: rgba(125, 175, 245, 0.28);
-  --brand-accent: #3b82f6;
-  --brand-accent-hover: #60a5fa;
-  --brand-accent-soft: rgba(59, 130, 246, 0.18);
-  --admin-glass-strong-bg: rgba(11, 24, 46, 0.96);
-  --admin-glass-hover: rgba(96, 165, 250, 0.12);
-  --admin-glass-active-bg: rgba(59, 130, 246, 0.22);
-  --admin-glass-active-border: rgba(96, 165, 250, 0.36);
-  --admin-glass-active-text: #bfdbfe;
-  --admin-glass-border: rgba(125, 175, 245, 0.17);
-  --admin-glass-border-strong: rgba(125, 175, 245, 0.28);
-  --admin-glass-divider: rgba(125, 175, 245, 0.14);
-  --admin-subtle-bg: rgba(28, 52, 92, 0.72);
-  color: #f1f5f9;
+  --admin-glass-strong-bg: var(--bg-surface);
+  --admin-glass-hover: var(--brand-accent-soft);
+  --admin-glass-active-bg: var(--brand-accent-soft);
+  --admin-glass-active-border: var(--border-strong);
+  --admin-glass-active-text: var(--brand-accent);
+  --admin-glass-border: var(--border-hairline);
+  --admin-glass-border-strong: var(--border-strong);
+  --admin-glass-divider: var(--border-hairline);
+  --admin-subtle-bg: var(--bg-surface-subtle);
+  color: var(--text-ink);
 }
 
 .admin-mobile-drawer-panel {
@@ -1129,13 +1107,13 @@ button.admin-glass-stat:hover {
 }
 
 .admin-segmented-active {
-  background-color: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 1px 4px rgba(15, 58, 125, 0.12), 0 0 0 1px rgba(37, 99, 235, 0.08);
+  background-color: var(--bg-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1), 0 0 0 1px var(--border-hairline);
 }
 
 .dark .admin-segmented-active {
-  background-color: rgba(30, 58, 102, 0.92);
-  box-shadow: 0 2px 6px rgba(0, 6, 18, 0.45), 0 0 0 1px rgba(125, 175, 245, 0.22);
+  background-color: var(--bg-surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4), 0 0 0 1px var(--border-strong);
 }
 
 /* Unified iOS form inputs inside /admin */
@@ -1145,7 +1123,7 @@ button.admin-glass-stat:hover {
 .admin-glass-drawer-tokens .admin-input,
 .admin-glass-drawer-tokens .admin-select,
 .admin-glass-drawer-tokens .admin-textarea {
-  background-color: rgba(255, 255, 255, 0.78);
+  background-color: var(--bg-surface);
   border: 1px solid var(--admin-glass-border);
   border-radius: 0.75rem;
   color: var(--text-ink);
@@ -1159,7 +1137,7 @@ button.admin-glass-stat:hover {
 .dark .admin-glass-drawer-tokens .admin-input,
 .dark .admin-glass-drawer-tokens .admin-select,
 .dark .admin-glass-drawer-tokens .admin-textarea {
-  background-color: rgba(11, 25, 48, 0.78);
+  background-color: var(--bg-surface);
   border-color: var(--admin-glass-border);
   color: var(--text-ink);
 }

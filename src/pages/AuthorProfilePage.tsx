@@ -1,25 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Share2, UserCheck, UserPlus } from 'lucide-react';
+import { Share2 } from 'lucide-react';
 import {
   fetchArticles,
   fetchAuthorBySlug,
   peekArticles,
   peekAuthorBySlug,
 } from '../services/contentService';
-import { isFollowingAuthor, toggleFollowAuthor } from '../services/interactionService';
-import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
-import {
-  formatNumber,
-  shareContent,
-} from '../lib/utils';
+import { shareContent } from '../lib/utils';
 import { applyPageSeo, buildPersonSchema } from '../lib/seo';
 import { isIraqiPopularPoem } from '../lib/poetryConfig';
 import { EditorialCard, EditorialSectionHeader } from '../components/editorial/EditorialCard';
 import { ShareButtons } from '../components/ui/ShareButtons';
 import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { FollowProfileButton } from '../components/ui/FollowProfileButton';
 import { resolveVerificationBadge } from '../lib/verification';
 import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
 import { QuotesSection } from '../components/editorial/QuotesSection';
@@ -33,7 +28,6 @@ import type { Article, Author } from '../types/database';
 
 export function AuthorProfilePage() {
   const { slug } = useParams<{ slug: string }>();
-  const { user } = useAuth();
   const { toast } = useToast();
   const cachedAuthor = slug ? peekAuthorBySlug(slug) : undefined;
   const cachedArts = slug ? peekArticles({ authorSlug: slug }) : undefined;
@@ -106,22 +100,6 @@ export function AuthorProfilePage() {
     };
   }, [slug]);
 
-  useEffect(() => {
-    if (!author?.id || !user?.id) {
-      setFollowing(false);
-      return;
-    }
-    let active = true;
-    isFollowingAuthor(author.id, user.id)
-      .then((f) => {
-        if (active) setFollowing(f);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [author?.id, user?.id]);
-
   const [badgeType, setBadgeType] = useState<VerificationBadgeType | null>(null);
   const [quotes, setQuotes] = useState<QuoteItem[]>([]);
 
@@ -160,26 +138,6 @@ export function AuthorProfilePage() {
       active = false;
     };
   }, [author?.id, author?.is_editorial_board]);
-
-  const handleFollow = async () => {
-    if (!author) return;
-    if (!isSupabaseConfigured) {
-      toast('اربط Supabase لتفعيل متابعة الكتّاب.', 'info');
-      return;
-    }
-    if (!user) {
-      toast('سجّل دخولك لمتابعة الكاتب وتلقي إشعارات جديده.', 'info');
-      return;
-    }
-    try {
-      const next = await toggleFollowAuthor(author.id, user.id, following);
-      setFollowing(next);
-      setFollowersCount((prev) => Math.max(0, (prev ?? 0) + (next ? 1 : -1)));
-      toast(next ? `أصبحت تتابع ${author.display_name}.` : 'أُلغيت المتابعة.', 'success');
-    } catch (err) {
-      toast(formatSupabaseError(err, 'تعذّر تحديث المتابعة.'), 'error');
-    }
-  };
 
   const handleShare = async () => {
     if (!author) return;
@@ -264,7 +222,7 @@ export function AuthorProfilePage() {
               <h1 className="text-3xl sm:text-4xl font-bold text-ink leading-tight">
                 {author.display_name}
               </h1>
-              <VerificationBadge type={badgeType} size="lg" showLabel />
+              <VerificationBadge type={badgeType} size="lg" />
             </div>
           </div>
           <p className="text-sm sm:text-base text-ink-secondary leading-[1.85] max-w-2xl">
@@ -284,18 +242,17 @@ export function AuthorProfilePage() {
             </p>
           )}
           <div className="pt-2 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={handleFollow}
-              className={`ios-tap px-5 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors ${
-                following
-                  ? 'bg-surface-subtle text-ink hover:bg-line'
-                  : 'bg-accent text-white hover:bg-accent-hover'
-              }`}
-            >
-              {following ? <UserCheck className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
-              <span>{following ? 'تتابع' : 'متابعة الكاتب'}</span>
-            </button>
+            <FollowProfileButton
+              targetType="author"
+              targetId={author.id}
+              targetName={author.display_name}
+              initialFollowing={following}
+              initialCount={followersCount ?? 0}
+              onChange={({ following: f, followerCount: c }) => {
+                setFollowing(f);
+                setFollowersCount(c);
+              }}
+            />
             <button
               type="button"
               onClick={handleShare}
@@ -312,9 +269,9 @@ export function AuthorProfilePage() {
               defaultField="السيرة الشخصية"
               compact
             />
-            {followersCount !== null && articlesLoaded && (
+            {articlesLoaded && (
               <span className="text-xs text-ink-muted tabular-nums">
-                {formatNumber(followersCount)} متابع · {articles.length} مادة
+                {articles.length} مادة
               </span>
             )}
           </div>

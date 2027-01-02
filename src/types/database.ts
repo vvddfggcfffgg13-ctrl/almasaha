@@ -18,7 +18,7 @@ export type ContentKind =
 
 export type ReactionType = 'like' | 'inspiring' | 'surprising' | 'disagree';
 
-export type ApplicationType = 'writer' | 'editor' | 'volunteer';
+export type ApplicationType = 'poet' | 'writer' | 'editor' | 'volunteer';
 
 export type SubmissionStatus =
   | 'pending'
@@ -146,6 +146,7 @@ export interface Article {
   is_featured: boolean;
   is_editors_pick: boolean;
   is_visible: boolean;
+  is_user_submitted?: boolean;
   allow_comments: boolean;
   reading_time_minutes: number;
   published_at: string | null;
@@ -259,6 +260,8 @@ export interface Submission {
   publishing_policy_ack?: boolean;
   volunteer_role_status?: VolunteerRoleStatus;
   linked_author_id?: string | null;
+  linked_poet_id?: string | null;
+  application_meta?: Record<string, unknown>;
   status: SubmissionStatus;
   internal_note: string;
   reviewed_by: string | null;
@@ -325,6 +328,9 @@ export interface NotificationItem {
     | 'new_comment'
     | 'article_approved'
     | 'article_rejected'
+    | 'poet_application_approved'
+    | 'poet_application_rejected'
+    | 'profile_update'
     | 'followed_author_post'
     | 'new_follower'
     | 'follow_confirmation'

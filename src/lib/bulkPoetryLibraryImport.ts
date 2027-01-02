@@ -686,7 +686,6 @@ export function buildBulkPoemSubtitle(poem: NormalizedBulkPoem): string {
   if (poem.era.trim()) {
     extraParts.push(`التاريخ: ${poem.era.trim()}`);
   }
-  extraParts.push('الملكية: مقدّم من المحرر (user_supplied)');
 
   return formatPoemMetaSubtitle({
     poetName: poem.poetName,

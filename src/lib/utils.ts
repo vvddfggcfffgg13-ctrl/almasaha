@@ -131,6 +131,8 @@ export function statusLabel(status: ArticleStatus): string {
 
 export function applicationTypeLabel(type?: ApplicationType): string {
   switch (type) {
+    case 'poet':
+      return 'شاعر';
     case 'editor':
       return 'محرر';
     case 'volunteer':

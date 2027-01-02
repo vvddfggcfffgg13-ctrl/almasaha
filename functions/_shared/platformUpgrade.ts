@@ -19,7 +19,7 @@ export type VerificationBadgeType =
   | 'figure_verified'
   | 'founder_dev';
 
-export type FollowTargetType = 'poet' | 'figure' | 'author';
+export type FollowTargetType = 'poet' | 'figure' | 'author' | 'profile';
 export type BadgeTargetType = 'poet' | 'figure' | 'author' | 'profile';
 export type CorrectionTargetType = 'article' | 'poem' | 'poet' | 'figure' | 'author' | 'quote';
 
@@ -42,7 +42,7 @@ const VALID_BADGE_TYPES = new Set<VerificationBadgeType>([
   'founder_dev',
 ]);
 
-const VALID_FOLLOW_TARGETS = new Set<FollowTargetType>(['poet', 'figure', 'author']);
+const VALID_FOLLOW_TARGETS = new Set<FollowTargetType>(['poet', 'figure', 'author', 'profile']);
 const VALID_BADGE_TARGETS = new Set<BadgeTargetType>(['poet', 'figure', 'author', 'profile']);
 const VALID_CORRECTION_TARGETS = new Set<CorrectionTargetType>([
   'article',
@@ -514,6 +514,111 @@ export async function handleMyFollowsRequest(request: Request, env: AiRuntimeEnv
   return json({ ok: true, schemaReady: true, items: Array.isArray(items) ? items : [] });
 }
 
+async function countFollowersFallback(
+  cfg: { url: string; anonKey: string; serviceKey: string },
+  targetType: FollowTargetType,
+  targetId: string,
+  bearer?: string
+): Promise<number> {
+  const rpcRes = await fetch(`${cfg.url}/rest/v1/rpc/get_profile_follower_counts`, {
+    method: 'POST',
+    headers: restHeaders(cfg.serviceKey || cfg.anonKey),
+    body: JSON.stringify({ p_target_type: targetType, p_target_ids: [targetId] }),
+  });
+  if (rpcRes.ok) {
+    const rows = (await rpcRes.json()) as Array<{ follower_count: number }>;
+    return Number(rows?.[0]?.follower_count) || 0;
+  }
+  // Safe exact-count fallback via Content-Range header
+  const headRes = await fetch(
+    `${cfg.url}/rest/v1/profile_follows?target_type=eq.${targetType}&target_id=eq.${encodeURIComponent(targetId)}&select=id`,
+    {
+      method: 'HEAD',
+      headers: {
+        ...restHeaders(cfg.serviceKey || cfg.anonKey, cfg.serviceKey ? undefined : bearer),
+        Prefer: 'count=exact',
+      },
+    }
+  );
+  const range = headRes.headers.get('content-range') || '';
+  const totalPart = range.split('/')[1];
+  const parsed = Number(totalPart);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+export async function handleFollowCreateRequest(request: Request, env: AiRuntimeEnv): Promise<Response> {
+  const userAuth = await verifyAnyUserRequest(request, env);
+  if (!userAuth.ok) return json({ ok: false, error: userAuth.error }, userAuth.status);
+
+  const cfg = getSupabaseConfig(env);
+  if (!cfg) return json({ ok: false, error: 'إعدادات قاعدة البيانات غير متوفرة.' }, 503);
+
+  const body = await readJson<{ targetType?: string; targetId?: string }>(request);
+  const targetType = body?.targetType as FollowTargetType;
+  const targetId = body?.targetId || '';
+
+  if (!VALID_FOLLOW_TARGETS.has(targetType) || !isUuid(targetId)) {
+    return json({ ok: false, error: 'معرّف أو نوع الملف غير صالح.' }, 400);
+  }
+  if (targetType === 'profile' && targetId === userAuth.userId) {
+    return json({ ok: false, error: 'لا يمكنك متابعة حسابك الشخصي.' }, 400);
+  }
+
+  const insRes = await fetch(`${cfg.url}/rest/v1/profile_follows`, {
+    method: 'POST',
+    headers: restHeaders(cfg.anonKey, userAuth.token, 'return=minimal'),
+    body: JSON.stringify({
+      user_id: userAuth.userId,
+      target_type: targetType,
+      target_id: targetId,
+    }),
+  });
+  if (!insRes.ok) {
+    const insTxt = await insRes.text();
+    if (isMissingTableError(insRes.status, insTxt)) {
+      return json({ ok: false, schemaReady: false, error: MIGRATION_NOTICE }, 503);
+    }
+    if (insRes.status !== 409 && !insTxt.includes('23505')) {
+      return json({ ok: false, error: 'تعذّر تسجيل المتابعة حالياً، يرجى المحاولة لاحقاً.' }, 502);
+    }
+  }
+
+  const followerCount = await countFollowersFallback(cfg, targetType, targetId, userAuth.token);
+  return json({ ok: true, following: true, followerCount });
+}
+
+export async function handleFollowDeleteRequest(request: Request, env: AiRuntimeEnv): Promise<Response> {
+  const userAuth = await verifyAnyUserRequest(request, env);
+  if (!userAuth.ok) return json({ ok: false, error: userAuth.error }, userAuth.status);
+
+  const cfg = getSupabaseConfig(env);
+  if (!cfg) return json({ ok: false, error: 'إعدادات قاعدة البيانات غير متوفرة.' }, 503);
+
+  const url = new URL(request.url);
+  const body = await readJson<{ targetType?: string; targetId?: string }>(request);
+  const targetType = (body?.targetType || url.searchParams.get('targetType') || '') as FollowTargetType;
+  const targetId = body?.targetId || url.searchParams.get('targetId') || '';
+
+  if (!VALID_FOLLOW_TARGETS.has(targetType) || !isUuid(targetId)) {
+    return json({ ok: false, error: 'معرّف أو نوع الملف غير صالح.' }, 400);
+  }
+
+  const delRes = await fetch(
+    `${cfg.url}/rest/v1/profile_follows?user_id=eq.${encodeURIComponent(userAuth.userId)}&target_type=eq.${targetType}&target_id=eq.${encodeURIComponent(targetId)}`,
+    { method: 'DELETE', headers: restHeaders(cfg.anonKey, userAuth.token) }
+  );
+  if (!delRes.ok) {
+    const txt = await delRes.text();
+    if (isMissingTableError(delRes.status, txt)) {
+      return json({ ok: false, schemaReady: false, error: MIGRATION_NOTICE }, 503);
+    }
+    return json({ ok: false, error: 'تعذّر إلغاء المتابعة حالياً، يرجى المحاولة مرة أخرى.' }, 502);
+  }
+
+  const followerCount = await countFollowersFallback(cfg, targetType, targetId, userAuth.token);
+  return json({ ok: true, following: false, followerCount });
+}
+
 export async function handleFollowToggleRequest(request: Request, env: AiRuntimeEnv): Promise<Response> {
   const userAuth = await verifyAnyUserRequest(request, env);
   if (!userAuth.ok) return json({ ok: false, error: userAuth.error }, userAuth.status);
@@ -527,6 +632,9 @@ export async function handleFollowToggleRequest(request: Request, env: AiRuntime
 
   if (!VALID_FOLLOW_TARGETS.has(targetType) || !isUuid(targetId)) {
     return json({ ok: false, error: 'معرّف أو نوع الحساب غير صالح.' }, 400);
+  }
+  if (targetType === 'profile' && targetId === userAuth.userId) {
+    return json({ ok: false, error: 'لا يمكنك متابعة حسابك الشخصي.' }, 400);
   }
 
   const checkRes = await fetch(
@@ -563,7 +671,6 @@ export async function handleFollowToggleRequest(request: Request, env: AiRuntime
     if (!insRes.ok) {
       const insTxt = await insRes.text();
       if (insRes.status === 409 || insTxt.includes('23505')) {
-        // Already followed (prevent duplicates gracefully)
         following = true;
       } else if (isMissingTableError(insRes.status, insTxt)) {
         return json({ ok: false, schemaReady: false, error: MIGRATION_NOTICE }, 503);
@@ -575,71 +682,214 @@ export async function handleFollowToggleRequest(request: Request, env: AiRuntime
     }
   }
 
-  // Send real in-app notification for new follow (deduplicated, non-blocking)
-  if (following && cfg.serviceKey) {
-    try {
-      const table = targetType === 'poet' ? 'poets' : targetType === 'figure' ? 'figures' : 'authors';
-      const nameCol = targetType === 'author' ? 'display_name' : 'full_name';
-      const profilePathPrefix = targetType === 'poet' ? '/poet/' : targetType === 'figure' ? '/figure/' : '/author/';
-      const targetRes = await fetch(
-        `${cfg.url}/rest/v1/${table}?id=eq.${encodeURIComponent(targetId)}&select=${nameCol},slug${targetType === 'author' ? ',user_id' : ''}&limit=1`,
-        { headers: restHeaders(cfg.serviceKey) }
-      );
-      if (targetRes.ok) {
-        const rows = (await targetRes.json()) as Array<Record<string, string | null>>;
-        const target = rows?.[0];
-        const targetName = (target?.[nameCol] || '').trim();
-        const targetSlug = (target?.slug || '').trim();
-        const linkUrl = targetSlug ? `${profilePathPrefix}${encodeURIComponent(targetSlug)}` : '/';
+  // Notifications are handled safely & deduplicated by DB trigger trg_notify_profile_follow (Migration 020/021).
+  const followerCount = await countFollowersFallback(cfg, targetType, targetId, userAuth.token);
+  return json({ ok: true, following, followerCount });
+}
 
-        // Confirm to the follower (dedupe check within last minute via existing query)
-        await fetch(`${cfg.url}/rest/v1/notifications`, {
-          method: 'POST',
-          headers: restHeaders(cfg.serviceKey, undefined, 'return=minimal'),
-          body: JSON.stringify({
-            user_id: userAuth.userId,
-            type: 'system',
-            title: 'تمت إضافة متابعة جديدة',
-            body: targetName ? `أصبحت تتابع ${targetName}. ستصلك أبرز المستجدات المرتبطة به.` : 'تم تسجيل المتابعة في حسابك بنجاح.',
-            link_url: linkUrl,
-            is_read: false,
-          }),
-        }).catch(() => {});
+/* ============================================================================
+ * 2b. POET APPLICATION APPROVAL / REJECTION (ADMIN / FOUNDER ONLY)
+ * ============================================================================ */
 
-        // Notify the followed author account if linked
-        const ownerUserId = target?.user_id;
-        if (targetType === 'author' && ownerUserId && ownerUserId !== userAuth.userId) {
-          await fetch(`${cfg.url}/rest/v1/notifications`, {
-            method: 'POST',
-            headers: restHeaders(cfg.serviceKey, undefined, 'return=minimal'),
-            body: JSON.stringify({
-              user_id: ownerUserId,
-              type: 'system',
-              title: 'متابع جديد لصفحتك',
-              body: `بدأ قارئ جديد بمتابعة ملفك في مجلة المساحة.`,
-              link_url: linkUrl,
-              is_read: false,
-            }),
-          }).catch(() => {});
-        }
-      }
-    } catch {
-      // Non-blocking notification
+function normalizeArabicSlug(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+  return cleaned.slice(0, 64) || `poet-${Date.now().toString(36)}`;
+}
+
+export async function handlePoetApplicationReviewRequest(
+  request: Request,
+  env: AiRuntimeEnv,
+  submissionId: string
+): Promise<Response> {
+  if (!isUuid(submissionId)) {
+    return json({ ok: false, error: 'معرّف الطلب غير صالح.' }, 400);
+  }
+  const auth = await verifyStaffRequest(request, env);
+  if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
+  if (!isAdminRole(auth.session.role)) {
+    return json({ ok: false, error: 'مراجعة طلبات الشعراء متاحة للمؤسس أو رئيس التحرير فقط.' }, 403);
+  }
+
+  const cfg = getSupabaseConfig(env);
+  if (!cfg) return json({ ok: false, error: 'إعدادات قاعدة البيانات غير متوفرة.' }, 503);
+
+  const body = await readJson<{ decision?: 'approved' | 'rejected'; note?: string }>(request);
+  const decision = body?.decision;
+  if (decision !== 'approved' && decision !== 'rejected') {
+    return json({ ok: false, error: 'قرار المراجعة غير صالح.' }, 400);
+  }
+  const reviewerNote = typeof body?.note === 'string' ? body.note.trim().slice(0, 1000) : '';
+
+  const apiKey = cfg.serviceKey || cfg.anonKey;
+  const bearer = cfg.serviceKey ? undefined : auth.session.token;
+
+  const subRes = await fetch(
+    `${cfg.url}/rest/v1/submissions?id=eq.${encodeURIComponent(submissionId)}&select=*&limit=1`,
+    { headers: restHeaders(apiKey, bearer) }
+  );
+  if (!subRes.ok) {
+    return json({ ok: false, error: 'تعذّر قراءة بيانات الطلب.' }, 502);
+  }
+  const subRows = (await subRes.json()) as Array<Record<string, unknown>>;
+  const sub = subRows?.[0];
+  if (!sub) {
+    return json({ ok: false, error: 'لم يُعثر على الطلب المحدد.' }, 404);
+  }
+  if (sub.application_type !== 'poet') {
+    return json({ ok: false, error: 'هذا الإجراء مخصص لطلبات الشعراء فقط.' }, 400);
+  }
+
+  const applicantUserId = typeof sub.applicant_user_id === 'string' ? sub.applicant_user_id : null;
+  const meta = (sub.application_meta && typeof sub.application_meta === 'object'
+    ? sub.application_meta
+    : {}) as Record<string, unknown>;
+
+  if (decision === 'rejected') {
+    const updRes = await fetch(`${cfg.url}/rest/v1/submissions?id=eq.${encodeURIComponent(submissionId)}`, {
+      method: 'PATCH',
+      headers: restHeaders(apiKey, bearer, 'return=representation'),
+      body: JSON.stringify({
+        status: 'rejected',
+        internal_note: reviewerNote || (sub.internal_note ?? ''),
+        reviewed_by: auth.session.userId,
+        reviewed_at: new Date().toISOString(),
+      }),
+    });
+    if (!updRes.ok) return json({ ok: false, error: 'تعذّر تحديث حالة الطلب.' }, 502);
+
+    if (applicantUserId) {
+      await fetch(`${cfg.url}/rest/v1/notifications`, {
+        method: 'POST',
+        headers: restHeaders(apiKey, bearer, 'return=minimal'),
+        body: JSON.stringify({
+          user_id: applicantUserId,
+          type: 'poet_application_rejected',
+          title: 'تحديث حول طلب الانضمام كشاعر',
+          body: reviewerNote
+            ? `نأسف لعدم قبول طلبك حالياً. ملاحظة الإدارة: ${reviewerNote}`
+            : 'نأسف لعدم قبول طلب الانضمام كشاعر في الوقت الحالي. يمكنك تحديث ملفك وإعادة التقديم لاحقاً.',
+          link_url: '/join',
+          is_read: false,
+        }),
+      }).catch(() => {});
+    }
+    return json({ ok: true, status: 'rejected', linkedPoetId: null });
+  }
+
+  // Approve: create or reuse linked poet profile
+  let linkedPoetId = typeof sub.linked_poet_id === 'string' ? sub.linked_poet_id : null;
+  const displayName = String(meta.literary_name || sub.full_name || '').trim();
+  const poetryTrack = String(meta.poetry_track || 'classical') === 'iraqi' ? 'iraqi' : 'classical';
+  const badgeType: VerificationBadgeType = poetryTrack === 'iraqi' ? 'poet_iraqi' : 'poet_classical';
+
+  if (!linkedPoetId && applicantUserId) {
+    const existingRes = await fetch(
+      `${cfg.url}/rest/v1/poets?owner_user_id=eq.${encodeURIComponent(applicantUserId)}&select=id&limit=1`,
+      { headers: restHeaders(apiKey, bearer) }
+    );
+    if (existingRes.ok) {
+      const exRows = (await existingRes.json()) as Array<{ id: string }>;
+      if (exRows?.[0]?.id) linkedPoetId = exRows[0].id;
     }
   }
 
-  let followerCount = 0;
-  const rpcRes = await fetch(`${cfg.url}/rest/v1/rpc/get_profile_follower_counts`, {
-    method: 'POST',
-    headers: restHeaders(cfg.serviceKey || cfg.anonKey),
-    body: JSON.stringify({ p_target_type: targetType, p_target_ids: [targetId] }),
-  });
-  if (rpcRes.ok) {
-    const rows = (await rpcRes.json()) as Array<{ follower_count: number }>;
-    followerCount = Number(rows?.[0]?.follower_count) || 0;
+  if (!linkedPoetId) {
+    const baseSlug = normalizeArabicSlug(String(meta.username || displayName));
+    const uniqueSlug = `${baseSlug}-${submissionId.slice(0, 6)}`;
+    const normalizedName = displayName.toLowerCase().replace(/\s+/g, ' ').trim();
+    const avatarCheck = sanitizeOptionalUrl(meta.avatar_url);
+    const poetPayload = {
+      slug: uniqueSlug,
+      full_name: displayName || 'شاعر المساحة',
+      normalized_name: normalizedName || uniqueSlug,
+      short_bio: String(sub.bio || '').trim().slice(0, 600),
+      literary_biography: String(meta.literary_bio || sub.experience || sub.bio || '').trim().slice(0, 6000),
+      era: 'معاصر',
+      country: String(meta.country || 'غير محدد').trim().slice(0, 100),
+      birth_info: String(meta.birth_year || '').trim().slice(0, 60),
+      poetic_school: poetryTrack === 'iraqi' ? 'الشعر الشعبي العراقي' : 'الشعر الفصيح',
+      avatar_url: avatarCheck.ok ? avatarCheck.value : null,
+      status: 'published',
+      verified: true,
+      owner_user_id: applicantUserId,
+      extra_info: {
+        poetry_track: poetryTrack,
+        poetic_experience: String(meta.poetic_experience || '').trim().slice(0, 2000),
+        approved_from_submission: submissionId,
+      },
+      created_by: auth.session.userId,
+    };
+
+    const createRes = await fetch(`${cfg.url}/rest/v1/poets`, {
+      method: 'POST',
+      headers: restHeaders(apiKey, bearer, 'return=representation'),
+      body: JSON.stringify(poetPayload),
+    });
+    if (!createRes.ok) {
+      const txt = await createRes.text();
+      if (isMissingTableError(createRes.status, txt)) {
+        return json({ ok: false, schemaReady: false, error: MIGRATION_NOTICE }, 503);
+      }
+      return json({ ok: false, error: 'تعذّر إنشاء ملف الشاعر في الموسوعة. تأكد من تطبيق التحديث (021).' }, 502);
+    }
+    const createdRows = (await createRes.json()) as Array<{ id: string }>;
+    linkedPoetId = createdRows?.[0]?.id || null;
   }
 
-  return json({ ok: true, following, followerCount });
+  if (linkedPoetId) {
+    await fetch(`${cfg.url}/rest/v1/verification_badges`, {
+      method: 'POST',
+      headers: {
+        ...restHeaders(apiKey, bearer, 'resolution=merge-duplicates,return=minimal'),
+      },
+      body: JSON.stringify({
+        target_type: 'poet',
+        target_id: linkedPoetId,
+        badge_type: badgeType,
+        note: 'توثيق شاعر معتمد عبر طلب الانضمام',
+      }),
+    }).catch(() => {});
+  }
+
+  const patchRes = await fetch(`${cfg.url}/rest/v1/submissions?id=eq.${encodeURIComponent(submissionId)}`, {
+    method: 'PATCH',
+    headers: restHeaders(apiKey, bearer, 'return=representation'),
+    body: JSON.stringify({
+      status: 'approved',
+      linked_poet_id: linkedPoetId,
+      internal_note: reviewerNote || (sub.internal_note ?? ''),
+      reviewed_by: auth.session.userId,
+      reviewed_at: new Date().toISOString(),
+    }),
+  });
+  if (!patchRes.ok) {
+    return json({ ok: false, error: 'تعذّر تحديث حالة الطلب بعد إنشاء ملف الشاعر.' }, 502);
+  }
+
+  if (applicantUserId) {
+    await fetch(`${cfg.url}/rest/v1/notifications`, {
+      method: 'POST',
+      headers: restHeaders(apiKey, bearer, 'return=minimal'),
+      body: JSON.stringify({
+        user_id: applicantUserId,
+        type: 'poet_application_approved',
+        title: 'تمت الموافقة على انضمامك كشاعر معتمد',
+        body: reviewerNote
+          ? `مبارك! تم إنشاء ملفك في موسوعة الشعراء وتفعيله بشارة التوثيق. ملاحظة الإدارة: ${reviewerNote}`
+          : 'مبارك! تمت الموافقة على طلبك، وأصبح لك ملف موثّق في موسوعة الشعراء.',
+        link_url: '/poets',
+        is_read: false,
+      }),
+    }).catch(() => {});
+  }
+
+  return json({ ok: true, status: 'approved', linkedPoetId, badgeType });
 }
 
 /* ============================================================================

@@ -17,7 +17,7 @@ export type VerificationBadgeType =
   | 'figure_verified'
   | 'founder_dev';
 
-export type FollowTargetType = 'poet' | 'figure' | 'author';
+export type FollowTargetType = 'poet' | 'figure' | 'author' | 'profile';
 export type BadgeTargetType = 'poet' | 'figure' | 'author' | 'profile';
 export type CorrectionTargetType = 'article' | 'poem' | 'poet' | 'figure' | 'author' | 'quote';
 
@@ -25,7 +25,7 @@ export interface QuoteItem {
   id: string;
   quote_type: QuoteType;
   body: string;
-  owner_type: FollowTargetType;
+  owner_type: 'poet' | 'figure' | 'author';
   poet_id: string | null;
   figure_id: string | null;
   author_id: string | null;
@@ -214,24 +214,6 @@ async function fetchFollowSummaryFromSupabase(
   const counts: Record<string, number> = {};
   const following: string[] = [];
 
-  if (targetType === 'author') {
-    const [{ data: rows, error: rowsErr }, { data: authData }] = await Promise.all([
-      supabase.from('author_follows').select('author_id, user_id').in('author_id', ids),
-      supabase.auth.getUser(),
-    ]);
-    if (rowsErr) {
-      return { ok: true, schemaReady: !isMissingRelationError(rowsErr), counts: {}, following: [] };
-    }
-    const uid = authData?.user?.id || null;
-    for (const r of (rows || []) as Array<{ author_id: string; user_id: string }>) {
-      counts[r.author_id] = (counts[r.author_id] || 0) + 1;
-      if (uid && r.user_id === uid && !following.includes(r.author_id)) {
-        following.push(r.author_id);
-      }
-    }
-    return { ok: true, schemaReady: true, counts, following };
-  }
-
   const [{ data: countRows, error: rpcErr }, { data: authData }] = await Promise.all([
     supabase.rpc('get_profile_follower_counts', {
       p_target_type: targetType,
@@ -239,9 +221,29 @@ async function fetchFollowSummaryFromSupabase(
     }),
     supabase.auth.getUser(),
   ]);
+
   if (rpcErr && isMissingRelationError(rpcErr)) {
+    // Graceful fallback to legacy author_follows only when profile_follows is absent
+    if (targetType === 'author') {
+      const [{ data: rows, error: rowsErr }, { data: authLegacy }] = await Promise.all([
+        supabase.from('author_follows').select('author_id, user_id').in('author_id', ids),
+        supabase.auth.getUser(),
+      ]);
+      if (rowsErr) {
+        return { ok: true, schemaReady: !isMissingRelationError(rowsErr), counts: {}, following: [] };
+      }
+      const uid = authLegacy?.user?.id || null;
+      for (const r of (rows || []) as Array<{ author_id: string; user_id: string }>) {
+        counts[r.author_id] = (counts[r.author_id] || 0) + 1;
+        if (uid && r.user_id === uid && !following.includes(r.author_id)) {
+          following.push(r.author_id);
+        }
+      }
+      return { ok: true, schemaReady: true, counts, following };
+    }
     return { ok: true, schemaReady: false, counts: {}, following: [] };
   }
+
   for (const r of (countRows || []) as Array<{ target_id: string; follower_count: number }>) {
     counts[r.target_id] = Number(r.follower_count) || 0;
   }
@@ -325,36 +327,8 @@ async function toggleProfileFollowDirect(
   const { data: authData } = await supabase.auth.getUser();
   const uid = authData?.user?.id;
   if (!uid) return { ok: false, error: 'يرجى تسجيل الدخول أولاً لمتابعة هذا الملف.' };
-
-  if (targetType === 'author') {
-    const { data: existing, error: chkErr } = await supabase
-      .from('author_follows')
-      .select('id')
-      .eq('user_id', uid)
-      .eq('author_id', targetId)
-      .maybeSingle();
-    if (chkErr) {
-      return { ok: false, error: 'تعذّر التحقق من حالة المتابعة حالياً.' };
-    }
-    let following = false;
-    if (existing?.id) {
-      const { error: delErr } = await supabase.from('author_follows').delete().eq('id', existing.id);
-      if (delErr) return { ok: false, error: 'تعذّر إلغاء المتابعة حالياً.' };
-      following = false;
-    } else {
-      const { error: insErr } = await supabase
-        .from('author_follows')
-        .insert({ user_id: uid, author_id: targetId });
-      if (insErr && insErr.code !== '23505') {
-        return { ok: false, error: 'تعذّر تسجيل المتابعة حالياً.' };
-      }
-      following = true;
-    }
-    const { count } = await supabase
-      .from('author_follows')
-      .select('id', { count: 'exact', head: true })
-      .eq('author_id', targetId);
-    return { ok: true, following, followerCount: Number(count || 0) };
+  if (targetType === 'profile' && targetId === uid) {
+    return { ok: false, error: 'لا يمكنك متابعة حسابك الشخصي.' };
   }
 
   const { data: existing, error: chkErr } = await supabase
@@ -367,9 +341,34 @@ async function toggleProfileFollowDirect(
 
   if (chkErr) {
     if (isMissingRelationError(chkErr)) {
+      if (targetType === 'author') {
+        const { data: legacyExisting, error: legErr } = await supabase
+          .from('author_follows')
+          .select('id')
+          .eq('user_id', uid)
+          .eq('author_id', targetId)
+          .maybeSingle();
+        if (legErr) return { ok: false, error: 'تعذّر التحقق من حالة المتابعة حالياً.' };
+        let following = false;
+        if (legacyExisting?.id) {
+          const { error: delErr } = await supabase.from('author_follows').delete().eq('id', legacyExisting.id);
+          if (delErr) return { ok: false, error: 'تعذّر إلغاء المتابعة حالياً.' };
+        } else {
+          const { error: insErr } = await supabase
+            .from('author_follows')
+            .insert({ user_id: uid, author_id: targetId });
+          if (insErr && insErr.code !== '23505') return { ok: false, error: 'تعذّر تسجيل المتابعة حالياً.' };
+          following = true;
+        }
+        const { count } = await supabase
+          .from('author_follows')
+          .select('id', { count: 'exact', head: true })
+          .eq('author_id', targetId);
+        return { ok: true, following, followerCount: Number(count || 0) };
+      }
       return {
         ok: false,
-        error: 'ميزة متابعة الشعراء والشخصيات بانتظار تطبيق تحديث قاعدة البيانات (019_editorial_platform_upgrade.sql).',
+        error: 'ميزة المتابعة بانتظار تطبيق تحديث قاعدة البيانات (019 / 021).',
       };
     }
     return { ok: false, error: 'تعذّر التحقق من حالة المتابعة حالياً.' };
@@ -388,7 +387,7 @@ async function toggleProfileFollowDirect(
       if (isMissingRelationError(insErr)) {
         return {
           ok: false,
-          error: 'ميزة متابعة الشعراء والشخصيات بانتظار تطبيق تحديث قاعدة البيانات (019_editorial_platform_upgrade.sql).',
+          error: 'ميزة المتابعة بانتظار تطبيق تحديث قاعدة البيانات (019 / 021).',
         };
       }
       return { ok: false, error: 'تعذّر تسجيل المتابعة حالياً.' };
@@ -405,6 +404,25 @@ async function toggleProfileFollowDirect(
     followerCount = Number((countRows[0] as { follower_count?: number }).follower_count || 0);
   }
   return { ok: true, following, followerCount };
+}
+
+export async function reviewPoetApplication(
+  submissionId: string,
+  decision: 'approved' | 'rejected',
+  note?: string
+): Promise<{
+  ok: boolean;
+  status?: 'approved' | 'rejected';
+  linkedPoetId?: string | null;
+  badgeType?: VerificationBadgeType;
+  error?: string;
+}> {
+  const res = await fetch(`/api/submissions/${encodeURIComponent(submissionId)}/review-poet`, {
+    method: 'POST',
+    headers: await authHeaders(),
+    body: JSON.stringify({ decision, note: note || '' }),
+  });
+  return parseJson(res);
 }
 
 export async function toggleProfileFollow(

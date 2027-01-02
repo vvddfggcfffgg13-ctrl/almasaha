@@ -63,6 +63,13 @@ export interface JoinFormDraft {
   writingSamples: string;
   portfolioLinks: string;
   messageToEditors: string;
+  literaryName?: string;
+  username?: string;
+  avatarUrl?: string;
+  country?: string;
+  birthYear?: string;
+  literaryBio?: string;
+  poetryTrack?: 'classical' | 'iraqi';
 }
 
 export function saveJoinDraft(draft: JoinFormDraft): void {

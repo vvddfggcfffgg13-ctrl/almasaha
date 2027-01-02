@@ -396,6 +396,7 @@ export interface SubmitApplicationPayload {
   writingSamples?: string;
   portfolioLinks?: string;
   messageToEditors?: string;
+  applicationMeta?: Record<string, unknown>;
   volunteerAck: boolean;
   publishingPolicyAck?: boolean;
   websiteHp?: string;
@@ -407,8 +408,9 @@ export interface SubmitApplicationResult {
   reason?: 'honeypot';
 }
 
-export async function fetchActiveWriterSubmission(
-  userId: string
+export async function fetchActiveSubmissionByType(
+  userId: string,
+  applicationType: 'writer' | 'poet'
 ): Promise<{ id: string; status: string; created_at: string } | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
@@ -416,7 +418,7 @@ export async function fetchActiveWriterSubmission(
       .from('submissions')
       .select('id, status, created_at')
       .eq('applicant_user_id', userId)
-      .eq('application_type', 'writer')
+      .eq('application_type', applicationType)
       .in('status', ['pending', 'under_review', 'needs_info'])
       .order('created_at', { ascending: false })
       .limit(1)
@@ -426,6 +428,18 @@ export async function fetchActiveWriterSubmission(
   } catch {
     return null;
   }
+}
+
+export async function fetchActiveWriterSubmission(
+  userId: string
+): Promise<{ id: string; status: string; created_at: string } | null> {
+  return fetchActiveSubmissionByType(userId, 'writer');
+}
+
+export async function fetchActivePoetSubmission(
+  userId: string
+): Promise<{ id: string; status: string; created_at: string } | null> {
+  return fetchActiveSubmissionByType(userId, 'poet');
 }
 
 export async function submitApplication(
@@ -440,11 +454,17 @@ export async function submitApplication(
   let verifiedUserId: string | null = payload.applicantUserId ?? null;
   let verifiedEmail = normalizeEmailInput(payload.email);
 
-  if (payload.requireAuthSession) {
+  const mustBeAuthenticated = payload.requireAuthSession || payload.applicationType === 'poet';
+
+  if (mustBeAuthenticated) {
     const { data: sessionData, error: sessionErr } = await client.auth.getSession();
     const sessionUser = sessionData?.session?.user;
     if (sessionErr || !sessionUser?.id) {
-      throw new Error('يجب تسجيل الدخول أو إنشاء حساب أولاً قبل إرسال طلب الانضمام ككاتب.');
+      throw new Error(
+        payload.applicationType === 'poet'
+          ? 'يجب تسجيل الدخول أو إنشاء حساب أولاً قبل التقديم كشاعر.'
+          : 'يجب تسجيل الدخول أو إنشاء حساب أولاً قبل إرسال طلب الانضمام ككاتب.'
+      );
     }
     verifiedUserId = sessionUser.id;
     // Always trust the verified authenticated session email over manually entered input
@@ -457,6 +477,11 @@ export async function submitApplication(
       if (existing) {
         throw new Error('لديك طلب انضمام ككاتب قيد المراجعة بالفعل. يرجى انتظار قرار هيئة التحرير قبل إرسال طلب جديد.');
       }
+    } else if (payload.applicationType === 'poet') {
+      const existing = await fetchActivePoetSubmission(sessionUser.id);
+      if (existing) {
+        throw new Error('لديك طلب انضمام كشاعر قيد المراجعة بالفعل. يرجى انتظار قرار إدارة المجلة قبل إرسال طلب جديد.');
+      }
     }
   }
 
@@ -466,11 +491,14 @@ export async function submitApplication(
   if (!payload.volunteerAck) {
     throw new Error('يجب الإقرار بطبيعة المشاركة التطوعية قبل إرسال الطلب.');
   }
-  if (payload.applicationType === 'writer' && !payload.publishingPolicyAck) {
-    throw new Error('يجب الموافقة على سياسة النشر قبل إرسال طلب الكاتب.');
+  if (
+    (payload.applicationType === 'writer' || payload.applicationType === 'poet') &&
+    !payload.publishingPolicyAck
+  ) {
+    throw new Error('يجب الموافقة على سياسة النشر قبل إرسال الطلب.');
   }
 
-  const { error } = await client.from('submissions').insert({
+  const baseInsert: Record<string, unknown> = {
     application_type: payload.applicationType,
     applicant_user_id: verifiedUserId,
     full_name: payload.fullName.trim().slice(0, 120),
@@ -487,7 +515,27 @@ export async function submitApplication(
     volunteer_ack: true,
     publishing_policy_ack: Boolean(payload.publishingPolicyAck),
     status: 'pending',
-  });
+  };
+
+  if (payload.applicationMeta && Object.keys(payload.applicationMeta).length > 0) {
+    baseInsert.application_meta = payload.applicationMeta;
+  }
+
+  let { error } = await client.from('submissions').insert(baseInsert);
+
+  // Graceful fallback if migration 021 (application_meta column) is not yet applied
+  if (
+    error &&
+    'application_meta' in baseInsert &&
+    ((error.code ?? '').trim() === 'PGRST204' ||
+      (error.code ?? '').trim() === '42703' ||
+      (error.message ?? '').toLowerCase().includes('application_meta'))
+  ) {
+    const withoutMeta = { ...baseInsert };
+    delete withoutMeta.application_meta;
+    const retry = await client.from('submissions').insert(withoutMeta);
+    error = retry.error;
+  }
 
   if (error) {
     // Log diagnostic code/message only — never log applicant email, phone, or content
@@ -495,6 +543,12 @@ export async function submitApplication(
 
     const code = (error.code ?? '').trim();
     const msg = (error.message ?? '').toLowerCase();
+
+    if (code === '23514' && payload.applicationType === 'poet') {
+      throw new Error(
+        'يتطلب مسار التقديم كشاعر تطبيق تحديث قاعدة البيانات (الهجرة 021) في Supabase أولاً.'
+      );
+    }
 
     if (
       code === 'PGRST204' ||
@@ -504,7 +558,7 @@ export async function submitApplication(
       (msg.includes('column') && msg.includes('does not exist'))
     ) {
       throw new Error(
-        "يتطلب حفظ الطلبات الجديدة تطبيق الهجرة 007 (ثم تحديث ذاكرة المخطط عبر notify pgrst, 'reload schema';) في Supabase أولاً."
+        "يتطلب حفظ الطلبات الجديدة تطبيق الهجرة 007 / 021 (ثم تحديث ذاكرة المخطط عبر notify pgrst, 'reload schema';) في Supabase أولاً."
       );
     }
 
