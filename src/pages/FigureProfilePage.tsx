@@ -5,9 +5,7 @@ import {
   fetchPublicFigureBySlug,
   type LinkedFigureArticle,
   type LinkedFigurePoem,
-  type PublicPublishedWork,
 } from '../services/encyclopediaService';
-import { getWorkTypeLabel } from '../lib/encyclopediaConfig';
 import { getFigureScopeLabel, type FigureRecord } from '../lib/figuresConfig';
 import { isIraqiPopularPoem } from '../lib/poetryConfig';
 import {
@@ -33,7 +31,7 @@ import {
   type VerificationBadgeType,
 } from '../services/platformService';
 
-type TabKey = 'overview' | 'bio' | 'poems' | 'works' | 'positions' | 'achievements' | 'timeline' | 'articles' | 'media';
+type TabKey = 'overview' | 'bio' | 'poems' | 'positions' | 'achievements' | 'timeline' | 'articles' | 'media';
 
 function safeExternalUrl(raw?: string | null): string | null {
   const value = (raw ?? '').trim();
@@ -51,7 +49,6 @@ const TAB_LABELS: Record<TabKey, string> = {
   overview: 'نظرة عامة',
   bio: 'السيرة والمسيرة',
   poems: 'الأعمال الشعرية',
-  works: 'الأعمال والمؤلفات',
   positions: 'المناصب والمسؤوليات',
   achievements: 'الإنجازات والجوائز',
   timeline: 'التسلسل الزمني',
@@ -64,7 +61,6 @@ export function FigureProfilePage() {
   const [figure, setFigure] = useState<FigureRecord | null>(null);
   const [articles, setArticles] = useState<LinkedFigureArticle[]>([]);
   const [poems, setPoems] = useState<LinkedFigurePoem[]>([]);
-  const [publishedWorks, setPublishedWorks] = useState<PublicPublishedWork[]>([]);
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +84,6 @@ export function FigureProfilePage() {
         setFigure(res.figure);
         setArticles(res.articles);
         setPoems(res.poems || []);
-        setPublishedWorks(res.publishedWorks || []);
         setBadgeType(
           resolveVerificationBadge({
             explicitBadge: null,
@@ -154,7 +149,6 @@ export function FigureProfilePage() {
   const layout = getDisciplineProfileConfig(figure?.primary_category);
 
   const hasBio = Boolean(figure?.biography || figure?.early_life || figure?.education || figure?.career);
-  const hasWorks = publishedWorks.length > 0 || Boolean(figure?.works?.length);
   const hasPositions = Boolean(figure?.positions?.length);
   const hasAchievements = Boolean(
     figure?.achievements?.length || figure?.awards?.length || figure?.ideas_theories?.length || figure?.notable_events?.length
@@ -168,7 +162,6 @@ export function FigureProfilePage() {
     const base = layout.tabsOrder.filter((t) => {
       if (t === 'overview') return true;
       if (t === 'bio') return hasBio;
-      if (t === 'works') return hasWorks;
       if (t === 'positions') return layout.showPositionsTab && hasPositions;
       if (t === 'achievements') return hasAchievements;
       if (t === 'timeline') return hasTimeline;
@@ -184,7 +177,7 @@ export function FigureProfilePage() {
       result = [...result, 'media'];
     }
     return result;
-  }, [figure, layout, hasBio, hasWorks, hasPositions, hasAchievements, hasTimeline, hasPoems, hasArticles, mediaItems.length]);
+  }, [figure, layout, hasBio, hasPositions, hasAchievements, hasTimeline, hasPoems, hasArticles, mediaItems.length]);
 
   if (loading) {
     return (
@@ -527,40 +520,6 @@ export function FigureProfilePage() {
               </div>
             ))}
           </div>
-        </section>
-      )}
-
-      {/* WORKS */}
-      {activeTab === 'works' && hasWorks && (
-        <section className="space-y-4">
-          <h2 className="font-display text-xl font-bold text-ink">{layout.worksHeading}</h2>
-          {publishedWorks.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {publishedWorks.map((w) => (
-                <Link
-                  key={w.id}
-                  to={`/figures/work/${encodeURIComponent(w.id)}`}
-                  className="block border border-[var(--border-hairline)] bg-surface p-4 hover:border-accent transition-colors space-y-1"
-                >
-                  <div className="flex items-baseline justify-between gap-2">
-                    <h3 className="font-display text-base font-bold text-ink">{w.title}</h3>
-                    {w.year_info && <span className="text-xs text-ink-muted tabular-nums">{w.year_info}</span>}
-                  </div>
-                  <p className="text-[11px] font-medium text-accent">{getWorkTypeLabel(w.work_type)}</p>
-                  {w.short_description && <p className="text-xs text-ink-secondary line-clamp-2">{w.short_description}</p>}
-                </Link>
-              ))}
-            </div>
-          ) : (
-            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm text-ink-secondary list-disc pr-5">
-              {figure.works.map((w, i) => (
-                <li key={i}>
-                  <span className="text-ink font-medium">{w.title}</span>
-                  {w.year ? <span className="text-xs text-ink-muted"> ({w.year})</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
         </section>
       )}
 

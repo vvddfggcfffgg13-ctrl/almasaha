@@ -22,7 +22,7 @@ import {
   updateSubmissionVolunteerStatus,
   type VerifiedSubmissionAccount,
 } from '../../services/adminService';
-import { reviewPoetApplication } from '../../services/platformService';
+import { approveSubmissionOneClick, reviewPoetApplication } from '../../services/platformService';
 import { useToast } from '../../contexts/ToastContext';
 import { formatSupabaseError } from '../../lib/supabase';
 import {
@@ -493,6 +493,55 @@ export function SubmissionsManager({
           throw new Error(
             formatSupabaseError(err, 'تعذّر ربط الحساب ومنح صفة كاتب مساهم.')
           );
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
+  };
+
+  const handleOneClickApprove = (sub: Submission) => {
+    if (busyId || sub.status === 'approved') return;
+    const appType = String(sub.application_type ?? 'writer');
+    if (appType === 'editor' && currentRole !== 'founder') {
+      toast('الموافقة الفورية على طلبات المحررين متاحة لحساب المؤسس فقط.', 'error');
+      return;
+    }
+
+    const typeSummary =
+      appType === 'poet'
+        ? 'إنشاء أو ربط ملف الشاعر في موسوعة الشعراء وتفعيل شارة توثيق الشعراء.'
+        : appType === 'editor'
+        ? 'منح دور محرر (editor) وإنشاء أو ربط ملفه ضمن هيئة التحرير وتفعيل شارة التوثيق.'
+        : appType === 'writer'
+        ? 'منح دور كاتب مساهم (contributor) وإنشاء أو ربط ملف الكاتب وتفعيل شارة الكاتب المعتمد.'
+        : appType === 'figure'
+        ? 'تفعيل شارة توثيق الشخصيات.'
+        : 'تحديث حالة الطلب وتفعيل شارة التوثيق المناسبة لحساب المتقدم.';
+
+    onConfirm({
+      title: `موافقة وقبول طلب «${sub.full_name}»؟`,
+      description: `سيتم تنفيذ العملية ذرّياً في خطوة واحدة: تحديث الطلب إلى «مقبول»، ${typeSummary} وتسجيل العملية في سجل التدقيق وإرسال إشعار للمتقدم دون تكرار.`,
+      confirmLabel: 'موافقة وقبول',
+      onConfirm: async () => {
+        setBusyId(sub.id);
+        try {
+          const note = (applicantMessages[sub.id] ?? notes[sub.id] ?? '').trim();
+          const res = await approveSubmissionOneClick(sub.id, {
+            note: note || undefined,
+          });
+          if (!res.ok) {
+            toast(res.error || 'تعذّرت الموافقة على الطلب.', 'error');
+            return;
+          }
+          if (res.already_approved) {
+            toast('هذا الطلب مقبول ومعتمد مسبقاً؛ لم يتم تكرار الإشعار أو التوثيق.', 'info');
+          } else {
+            toast('تمت الموافقة وقبول الطلب وتفعيل الصلاحيات والتوثيق وإشعار المتقدم.', 'success');
+          }
+          await onRefresh();
+        } catch (err) {
+          toast(formatSupabaseError(err, 'تعذّرت الموافقة على الطلب.'), 'error');
         } finally {
           setBusyId(null);
         }
@@ -1247,148 +1296,86 @@ export function SubmissionsManager({
                 >
                   <ShieldAlert className="w-3.5 h-3.5" /> طلب معلومات إضافية
                 </button>
-                {selected.application_type === 'poet' ? (
-                  <>
-                    {selected.status !== 'approved' && (
-                      <button
-                        type="button"
-                        disabled={busyId === selected.id}
-                        onClick={() => {
-                          onConfirm({
-                            title: `اعتماد ملف الشاعر «${selected.full_name}»؟`,
-                            description:
-                              'سيتم إنشاء أو ربط ملف الشاعر في موسوعة الشعراء، ومنحه شارة توثيق الشعراء المعتمدة، وإرسال إشعار بالقبول إلى حسابه.',
-                            confirmLabel: 'تأكيد الاعتماد وإنشاء الملف',
-                            onConfirm: async () => {
-                              setBusyId(selected.id);
-                              try {
-                                const note = (
-                                  applicantMessages[selected.id] ??
-                                  notes[selected.id] ??
-                                  ''
-                                ).trim();
-                                const res = await reviewPoetApplication(
-                                  selected.id,
-                                  'approved',
-                                  note || undefined
-                                );
-                                if (!res.ok) {
-                                  toast(res.error || 'تعذّر اعتماد طلب الشاعر.', 'error');
-                                  return;
-                                }
-                                toast(
-                                  'تم اعتماد ملف الشاعر ومنحه شارة التوثيق وإشعار المتقدم.',
-                                  'success'
-                                );
-                                await onRefresh();
-                              } catch (err) {
-                                toast(
-                                  formatSupabaseError(err, 'تعذّر اعتماد طلب الشاعر.'),
-                                  'error'
-                                );
-                              } finally {
-                                setBusyId(null);
-                              }
-                            },
-                          });
-                        }}
-                        className="ios-tap px-4 py-2 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <UserPlus className="w-3.5 h-3.5" /> اعتماد الشاعر ومنح الشارة
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busyId === selected.id}
-                      onClick={() => {
-                        onConfirm({
-                          title: `رفض طلب الشاعر «${selected.full_name}»؟`,
-                          description:
-                            'سيُحدَّث الطلب إلى «مرفوض» وسيصل للمتقدم إشعار بالقرار مع الملاحظة الاختيارية إن وُجدت.',
-                          confirmLabel: 'تأكيد الرفض',
-                          destructive: true,
-                          onConfirm: async () => {
-                            setBusyId(selected.id);
-                            try {
-                              const note = (
-                                applicantMessages[selected.id] ??
-                                notes[selected.id] ??
-                                ''
-                              ).trim();
-                              const res = await reviewPoetApplication(
-                                selected.id,
-                                'rejected',
-                                note || undefined
-                              );
-                              if (!res.ok) {
-                                toast(res.error || 'تعذّر رفض طلب الشاعر.', 'error');
-                                return;
-                              }
-                              toast('تم تحديث طلب الشاعر إلى مرفوض وإشعار المتقدم.', 'info');
-                              await onRefresh();
-                            } catch (err) {
-                              toast(
-                                formatSupabaseError(err, 'تعذّر رفض طلب الشاعر.'),
-                                'error'
-                              );
-                            } finally {
-                              setBusyId(null);
-                            }
-                          },
-                        });
-                      }}
-                      className="ios-tap px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <XCircle className="w-3.5 h-3.5" /> رفض
-                    </button>
-                  </>
-                ) : (selected.application_type ?? 'writer') === 'writer' &&
-                  selected.status !== 'approved' ? (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busyId === selected.id}
-                      onClick={() => handleApproveAndGrantWriter(selected)}
-                      className="ios-tap px-4 py-2 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" /> قبول الطلب وتفعيل الكاتب
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === selected.id}
-                      onClick={() => handleStatusChange(selected, 'approved')}
-                      className="ios-tap px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> قبول فقط
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === selected.id}
-                      onClick={() => handleStatusChange(selected, 'rejected')}
-                      className="ios-tap px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <XCircle className="w-3.5 h-3.5" /> رفض
-                    </button>
-                  </>
+                {selected.status === 'approved' ? (
+                  <span className="px-4 py-2 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> تم القبول والاعتماد
+                  </span>
                 ) : (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busyId === selected.id}
-                      onClick={() => handleStatusChange(selected, 'approved')}
-                      className="ios-tap px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> قبول
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === selected.id}
-                      onClick={() => handleStatusChange(selected, 'rejected')}
-                      className="ios-tap px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <XCircle className="w-3.5 h-3.5" /> رفض
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    disabled={busyId === selected.id}
+                    onClick={() => handleOneClickApprove(selected)}
+                    className="ios-tap px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" /> موافقة وقبول
+                  </button>
+                )}
+
+                {selected.application_type === 'poet' ? (
+                  <button
+                    type="button"
+                    disabled={busyId === selected.id}
+                    onClick={() => {
+                      onConfirm({
+                        title: `رفض طلب الشاعر «${selected.full_name}»؟`,
+                        description:
+                          'سيُحدَّث الطلب إلى «مرفوض» وسيصل للمتقدم إشعار بالقرار مع الملاحظة الاختيارية إن وُجدت.',
+                        confirmLabel: 'تأكيد الرفض',
+                        destructive: true,
+                        onConfirm: async () => {
+                          setBusyId(selected.id);
+                          try {
+                            const note = (
+                              applicantMessages[selected.id] ??
+                              notes[selected.id] ??
+                              ''
+                            ).trim();
+                            const res = await reviewPoetApplication(
+                              selected.id,
+                              'rejected',
+                              note || undefined
+                            );
+                            if (!res.ok) {
+                              toast(res.error || 'تعذّر رفض طلب الشاعر.', 'error');
+                              return;
+                            }
+                            toast('تم تحديث طلب الشاعر إلى مرفوض وإشعار المتقدم.', 'info');
+                            await onRefresh();
+                          } catch (err) {
+                            toast(
+                              formatSupabaseError(err, 'تعذّر رفض طلب الشاعر.'),
+                              'error'
+                            );
+                          } finally {
+                            setBusyId(null);
+                          }
+                        },
+                      });
+                    }}
+                    className="ios-tap px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <XCircle className="w-3.5 h-3.5" /> رفض
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busyId === selected.id}
+                    onClick={() => handleStatusChange(selected, 'rejected')}
+                    className="ios-tap px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <XCircle className="w-3.5 h-3.5" /> رفض
+                  </button>
+                )}
+
+                {selected.status !== 'approved' && (selected.application_type ?? 'writer') === 'writer' && (
+                  <button
+                    type="button"
+                    disabled={busyId === selected.id}
+                    onClick={() => handleApproveAndGrantWriter(selected)}
+                    className="ios-tap px-3.5 py-2 rounded-full bg-surface-subtle text-ink-secondary hover:text-ink text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /> قبول يدوي مع فحص البريد
+                  </button>
                 )}
                 <button
                   type="button"

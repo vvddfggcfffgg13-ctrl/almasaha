@@ -3,7 +3,6 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowRight, Calendar, Feather, Loader2 } from 'lucide-react';
 import { fetchPublicPoetDetail, type PublishedPoemItem } from '../services/poetsService';
 import type { PoetRecord } from '../lib/poetsConfig';
-import { getWorkTypeLabel } from '../lib/encyclopediaConfig';
 import { applyPageSeo, buildArabicSeoKeywords, buildPoetSchema } from '../lib/seo';
 import { formatArabicDate } from '../lib/utils';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -22,22 +21,12 @@ import {
   type VerificationBadgeType,
 } from '../services/platformService';
 
-interface PublicWorkSummary {
-  id: string;
-  title: string;
-  work_type: string;
-  year_info: string;
-  short_description: string;
-  language: string;
-}
-
-type PoetTab = 'overview' | 'bio' | 'works' | 'poems' | 'media' | 'timeline';
+type PoetTab = 'overview' | 'bio' | 'poems' | 'media' | 'timeline';
 
 export function PoetProfilePage() {
   const { slug } = useParams();
   const [poet, setPoet] = useState<PoetRecord | null>(null);
   const [poems, setPoems] = useState<PublishedPoemItem[]>([]);
-  const [publishedWorks, setPublishedWorks] = useState<PublicWorkSummary[]>([]);
   const [activeTab, setActiveTab] = useState<PoetTab>('overview');
   const [poemQuery, setPoemQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -57,7 +46,6 @@ export function PoetProfilePage() {
         if (!active) return;
         setPoet(res.poet);
         setPoems(res.poems);
-        setPublishedWorks(res.publishedWorks || []);
         const fallbackBadge = resolveVerificationBadge({
           explicitBadge: null,
           targetType: 'poet',
@@ -91,7 +79,7 @@ export function PoetProfilePage() {
           .catch(() => {});
         applyPageSeo({
           title: `${res.poet.full_name} — موسوعة الشعراء | المساحة`,
-          description: res.poet.short_bio || `السيرة الأدبية والدواوين والقصائد للشاعر ${res.poet.full_name}.`,
+          description: res.poet.short_bio || `السيرة الأدبية والقصائد للشاعر ${res.poet.full_name}.`,
           path: `/poet/${res.poet.slug}`,
           type: 'profile',
           image: res.poet.avatar_url,
@@ -102,7 +90,6 @@ export function PoetProfilePage() {
             res.poet.country,
             res.poet.poetic_school,
             'قصائد',
-            'ديوان',
             'موسوعة الشعراء',
           ]),
           modifiedTime: res.poet.updated_at,
@@ -130,7 +117,6 @@ export function PoetProfilePage() {
       poet?.style_characteristics ||
       poet?.era_context
   );
-  const hasWorks = publishedWorks.length > 0 || Boolean(poet?.notable_works?.length);
   const hasTimeline = Boolean(poet?.timeline?.length || poet?.milestones?.length);
 
   const filteredPoems = useMemo(() => {
@@ -147,12 +133,11 @@ export function PoetProfilePage() {
   const tabs = useMemo<Array<{ id: PoetTab; label: string }>>(() => {
     const list: Array<{ id: PoetTab; label: string }> = [{ id: 'overview', label: 'نظرة عامة' }];
     if (hasBio) list.push({ id: 'bio', label: 'السيرة والمسيرة الشعرية' });
-    if (hasWorks) list.push({ id: 'works', label: 'الدواوين والمؤلفات' });
     list.push({ id: 'poems', label: `القصائد (${poems.length})` });
     if (mediaItems.length > 0) list.push({ id: 'media', label: `المعرض الإعلامي (${mediaItems.length})` });
     if (hasTimeline) list.push({ id: 'timeline', label: 'التسلسل الزمني' });
     return list;
-  }, [hasBio, hasWorks, hasTimeline, poems.length, mediaItems.length]);
+  }, [hasBio, hasTimeline, poems.length, mediaItems.length]);
 
   if (loading) {
     return (
@@ -338,35 +323,6 @@ export function PoetProfilePage() {
             </section>
           )}
         </div>
-      )}
-
-      {/* DIWANS & WORKS */}
-      {activeTab === 'works' && hasWorks && (
-        <section className="space-y-4">
-          <h2 className="font-display text-xl font-bold text-ink">الدواوين والأعمال الأدبية</h2>
-          {publishedWorks.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {publishedWorks.map((w) => (
-                <Link
-                  key={w.id}
-                  to={`/poets/work/${encodeURIComponent(w.id)}`}
-                  className="block border border-[var(--border-hairline)] bg-surface p-4 hover:border-accent transition-colors space-y-1"
-                >
-                  <div className="flex items-baseline justify-between gap-2">
-                    <h3 className="font-display text-base font-bold text-ink">{w.title}</h3>
-                    {w.year_info && <span className="text-xs text-ink-muted tabular-nums">{w.year_info}</span>}
-                  </div>
-                  <p className="text-[11px] font-medium text-accent">{getWorkTypeLabel(w.work_type)}</p>
-                  {w.short_description && <p className="text-xs text-ink-secondary line-clamp-2">{w.short_description}</p>}
-                </Link>
-              ))}
-            </div>
-          ) : (
-            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm text-ink-secondary list-disc pr-5">
-              {poet.notable_works.map((work, i) => <li key={i}>{work}</li>)}
-            </ul>
-          )}
-        </section>
       )}
 
       {/* POEMS */}

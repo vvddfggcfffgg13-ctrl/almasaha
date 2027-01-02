@@ -185,13 +185,6 @@ export function FounderOverviewPanel({
           icon={<UserRound className="w-4 h-4" />}
           onClick={() => onNavigate('figures')}
         />
-        <AdminStatCard
-          label="الدواوين والأعمال"
-          value={worksCount !== null ? worksCount : encLoaded ? '—' : '…'}
-          loading={!encLoaded && worksCount === null}
-          icon={<BookOpen className="w-4 h-4" />}
-          onClick={() => onNavigate('works')}
-        />
       </div>
 
       {/* Editorial Workflow Metrics */}

@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { invalidatePublicContentCache } from './contentService';
 
 export type QuoteType =
   | 'single_verse'
@@ -15,7 +16,8 @@ export type VerificationBadgeType =
   | 'writer_editor'
   | 'editorial_board'
   | 'figure_verified'
-  | 'founder_dev';
+  | 'founder_dev'
+  | 'member_verified';
 
 export type FollowTargetType = 'poet' | 'figure' | 'author' | 'profile';
 export type BadgeTargetType = 'poet' | 'figure' | 'author' | 'profile';
@@ -141,6 +143,7 @@ export const BADGE_LABELS: Record<VerificationBadgeType, string> = {
   editorial_board: 'عضو هيئة التحرير',
   figure_verified: 'شخصية موثّقة',
   founder_dev: 'المؤسس والمطوّر الرئيسي',
+  member_verified: 'عضو موثّق',
 };
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -448,6 +451,64 @@ export async function reviewPoetApplication(
     body: JSON.stringify({ decision, note: note || '' }),
   });
   return parseJson(res);
+}
+
+export interface OneClickApprovalResult {
+  ok: boolean;
+  already_approved?: boolean;
+  status?: string;
+  assigned_role?: string | null;
+  badge_type?: VerificationBadgeType | null;
+  linked_author_id?: string | null;
+  linked_poet_id?: string | null;
+  error?: string;
+}
+
+/**
+ * Executes the atomic server-side RPC `public.approve_submission_one_click`.
+ * Approves submission, upgrades role strictly by application type, creates/links
+ * author or poet profile without duplicates, activates verification badge, writes
+ * audit log, and notifies applicant in a single DB transaction.
+ */
+export async function approveSubmissionOneClick(
+  submissionId: string,
+  options: {
+    targetRole?: string | null;
+    badgeType?: VerificationBadgeType | null;
+    note?: string | null;
+  } = {}
+): Promise<OneClickApprovalResult> {
+  if (!supabase) {
+    return { ok: false, error: 'تعذّر الاتصال بقاعدة البيانات حالياً.' };
+  }
+  const { data, error } = await supabase.rpc('approve_submission_one_click', {
+    p_submission_id: submissionId,
+    p_target_role: options.targetRole || null,
+    p_badge_type: options.badgeType || null,
+    p_note: options.note?.trim() || null,
+  });
+  if (error) {
+    const rawMsg = String(error.message || '');
+    const lower = rawMsg.toLowerCase();
+    if (lower.includes('approve_submission_one_click') && (lower.includes('does not exist') || lower.includes('could not find'))) {
+      return {
+        ok: false,
+        error: 'دالة الموافقة الفورية غير مفعّلة في قاعدة البيانات بعد. يرجى تطبيق الترحيل 023 أولاً.',
+      };
+    }
+    return { ok: false, error: rawMsg || 'تعذّرت الموافقة على الطلب.' };
+  }
+  invalidatePublicContentCache();
+  const payload = (data || {}) as OneClickApprovalResult;
+  return {
+    ok: payload.ok !== false,
+    already_approved: Boolean(payload.already_approved),
+    status: payload.status || 'approved',
+    assigned_role: payload.assigned_role ?? null,
+    badge_type: payload.badge_type ?? null,
+    linked_author_id: payload.linked_author_id ?? null,
+    linked_poet_id: payload.linked_poet_id ?? null,
+  };
 }
 
 export async function toggleProfileFollow(

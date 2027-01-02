@@ -1,10 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  ExternalLink,
   Eye,
   Feather,
+  Globe,
+  Image as ImageIcon,
   Loader2,
+  Lock,
   Pencil,
   PenLine,
   Send,
@@ -13,42 +17,32 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { supabase, isSupabaseConfigured, formatSupabaseError } from '../lib/supabase';
 import { applyPageSeo } from '../lib/seo';
-import { formatArabicDate, slugify } from '../lib/utils';
+import { formatArabicDate } from '../lib/utils';
 import {
-  formatPoemMetaSubtitle,
   HEMISTICH_SEPARATOR,
   IRAQI_EXTRA_LETTERS,
-  POEM_FORM_OPTIONS,
 } from '../lib/poetryConfig';
 import { PoemView } from '../components/articles/PoemView';
+import {
+  createMemberPersonalPost,
+  deleteMemberPersonalPost,
+  fetchMemberPersonalPosts,
+  MEMBER_POST_PRIVACY_LABELS,
+  MEMBER_POST_TYPE_LABELS,
+  updateMemberPersonalPost,
+  type MemberPersonalPost,
+  type MemberPostPrivacy,
+  type MemberPostType,
+} from '../services/memberPostsService';
 
-type CommunitySubtype = 'article' | 'literary_text' | 'reflection' | 'poem' | 'study';
-
-const SUBTYPE_OPTIONS: Array<{ value: CommunitySubtype; label: string; kind: 'article' | 'poem' }> = [
-  { value: 'article', label: 'مقال', kind: 'article' },
-  { value: 'literary_text', label: 'نص أدبي', kind: 'article' },
-  { value: 'reflection', label: 'خاطرة', kind: 'article' },
-  { value: 'poem', label: 'قصيدة', kind: 'poem' },
-  { value: 'study', label: 'دراسة أو بحث', kind: 'article' },
+const POST_TYPE_OPTIONS: Array<{ value: MemberPostType; label: string }> = [
+  { value: 'post', label: MEMBER_POST_TYPE_LABELS.post },
+  { value: 'reflection', label: MEMBER_POST_TYPE_LABELS.reflection },
+  { value: 'literary_text', label: MEMBER_POST_TYPE_LABELS.literary_text },
+  { value: 'poem', label: MEMBER_POST_TYPE_LABELS.poem },
+  { value: 'personal', label: MEMBER_POST_TYPE_LABELS.personal },
 ];
-
-interface OwnPost {
-  id: string;
-  slug: string;
-  title: string;
-  body_text: string | null;
-  excerpt: string | null;
-  kind: string | null;
-  poetry_type: string | null;
-  subtitle: string | null;
-  content_subtype?: string | null;
-  status: string;
-  published_at: string | null;
-  created_at: string;
-  is_user_submitted?: boolean;
-}
 
 export function CommunityPublishPage() {
   const { user, profile, loading: authLoading } = useAuth();
@@ -56,253 +50,143 @@ export function CommunityPublishPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const editParam = searchParams.get('edit');
 
-  const [posts, setPosts] = useState<OwnPost[]>([]);
+  const [posts, setPosts] = useState<MemberPersonalPost[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
+  const [migrationRequired, setMigrationRequired] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const [subtype, setSubtype] = useState<CommunitySubtype>('article');
+  const [postType, setPostType] = useState<MemberPostType>('post');
   const [title, setTitle] = useState('');
-  const [poetryType, setPoetryType] = useState('غير محدد');
-  const [bodyText, setBodyText] = useState('');
-  const [excerpt, setExcerpt] = useState('');
+  const [body, setBody] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [privacy, setPrivacy] = useState<MemberPostPrivacy>('public');
 
   useEffect(() => {
     applyPageSeo({
-      title: 'انشر كتاباتك | مجلة المساحة',
-      description: 'مساحة النشر المجتمعي للأعضاء المسجلين لنشر المقالات والنصوص الأدبية والخواطر والقصائد والدراسات.',
+      title: 'النشر الشخصي المباشر | مجلة المساحة',
+      description: 'انشر منشوراتك وخواطرك ونصوصك الأدبية وقصائدك مباشرة على ملفك الشخصي في مجتمع المساحة.',
       path: '/publish',
       robots: 'noindex, follow',
     });
   }, []);
 
   const loadOwnPosts = useCallback(async () => {
-    if (!user?.id || !isSupabaseConfigured || !supabase) return;
+    if (!user?.id) return;
     setLoadingPosts(true);
     try {
-      const { data, error } = await supabase
-        .from('articles')
-        .select('id, slug, title, body_text, excerpt, kind, poetry_type, subtitle, status, published_at, created_at, is_user_submitted')
-        .eq('created_by', user.id)
-        .order('created_at', { ascending: false })
-        .limit(50);
-      if (!error && Array.isArray(data)) {
-        setPosts(data as OwnPost[]);
+      const res = await fetchMemberPersonalPosts(user.id, 60);
+      setMigrationRequired(Boolean(res.migrationRequired));
+      if (res.ok) {
+        setPosts(res.posts);
+      } else if (res.error && !res.migrationRequired) {
+        toast(res.error, 'error');
       }
     } finally {
       setLoadingPosts(false);
     }
-  }, [user?.id]);
+  }, [user?.id, toast]);
 
   useEffect(() => {
     void loadOwnPosts();
   }, [loadOwnPosts]);
 
-  // Populate editor when ?edit=:id is passed
+  const startEdit = useCallback((post: MemberPersonalPost) => {
+    setEditingId(post.id);
+    setPostType(post.post_type);
+    setTitle(post.title || '');
+    setBody(post.body || '');
+    setImageUrl(post.image_url || '');
+    setPrivacy(post.privacy || 'public');
+    setPreview(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   useEffect(() => {
     if (!editParam || posts.length === 0) return;
     const match = posts.find((p) => p.id === editParam);
     if (match) {
       startEdit(match);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editParam, posts]);
-
-  const startEdit = (post: OwnPost) => {
-    setEditingId(post.id);
-    setTitle(post.title || '');
-    setBodyText(post.body_text || '');
-    setExcerpt(post.excerpt || '');
-    setPoetryType(post.poetry_type || 'غير محدد');
-    if (post.kind === 'poem') {
-      setSubtype('poem');
-    } else if (
-      post.content_subtype &&
-      ['article', 'literary_text', 'reflection', 'study'].includes(post.content_subtype)
-    ) {
-      setSubtype(post.content_subtype as CommunitySubtype);
-    } else {
-      setSubtype('article');
-    }
-    setPreview(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, [editParam, posts, startEdit]);
 
   const resetForm = () => {
     setEditingId(null);
+    setPostType('post');
     setTitle('');
-    setBodyText('');
-    setExcerpt('');
-    setPoetryType('غير محدد');
-    setSubtype('article');
+    setBody('');
+    setImageUrl('');
+    setPrivacy('public');
     setPreview(false);
     if (editParam) setSearchParams({});
   };
 
-  const isPoem = subtype === 'poem';
-  const activeKind = SUBTYPE_OPTIONS.find((s) => s.value === subtype)?.kind ?? 'article';
+  const isPoem = postType === 'poem';
 
   const insertSnippet = (snippet: string) => {
-    setBodyText((prev) => `${prev}${snippet}`);
+    setBody((prev) => `${prev}${snippet}`);
   };
 
-  const handleSave = async (targetStatus: 'draft' | 'in_review') => {
-    if (!user?.id || !isSupabaseConfigured || !supabase) {
+  const handlePublish = async () => {
+    if (!user?.id) {
       toast('يرجى تسجيل الدخول أولاً.', 'error');
       return;
     }
-    if (title.trim().length < 2) {
-      toast('يرجى كتابة عنوان واضح.', 'error');
-      return;
-    }
-    if (bodyText.trim().length < 10) {
-      toast('يرجى كتابة نص العمل قبل الحفظ أو الإرسال.', 'error');
+    if (!body.trim()) {
+      toast('يرجى كتابة نص المشاركة قبل النشر.', 'error');
       return;
     }
 
     setSaving(true);
     try {
-      const cleanTitle = title.trim();
-      const autoExcerpt =
-        excerpt.trim() ||
-        bodyText
-          .replace(new RegExp(HEMISTICH_SEPARATOR.replace(/[|]/g, '\\|'), 'g'), ' … ')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 180);
-
-      const subtitleStr = isPoem
-        ? formatPoemMetaSubtitle({
-            poetName: profile?.full_name || undefined,
-            specialty:
-              poetryType.includes('الشعر الشعبي') ||
-              poetryType === 'الدارمي' ||
-              poetryType === 'الأبوذية' ||
-              poetryType === 'الزجل'
-                ? 'الشعر الشعبي العراقي'
-                : 'الشعر الفصيح',
-          })
-        : SUBTYPE_OPTIONS.find((s) => s.value === subtype)?.label || null;
-
-      const basePayload: Record<string, unknown> = {
-        title: cleanTitle,
-        subtitle: subtitleStr,
-        excerpt: autoExcerpt,
-        body_text: bodyText,
-        kind: activeKind,
-        poetry_type: isPoem ? (poetryType || 'غير محدد') : null,
-        status: targetStatus,
-        is_user_submitted: true,
-        is_featured: false,
-        is_editors_pick: false,
-        is_visible: false,
-      };
-
       if (editingId) {
-        let res = await supabase
-          .from('articles')
-          .update({ ...basePayload, content_subtype: subtype })
-          .eq('id', editingId)
-          .eq('created_by', user.id)
-          .select('id')
-          .single();
-
-        if (res.error && String(res.error.message || '').includes('content_subtype')) {
-          res = await supabase
-            .from('articles')
-            .update(basePayload)
-            .eq('id', editingId)
-            .eq('created_by', user.id)
-            .select('id')
-            .single();
+        const res = await updateMemberPersonalPost(editingId, user.id, {
+          postType,
+          title,
+          body,
+          imageUrl,
+          privacy,
+        });
+        if (!res.ok) {
+          toast(res.error || 'تعذّر تحديث المنشور.', 'error');
+          return;
         }
-        if (res.error) throw res.error;
-        toast(
-          targetStatus === 'in_review'
-            ? 'تم تحديث العمل وإرساله للمراجعة التحريرية.'
-            : 'تم حفظ المسودة بنجاح.',
-          'success'
-        );
+        toast('تم تحديث منشورك الشخصي بنجاح.', 'success');
       } else {
-        const slugBase = slugify(cleanTitle) || 'member-post';
-        const slug = `${slugBase}-${Date.now().toString(36)}`;
-        let res = await supabase
-          .from('articles')
-          .insert({
-            ...basePayload,
-            content_subtype: subtype,
-            slug,
-            created_by: user.id,
-            blocks: [],
-          })
-          .select('id')
-          .single();
-
-        if (res.error && String(res.error.message || '').includes('content_subtype')) {
-          res = await supabase
-            .from('articles')
-            .insert({
-              ...basePayload,
-              slug,
-              created_by: user.id,
-              blocks: [],
-            })
-            .select('id')
-            .single();
+        const res = await createMemberPersonalPost({
+          userId: user.id,
+          postType,
+          title,
+          body,
+          imageUrl,
+          privacy,
+        });
+        if (!res.ok) {
+          if (res.migrationRequired) setMigrationRequired(true);
+          toast(res.error || 'تعذّر نشر المشاركة.', 'error');
+          return;
         }
-        if (res.error) throw res.error;
-        toast(
-          targetStatus === 'in_review'
-            ? 'تم إرسال مشاركتك للمراجعة التحريرية وستظهر في ملفك بعد اعتمادها.'
-            : 'تم حفظ مشاركتك كمسودة.',
-          'success'
-        );
+        toast('تم النشر مباشرة على ملفك الشخصي.', 'success');
       }
-
       resetForm();
       await loadOwnPosts();
-    } catch (err) {
-      toast(
-        formatSupabaseError(
-          err,
-          'تعذّر حفظ المشاركة. تأكد من تطبيق تحديث قاعدة البيانات (022).'
-        ),
-        'error'
-      );
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (!user?.id || !supabase) return;
-    try {
-      const { error } = await supabase
-        .from('articles')
-        .delete()
-        .eq('id', id)
-        .eq('created_by', user.id);
-      if (error) throw error;
-      if (editingId === id) resetForm();
-      setPosts((prev) => prev.filter((p) => p.id !== id));
-      toast('تم حذف المشاركة.', 'success');
-    } catch (err) {
-      toast(formatSupabaseError(err, 'تعذّر حذف المشاركة.'), 'error');
+    if (!user?.id) return;
+    const res = await deleteMemberPersonalPost(id, user.id);
+    if (!res.ok) {
+      toast(res.error || 'تعذّر حذف المنشور.', 'error');
+      return;
     }
+    if (editingId === id) resetForm();
+    setPosts((prev) => prev.filter((p) => p.id !== id));
+    toast('تم حذف المنشور من ملفك الشخصي.', 'success');
   };
-
-  const statusText = useMemo(
-    () => (s: string) =>
-      s === 'published'
-        ? 'منشور'
-        : s === 'in_review'
-        ? 'قيد المراجعة'
-        : s === 'archived'
-        ? 'مؤرشف'
-        : 'مسودة',
-    []
-  );
 
   if (authLoading) {
     return (
@@ -319,9 +203,9 @@ export function CommunityPublishPage() {
         <div className="w-12 h-12 rounded-2xl bg-accent-soft text-accent mx-auto flex items-center justify-center">
           <PenLine className="w-6 h-6" />
         </div>
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">انشر كتاباتك في المساحة</h1>
+        <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">انشر على ملفك الشخصي</h1>
         <p className="text-sm text-ink-secondary leading-relaxed">
-          سجّل دخولك أو أنشئ حساباً لتكتب وتنشر مقالاتك ونصوصك الأدبية وخواطرك وقصائدك ودراساتك وتديرها من ملفك الشخصي.
+          سجّل دخولك أو أنشئ حساباً لتنشر منشوراتك وخواطرك ونصوصك الأدبية وقصائدك مباشرة على ملفك الشخصي وتديرها بحرية.
         </p>
         <Link
           to="/auth"
@@ -332,6 +216,8 @@ export function CommunityPublishPage() {
       </div>
     );
   }
+
+  const publicProfileHref = `/member/${encodeURIComponent(profile?.username || user.id)}`;
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8 animate-soft-enter" dir="rtl">
@@ -346,54 +232,83 @@ export function CommunityPublishPage() {
           </Link>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink flex items-center gap-2">
             {isPoem ? <Feather className="w-6 h-6 text-accent" /> : <PenLine className="w-6 h-6 text-accent" />}
-            <span>{editingId ? 'تعديل مشاركتك' : 'مساحة الكتابة والنشر'}</span>
+            <span>{editingId ? 'تعديل منشورك الشخصي' : 'النشر الشخصي المباشر'}</span>
           </h1>
-          <p className="text-xs sm:text-sm text-ink-secondary">
-            اكتب مقالاً أو نصاً أدبياً أو خاطرة أو قصيدة أو دراسة. تُراجَع المشاركات تحريرياً قبل ظهورها للقرّاء.
+          <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
+            تُنشر مشاركاتك فوراً على ملفك الشخصي فقط، وتبقى منفصلة تماماً عن المقالات الرسمية والصفحة الرئيسية للمجلة.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setPreview((p) => !p)}
-          className="ios-tap h-9 px-4 rounded-full bg-surface-subtle hairline text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <Eye className="w-3.5 h-3.5" />
-          <span>{preview ? 'العودة للكتابة' : 'معاينة'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            to={publicProfileHref}
+            className="ios-tap h-9 px-4 rounded-full bg-surface-subtle hairline text-xs font-medium text-ink hover:text-accent inline-flex items-center gap-1.5"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>ملفي العام</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setPreview((p) => !p)}
+            className="ios-tap h-9 px-4 rounded-full bg-surface-subtle hairline text-xs font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>{preview ? 'العودة للكتابة' : 'معاينة'}</span>
+          </button>
+        </div>
       </header>
+
+      {migrationRequired && (
+        <div className="ios-card p-4 border-amber-500/40 bg-amber-500/5 text-xs sm:text-sm text-amber-800 dark:text-amber-300 leading-relaxed">
+          ميزة النشر الشخصي المباشر بانتظار تطبيق تحديث قاعدة البيانات (الترحيل <code>023_homepage_oneclick_personal_divans.sql</code>). بعد تطبيقه ستعمل هذه الصفحة فوراً دون الحاجة لموافقة الإدارة.
+        </div>
+      )}
 
       {preview ? (
         <article className="ios-card-lg p-6 sm:p-10 space-y-5">
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink text-center">
-            {title || 'عنوان العمل'}
-          </h2>
+          <div className="flex items-center justify-center gap-2 text-xs text-ink-muted">
+            <span className="font-semibold text-accent">{MEMBER_POST_TYPE_LABELS[postType]}</span>
+            <span>·</span>
+            <span>{MEMBER_POST_PRIVACY_LABELS[privacy]}</span>
+          </div>
+          {title.trim() && (
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink text-center">
+              {title.trim()}
+            </h2>
+          )}
+          {imageUrl.trim() && (
+            <img
+              src={imageUrl.trim()}
+              alt={title.trim() || 'صورة المنشور'}
+              referrerPolicy="no-referrer"
+              className="w-full max-h-96 object-cover rounded-2xl hairline"
+            />
+          )}
           {isPoem ? (
             <PoemView
-              title={title || 'عنوان القصيدة'}
-              body={bodyText}
-              poetryType={poetryType}
+              title={title.trim() || 'قصيدة'}
+              body={body}
               poetName={profile?.full_name}
               showRightsNotice={false}
             />
           ) : (
             <div className="reading-prose text-ink-secondary whitespace-pre-line leading-loose">
-              {bodyText || 'لم يُكتب نص بعد.'}
+              {body || 'لم يُكتب نص بعد.'}
             </div>
           )}
         </article>
       ) : (
         <section className="ios-card p-5 sm:p-6 space-y-4">
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-ink-muted">نوع المشاركة</label>
+            <label className="text-xs font-semibold text-ink-muted">نوع المنشور</label>
             <div className="flex flex-wrap gap-2">
-              {SUBTYPE_OPTIONS.map((opt) => (
+              {POST_TYPE_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
-                  onClick={() => setSubtype(opt.value)}
+                  onClick={() => setPostType(opt.value)}
                   className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                    subtype === opt.value
+                    postType === opt.value
                       ? 'bg-accent text-white'
                       : 'bg-surface-subtle hairline text-ink-secondary hover:text-ink'
                   }`}
@@ -405,35 +320,45 @@ export function CommunityPublishPage() {
           </div>
 
           <div className="grid sm:grid-cols-3 gap-3">
-            <div className={isPoem ? 'sm:col-span-2 space-y-1.5' : 'sm:col-span-3 space-y-1.5'}>
-              <label className="text-xs font-semibold text-ink-muted">العنوان *</label>
+            <div className="sm:col-span-2 space-y-1.5">
+              <label className="text-xs font-semibold text-ink-muted">العنوان (اختياري)</label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                spellCheck={false}
-                autoCorrect="off"
-                placeholder={isPoem ? 'عنوان القصيدة...' : 'عنوان المقال أو النص...'}
-                className="w-full min-h-[46px] px-4 rounded-xl bg-canvas hairline text-base font-bold text-ink outline-none focus:border-accent"
+                maxLength={200}
+                spellCheck={!isPoem}
+                autoCorrect={isPoem ? 'off' : 'on'}
+                placeholder={isPoem ? 'عنوان القصيدة...' : 'عنوان المنشور أو الخاطرة...'}
+                className="w-full min-h-[44px] px-4 rounded-xl bg-canvas hairline text-sm sm:text-base font-bold text-ink outline-none focus:border-accent"
               />
             </div>
 
-            {isPoem && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-ink-muted">شكل القصيدة (اختياري)</label>
-                <select
-                  value={poetryType}
-                  onChange={(e) => setPoetryType(e.target.value)}
-                  className="w-full min-h-[46px] px-3 rounded-xl bg-canvas hairline text-xs text-ink"
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-ink-muted">الخصوصية</label>
+              <div className="grid grid-cols-2 gap-1.5 h-[44px] p-1 rounded-xl bg-surface-subtle hairline">
+                <button
+                  type="button"
+                  onClick={() => setPrivacy('public')}
+                  className={`rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                    privacy === 'public' ? 'bg-surface text-accent shadow-xs' : 'text-ink-muted hover:text-ink'
+                  }`}
                 >
-                  {POEM_FORM_OPTIONS.map((f) => (
-                    <option key={f.value} value={f.value}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>عام</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrivacy('followers')}
+                  className={`rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                    privacy === 'followers' ? 'bg-surface text-accent shadow-xs' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>للمتابعين</span>
+                </button>
               </div>
-            )}
+            </div>
           </div>
 
           {isPoem && (
@@ -444,7 +369,7 @@ export function CommunityPublishPage() {
                 className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-surface hairline text-xs text-ink hover:text-accent cursor-pointer"
               >
                 <SplitSquareHorizontal className="w-3.5 h-3.5" />
-                <span>فاصل صدر وعجز (اختياري)</span>
+                <span>فاصل صدر وعجز</span>
               </button>
               <span className="text-[11px] text-ink-muted">حروف عراقية:</span>
               {IRAQI_EXTRA_LETTERS.map((item) => (
@@ -465,35 +390,40 @@ export function CommunityPublishPage() {
             <label className="text-xs font-semibold text-ink-muted">النص *</label>
             <textarea
               dir="rtl"
+              lang={isPoem ? 'ar-IQ' : 'ar'}
               spellCheck={!isPoem}
               autoCorrect={isPoem ? 'off' : 'on'}
-              value={bodyText}
-              onChange={(e) => setBodyText(e.target.value)}
-              rows={12}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              rows={9}
               placeholder={
                 isPoem
                   ? 'اكتب قصيدتك كما هي دون تصحيح تلقائي...'
-                  : 'اكتب نصك أو مقالك أو خاطرتك هنا...'
+                  : 'شارك فكرتك أو خاطرتك أو نصك الأدبي مباشرة على ملفك...'
               }
-              className={`w-full min-h-[260px] p-4 rounded-xl bg-canvas hairline text-ink outline-none focus:border-accent resize-y ${
+              className={`w-full min-h-[210px] p-4 rounded-xl bg-canvas hairline text-ink outline-none focus:border-accent resize-y ${
                 isPoem ? 'poem-verse text-lg leading-[2.05]' : 'text-sm sm:text-base leading-[1.9]'
               }`}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-ink-muted">مقتطف قصير (اختياري)</label>
+            <label className="text-xs font-semibold text-ink-muted inline-flex items-center gap-1.5">
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>رابط صورة (اختياري)</span>
+            </label>
             <input
-              type="text"
-              value={excerpt}
-              onChange={(e) => setExcerpt(e.target.value)}
-              placeholder="وصف موجز يظهر للقرّاء..."
+              type="url"
+              dir="ltr"
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
+              placeholder="https://..."
               className="w-full min-h-[42px] px-3.5 rounded-xl bg-canvas hairline text-xs text-ink outline-none focus:border-accent"
             />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-            <div className="flex items-center gap-2">
+            <div>
               {editingId && (
                 <button
                   type="button"
@@ -504,53 +434,46 @@ export function CommunityPublishPage() {
                 </button>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void handleSave('draft')}
-                className="ios-tap h-10 px-4 rounded-full bg-surface-subtle hairline text-xs font-semibold text-ink cursor-pointer disabled:opacity-50"
-              >
-                حفظ مسودة
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void handleSave('in_review')}
-                className="ios-tap h-10 px-5 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                <span>{editingId ? 'حفظ وإرسال للمراجعة' : 'إرسال للنشر والمراجعة'}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={saving || migrationRequired}
+              onClick={() => void handlePublish()}
+              className="ios-tap h-10 px-6 rounded-full bg-accent text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              <span>{editingId ? 'حفظ التعديلات' : 'نشر'}</span>
+            </button>
           </div>
         </section>
       )}
 
-      {/* User's own posts management */}
+      {/* User's own personal posts management */}
       <section className="ios-card p-5 sm:p-6 space-y-4">
-        <h2 className="text-base font-bold text-ink">مشاركاتك ({posts.length})</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-ink">منشوراتك الشخصية ({posts.length})</h2>
+          <Link to={publicProfileHref} className="text-xs font-semibold text-accent hover:underline">
+            عرض في ملفي العام
+          </Link>
+        </div>
         {loadingPosts ? (
           <p className="text-xs text-ink-muted">جارٍ التحميل...</p>
         ) : posts.length === 0 ? (
-          <p className="text-xs text-ink-muted">لم تكتب أي مشاركة بعد.</p>
+          <p className="text-xs text-ink-muted">لم تنشر أي مشاركة شخصية بعد.</p>
         ) : (
           <ul className="divide-y divide-[var(--border-hairline)]">
             {posts.map((post) => (
-              <li key={post.id} className="py-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  {post.status === 'published' ? (
-                    <Link
-                      to={`/article/${encodeURIComponent(post.slug)}`}
-                      className="font-bold text-sm text-ink hover:text-accent truncate block"
-                    >
-                      {post.title}
-                    </Link>
-                  ) : (
-                    <p className="font-bold text-sm text-ink truncate">{post.title}</p>
-                  )}
-                  <p className="text-[11px] text-ink-muted">
-                    {post.kind === 'poem' ? post.poetry_type || 'قصيدة' : 'كتابة'} · {statusText(post.status)} · {formatArabicDate(post.published_at || post.created_at)}
+              <li key={post.id} className="py-4 flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1 flex-1">
+                  <p className="text-[11px] text-ink-muted flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-accent">{MEMBER_POST_TYPE_LABELS[post.post_type]}</span>
+                    <span>·</span>
+                    <span>{MEMBER_POST_PRIVACY_LABELS[post.privacy]}</span>
+                    <span>·</span>
+                    <span>{formatArabicDate(post.created_at)}</span>
+                  </p>
+                  {post.title && <p className="font-bold text-sm text-ink truncate">{post.title}</p>}
+                  <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed whitespace-pre-line">
+                    {post.body}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">

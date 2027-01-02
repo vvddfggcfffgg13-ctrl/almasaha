@@ -92,6 +92,14 @@ const SEAL_STYLE: Record<
     innerR: 8.8,
     labelClass: 'text-[#92400E] dark:text-[#FDE68A] bg-[#D97706]/15 border-[#D97706]/40',
   },
+  member_verified: {
+    fill: '#0284C7',
+    stroke: '#0369A1',
+    ring: '#E0F2FE',
+    teeth: 10,
+    innerR: 9.0,
+    labelClass: 'text-[#0369A1] dark:text-[#7DD3FC] bg-[#0284C7]/10 border-[#0284C7]/25',
+  },
 };
 
 function renderInnerGlyph(type: Exclude<VerificationBadgeType, 'none'>) {
@@ -153,6 +161,18 @@ function renderInnerGlyph(type: Exclude<VerificationBadgeType, 'none'>) {
           fill="#FBBF24"
           stroke="#FEF3C7"
           strokeWidth="0.6"
+          strokeLinejoin="round"
+        />
+      );
+    case 'member_verified':
+      // Clean white check mark inside sky-blue seal
+      return (
+        <path
+          d="M8.4 12.1l2.3 2.3 4.9-5"
+          fill="none"
+          stroke="#FFFFFF"
+          strokeWidth="2.1"
+          strokeLinecap="round"
           strokeLinejoin="round"
         />
       );

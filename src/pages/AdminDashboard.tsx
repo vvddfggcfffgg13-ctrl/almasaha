@@ -8,7 +8,6 @@ import {
   ArrowRight,
   ArrowUp,
   Award,
-  BookOpen,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -243,11 +242,6 @@ const KnowledgeSourcesPanel = React.lazy(() =>
     default: m.KnowledgeSourcesPanel,
   }))
 );
-const WorksRegistryPanel = React.lazy(() =>
-  import('../components/admin/WorksRegistryPanel').then((m) => ({
-    default: m.WorksRegistryPanel,
-  }))
-);
 const RecycleBinPanel = React.lazy(() =>
   import('../components/admin/RecycleBinPanel').then((m) => ({
     default: m.RecycleBinPanel,
@@ -307,7 +301,6 @@ type AdminTab =
   | 'drafts'
   | 'archive'
   | 'recycle-bin'
-  | 'works'
   | 'batch-import'
   | 'knowledge-sources'
   | 'videos'
@@ -347,7 +340,6 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'drafts',
   'archive',
   'recycle-bin',
-  'works',
   'batch-import',
   'knowledge-sources',
   'media-posts',
@@ -1801,7 +1793,6 @@ export function AdminDashboard() {
     { id: 'articles', label: 'المقالات', icon: FileText, group: 'articles_poems' },
     { id: 'poems', label: 'القصائد', icon: Feather, group: 'articles_poems' },
     { id: 'quotes', label: 'الاقتباسات والمختارات', icon: Quote, group: 'articles_poems', staffOnly: true },
-    { id: 'works', label: 'الدواوين والأعمال الأدبية', icon: BookOpen, group: 'articles_poems', staffOnly: true },
 
     // 4. موسوعة الشعراء والشخصيات
     { id: 'poets', label: 'الشعراء', icon: Feather, group: 'encyclopedia', staffOnly: true },
@@ -2643,10 +2634,6 @@ export function AdminDashboard() {
                 onToast={(msg, tone) => toast(msg, tone)}
               />
             </React.Suspense>
-          ) : effectiveTab === 'works' ? (
-            <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
-              <WorksRegistryPanel />
-            </React.Suspense>
           ) : effectiveTab === 'knowledge-sources' ? (
             <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
               <KnowledgeSourcesPanel />
@@ -2967,7 +2954,7 @@ export function AdminDashboard() {
                   <FactCheckAuditCenter
                     articles={articles}
                     onNavigateTab={(target) => {
-                      setTab(target);
+                      setTab(target === 'works' ? 'poets' : target);
                     }}
                   />
                 </React.Suspense>

@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
-  BookOpen,
   ExternalLink,
   Eye,
   Film,
@@ -16,6 +15,7 @@ import {
 import {
   fetchArticles,
   fetchAuthors,
+  fetchPopularPoems,
   fetchVideos,
   peekArticles,
   peekAuthors,
@@ -24,7 +24,7 @@ import {
 import { useSiteSettings } from '../contexts/SiteSettingsContext';
 import { useSiteControl } from '../contexts/SiteControlContext';
 import { useAuth } from '../contexts/AuthContext';
-import { formatSupabaseError, isSupabaseConfigured, supabase } from '../lib/supabase';
+import { formatSupabaseError, isSupabaseConfigured } from '../lib/supabase';
 import { isIraqiPopularPoem, resolvePoemPoetName } from '../lib/poetryConfig';
 import { buildBadgeLookup, resolveVerificationBadge } from '../lib/verification';
 import {
@@ -65,31 +65,6 @@ interface LoadIssue {
   section: string;
   detail: string;
 }
-
-interface PublishedWorkSummary {
-  id: string;
-  owner_type: 'poet' | 'figure';
-  poet_id: string | null;
-  figure_id: string | null;
-  title: string;
-  work_type: string;
-  year_info: string;
-  short_description: string;
-}
-
-const WORK_TYPE_LABELS: Record<string, string> = {
-  diwan: 'ديوان شعر',
-  poetry_collection: 'مجموعة شعرية',
-  book: 'كتاب',
-  novel: 'رواية',
-  study: 'دراسة',
-  essay: 'مقالة / بحث',
-  literary_collection: 'مجموعة أدبية',
-  artwork: 'عمل فني',
-  achievement: 'إنجاز ثقافي',
-  historical_work: 'عمل تاريخي',
-  other: 'عمل ثقافي',
-};
 
 function getEditorialOrder(author: Author): number {
   const n = Number(author.social_links?.editorial_order);
@@ -149,11 +124,17 @@ function PoemRailCard({ poem }: { poem: Article }) {
             {formatArabicDate(poem.published_at)}
           </span>
         </div>
-        <h3 className="font-poetry text-lg sm:text-[1.18rem] font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
+        <h3
+          lang={isIraqi ? 'ar-IQ' : undefined}
+          className="font-poetry text-lg sm:text-[1.18rem] font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors"
+        >
           {poem.title}
         </h3>
         {snippet && (
-          <p className="font-poetry text-xs sm:text-[13px] text-ink-secondary leading-[1.85] line-clamp-2">
+          <p
+            lang={isIraqi ? 'ar-IQ' : undefined}
+            className="font-poetry text-xs sm:text-[13px] text-ink-secondary leading-[1.85] line-clamp-2"
+          >
             {snippet}
           </p>
         )}
@@ -207,6 +188,7 @@ export function HomePage() {
   const [poems, setPoems] = useState<Article[]>(
     () => peekArticles(initialPoemsQuery) ?? []
   );
+  const [popularPoems, setPopularPoems] = useState<Article[]>([]);
   const [videos, setVideos] = useState<VideoItem[]>(
     () => peekVideos(undefined, { limit: MEDIA_INITIAL_LIMIT }) ?? []
   );
@@ -215,7 +197,6 @@ export function HomePage() {
   );
   const [poets, setPoets] = useState<PoetRecord[]>([]);
   const [figures, setFigures] = useState<FigureRecord[]>([]);
-  const [works, setWorks] = useState<PublishedWorkSummary[]>([]);
   const [quotes, setQuotes] = useState<QuoteItem[]>([]);
   const [mediaPosts, setMediaPosts] = useState<MediaPostItem[]>([]);
   const [badgeMap, setBadgeMap] = useState<Record<string, VerificationBadgeType>>({});
@@ -265,24 +246,6 @@ export function HomePage() {
         setLoading(true);
       }
 
-      const fetchWorksPromise = supabase
-        ? Promise.resolve(
-            supabase
-              .from('encyclopedia_works')
-              .select('id,owner_type,poet_id,figure_id,title,work_type,year_info,short_description')
-              .eq('status', 'published')
-              .order('created_at', { ascending: false })
-              .limit(12)
-          )
-            .then(({ data, error }) => {
-              if (!mountedRef.current || seq !== loadSeqRef.current) return;
-              if (!error && Array.isArray(data)) {
-                setWorks(data as PublishedWorkSummary[]);
-              }
-            })
-            .catch(() => {})
-        : Promise.resolve();
-
       Promise.allSettled([
         // 1. Non-poem articles & studies fetched INDEPENDENTLY so poems never crowd them out
         fetchArticles({ ...initialArticlesQuery, forceRefresh }).then((data) => {
@@ -292,13 +255,21 @@ export function HomePage() {
           setLoading(false);
           return data;
         }),
-        // 2. Poems fetched INDEPENDENTLY (classical + Iraqi popular)
+        // 2. Poems fetched INDEPENDENTLY (classical)
         fetchArticles({ ...initialPoemsQuery, forceRefresh }).then((data) => {
           if (!mountedRef.current || seq !== loadSeqRef.current) return data;
           setPoems((prev) => (data.length > 0 || prev.length === 0 || forceRefresh ? data : prev));
           setLoading(false);
           return data;
         }),
+        // 3. Popular Iraqi/Arabic poems fetched via dedicated resilient multi-signal query
+        fetchPopularPoems({ limit: 16, forceRefresh })
+          .then((data) => {
+            if (!mountedRef.current || seq !== loadSeqRef.current) return data;
+            setPopularPoems((prev) => (data.length > 0 || prev.length === 0 || forceRefresh ? data : prev));
+            return data;
+          })
+          .catch(() => []),
         fetchAuthors({ includeCounts: false, forceRefresh }).then((data) => {
           if (!mountedRef.current || seq !== loadSeqRef.current) return data;
           setAuthors((prev) => (data.length > 0 || prev.length === 0 || forceRefresh ? data : prev));
@@ -321,7 +292,6 @@ export function HomePage() {
             setFigures(Array.isArray(res.figures) ? res.figures.slice(0, 14) : []);
           })
           .catch(() => {}),
-        fetchWorksPromise,
         fetchQuotes({ limit: 10 })
           .then((res) => {
             if (!mountedRef.current || seq !== loadSeqRef.current) return;
@@ -341,7 +311,7 @@ export function HomePage() {
           })
           .catch(() => {}),
       ])
-        .then(([artsRes, poemsRes, authsRes, videosRes]) => {
+        .then(([artsRes, poemsRes, _popularRes, authsRes, videosRes]) => {
           if (!mountedRef.current || seq !== loadSeqRef.current) return;
           const nextIssues: LoadIssue[] = [];
           if (artsRes.status === 'rejected') {
@@ -485,10 +455,18 @@ export function HomePage() {
     () => poems.filter((p) => !isIraqiPopularPoem(p)),
     [poems]
   );
-  const iraqiPoems = useMemo(
-    () => poems.filter((p) => isIraqiPopularPoem(p)),
-    [poems]
-  );
+  const iraqiPoems = useMemo(() => {
+    const merged = new Map<string, Article>();
+    for (const p of popularPoems) merged.set(p.id, p);
+    for (const p of poems) {
+      if (isIraqiPopularPoem(p) && !merged.has(p.id)) merged.set(p.id, p);
+    }
+    return Array.from(merged.values()).sort((a, b) => {
+      const ta = a.published_at ? new Date(a.published_at).getTime() : 0;
+      const tb = b.published_at ? new Date(b.published_at).getTime() : 0;
+      return tb - ta;
+    });
+  }, [popularPoems, poems]);
 
   // Section 7: Editorial Board & Writers
   const board = useMemo(
@@ -504,7 +482,7 @@ export function HomePage() {
   );
   const writerCards = writers.length > 0 ? writers : authors;
 
-  // Section 8: Literary works (published encyclopedia_works + dialogues/dossiers/investigations)
+  // Section 8: Dialogues, dossiers, and cultural investigations
   const editorialWorks = useMemo(
     () =>
       nonPoemArticles
@@ -515,14 +493,6 @@ export function HomePage() {
         .slice(0, 10),
     [nonPoemArticles]
   );
-
-  const ownerNameLookup = useMemo(() => {
-    const poetById = new Map<string, { name: string; slug: string }>();
-    for (const p of poets) poetById.set(p.id, { name: p.full_name, slug: p.slug });
-    const figById = new Map<string, { name: string; slug: string }>();
-    for (const f of figures) figById.set(f.id, { name: f.full_name, slug: f.slug });
-    return { poetById, figById };
-  }, [poets, figures]);
 
   // Followable poets & figures with resolved badges
   const followableProfiles = useMemo(() => {
@@ -1045,9 +1015,9 @@ export function HomePage() {
                         <Link
                           key={a.id}
                           to={`/author/${a.slug}`}
-                          className="ios-tap ios-card p-3.5 sm:p-4 snap-start shrink-0 w-[64vw] sm:w-[34vw] md:w-[25%] lg:w-[21%] flex items-center gap-3 group"
+                          className="ios-tap ios-card p-3.5 sm:p-4 snap-start shrink-0 w-[72vw] sm:w-[38vw] md:w-[27%] lg:w-[22.5%] flex items-start gap-3 group"
                         >
-                          <div className="w-11 h-11 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-sm font-bold text-ink shrink-0">
+                          <div className="w-11 h-11 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-sm font-bold text-ink shrink-0 mt-0.5">
                             {a.avatar_url ? (
                               <img
                                 src={a.avatar_url}
@@ -1061,14 +1031,19 @@ export function HomePage() {
                               a.display_name.slice(0, 1)
                             )}
                           </div>
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex items-center gap-1 min-w-0">
                               <p className="font-semibold text-xs sm:text-sm text-ink truncate group-hover:text-accent">
                                 {a.display_name}
                               </p>
                               <VerificationBadge type={resolvedBadge} size="sm" />
                             </div>
-                            <p className="text-[11px] text-ink-muted truncate">{a.title || 'كاتب'}</p>
+                            <p className="text-[11px] text-accent truncate">{a.title || 'كاتب معتمد'}</p>
+                            {a.bio ? (
+                              <p className="text-[11px] text-ink-muted leading-relaxed line-clamp-2 pt-0.5">
+                                {a.bio}
+                              </p>
+                            ) : null}
                           </div>
                         </Link>
                       );
@@ -1136,77 +1111,7 @@ export function HomePage() {
             </section>
           )}
 
-          {/* 8. الدواوين والأعمال الأدبية (منفصلة عن الحوارات والملفات) */}
-          <section className="home-section-cv space-y-4" aria-label="الدواوين والأعمال الأدبية">
-            <EditorialSectionHeader
-              kicker="إصدارات"
-              title="الدواوين والأعمال الأدبية"
-              subtitle="مؤلفات ودواوين موثّقة في موسوعة المجلة"
-              to="/search"
-              linkLabel="عرض الكل"
-            />
-            {works.length > 0 ? (
-              <HorizontalEditorialRail ariaLabel="الدواوين والأعمال الأدبية">
-                {works.map((work) => {
-                  const owner =
-                    work.owner_type === 'poet' && work.poet_id
-                      ? ownerNameLookup.poetById.get(work.poet_id)
-                      : work.figure_id
-                      ? ownerNameLookup.figById.get(work.figure_id)
-                      : undefined;
-                  const targetUrl =
-                    work.owner_type === 'poet' && owner
-                      ? `/poet/${owner.slug}`
-                      : owner
-                      ? `/figure/${owner.slug}`
-                      : '/search';
-                  return (
-                    <Link
-                      key={`work-${work.id}`}
-                      to={targetUrl}
-                      className="ios-tap editorial-card-hover ios-card group snap-start shrink-0 w-[70vw] sm:w-[40vw] md:w-[29%] lg:w-[23.5%] p-4 sm:p-5 flex flex-col justify-between gap-3"
-                    >
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className="font-semibold text-accent">
-                            {WORK_TYPE_LABELS[work.work_type] || 'عمل أدبي'}
-                          </span>
-                          {work.year_info && (
-                            <span className="text-ink-muted tabular-nums">{work.year_info}</span>
-                          )}
-                        </div>
-                        <div className="flex items-start gap-2">
-                          <BookOpen className="w-4 h-4 text-accent/70 shrink-0 mt-1" />
-                          <h3 className="text-sm sm:text-base font-bold text-ink leading-snug line-clamp-2 group-hover:text-accent transition-colors">
-                            {work.title}
-                          </h3>
-                        </div>
-                        {work.short_description && (
-                          <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">
-                            {work.short_description}
-                          </p>
-                        )}
-                      </div>
-                      <div className="pt-2.5 hairline-t flex items-center justify-between text-[11px] text-ink-muted">
-                        <span className="truncate font-medium text-ink-secondary">
-                          {owner?.name || (work.owner_type === 'poet' ? 'شاعر' : 'شخصية ثقافية')}
-                        </span>
-                        <ArrowLeft className="w-3.5 h-3.5 text-accent shrink-0" />
-                      </div>
-                    </Link>
-                  );
-                })}
-              </HorizontalEditorialRail>
-            ) : (
-              <EmptyRailNotice
-                message="لا توجد دواوين أو مؤلفات منشورة في هذا القسم حالياً."
-                to="/poets"
-                actionLabel="تصفّح ملفات الشعراء"
-              />
-            )}
-          </section>
-
-          {/* 8b. الحوارات والملفات والتحقيقات الثقافية */}
+          {/* 8. الحوارات والملفات والتحقيقات الثقافية */}
           {editorialWorks.length > 0 && (
             <section className="home-section-cv space-y-4" aria-label="الحوارات والملفات الثقافية">
               <EditorialSectionHeader

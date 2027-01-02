@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ChevronLeft, ChevronRight, Loader2, ScrollText, Search } from 'lucide-react';
-import { fetchArticles, peekArticles } from '../services/contentService';
+import { fetchPopularPoems, peekArticles } from '../services/contentService';
 import { fetchPublicPoets } from '../services/poetsService';
 import { applyPageSeo, buildCollectionSchema } from '../lib/seo';
 import { isPopularPoem, parsePoemLines, resolvePoemPoetName } from '../lib/poetryConfig';
@@ -42,7 +42,7 @@ export function IraqiPoetryPage() {
       ),
     });
 
-    fetchArticles({ kind: 'poem', excludeUserSubmitted: true })
+    fetchPopularPoems({ limit: 200 })
       .then((data) => setAllPoems(data))
       .catch(() => {})
       .finally(() => setLoading(false));

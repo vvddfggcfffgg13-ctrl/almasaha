@@ -87,6 +87,7 @@ export interface Author {
   social_links?: Record<string, string>;
   followers_count?: number;
   articles_count?: number;
+  created_at?: string;
 }
 
 export interface Tag {
@@ -158,6 +159,7 @@ export interface Article {
   updated_at?: string;
   author?: Author | null;
   category?: Category | null;
+  poet?: { id: string; slug: string; full_name: string } | null;
   tags?: Tag[];
   blocks?: ArticleBlock[];
 }

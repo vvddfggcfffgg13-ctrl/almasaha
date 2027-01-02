@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { BookOpen, Feather, FolderOpen, Search, UserRound } from 'lucide-react';
+import { Feather, FolderOpen, Search, UserRound } from 'lucide-react';
 import {
   fetchCategories,
   peekCategories,
@@ -8,7 +8,6 @@ import {
   searchAll,
   type SearchResults,
 } from '../services/contentService';
-import { getWorkTypeLabel, type WorkType } from '../lib/encyclopediaConfig';
 import { formatArabicDate, formatDuration } from '../lib/utils';
 import { applyPageSeo } from '../lib/seo';
 import type { Category } from '../types/database';
@@ -33,7 +32,6 @@ type SearchFilterTab =
   | 'members'
   | 'articles'
   | 'poems'
-  | 'works'
   | 'categories'
   | 'videos';
 
@@ -68,7 +66,7 @@ export function SearchPage() {
   useEffect(() => {
     applyPageSeo({
       title: 'البحث الشامل | المساحة',
-      description: 'ابحث في المقالات والقصائد والشعراء والشخصيات والدواوين والأعمال الأدبية والكتّاب والأقسام والمرئيات.',
+      description: 'ابحث في المقالات والقصائد والشعراء والشخصيات والكتّاب والمستخدمين والأقسام والمرئيات.',
       path: '/search',
       robots: 'noindex, follow',
     });
@@ -130,7 +128,6 @@ export function SearchPage() {
     results.poems.length +
     results.poets.length +
     results.figures.length +
-    results.works.length +
     results.authors.length +
     results.members.length +
     results.categories.length +
@@ -202,7 +199,6 @@ export function SearchPage() {
           { id: 'members', label: hasSearched ? `مستخدمون وقرّاء (${results.members.length})` : 'مستخدمون وقرّاء' },
           { id: 'articles', label: hasSearched ? `مقالات (${results.articles.length})` : 'مقالات' },
           { id: 'poems', label: hasSearched ? `قصائد (${results.poems.length})` : 'قصائد' },
-          { id: 'works', label: hasSearched ? `دواوين وأعمال (${results.works.length})` : 'دواوين وأعمال' },
           { id: 'categories', label: hasSearched ? `أقسام (${results.categories.length})` : 'أقسام' },
           { id: 'videos', label: hasSearched ? `مرئيات (${results.videos.length})` : 'مرئيات' },
         ] as const).map((tab) => (
@@ -412,53 +408,6 @@ export function SearchPage() {
                         </h3>
                       </div>
                       <span className="text-xs font-medium text-accent shrink-0">قراءة ←</span>
-                    </Link>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Diwans & Literary Works — distinct from poems */}
-          {(typeFilter === 'all' || typeFilter === 'works') && results.works.length > 0 && (
-            <section className="space-y-4">
-              <h2 className="font-display text-2xl font-bold text-ink flex items-center gap-2">
-                <BookOpen className="w-5 h-5 text-accent" />
-                <span>الدواوين والأعمال الأدبية</span>
-              </h2>
-              <div className="divide-y divide-[var(--border-hairline)]">
-                {results.works.map((work) => {
-                  const targetHref = work.owner_slug
-                    ? work.owner_type === 'poet'
-                      ? `/poet/${work.owner_slug}`
-                      : `/figure/${work.owner_slug}`
-                    : work.owner_type === 'poet'
-                      ? '/poets'
-                      : '/figures';
-                  return (
-                    <Link
-                      key={work.id}
-                      to={targetHref}
-                      className="py-4 group flex items-baseline justify-between gap-4 hover:bg-surface-subtle/30 px-2 -mx-2 rounded-lg transition-colors"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <p className="text-xs text-ink-muted">
-                          <span className="text-accent font-semibold">
-                            {getWorkTypeLabel(work.work_type as WorkType)}
-                          </span>
-                          {work.owner_name ? ` · ${work.owner_name}` : ''}
-                          {work.year_info ? ` · ${work.year_info}` : ''}
-                        </p>
-                        <h3 className="font-bold text-lg text-ink group-hover:text-accent transition-colors">
-                          {work.title}
-                        </h3>
-                        {work.short_description && (
-                          <p className="text-xs text-ink-secondary line-clamp-1">{work.short_description}</p>
-                        )}
-                      </div>
-                      <span className="text-xs font-medium text-ink-muted group-hover:text-accent shrink-0">
-                        {work.owner_type === 'poet' ? 'ملف الشاعر ←' : 'ملف الشخصية ←'}
-                      </span>
                     </Link>
                   );
                 })}

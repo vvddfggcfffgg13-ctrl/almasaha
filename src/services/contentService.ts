@@ -16,6 +16,7 @@ import {
   normalizeHomepageMediaSettings,
 } from '../lib/homepageMediaSettings';
 import { hydratePodcastEpisode } from '../lib/podcastMeta';
+import { isIraqiPopularPoem } from '../lib/poetryConfig';
 import type {
   Article,
   ArticleBlock,
@@ -403,7 +404,10 @@ export async function fetchCategoryArticleCounts(options?: {
 export async function hydrateArticles(rawRows: Article[]): Promise<Article[]> {
   if (!isSupabaseConfigured || !supabase || rawRows.length === 0) return rawRows;
   const needsHydration = rawRows.some(
-    (r) => (r.author_id && !r.author) || (r.category_id && !r.category)
+    (r) =>
+      (r.author_id && !r.author) ||
+      (r.category_id && !r.category) ||
+      (r.poet_id && !r.poet)
   );
   if (!needsHydration) return rawRows;
 
@@ -415,6 +419,8 @@ export async function hydrateArticles(rawRows: Article[]): Promise<Article[]> {
   const catMap = new Map<string, Category>();
   const cachedCats = peekCategories(true) ?? peekCategories(false) ?? [];
   for (const c of cachedCats) catMap.set(c.id, c);
+
+  const poetMap = new Map<string, { id: string; slug: string; full_name: string }>();
 
   const missingAuthorIds = Array.from(
     new Set(
@@ -430,15 +436,25 @@ export async function hydrateArticles(rawRows: Article[]): Promise<Article[]> {
         .filter((id): id is string => Boolean(id) && !catMap.has(id as string))
     )
   );
+  const missingPoetIds = Array.from(
+    new Set(
+      rawRows
+        .map((r) => (r.poet ? null : r.poet_id))
+        .filter((id): id is string => Boolean(id) && !poetMap.has(id as string))
+    )
+  );
 
-  if (missingAuthorIds.length > 0 || missingCategoryIds.length > 0) {
-    const [authRes, catRes] = await Promise.allSettled([
+  if (missingAuthorIds.length > 0 || missingCategoryIds.length > 0 || missingPoetIds.length > 0) {
+    const [authRes, catRes, poetRes] = await Promise.allSettled([
       missingAuthorIds.length > 0
         ? supabase.from('authors').select('*').in('id', missingAuthorIds)
         : Promise.resolve({ data: [] as Author[] }),
       missingCategoryIds.length > 0
         ? supabase.from('categories').select('*').in('id', missingCategoryIds)
         : Promise.resolve({ data: [] as Category[] }),
+      missingPoetIds.length > 0
+        ? supabase.from('poets').select('id,slug,full_name').in('id', missingPoetIds)
+        : Promise.resolve({ data: [] as { id: string; slug: string; full_name: string }[] }),
     ]);
 
     if (authRes.status === 'fulfilled') {
@@ -447,17 +463,25 @@ export async function hydrateArticles(rawRows: Article[]): Promise<Article[]> {
     if (catRes.status === 'fulfilled') {
       for (const c of (catRes.value.data ?? []) as Category[]) catMap.set(c.id, c);
     }
+    if (poetRes.status === 'fulfilled' && !('error' in poetRes.value && poetRes.value.error)) {
+      for (const p of (poetRes.value.data ?? []) as { id: string; slug: string; full_name: string }[]) {
+        poetMap.set(p.id, p);
+      }
+    }
   }
 
   return rawRows.map((row) => ({
     ...row,
     author: row.author ?? (row.author_id ? authMap.get(row.author_id) ?? null : null),
     category: row.category ?? (row.category_id ? catMap.get(row.category_id) ?? null : null),
+    poet: row.poet ?? (row.poet_id ? poetMap.get(row.poet_id) ?? null : null),
   }));
 }
 
-const ARTICLE_SUMMARY_COLUMNS =
+const ARTICLE_SUMMARY_COLUMNS_BASE =
   'id,slug,title,subtitle,excerpt,cover_image_url,author_id,category_id,kind,poetry_type,status,is_featured,is_editors_pick,is_visible,reading_time_minutes,published_at,scheduled_at,views_count,created_at';
+
+const ARTICLE_SUMMARY_COLUMNS = `${ARTICLE_SUMMARY_COLUMNS_BASE},poet_id`;
 
 export async function fetchArticles(options?: FetchArticlesOptions): Promise<Article[]> {
   if (!isSupabaseConfigured || !supabase) return [];
@@ -526,15 +550,31 @@ export async function fetchArticles(options?: FetchArticlesOptions): Promise<Art
       };
 
       let { data, error } = await executeQuery(preferredColumns);
-      // Graceful fallback if migration 021 (is_user_submitted) has not been applied yet
+      // Graceful fallback if migration 021 (is_user_submitted) or poet_id has not been applied yet
       if (
         error &&
-        preferredColumns === summaryColsWithUserFlag &&
-        (error.code === '42703' || (error.message ?? '').toLowerCase().includes('is_user_submitted'))
+        preferredColumns !== '*' &&
+        (error.code === '42703' ||
+          (error.message ?? '').toLowerCase().includes('is_user_submitted') ||
+          (error.message ?? '').toLowerCase().includes('poet_id'))
       ) {
-        const retry = await executeQuery(ARTICLE_SUMMARY_COLUMNS);
+        const fallbackCols = preferredColumns.includes('is_user_submitted')
+          ? ARTICLE_SUMMARY_COLUMNS
+          : ARTICLE_SUMMARY_COLUMNS_BASE;
+        const retry = await executeQuery(fallbackCols);
         data = retry.data;
         error = retry.error;
+        if (
+          error &&
+          fallbackCols !== ARTICLE_SUMMARY_COLUMNS_BASE &&
+          (error.code === '42703' ||
+            (error.message ?? '').toLowerCase().includes('poet_id') ||
+            (error.message ?? '').toLowerCase().includes('is_user_submitted'))
+        ) {
+          const retryBase = await executeQuery(ARTICLE_SUMMARY_COLUMNS_BASE);
+          data = retryBase.data;
+          error = retryBase.error;
+        }
       }
       if (error) throw error;
       const articles = (data ?? []) as unknown as Article[];
@@ -551,6 +591,130 @@ export async function fetchArticles(options?: FetchArticlesOptions): Promise<Art
       return hydrateArticles(visible);
     },
     { maxAgeMs: LIST_TTL_MS, persist, forceRefresh: options?.forceRefresh }
+  );
+}
+
+/**
+ * استعلام مخصّص للشعر الشعبي العراقي والعربي حتى لا تطغى القصائد الفصيحة الحديثة
+ * على نتائج الصفحة الرئيسية أو قسم الشعر الشعبي.
+ */
+export async function fetchPopularPoems(options?: {
+  limit?: number;
+  forceRefresh?: boolean;
+}): Promise<Article[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const client = supabase;
+  const limit = options?.limit ?? 24;
+  const cacheKey = `pub:popular_poems:${limit}`;
+
+  return dedupeFetch(
+    cacheKey,
+    async () => {
+      const colsWithAll = `${ARTICLE_SUMMARY_COLUMNS},is_user_submitted`;
+      const runSelect = async (
+        columns: string,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        modify: (q: any) => any
+      ): Promise<Article[]> => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let query: any = client
+          .from('articles')
+          .select(columns)
+          .eq('status', 'published')
+          .eq('is_visible', true)
+          .eq('kind', 'poem')
+          .order('published_at', { ascending: false, nullsFirst: false });
+        query = modify(query);
+        const { data, error } = await query;
+        if (error) {
+          if (
+            columns !== ARTICLE_SUMMARY_COLUMNS_BASE &&
+            (error.code === '42703' ||
+              (error.message ?? '').toLowerCase().includes('is_user_submitted') ||
+              (error.message ?? '').toLowerCase().includes('poet_id'))
+          ) {
+            return runSelect(ARTICLE_SUMMARY_COLUMNS_BASE, modify);
+          }
+          throw error;
+        }
+        return (data ?? []) as unknown as Article[];
+      };
+
+      const categories = await fetchCategories(true).catch(() => [] as Category[]);
+      const popularCatIds = categories
+        .filter((c) => {
+          const slug = (c.slug ?? '').toLowerCase();
+          const name = (c.name_ar ?? '').trim();
+          return (
+            slug === 'iraqi-popular-poetry' ||
+            slug.includes('iraqi-popular') ||
+            slug.includes('popular-poetry') ||
+            name.includes('شعبي') ||
+            name.includes('الشعبي') ||
+            name.includes('عامي')
+          );
+        })
+        .map((c) => c.id);
+
+      const tasks: Promise<Article[]>[] = [];
+      if (popularCatIds.length > 0) {
+        tasks.push(
+          runSelect(colsWithAll, (q) => q.in('category_id', popularCatIds).limit(Math.max(limit, 40)))
+        );
+      }
+
+      // Direct poetry_type keyword scan for older/mis-categorized popular poems
+      tasks.push(
+        runSelect(colsWithAll, (q) =>
+          q
+            .or(
+              'poetry_type.ilike.%شعبي%,poetry_type.ilike.%عامي%,poetry_type.ilike.%ابوذي%,poetry_type.ilike.%أبوذي%,poetry_type.ilike.%دارمي%,poetry_type.ilike.%زهيري%,poetry_type.ilike.%موال%,poetry_type.ilike.%عتاب%,poetry_type.ilike.%نصاوي%,poetry_type.ilike.%زجل%'
+            )
+            .limit(Math.max(limit, 40))
+        )
+      );
+
+      // Broader safety scan so tag/subtitle-based popular poems are also found
+      tasks.push(runSelect(colsWithAll, (q) => q.limit(200)));
+
+      const settled = await Promise.allSettled(tasks);
+      const merged = new Map<string, Article>();
+      let anySucceeded = false;
+      let firstError: unknown = null;
+
+      for (const res of settled) {
+        if (res.status === 'fulfilled') {
+          anySucceeded = true;
+          for (const row of res.value) {
+            if (!merged.has(row.id)) merged.set(row.id, row);
+          }
+        } else if (!firstError) {
+          firstError = res.reason;
+        }
+      }
+
+      if (!anySucceeded && firstError) throw firstError;
+
+      const hydrated = await hydrateArticles(Array.from(merged.values()));
+      const now = Date.now();
+      const filtered = hydrated.filter((a) => {
+        if (a.is_user_submitted) return false;
+        if (a.scheduled_at) {
+          const t = new Date(a.scheduled_at).getTime();
+          if (!Number.isNaN(t) && t > now) return false;
+        }
+        return isIraqiPopularPoem(a);
+      });
+
+      filtered.sort((a, b) => {
+        const ta = a.published_at ? new Date(a.published_at).getTime() : 0;
+        const tb = b.published_at ? new Date(b.published_at).getTime() : 0;
+        return tb - ta;
+      });
+
+      return filtered.slice(0, limit);
+    },
+    { maxAgeMs: LIST_TTL_MS, persist: false, forceRefresh: options?.forceRefresh }
   );
 }
 
@@ -667,11 +831,25 @@ export async function fetchAuthors(options?: FetchAuthorsOptions): Promise<Autho
       const authors = (data ?? []) as Author[];
       if (authors.length === 0) return [];
 
-      if (options?.includeCounts === false) {
+      const sortWriters = (list: Author[]) => {
         if (options?.editorialBoardOnly) {
-          authors.sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
+          list.sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
+        } else {
+          list.sort((a, b) => {
+            if (Boolean(a.is_featured) !== Boolean(b.is_featured)) {
+              return a.is_featured ? -1 : 1;
+            }
+            const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+            const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+            if (tb !== ta) return tb - ta;
+            return a.display_name.localeCompare(b.display_name, 'ar');
+          });
         }
-        return authors;
+        return list;
+      };
+
+      if (options?.includeCounts === false) {
+        return sortWriters(authors);
       }
 
       const ids = authors.map((a) => a.id);
@@ -702,11 +880,7 @@ export async function fetchAuthors(options?: FetchAuthorsOptions): Promise<Autho
         articles_count: articleCounts.get(author.id) ?? 0,
       }));
 
-      if (options?.editorialBoardOnly) {
-        enriched.sort((a, b) => getEditorialOrder(a) - getEditorialOrder(b));
-      }
-
-      return enriched;
+      return sortWriters(enriched);
     },
     { maxAgeMs: CATALOG_TTL_MS, persist: true, forceRefresh: options?.forceRefresh }
   );

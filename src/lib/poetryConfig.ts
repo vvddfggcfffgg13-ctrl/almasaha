@@ -233,17 +233,30 @@ export const IRAQI_POETRY_CATEGORY_SLUG = 'iraqi-popular-poetry';
 
 const NORMALIZED_IRAQI_KEYWORDS = [
   'الشعر الشعبي',
+  'شعر شعبي عربي',
   'شعبي عراقي',
   'شعر شعبي',
+  'قصيدة شعبية',
+  'قصائد شعبية',
   'شعبي',
+  'عامي',
+  'شعر عامي',
+  'لهجة عراقية',
   'أبوذية',
   'ابوذية',
   'الأبوذية',
   'الابوذية',
+  'أبوذيات',
+  'ابوذيات',
   'دارمي',
   'الدارمي',
+  'دارميات',
   'زهيري',
   'الزهيري',
+  'موال',
+  'الموال',
+  'هوسة',
+  'هوسات',
   'نصاوي',
   'النصاوي',
   'عتابة',
@@ -279,13 +292,21 @@ export function stripArabicDiacritics(text: string): string {
 export function isIraqiPopularPoem(article: {
   kind?: string | null;
   poetry_type?: string | null;
-  category?: { slug?: string | null } | null;
+  subtitle?: string | null;
+  category?: { slug?: string | null; name_ar?: string | null } | null;
   tags?: { name?: string | null; name_ar?: string | null; slug?: string | null }[] | null;
 }): boolean {
   if (article.kind !== 'poem') return false;
 
   const catSlug = (article.category?.slug ?? '').trim().toLowerCase();
-  if (catSlug === IRAQI_POETRY_CATEGORY_SLUG) return true;
+  if (catSlug === IRAQI_POETRY_CATEGORY_SLUG || catSlug.includes('iraqi-popular') || catSlug.includes('popular-poetry')) {
+    return true;
+  }
+
+  const catName = (article.category?.name_ar ?? '').trim();
+  if (catName && (catName.includes('شعبي') || catName.includes('الشعبي') || catName.includes('عامي'))) {
+    return true;
+  }
 
   const pType = (article.poetry_type ?? '').trim();
   if (pType && IRAQI_POETRY_TYPE_VALUES.has(pType)) return true;
@@ -297,11 +318,30 @@ export function isIraqiPopularPoem(article: {
     }
   }
 
+  const subtitle = (article.subtitle ?? '').trim();
+  if (subtitle) {
+    const lowerSub = subtitle.toLowerCase();
+    if (
+      lowerSub.includes('الشعر الشعبي') ||
+      lowerSub.includes('شعر شعبي') ||
+      lowerSub.includes('شعبي عراقي') ||
+      lowerSub.includes('أبوذية') ||
+      lowerSub.includes('ابوذية') ||
+      lowerSub.includes('دارمي') ||
+      lowerSub.includes('زهيري') ||
+      lowerSub.includes('موال')
+    ) {
+      return true;
+    }
+  }
+
   if (Array.isArray(article.tags)) {
     for (const tag of article.tags) {
       const slug = (tag.slug ?? '').trim().toLowerCase();
       const name = (tag.name ?? tag.name_ar ?? '').trim();
-      if (slug === IRAQI_POETRY_CATEGORY_SLUG || slug.includes('iraqi-popular')) return true;
+      if (slug === IRAQI_POETRY_CATEGORY_SLUG || slug.includes('iraqi-popular') || slug.includes('popular-poetry')) {
+        return true;
+      }
       if (NORMALIZED_IRAQI_KEYWORDS.some((kw) => name.includes(kw))) return true;
     }
   }
@@ -597,9 +637,12 @@ export function formatPoemMetaSubtitle(meta: PoemMetadata): string {
 export function resolvePoemPoetName(article?: {
   poet_name?: string | null;
   subtitle?: string | null;
+  poet?: { full_name?: string | null } | null;
   author?: { display_name?: string | null } | null;
 } | null): string | undefined {
   if (!article) return undefined;
+  const linkedPoet = (article.poet?.full_name ?? '').trim();
+  if (linkedPoet) return linkedPoet;
   const directColumn = (article.poet_name ?? '').trim();
   if (directColumn) return directColumn;
   const parsed = parsePoemMetaSubtitle(article.subtitle);

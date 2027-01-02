@@ -1,12 +1,36 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, BookOpen, Calendar, Loader2, MessageSquare, PenLine, UserRound } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  Calendar,
+  Loader2,
+  Lock,
+  MessageSquare,
+  Pencil,
+  PenLine,
+  Trash2,
+  UserRound,
+} from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { applyPageSeo } from '../lib/seo';
 import { formatArabicDate } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import { FollowProfileButton } from '../components/ui/FollowProfileButton';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
 import { EmptyState } from '../components/ui/EmptyState';
+import {
+  fetchVerificationBadges,
+  type VerificationBadgeType,
+} from '../services/platformService';
+import {
+  deleteMemberPersonalPost,
+  fetchMemberPersonalPosts,
+  MEMBER_POST_PRIVACY_LABELS,
+  MEMBER_POST_TYPE_LABELS,
+  type MemberPersonalPost,
+} from '../services/memberPostsService';
 
 interface PublicMember {
   id: string;
@@ -17,7 +41,7 @@ interface PublicMember {
   created_at?: string | null;
 }
 
-interface MemberPost {
+interface EditorialPost {
   id: string;
   slug: string;
   title: string;
@@ -40,8 +64,11 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-
 export function PublicMemberProfilePage() {
   const { identifier } = useParams<{ identifier: string }>();
   const { user } = useAuth();
+  const { toast } = useToast();
   const [member, setMember] = useState<PublicMember | null>(null);
-  const [posts, setPosts] = useState<MemberPost[]>([]);
+  const [badgeType, setBadgeType] = useState<VerificationBadgeType | null>(null);
+  const [personalPosts, setPersonalPosts] = useState<MemberPersonalPost[]>([]);
+  const [editorialPosts, setEditorialPosts] = useState<EditorialPost[]>([]);
   const [participations, setParticipations] = useState<MemberParticipation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -110,7 +137,8 @@ export function PublicMemberProfilePage() {
         image: found.avatar_url,
       });
 
-      const [postsRes, commentsRes] = await Promise.allSettled([
+      const [personalRes, postsRes, commentsRes, badgeRes] = await Promise.allSettled([
+        fetchMemberPersonalPosts(found.id, 60),
         supabase
           .from('articles')
           .select('id, slug, title, excerpt, kind, poetry_type, published_at')
@@ -118,7 +146,7 @@ export function PublicMemberProfilePage() {
           .eq('status', 'published')
           .eq('is_visible', true)
           .order('published_at', { ascending: false })
-          .limit(60),
+          .limit(40),
         supabase
           .from('comments')
           .select('id, body, created_at, article:articles(title, slug, status, is_visible)')
@@ -126,11 +154,19 @@ export function PublicMemberProfilePage() {
           .eq('is_hidden', false)
           .order('created_at', { ascending: false })
           .limit(30),
+        fetchVerificationBadges('profile', [found.id]),
       ]);
 
       if (active) {
+        if (personalRes.status === 'fulfilled' && personalRes.value.ok) {
+          setPersonalPosts(personalRes.value.posts);
+        }
         if (postsRes.status === 'fulfilled' && !postsRes.value.error && Array.isArray(postsRes.value.data)) {
-          setPosts(postsRes.value.data as MemberPost[]);
+          setEditorialPosts(postsRes.value.data as EditorialPost[]);
+        }
+        if (badgeRes.status === 'fulfilled' && badgeRes.value.ok && badgeRes.value.items[0]) {
+          const b = badgeRes.value.items[0].badge_type;
+          setBadgeType(b === 'none' ? null : b);
         }
         if (commentsRes.status === 'fulfilled' && !commentsRes.value.error && Array.isArray(commentsRes.value.data)) {
           const parsed: MemberParticipation[] = [];
@@ -138,7 +174,10 @@ export function PublicMemberProfilePage() {
             id: string;
             body: string;
             created_at: string;
-            article: { title?: string; slug?: string; status?: string; is_visible?: boolean } | Array<{ title?: string; slug?: string; status?: string; is_visible?: boolean }> | null;
+            article:
+              | { title?: string; slug?: string; status?: string; is_visible?: boolean }
+              | Array<{ title?: string; slug?: string; status?: string; is_visible?: boolean }>
+              | null;
           }>) {
             const art = Array.isArray(row.article) ? row.article[0] : row.article;
             if (art?.slug && art?.title && art.status === 'published' && art.is_visible !== false) {
@@ -162,6 +201,17 @@ export function PublicMemberProfilePage() {
       active = false;
     };
   }, [identifier]);
+
+  const handleDeletePersonalPost = async (postId: string) => {
+    if (!user?.id || !member || user.id !== member.id) return;
+    const res = await deleteMemberPersonalPost(postId, user.id);
+    if (!res.ok) {
+      toast(res.error || 'تعذّر حذف المنشور.', 'error');
+      return;
+    }
+    setPersonalPosts((prev) => prev.filter((p) => p.id !== postId));
+    toast('تم حذف المنشور.', 'success');
+  };
 
   if (loading) {
     return (
@@ -200,7 +250,7 @@ export function PublicMemberProfilePage() {
         </Link>
       </div>
 
-      {/* Member Header — clearly distinct from encyclopedic figures */}
+      {/* Member Header */}
       <header className="ios-card p-6 sm:p-8 flex flex-col sm:flex-row items-start gap-6">
         <div className="shrink-0">
           {member.avatar_url ? (
@@ -222,9 +272,12 @@ export function PublicMemberProfilePage() {
             عضو مسجّل في مجتمع المساحة
             {member.username ? <span className="mr-1.5 font-mono" dir="ltr">@{member.username}</span> : null}
           </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink leading-tight">
-            {member.full_name}
-          </h1>
+          <div className="flex items-center gap-1.5">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink leading-tight">
+              {member.full_name}
+            </h1>
+            {badgeType && <VerificationBadge type={badgeType} size="md" />}
+          </div>
           {member.bio && (
             <p className="text-sm sm:text-base text-ink-secondary leading-relaxed whitespace-pre-line">
               {member.bio}
@@ -252,7 +305,7 @@ export function PublicMemberProfilePage() {
                   className="ios-tap inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-accent text-white text-xs font-semibold hover:opacity-95"
                 >
                   <PenLine className="w-3.5 h-3.5" />
-                  <span>نشر كتابة جديدة</span>
+                  <span>نشر جديد</span>
                 </Link>
                 <Link
                   to="/profile"
@@ -266,20 +319,107 @@ export function PublicMemberProfilePage() {
         </div>
       </header>
 
-      {/* Member's Published Posts */}
+      {/* Member's Direct Personal Posts (strictly isolated in public.member_posts) */}
       <section className="space-y-4">
-        <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2">
-          <BookOpen className="w-5 h-5 text-accent" />
-          <span>المنشورات والكتابات ({posts.length})</span>
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2">
+            <PenLine className="w-5 h-5 text-accent" />
+            <span>المنشورات الشخصية ({personalPosts.length})</span>
+          </h2>
+          {isOwner && (
+            <Link to="/publish" className="text-xs font-semibold text-accent hover:underline">
+              + كتابة منشور
+            </Link>
+          )}
+        </div>
 
-        {posts.length === 0 ? (
+        {personalPosts.length === 0 ? (
           <div className="ios-card p-8 text-center text-sm text-ink-muted">
-            لا توجد منشورات عامة لهذا العضو حالياً.
+            لا توجد منشورات شخصية ظاهرّة حالياً.
           </div>
         ) : (
+          <div className="space-y-4">
+            {personalPosts.map((post) => (
+              <article key={post.id} className="ios-card p-5 sm:p-6 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="text-[11px] text-ink-muted flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-accent">
+                      {MEMBER_POST_TYPE_LABELS[post.post_type]}
+                    </span>
+                    <span>·</span>
+                    <span>{formatArabicDate(post.created_at)}</span>
+                    {post.privacy === 'followers' && (
+                      <>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1 text-ink-secondary">
+                          <Lock className="w-3 h-3" />
+                          {MEMBER_POST_PRIVACY_LABELS.followers}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  {isOwner && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Link
+                        to={`/publish?edit=${encodeURIComponent(post.id)}`}
+                        aria-label="تعديل"
+                        className="p-1.5 rounded-lg bg-surface-subtle hairline text-accent hover:opacity-85"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeletePersonalPost(post.id)}
+                        aria-label="حذف"
+                        className="p-1.5 rounded-lg bg-surface-subtle hairline text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {post.title && (
+                  <h3 className="font-display text-lg sm:text-xl font-bold text-ink leading-snug">
+                    {post.title}
+                  </h3>
+                )}
+
+                {post.image_url && (
+                  <img
+                    src={post.image_url}
+                    alt={post.title || 'صورة المنشور'}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="w-full max-h-96 object-cover rounded-xl hairline bg-surface-subtle"
+                  />
+                )}
+
+                <div
+                  lang={post.post_type === 'poem' ? 'ar-IQ' : 'ar'}
+                  className={
+                    post.post_type === 'poem'
+                      ? 'font-poetry text-base sm:text-lg text-ink leading-[2.05] whitespace-pre-line'
+                      : 'text-sm sm:text-base text-ink-secondary leading-[1.9] whitespace-pre-line'
+                  }
+                >
+                  {post.body}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Editorial Articles (only shown when member has officially approved magazine articles) */}
+      {editorialPosts.length > 0 && (
+        <section className="space-y-4">
+          <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2">
+            <BookOpen className="w-5 h-5 text-accent" />
+            <span>مواد منشورة في المجلة ({editorialPosts.length})</span>
+          </h2>
           <div className="divide-y divide-[var(--border-hairline)] rounded-2xl bg-surface hairline overflow-hidden">
-            {posts.map((post) => (
+            {editorialPosts.map((post) => (
               <Link
                 key={post.id}
                 to={`/article/${encodeURIComponent(post.slug)}`}
@@ -287,7 +427,7 @@ export function PublicMemberProfilePage() {
               >
                 <p className="text-[11px] text-ink-muted">
                   <span className="text-accent font-semibold">
-                    {post.kind === 'poem' ? post.poetry_type || 'قصيدة' : 'مشاركة أدبية'}
+                    {post.kind === 'poem' ? post.poetry_type || 'قصيدة' : 'مقال منشور'}
                   </span>
                   {post.published_at ? ` · ${formatArabicDate(post.published_at)}` : ''}
                 </p>
@@ -300,8 +440,8 @@ export function PublicMemberProfilePage() {
               </Link>
             ))}
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       {/* Member's Public Participations inside the Magazine */}
       <section className="space-y-4">
