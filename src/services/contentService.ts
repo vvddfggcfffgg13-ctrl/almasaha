@@ -13,7 +13,9 @@ import {
 } from '../lib/audioWorksConfig';
 import {
   DEFAULT_HOMEPAGE_MEDIA_SETTINGS,
+  DEFAULT_HOMEPAGE_VIDEOS_CONFIG,
   normalizeHomepageMediaSettings,
+  normalizeHomepageVideosConfig,
 } from '../lib/homepageMediaSettings';
 import { hydratePodcastEpisode } from '../lib/podcastMeta';
 import { isIraqiPopularPoem } from '../lib/poetryConfig';
@@ -27,6 +29,7 @@ import type {
   PodcastShow,
   SiteSettingsMap,
   VideoItem,
+  VideoSection,
 } from '../types/database';
 
 const SETTINGS_TTL_MS = 5 * 60_000;
@@ -143,14 +146,17 @@ function audioWorkSlugKey(slug: string): string {
   return `pub:audio_work:${slug}`;
 }
 
+const VIDEO_SECTIONS_KEY = 'pub:video_sections';
+
 function videosCacheKey(
-  categorySlug?: string,
-  options?: { limit?: number; offset?: number }
+  sectionOrCategorySlug?: string,
+  options?: { limit?: number; offset?: number; homepageOnly?: boolean }
 ): string {
   return `pub:videos:${JSON.stringify({
-    c: categorySlug ?? '',
+    c: sectionOrCategorySlug ?? '',
     l: options?.limit ?? 0,
     o: options?.offset ?? 0,
+    h: options?.homepageOnly ? 1 : 0,
   })}`;
 }
 
@@ -230,12 +236,16 @@ export function peekAudioWorkBySlug(slug: string): AudioWork | undefined {
   return peekCached<AudioWork>(audioWorkSlugKey(slug), false);
 }
 
+export function peekVideoSections(): VideoSection[] | undefined {
+  return peekCached<VideoSection[]>(VIDEO_SECTIONS_KEY, true);
+}
+
 export function peekVideos(
-  categorySlug?: string,
-  options?: { limit?: number; offset?: number }
+  sectionOrCategorySlug?: string,
+  options?: { limit?: number; offset?: number; homepageOnly?: boolean }
 ): VideoItem[] | undefined {
   return peekCached<VideoItem[]>(
-    videosCacheKey(categorySlug, options),
+    videosCacheKey(sectionOrCategorySlug, options),
     !(options?.offset && options.offset > 0)
   );
 }
@@ -293,6 +303,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsMap = {
       '## الأصالة والدقة\nنرحّب بالمواد الأصيلة المكتوبة بلغة عربية سليمة، مع الالتزام بالتوثيق الواضح عند الاستشهاد بدراسات أو مراجع أو اقتباسات.\n\n## المراجعة التحريرية\nتخضع المواد المقدّمة من الكتّاب المساهمين للمراجعة التحريرية قبل النشر لضمان الجودة والوضوح واتساق الهوية التحريرية.\n\n## الاحترام والتعددية\nتحترم المساحة تنوّع الرؤى الفكرية والجمالية وتنحاز للحوار الهادئ البعيد عن الشخصنة والإساءة.',
   },
   homepage_media: DEFAULT_HOMEPAGE_MEDIA_SETTINGS,
+  homepage_videos_config: DEFAULT_HOMEPAGE_VIDEOS_CONFIG,
 };
 
 function getEditorialOrder(author: Author): number {
@@ -326,6 +337,7 @@ export async function fetchSiteSettings(options?: {
         seo: { ...DEFAULT_SITE_SETTINGS.seo, ...(map.seo as object) },
         pages: { ...DEFAULT_SITE_SETTINGS.pages, ...(map.pages as object) },
         homepage_media: normalizeHomepageMediaSettings(map.homepage_media),
+        homepage_videos_config: normalizeHomepageVideosConfig(map.homepage_videos_config),
       };
     },
     { maxAgeMs: SETTINGS_TTL_MS, persist: true, forceRefresh: options?.forceRefresh }
@@ -1093,38 +1105,138 @@ export async function fetchAudioWorkBySlug(
   });
 }
 
+function isMissingVideoSchemaError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as { code?: unknown }).code ?? '');
+  const msg = String((err as { message?: unknown }).message ?? '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === '42P01' ||
+    code === 'PGRST204' ||
+    code === 'PGRST205' ||
+    code === 'PGRST200' ||
+    msg.includes('video_sections') ||
+    msg.includes('video_section_id') ||
+    msg.includes('show_on_homepage') ||
+    msg.includes('is_featured_home') ||
+    msg.includes('home_sort_order') ||
+    msg.includes('column videos.')
+  );
+}
+
+export async function fetchVideoSections(options?: {
+  forceRefresh?: boolean;
+}): Promise<VideoSection[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const client = supabase;
+  return dedupeFetch(
+    VIDEO_SECTIONS_KEY,
+    async () => {
+      const { data, error } = await client
+        .from('video_sections')
+        .select('*')
+        .eq('is_active', true)
+        .order('display_order', { ascending: true })
+        .order('created_at', { ascending: true });
+      if (error) {
+        if (isMissingVideoSchemaError(error)) return [];
+        throw error;
+      }
+      return (data ?? []) as VideoSection[];
+    },
+    { maxAgeMs: CATALOG_TTL_MS, persist: true, forceRefresh: options?.forceRefresh }
+  );
+}
+
 export async function fetchVideos(
-  categorySlug?: string,
-  options?: { limit?: number; offset?: number; forceRefresh?: boolean }
+  sectionOrCategorySlug?: string,
+  options?: { limit?: number; offset?: number; homepageOnly?: boolean; forceRefresh?: boolean }
 ): Promise<VideoItem[]> {
   if (!isSupabaseConfigured || !supabase) return [];
   const client = supabase;
   const persist = !(options?.offset && options.offset > 0);
   return dedupeFetch(
-    videosCacheKey(categorySlug, options),
+    videosCacheKey(sectionOrCategorySlug, options),
     async () => {
-      let q = client
-        .from('videos')
-        .select('*, category:categories(*)')
-        .eq('is_published', true)
-        .order('published_at', { ascending: false });
+      const runEnhancedQuery = async (): Promise<VideoItem[]> => {
+        let q = client
+          .from('videos')
+          .select('*, video_section:video_sections(*), category:categories(*)')
+          .eq('is_published', true)
+          .eq('status', 'published');
 
-      if (categorySlug) {
-        const categories = await fetchCategories(true);
-        const cat = categories.find((c) => c.slug === categorySlug);
-        if (!cat) return [];
-        q = q.eq('category_id', cat.id);
+        if (options?.homepageOnly) {
+          q = q
+            .neq('show_on_homepage', false)
+            .order('is_featured_home', { ascending: false })
+            .order('home_sort_order', { ascending: true })
+            .order('published_at', { ascending: false });
+        } else {
+          q = q.order('published_at', { ascending: false });
+        }
+
+        if (sectionOrCategorySlug) {
+          const sections = await fetchVideoSections();
+          const sec = sections.find((s) => s.slug === sectionOrCategorySlug);
+          if (sec) {
+            q = q.eq('video_section_id', sec.id);
+          } else {
+            const categories = await fetchCategories(true);
+            const cat = categories.find((c) => c.slug === sectionOrCategorySlug);
+            if (!cat) return [];
+            q = q.eq('category_id', cat.id);
+          }
+        }
+
+        if (typeof options?.offset === 'number' && options.offset >= 0 && options?.limit) {
+          q = q.range(options.offset, options.offset + options.limit - 1);
+        } else if (options?.limit) {
+          q = q.limit(options.limit);
+        }
+
+        const { data, error } = await q;
+        if (error) throw error;
+        return (data ?? []) as VideoItem[];
+      };
+
+      const runLegacyQuery = async (): Promise<VideoItem[]> => {
+        let q = client
+          .from('videos')
+          .select('*, category:categories(*)')
+          .eq('is_published', true)
+          .order('published_at', { ascending: false });
+
+        if (sectionOrCategorySlug) {
+          const categories = await fetchCategories(true);
+          const cat = categories.find((c) => c.slug === sectionOrCategorySlug);
+          if (!cat) return [];
+          q = q.eq('category_id', cat.id);
+        }
+
+        if (typeof options?.offset === 'number' && options.offset >= 0 && options?.limit) {
+          q = q.range(options.offset, options.offset + options.limit - 1);
+        } else if (options?.limit) {
+          q = q.limit(options.limit);
+        }
+
+        const { data, error } = await q;
+        if (error) throw error;
+        return (data ?? []) as VideoItem[];
+      };
+
+      try {
+        const rows = await runEnhancedQuery();
+        // Deduplicate defensively by id
+        const seen = new Set<string>();
+        return rows.filter((r) => {
+          if (seen.has(r.id)) return false;
+          seen.add(r.id);
+          return r.is_published && (!r.status || r.status === 'published');
+        });
+      } catch (err) {
+        if (!isMissingVideoSchemaError(err)) throw err;
+        return runLegacyQuery();
       }
-
-      if (typeof options?.offset === 'number' && options.offset >= 0 && options?.limit) {
-        q = q.range(options.offset, options.offset + options.limit - 1);
-      } else if (options?.limit) {
-        q = q.limit(options.limit);
-      }
-
-      const { data, error } = await q;
-      if (error) throw error;
-      return (data ?? []) as VideoItem[];
     },
     { maxAgeMs: LIST_TTL_MS, persist, forceRefresh: options?.forceRefresh }
   );
@@ -1138,16 +1250,30 @@ export async function fetchVideoBySlug(
   const client = supabase;
 
   const loader = async (): Promise<VideoItem | null> => {
-    let q = client
-      .from('videos')
-      .select('*, category:categories(*)')
-      .eq('slug', slug);
-    if (!options?.allowUnpublished) {
-      q = q.eq('is_published', true);
+    try {
+      let q = client
+        .from('videos')
+        .select('*, video_section:video_sections(*), category:categories(*)')
+        .eq('slug', slug);
+      if (!options?.allowUnpublished) {
+        q = q.eq('is_published', true).eq('status', 'published');
+      }
+      const { data, error } = await q.maybeSingle();
+      if (error) throw error;
+      return (data as VideoItem) ?? null;
+    } catch (err) {
+      if (!isMissingVideoSchemaError(err)) throw err;
+      let q = client
+        .from('videos')
+        .select('*, category:categories(*)')
+        .eq('slug', slug);
+      if (!options?.allowUnpublished) {
+        q = q.eq('is_published', true);
+      }
+      const { data, error } = await q.maybeSingle();
+      if (error) throw error;
+      return (data as VideoItem) ?? null;
     }
-    const { data, error } = await q.maybeSingle();
-    if (error) throw error;
-    return (data as VideoItem) ?? null;
   };
 
   if (options?.allowUnpublished) {

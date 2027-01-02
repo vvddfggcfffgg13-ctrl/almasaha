@@ -50,7 +50,10 @@ import type {
   SubmissionEmailLog,
   SubmissionEmailStatus,
   SubmissionStatus,
+  HomepageVideosConfig,
   VideoItem,
+  VideoSection,
+  VideoStatus,
   VolunteerRoleStatus,
 } from '../types/database';
 
@@ -2628,27 +2631,210 @@ export async function deleteAudioWork(id: string, actorId: string): Promise<void
 
 /* ========================= إدارة المرئيات والفيديو ========================= */
 
+function isMissingVideoColumnOrTable(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as { code?: unknown }).code ?? '');
+  const msg = String((err as { message?: unknown }).message ?? '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === '42P01' ||
+    code === 'PGRST204' ||
+    code === 'PGRST205' ||
+    code === 'PGRST200' ||
+    msg.includes('video_sections') ||
+    msg.includes('video_section_id') ||
+    msg.includes('title_en') ||
+    msg.includes('show_on_homepage') ||
+    msg.includes('is_featured_home') ||
+    msg.includes('home_sort_order') ||
+    msg.includes('seo_title_ar')
+  );
+}
+
+export interface SaveVideoSectionInput {
+  id?: string;
+  name_ar: string;
+  name_en?: string;
+  slug?: string;
+  description?: string;
+  display_order?: number;
+  is_active?: boolean;
+}
+
+export async function fetchVideoSectionsAdmin(): Promise<{
+  items: VideoSection[];
+  schemaReady: boolean;
+}> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('video_sections')
+    .select('*')
+    .order('display_order', { ascending: true })
+    .order('created_at', { ascending: true });
+  if (error) {
+    if (isMissingVideoColumnOrTable(error)) {
+      return { items: [], schemaReady: false };
+    }
+    throw error;
+  }
+  return { items: (data ?? []) as VideoSection[], schemaReady: true };
+}
+
+export async function saveVideoSection(
+  input: SaveVideoSectionInput,
+  actorId: string
+): Promise<VideoSection> {
+  const client = requireSupabase();
+  const cleanName = input.name_ar.trim();
+  if (!cleanName) throw new Error('اسم قسم المرئيات مطلوب.');
+  const baseSlug =
+    slugify(input.slug?.trim() || input.name_en?.trim() || cleanName) ||
+    `section-${Date.now().toString(36)}`;
+
+  const payload = {
+    name_ar: cleanName,
+    name_en: (input.name_en ?? '').trim(),
+    slug: baseSlug,
+    description: (input.description ?? '').trim(),
+    display_order: Math.max(0, Math.round(Number(input.display_order) || 0)),
+    is_active: input.is_active !== false,
+    updated_at: new Date().toISOString(),
+  };
+
+  let row: VideoSection;
+  if (input.id) {
+    const { data, error } = await client
+      .from('video_sections')
+      .update(payload)
+      .eq('id', input.id)
+      .select('*')
+      .single();
+    if (error) {
+      if (isMissingVideoColumnOrTable(error)) {
+        throw new Error('يرجى تشغيل ترحيل قاعدة البيانات (025_videos_sections_homepage_seo.sql) أولاً لتفعيل أقسام المرئيات المستقلة.');
+      }
+      throw error;
+    }
+    row = data as VideoSection;
+  } else {
+    const { data, error } = await client
+      .from('video_sections')
+      .insert(payload)
+      .select('*')
+      .single();
+    if (error) {
+      if (isMissingVideoColumnOrTable(error)) {
+        throw new Error('يرجى تشغيل ترحيل قاعدة البيانات (025_videos_sections_homepage_seo.sql) أولاً لتفعيل أقسام المرئيات المستقلة.');
+      }
+      if (error.code === '23505') {
+        const { data: retryData, error: retryErr } = await client
+          .from('video_sections')
+          .insert({ ...payload, slug: `${baseSlug}-${Date.now().toString(36).slice(-4)}` })
+          .select('*')
+          .single();
+        if (retryErr) throw retryErr;
+        row = retryData as VideoSection;
+      } else {
+        throw error;
+      }
+    } else {
+      row = data as VideoSection;
+    }
+  }
+
+  await logAuditAction(actorId, 'save_video_section', 'video_sections', row.id, {
+    name_ar: row.name_ar,
+    slug: row.slug,
+  });
+  invalidatePublicContentCache();
+  invalidateAdminCache();
+  return row;
+}
+
+export async function deleteVideoSection(id: string, actorId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.from('video_sections').delete().eq('id', id);
+  if (error) throw error;
+  await logAuditAction(actorId, 'delete_video_section', 'video_sections', id);
+  invalidatePublicContentCache();
+  invalidateAdminCache();
+}
+
+export async function saveHomepageVideosConfig(
+  config: HomepageVideosConfig,
+  actorId: string
+): Promise<HomepageVideosConfig> {
+  const client = requireSupabase();
+  const normalized: HomepageVideosConfig = {
+    enabled: Boolean(config.enabled),
+    limit: Math.max(1, Math.min(24, Math.round(Number(config.limit) || 8))),
+  };
+  const { error } = await client
+    .from('site_settings')
+    .upsert(
+      {
+        key: 'homepage_videos_config',
+        value: normalized,
+        updated_by: actorId,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'key' }
+    );
+  if (error) throw error;
+  await logAuditAction(actorId, 'update_homepage_videos_config', 'site_settings', 'homepage_videos_config', {
+    enabled: normalized.enabled,
+    limit: normalized.limit,
+  });
+  invalidatePublicContentCache();
+  invalidateAdminCache();
+  return normalized;
+}
+
 export interface SaveVideoInput {
   id?: string;
   title: string;
+  title_en?: string;
   slug?: string;
   description?: string;
   cover_image_url?: string | null;
+  home_cover_url?: string | null;
   video_url: string;
   embed_provider: 'storage' | 'youtube' | 'vimeo' | 'direct';
   category_id?: string | null;
+  video_section_id?: string | null;
+  production_year?: number | null;
   duration_seconds?: number;
   published_at?: string;
+  status?: VideoStatus;
   is_published: boolean;
+  show_on_homepage?: boolean;
+  is_featured_home?: boolean;
+  home_sort_order?: number;
+  seo_title_ar?: string;
+  seo_title_en?: string;
+  seo_description?: string;
+  seo_keywords?: string;
+  cover_alt?: string;
+  cover_caption?: string;
+  source_name?: string;
+  source_url?: string;
 }
 
 export async function fetchAdminVideos(): Promise<VideoItem[]> {
   const client = requireSupabase();
   const { data, error } = await client
     .from('videos')
-    .select('*, category:categories(*)')
+    .select('*, video_section:video_sections(*), category:categories(*)')
     .order('published_at', { ascending: false });
-  if (error) throw error;
+  if (error) {
+    if (!isMissingVideoColumnOrTable(error)) throw error;
+    const legacy = await client
+      .from('videos')
+      .select('*, category:categories(*)')
+      .order('published_at', { ascending: false });
+    if (legacy.error) throw legacy.error;
+    return (legacy.data ?? []) as VideoItem[];
+  }
   return (data ?? []) as VideoItem[];
 }
 
@@ -2656,11 +2842,26 @@ export async function saveVideo(input: SaveVideoInput, actorId: string): Promise
   const client = requireSupabase();
   const cleanTitle = input.title.trim();
   const cleanUrl = input.video_url.trim();
-  if (!cleanTitle) throw new Error('عنوان الفيديو مطلوب.');
+  if (!cleanTitle) throw new Error('عنوان الفيديو بالعربية مطلوب.');
   if (!cleanUrl) throw new Error('يرجى رفع ملف فيديو أو إدخال رابط فيديو / تضمين صالح.');
 
-  const baseSlug = slugify(input.slug?.trim() || cleanTitle);
-  const payload = {
+  const resolvedStatus: VideoStatus =
+    input.status ?? (input.is_published ? 'published' : 'draft');
+  const resolvedPublished = resolvedStatus === 'published';
+
+  const baseSlug =
+    slugify(input.slug?.trim() || input.title_en?.trim() || cleanTitle) ||
+    `video-${Date.now().toString(36)}`;
+
+  const parsedYear =
+    input.production_year && Number.isFinite(Number(input.production_year))
+      ? Math.round(Number(input.production_year))
+      : null;
+  if (parsedYear !== null && (parsedYear < 1900 || parsedYear > 2100)) {
+    throw new Error('سنة الإنتاج يجب أن تكون بين 1900 و 2100.');
+  }
+
+  const legacyPayload = {
     title: cleanTitle,
     slug: baseSlug,
     description: (input.description ?? '').trim(),
@@ -2670,51 +2871,141 @@ export async function saveVideo(input: SaveVideoInput, actorId: string): Promise
     category_id: input.category_id || null,
     duration_seconds: Math.max(0, Math.round(Number(input.duration_seconds) || 0)),
     published_at: input.published_at || new Date().toISOString(),
-    is_published: Boolean(input.is_published),
+    is_published: resolvedPublished,
+  };
+
+  const extendedPayload = {
+    ...legacyPayload,
+    title_en: (input.title_en ?? '').trim(),
+    video_section_id: input.video_section_id || null,
+    production_year: parsedYear,
+    status: resolvedStatus,
+    show_on_homepage: input.show_on_homepage !== false,
+    is_featured_home: Boolean(input.is_featured_home),
+    home_sort_order: Math.max(0, Math.round(Number(input.home_sort_order) || 0)),
+    home_cover_url: input.home_cover_url?.trim() || null,
+    seo_title_ar: (input.seo_title_ar ?? '').trim(),
+    seo_title_en: (input.seo_title_en ?? '').trim(),
+    seo_description: (input.seo_description ?? '').trim(),
+    seo_keywords: (input.seo_keywords ?? '').trim(),
+    cover_alt: (input.cover_alt ?? '').trim(),
+    cover_caption: (input.cover_caption ?? '').trim(),
+    source_name: (input.source_name ?? '').trim(),
+    source_url: (input.source_url ?? '').trim(),
+  };
+
+  const executeWrite = async (payloadToSave: Record<string, unknown>, withSectionJoin: boolean) => {
+    const selectClause = withSectionJoin
+      ? '*, video_section:video_sections(*), category:categories(*)'
+      : '*, category:categories(*)';
+    if (input.id) {
+      return client
+        .from('videos')
+        .update(payloadToSave)
+        .eq('id', input.id)
+        .select(selectClause)
+        .single();
+    }
+    const res = await client
+      .from('videos')
+      .insert(payloadToSave)
+      .select(selectClause)
+      .single();
+    if (res.error?.code === '23505') {
+      return client
+        .from('videos')
+        .insert({ ...payloadToSave, slug: `${baseSlug}-${Date.now().toString(36).slice(-4)}` })
+        .select(selectClause)
+        .single();
+    }
+    return res;
   };
 
   let row: VideoItem;
-  if (input.id) {
-    const { data, error } = await client
-      .from('videos')
-      .update(payload)
-      .eq('id', input.id)
-      .select('*, category:categories(*)')
-      .single();
-    if (error) throw error;
-    row = data as VideoItem;
-  } else {
-    const { data, error } = await client
-      .from('videos')
-      .insert(payload)
-      .select('*, category:categories(*)')
-      .single();
-    if (error) {
-      if (error.code === '23505') {
-        const retryPayload = { ...payload, slug: `${baseSlug}-${Date.now().toString(36).slice(-4)}` };
-        const { data: retryData, error: retryErr } = await client
-          .from('videos')
-          .insert(retryPayload)
-          .select('*, category:categories(*)')
-          .single();
-        if (retryErr) throw retryErr;
-        row = retryData as VideoItem;
-      } else {
-        throw error;
-      }
-    } else {
-      row = data as VideoItem;
+  const extendedRes = await executeWrite(extendedPayload, true);
+  if (extendedRes.error) {
+    if (!isMissingVideoColumnOrTable(extendedRes.error)) {
+      throw extendedRes.error;
     }
+    const legacyRes = await executeWrite(legacyPayload, false);
+    if (legacyRes.error) throw legacyRes.error;
+    row = legacyRes.data as unknown as VideoItem;
+  } else {
+    row = extendedRes.data as unknown as VideoItem;
   }
 
   await logAuditAction(actorId, 'save_video', 'videos', row.id, {
     title: row.title,
     embed_provider: row.embed_provider,
-    is_published: row.is_published,
+    status: resolvedStatus,
+    is_published: resolvedPublished,
   });
   invalidatePublicContentCache();
   invalidateAdminCache();
   return row;
+}
+
+export async function setVideoStatus(
+  id: string,
+  status: VideoStatus,
+  actorId: string
+): Promise<void> {
+  const client = requireSupabase();
+  const isPublished = status === 'published';
+  const { error } = await client
+    .from('videos')
+    .update({ status, is_published: isPublished })
+    .eq('id', id);
+  if (error) {
+    if (!isMissingVideoColumnOrTable(error)) throw error;
+    const legacy = await client
+      .from('videos')
+      .update({ is_published: isPublished })
+      .eq('id', id);
+    if (legacy.error) throw legacy.error;
+  }
+  invalidatePublicContentCache();
+  invalidateAdminCache();
+  await logAuditAction(actorId, 'update_video_status', 'videos', id, {
+    status,
+    is_published: isPublished,
+  });
+}
+
+export async function updateVideoHomepageControl(
+  id: string,
+  patch: {
+    show_on_homepage?: boolean;
+    is_featured_home?: boolean;
+    home_sort_order?: number;
+    home_cover_url?: string | null;
+  },
+  actorId: string
+): Promise<void> {
+  const client = requireSupabase();
+  const cleanPatch: Record<string, unknown> = {};
+  if (typeof patch.show_on_homepage === 'boolean') {
+    cleanPatch.show_on_homepage = patch.show_on_homepage;
+  }
+  if (typeof patch.is_featured_home === 'boolean') {
+    cleanPatch.is_featured_home = patch.is_featured_home;
+  }
+  if (typeof patch.home_sort_order === 'number' && Number.isFinite(patch.home_sort_order)) {
+    cleanPatch.home_sort_order = Math.max(0, Math.round(patch.home_sort_order));
+  }
+  if (patch.home_cover_url !== undefined) {
+    cleanPatch.home_cover_url = patch.home_cover_url?.trim() || null;
+  }
+  const { error } = await client.from('videos').update(cleanPatch).eq('id', id);
+  if (error) {
+    if (isMissingVideoColumnOrTable(error)) {
+      throw new Error('يرجى تشغيل ترحيل قاعدة البيانات (025_videos_sections_homepage_seo.sql) أولاً لتفعيل إعدادات الصفحة الرئيسية للمرئيات.');
+    }
+    throw error;
+  }
+  invalidatePublicContentCache();
+  invalidateAdminCache();
+  await logAuditAction(actorId, 'update_video_homepage_control', 'videos', id, cleanPatch);
 }
 
 export async function setVideoPublished(
@@ -2722,14 +3013,7 @@ export async function setVideoPublished(
   isPublished: boolean,
   actorId: string
 ): Promise<void> {
-  const client = requireSupabase();
-  const { error } = await client.from('videos').update({ is_published: isPublished }).eq('id', id);
-  if (error) throw error;
-  invalidatePublicContentCache();
-  invalidateAdminCache();
-  await logAuditAction(actorId, 'toggle_video', 'videos', id, {
-    is_published: isPublished,
-  });
+  await setVideoStatus(id, isPublished ? 'published' : 'draft', actorId);
 }
 
 export async function deleteVideo(id: string, actorId: string): Promise<void> {

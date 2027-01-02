@@ -56,7 +56,11 @@ import {
   type QuoteItem,
   type VerificationBadgeType,
 } from '../services/platformService';
-import { normalizeHomepageMediaSettings } from '../lib/homepageMediaSettings';
+import { AlmasahaVideoPlayer } from '../components/media/AlmasahaVideoPlayer';
+import {
+  normalizeHomepageMediaSettings,
+  normalizeHomepageVideosConfig,
+} from '../lib/homepageMediaSettings';
 import type { Article, Author, VideoItem } from '../types/database';
 import type { FigureRecord } from '../lib/figuresConfig';
 import type { PoetRecord } from '../lib/poetsConfig';
@@ -190,8 +194,9 @@ export function HomePage() {
   );
   const [popularPoems, setPopularPoems] = useState<Article[]>([]);
   const [videos, setVideos] = useState<VideoItem[]>(
-    () => peekVideos(undefined, { limit: MEDIA_INITIAL_LIMIT }) ?? []
+    () => peekVideos(undefined, { limit: 24, homepageOnly: true }) ?? []
   );
+  const [activeHomeVideoId, setActiveHomeVideoId] = useState<string | null>(null);
   const [authors, setAuthors] = useState<Author[]>(
     () => peekAuthors({ includeCounts: false }) ?? []
   );
@@ -205,7 +210,7 @@ export function HomePage() {
     return (
       peekArticles(initialArticlesQuery) !== undefined ||
       peekArticles(initialPoemsQuery) !== undefined ||
-      peekVideos(undefined, { limit: MEDIA_INITIAL_LIMIT }) !== undefined
+      peekVideos(undefined, { limit: 24, homepageOnly: true }) !== undefined
     );
   }, [initialArticlesQuery, initialPoemsQuery]);
 
@@ -275,7 +280,7 @@ export function HomePage() {
           setAuthors((prev) => (data.length > 0 || prev.length === 0 || forceRefresh ? data : prev));
           return data;
         }),
-        fetchVideos(undefined, { limit: MEDIA_INITIAL_LIMIT, forceRefresh }).then((data) => {
+        fetchVideos(undefined, { limit: 24, homepageOnly: true, forceRefresh }).then((data) => {
           if (!mountedRef.current || seq !== loadSeqRef.current) return data;
           setVideos((prev) => (data.length > 0 || prev.length === 0 || forceRefresh ? data : prev));
           return data;
@@ -400,11 +405,54 @@ export function HomePage() {
     [settings.homepage_media]
   );
 
-  // Strictly non-poem articles & studies
-  const nonPoemArticles = useMemo(
-    () => articles.filter((a) => a.kind !== 'poem'),
-    [articles]
+  const homeVideosConfig = useMemo(
+    () => normalizeHomepageVideosConfig(settings.homepage_videos_config),
+    [settings.homepage_videos_config]
   );
+
+  // Strictly published, visible, deduplicated, newest-first non-poem articles & studies
+  const nonPoemArticles = useMemo(() => {
+    const seen = new Set<string>();
+    return articles
+      .filter((a) => {
+        if (!a || a.kind === 'poem') return false;
+        if (a.status !== 'published' || a.is_visible === false) return false;
+        if (seen.has(a.id)) return false;
+        seen.add(a.id);
+        return true;
+      })
+      .sort((a, b) => {
+        const ta = a.published_at ? new Date(a.published_at).getTime() : 0;
+        const tb = b.published_at ? new Date(b.published_at).getTime() : 0;
+        return tb - ta;
+      });
+  }, [articles]);
+
+  // Homepage videos ordered by admin pin -> manual sort order -> newest published_at
+  const homepageVideos = useMemo(() => {
+    const seen = new Set<string>();
+    return videos
+      .filter((v) => {
+        if (!v || !v.is_published) return false;
+        if (v.status && v.status !== 'published') return false;
+        if (v.show_on_homepage === false) return false;
+        if (seen.has(v.id)) return false;
+        seen.add(v.id);
+        return true;
+      })
+      .sort((a, b) => {
+        const featA = a.is_featured_home ? 1 : 0;
+        const featB = b.is_featured_home ? 1 : 0;
+        if (featA !== featB) return featB - featA;
+        const ordA = a.home_sort_order ?? 0;
+        const ordB = b.home_sort_order ?? 0;
+        if (ordA !== ordB) return ordA - ordB;
+        const ta = a.published_at ? new Date(a.published_at).getTime() : 0;
+        const tb = b.published_at ? new Date(b.published_at).getTime() : 0;
+        return tb - ta;
+      })
+      .slice(0, homeVideosConfig.limit);
+  }, [videos, homeVideosConfig.limit]);
 
   const lead = useMemo(
     () =>
@@ -1218,72 +1266,107 @@ export function HomePage() {
             )}
           </section>
 
-          {/* 10. المحتوى الثقافي والمرئيات المنشورة */}
-          {sectionEnabled('videos') && homeConfig.showVideos && (
-            <section className="home-section-cv space-y-5" aria-label="المحتوى الثقافي والمرئيات المنشورة">
+          {/* 10. المرئيات (غلاف فقط عند التحميل، تشغيل فوري داخل البطاقة عند النقر دون تشغيل تلقائي) */}
+          {sectionEnabled('videos') && homeConfig.showVideos && homeVideosConfig.enabled && (
+            <section className="home-section-cv space-y-4" aria-label="المرئيات">
               <EditorialSectionHeader
                 kicker="المشاهدة الثقافية"
                 icon={<Film className="w-3.5 h-3.5" />}
-                title="المحتوى الثقافي والمرئيات المنشورة"
-                subtitle="الفيديوهات الثقافية والأمسيات واللقاءات المصورة والوسائط المنتقاة"
+                title="المرئيات"
+                subtitle="أفلام قصيرة وأمسيات ولقاءات ثقافية مصوّرة"
                 to={showButton('videos') ? '/videos' : undefined}
-                linkLabel={showButton('videos') ? 'عرض الكل' : undefined}
+                linkLabel={showButton('videos') ? 'عرض جميع المرئيات' : undefined}
               />
-              {videos.length > 0 || mediaPosts.length > 0 ? (
+              {homepageVideos.length > 0 || mediaPosts.length > 0 ? (
                 <div className="space-y-4">
-                  {videos.length > 0 && (
+                  {homepageVideos.length > 0 && (
                     <HorizontalEditorialRail ariaLabel="المرئيات المنشورة">
-                      {videos.slice(0, 12).map((vid) => (
-                        <Link
-                          key={vid.id}
-                          to={`/video/${vid.slug}`}
-                          className="ios-tap editorial-card-hover group ios-card snap-start shrink-0 w-[72vw] sm:w-[42vw] md:w-[31%] lg:w-[27.5%] overflow-hidden flex flex-col"
-                        >
-                          <div className="relative aspect-video bg-surface-subtle overflow-hidden">
-                            {vid.cover_image_url ? (
-                              <EditorialImage
-                                src={vid.cover_image_url}
-                                alt={vid.title}
-                                aspectClass="aspect-video"
-                                className="w-full h-full"
+                      {homepageVideos.map((vid) => {
+                        const isActiveInline = activeHomeVideoId === vid.id;
+                        const coverSrc = vid.home_cover_url || vid.cover_image_url;
+                        const sectionLabel =
+                          vid.video_section?.name_ar || vid.category?.name_ar || 'مرئيات';
+
+                        return (
+                          <article
+                            key={vid.id}
+                            className="editorial-card-hover ios-card snap-start shrink-0 w-[78vw] sm:w-[46vw] md:w-[32%] lg:w-[28.5%] overflow-hidden flex flex-col"
+                          >
+                            {isActiveInline ? (
+                              <AlmasahaVideoPlayer
+                                videoUrl={vid.video_url}
+                                title={vid.title}
+                                posterUrl={coverSrc}
+                                provider={vid.embed_provider}
+                                compact
+                                autoStartOnMount
+                                onClose={() => setActiveHomeVideoId(null)}
                               />
                             ) : (
-                              <div className="w-full h-full flex items-center justify-center">
-                                <Film className="w-7 h-7 text-ink-muted" />
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setActiveHomeVideoId(vid.id)}
+                                aria-label={`تشغيل فيديو ${vid.title}`}
+                                className="group relative aspect-video w-full bg-surface-subtle overflow-hidden block cursor-pointer text-center"
+                              >
+                                {coverSrc ? (
+                                  <EditorialImage
+                                    src={coverSrc}
+                                    alt={vid.cover_alt || vid.title}
+                                    aspectClass="aspect-video"
+                                    className="w-full h-full"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center">
+                                    <Film className="w-7 h-7 text-ink-muted" />
+                                  </div>
+                                )}
+                                <div className="absolute inset-0 bg-black/20 group-hover:bg-black/32 transition-colors flex items-center justify-center">
+                                  <span className="w-10 h-10 rounded-full bg-white/94 text-ink flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
+                                    <Play className="w-4 h-4 mr-0.5 fill-current" />
+                                  </span>
+                                </div>
+                                {vid.duration_seconds > 0 && (
+                                  <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono tabular-nums">
+                                    {formatDuration(vid.duration_seconds)}
+                                  </span>
+                                )}
+                              </button>
                             )}
-                            <div className="absolute inset-0 bg-black/20 group-hover:bg-black/30 transition-colors flex items-center justify-center">
-                              <span className="w-9 h-9 rounded-full bg-white/92 text-ink flex items-center justify-center shadow-md">
-                                <Play className="w-4 h-4 mr-0.5 fill-current" />
-                              </span>
-                            </div>
-                            {vid.duration_seconds > 0 && (
-                              <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono tabular-nums">
-                                {formatDuration(vid.duration_seconds)}
-                              </span>
-                            )}
-                          </div>
-                          <div className="p-3.5 flex-1 flex flex-col gap-1.5">
-                            {vid.category?.name_ar && (
-                              <p className="text-[11px] font-medium text-accent truncate">
-                                {vid.category.name_ar}
-                              </p>
-                            )}
-                            <h3 className="text-sm font-bold text-ink group-hover:text-accent transition-colors leading-snug line-clamp-2">
-                              {vid.title}
-                            </h3>
-                            <div className="mt-auto pt-2 hairline-t flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-                              <span className="truncate">{formatArabicDate(vid.published_at)}</span>
-                              {vid.views_count > 0 && (
-                                <span className="inline-flex items-center gap-1 tabular-nums shrink-0">
-                                  <Eye className="w-3 h-3" />
-                                  <span>{formatNumber(vid.views_count)}</span>
+
+                            <div className="p-3.5 flex-1 flex flex-col gap-1.5">
+                              <p className="text-[11px] text-ink-muted truncate flex items-center gap-1.5">
+                                <span className="font-semibold text-accent truncate">
+                                  {sectionLabel}
                                 </span>
-                              )}
+                                {vid.production_year && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono tabular-nums shrink-0">
+                                      {vid.production_year}
+                                    </span>
+                                  </>
+                                )}
+                              </p>
+                              <Link
+                                to={`/video/${vid.slug}`}
+                                className="text-sm font-bold text-ink hover:text-accent transition-colors leading-snug line-clamp-2"
+                              >
+                                {vid.title}
+                              </Link>
+                              <div className="mt-auto pt-2 hairline-t flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+                                <span className="truncate">{formatArabicDate(vid.published_at)}</span>
+                                <Link
+                                  to={`/video/${vid.slug}`}
+                                  className="text-accent font-medium hover:underline shrink-0"
+                                >
+                                  صفحة الفيديو
+                                </Link>
+                              </div>
                             </div>
-                          </div>
-                        </Link>
-                      ))}
+                          </article>
+                        );
+                      })}
                     </HorizontalEditorialRail>
                   )}
 
@@ -1299,6 +1382,7 @@ export function HomePage() {
                               src={mp.thumbnail_url || mp.media_url}
                               alt={mp.alt_text || mp.title}
                               loading="lazy"
+                              referrerPolicy="no-referrer"
                               className="w-full h-full object-cover"
                             />
                           </div>
@@ -1312,9 +1396,9 @@ export function HomePage() {
                 </div>
               ) : (
                 <EmptyRailNotice
-                  message="لا توجد مرئيات أو وسائط ثقافية منشورة حالياً."
+                  message="لا توجد مرئيات منشورة حالياً."
                   to="/videos"
-                  actionLabel="استعراض قسم المرئيات"
+                  actionLabel="عرض جميع المرئيات"
                 />
               )}
             </section>

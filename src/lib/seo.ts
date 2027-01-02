@@ -198,7 +198,7 @@ export interface PageSeoOptions {
   description?: string | null;
   keywords?: string[] | null;
   path?: string;
-  type?: 'website' | 'article' | 'profile';
+  type?: 'website' | 'article' | 'profile' | 'video.other';
   image?: string | null;
   robots?: string;
   noindex?: boolean;
@@ -594,11 +594,14 @@ export function buildPersonSchema(author: Author): Array<Record<string, unknown>
 
 export function buildVideoSchema(video: VideoItem): Array<Record<string, unknown>> {
   const url = buildCanonicalUrl(`/video/${video.slug}`);
+  const displayName = video.seo_title_ar?.trim() || video.title;
+  const description =
+    cleanMetaText(video.seo_description || video.description, 200) || displayName;
   const schema: Record<string, unknown> = {
     '@context': 'https://schema.org',
     '@type': 'VideoObject',
-    name: video.title,
-    description: cleanMetaText(video.description, 200) || video.title,
+    name: displayName,
+    description,
     inLanguage: 'ar',
     url,
     publisher: PUBLISHER_REF,
@@ -606,6 +609,15 @@ export function buildVideoSchema(video: VideoItem): Array<Record<string, unknown
       '@id': `${SITE_ORIGIN}/#website`,
     },
   };
+  if (video.title_en?.trim()) {
+    schema.alternateName = video.title_en.trim();
+  }
+  if (video.video_section?.name_ar?.trim()) {
+    schema.genre = video.video_section.name_ar.trim();
+  }
+  if (video.production_year && video.production_year >= 1900 && video.production_year <= 2100) {
+    schema.dateCreated = String(video.production_year);
+  }
   const thumbUrl = resolveAbsoluteImageUrl(video.cover_image_url);
   schema.thumbnailUrl = [thumbUrl || DEFAULT_OG_IMAGE];
   if (video.published_at) schema.uploadDate = video.published_at;
@@ -613,6 +625,13 @@ export function buildVideoSchema(video: VideoItem): Array<Record<string, unknown
     const mins = Math.floor(video.duration_seconds / 60);
     const secs = Math.floor(video.duration_seconds % 60);
     schema.duration = `PT${mins}M${secs}S`;
+  }
+  if (video.video_url) {
+    if (video.embed_provider === 'youtube' || video.embed_provider === 'vimeo') {
+      schema.embedUrl = video.video_url;
+    } else if (/^https?:\/\//i.test(video.video_url)) {
+      schema.contentUrl = video.video_url;
+    }
   }
   return [
     schema,

@@ -90,3 +90,27 @@ export function normalizeHomepageMediaSettings(
     sectionOrder: order,
   };
 }
+
+export interface HomepageVideosConfigLike {
+  enabled: boolean;
+  limit: number;
+}
+
+export const DEFAULT_HOMEPAGE_VIDEOS_CONFIG: HomepageVideosConfigLike = {
+  enabled: true,
+  limit: 8,
+};
+
+export function normalizeHomepageVideosConfig(raw: unknown): HomepageVideosConfigLike {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_HOMEPAGE_VIDEOS_CONFIG };
+  }
+  const obj = raw as Partial<Record<keyof HomepageVideosConfigLike, unknown>>;
+  const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : true;
+  const parsedLimit = Number(obj.limit);
+  const limit =
+    Number.isFinite(parsedLimit) && parsedLimit >= 1 && parsedLimit <= 24
+      ? Math.round(parsedLimit)
+      : DEFAULT_HOMEPAGE_VIDEOS_CONFIG.limit;
+  return { enabled, limit };
+}

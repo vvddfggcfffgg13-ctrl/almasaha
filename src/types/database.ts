@@ -227,20 +227,58 @@ export interface PodcastEpisode {
   show_source_link?: boolean;
 }
 
+export type VideoStatus = 'draft' | 'in_review' | 'published' | 'archived';
+
+export interface VideoSection {
+  id: string;
+  slug: string;
+  name_ar: string;
+  name_en?: string;
+  description?: string;
+  display_order: number;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface HomepageVideosConfig {
+  enabled: boolean;
+  limit: number;
+}
+
 export interface VideoItem {
   id: string;
   slug: string;
   title: string;
+  title_en?: string | null;
   description: string;
   cover_image_url: string | null;
+  home_cover_url?: string | null;
   video_url: string;
   embed_provider: 'storage' | 'youtube' | 'vimeo' | 'direct' | null;
   category_id: string | null;
+  video_section_id?: string | null;
+  production_year?: number | null;
   duration_seconds: number;
   published_at: string;
+  status?: VideoStatus;
   is_published: boolean;
+  show_on_homepage?: boolean;
+  is_featured_home?: boolean;
+  home_sort_order?: number;
+  seo_title_ar?: string | null;
+  seo_title_en?: string | null;
+  seo_description?: string | null;
+  seo_keywords?: string | null;
+  cover_alt?: string | null;
+  cover_caption?: string | null;
+  source_name?: string | null;
+  source_url?: string | null;
   views_count: number;
+  created_at?: string;
+  updated_at?: string;
   category?: Category | null;
+  video_section?: VideoSection | null;
 }
 
 export interface Submission {
@@ -416,5 +454,6 @@ export interface SiteSettingsMap {
     editorial_policy_content: string;
   };
   homepage_media?: HomepageMediaSettings;
+  homepage_videos_config?: HomepageVideosConfig;
 }
 

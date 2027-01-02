@@ -316,7 +316,7 @@ export function SiteNavigationDrawer({ open, onClose }: SiteNavigationDrawerProp
                   {showButton('videos') && (
                     <NavLink to="/videos" onClick={onClose} className={linkClass}>
                       <Video className="w-[18px] h-[18px] shrink-0" strokeWidth={1.85} />
-                      <span>الفيديوهات والمرئيات</span>
+                      <span>المرئيات</span>
                     </NavLink>
                   )}
                   {loaded && askAlmasahaEnabled && showButton('ask') && (
