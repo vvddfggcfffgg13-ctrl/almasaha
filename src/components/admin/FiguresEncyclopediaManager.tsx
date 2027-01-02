@@ -10,6 +10,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
   UserRound,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -52,6 +53,7 @@ import { BulkDeleteConfirmModal } from './BulkDeleteConfirmModal';
 import { BulkPublishModal } from './BulkPublishModal';
 import { DomainJobsPanel } from './DomainJobsPanel';
 import { EntityImagePicker } from './EntityImagePicker';
+import { JsonBulkImportModal } from './JsonBulkImportModal';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
 import { WorksManagerPanel } from './WorksManagerPanel';
 import {
@@ -89,6 +91,7 @@ export function FiguresEncyclopediaManager() {
   const [selectedFigureIds, setSelectedFigureIds] = useState<Set<string>>(new Set());
   const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [jsonImportOpen, setJsonImportOpen] = useState(false);
 
   // Auto-discover tab (Figures ONLY — poets hard-excluded)
   const [discScope, setDiscScope] = useState<FigureOriginScope>('iraqi');
@@ -529,6 +532,14 @@ export function FiguresEncyclopediaManager() {
         icon={<UserRound className="w-5 h-5" />}
         actions={
           <>
+            <AdminButton
+              variant="secondary"
+              size="sm"
+              icon={<Upload className="w-3.5 h-3.5" />}
+              onClick={() => setJsonImportOpen(true)}
+            >
+              استيراد من JSON
+            </AdminButton>
             <AdminButton
               variant="secondary"
               size="sm"
@@ -1480,6 +1491,14 @@ export function FiguresEncyclopediaManager() {
           await loadAll();
           return { succeeded, failed, errors };
         }}
+      />
+
+      <JsonBulkImportModal
+        kind="figures"
+        open={jsonImportOpen}
+        onClose={() => setJsonImportOpen(false)}
+        existingFigures={figures}
+        onImported={loadAll}
       />
     </div>
   );

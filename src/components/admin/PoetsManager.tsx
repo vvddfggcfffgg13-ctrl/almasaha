@@ -13,6 +13,7 @@ import {
   Search,
   ShieldAlert,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useToast } from '../../contexts/ToastContext';
@@ -63,6 +64,7 @@ import { evaluatePoetEligibility } from '../../lib/publishEligibility';
 import { BulkActionBar } from './BulkActionBar';
 import { BulkDeleteConfirmModal } from './BulkDeleteConfirmModal';
 import { BulkPublishModal } from './BulkPublishModal';
+import { JsonBulkImportModal } from './JsonBulkImportModal';
 import { PortraitAutoFinder } from './PortraitAutoFinder';
 import { WorksManagerPanel } from './WorksManagerPanel';
 import { PoemsDiscoveryPanel } from './PoemsDiscoveryPanel';
@@ -123,6 +125,7 @@ export const PoetsManager: React.FC = () => {
   const [selectedPoetIds, setSelectedPoetIds] = useState<Set<string>>(new Set());
   const [bulkPublishOpen, setBulkPublishOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [jsonImportOpen, setJsonImportOpen] = useState(false);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -443,6 +446,14 @@ export const PoetsManager: React.FC = () => {
         icon={<Feather className="w-5 h-5" />}
         actions={
           <>
+            <AdminButton
+              variant="secondary"
+              size="sm"
+              icon={<Upload className="w-3.5 h-3.5" />}
+              onClick={() => setJsonImportOpen(true)}
+            >
+              استيراد من JSON
+            </AdminButton>
             <Link
               to="/poets"
               target="_blank"
@@ -1463,6 +1474,14 @@ export const PoetsManager: React.FC = () => {
           await loadAll();
           return { succeeded, failed, errors };
         }}
+      />
+
+      <JsonBulkImportModal
+        kind="poets"
+        open={jsonImportOpen}
+        onClose={() => setJsonImportOpen(false)}
+        existingPoets={poets}
+        onImported={loadAll}
       />
     </div>
   );
