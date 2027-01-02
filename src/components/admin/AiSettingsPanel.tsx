@@ -83,13 +83,12 @@ const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string; icon: React.Compo
 ];
 
 const TASK_ROUTE_ROWS: Array<{
-  key: 'article' | 'news' | 'poem' | 'edit_text' | 'proofread' | 'ask' | 'search' | 'text' | 'image';
+  key: 'article' | 'poem' | 'edit_text' | 'proofread' | 'ask' | 'search' | 'text' | 'image';
   label: string;
   desc: string;
   imageOnly?: boolean;
 }> = [
   { key: 'article', label: 'المقالات والدراسات', desc: 'استوديو الإنتاج التحريري والمحرر الذكي' },
-  { key: 'news', label: 'غرفة الأخبار', desc: 'معالجة الأخبار العربية وتصنيفها وتنقيحها' },
   { key: 'poem', label: 'الشعر والقصائد', desc: 'كتابة وتحرير القصائد والنصوص الأدبية' },
   { key: 'edit_text', label: 'التحرير وإعادة الصياغة', desc: 'تطوير الأسلوب والسبك والمراجعة الشاملة' },
   { key: 'proofread', label: 'التدقيق اللغوي', desc: 'مهام قصيرة وسريعة للنحو والإملاء' },

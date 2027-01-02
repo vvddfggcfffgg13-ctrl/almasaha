@@ -29,6 +29,7 @@ import {
 import { applyPageSeo, buildArticleSchema } from '../lib/seo';
 import { EditorialImage } from '../components/ui/EditorialImage';
 import { ShareButtons } from '../components/ui/ShareButtons';
+import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ArticleBlockRenderer } from '../components/articles/ArticleBlockRenderer';
 import { RichInlineText } from '../components/articles/RichInlineText';
@@ -934,11 +935,19 @@ export function ArticlePage() {
             </div>
           </div>
 
-          <div className="pt-3 hairline-t">
+          <div className="pt-3 hairline-t flex flex-wrap items-center justify-between gap-3">
             <ShareButtons
               title={article.title}
               description={article.excerpt || article.subtitle}
               path={`/article/${article.slug}`}
+            />
+            <CorrectionSuggestionModal
+              targetType={article.kind === 'poem' ? 'poem' : 'article'}
+              targetId={article.id}
+              targetTitle={article.title}
+              targetSlug={article.slug}
+              defaultField={article.kind === 'poem' ? 'أبيات القصيدة' : 'معلومات المقال'}
+              compact
             />
           </div>
 

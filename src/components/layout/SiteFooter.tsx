@@ -52,7 +52,7 @@ export function SiteFooter() {
 
         {/* Minimal copyright & founder attribution */}
         <div className="space-y-1 text-xs text-ink-muted leading-relaxed">
-          <p>© 2026 مجلة المساحة | ALMASAHA — جميع الحقوق محفوظة.</p>
+          <p>© {new Date().getFullYear()} مجلة المساحة ALMASAHA. جميع الحقوق محفوظة.</p>
           <p className="text-ink-secondary">مصطفى ناظم محمد</p>
         </div>
       </div>

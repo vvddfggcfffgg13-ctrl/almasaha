@@ -1,6 +1,9 @@
-import { handleSiteControlRequest } from '../_shared/news/handlers.ts';
-import type { NewsRuntimeEnv } from '../_shared/news/vault.ts';
+import { handleSiteControlRequest } from '../_shared/siteControl.ts';
+import type { AiRuntimeEnv } from '../_shared/ai/types.ts';
 
-export const onRequest = async (context: { request: Request; env: NewsRuntimeEnv }) => {
-  return handleSiteControlRequest(context.request, context.env);
-};
+interface PagesContext {
+  request: Request;
+  env: AiRuntimeEnv;
+}
+
+export const onRequest = (ctx: PagesContext) => handleSiteControlRequest(ctx.request, ctx.env);

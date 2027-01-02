@@ -5,10 +5,12 @@ import {
   runInternalQualityReview,
 } from './editorialGuard.ts';
 import {
+  buildSmartEditorChapterPrompt,
   buildSmartEditorExpandFromOutlinePrompt,
   buildSmartEditorOutlinePrompt,
   buildSmartEditorSystemInstruction,
   buildSmartEditorUserPrompt,
+  resolveTargetWords,
   SMART_EDITOR_JSON_SCHEMA,
   SMART_EDITOR_OUTLINE_JSON_SCHEMA,
 } from './prompts.ts';
@@ -695,7 +697,7 @@ export function shouldUseChunkedGeneration(req: AiEditorJobRequest): boolean {
   if (req.taskType === 'study' || req.taskType === 'dossier' || req.taskType === 'investigation') {
     return true;
   }
-  return req.length === 'long';
+  return req.length === 'long' || req.length === 'research_10k' || req.length === 'research_15k' || (typeof req.targetWords === 'number' && req.targetWords >= 2000);
 }
 
 export function normalizeEditorJobRequest(body: Record<string, unknown>): AiEditorJobRequest | null {
@@ -704,8 +706,17 @@ export function normalizeEditorJobRequest(body: Record<string, unknown>): AiEdit
 
   const rawTask = sanitizeJobString(body.taskType, 40) as AiContentTaskType;
   const taskType: AiContentTaskType = VALID_TASK_TYPES.has(rawTask) ? rawTask : 'article';
-  const length: 'short' | 'medium' | 'long' =
-    body.length === 'short' || body.length === 'long' ? body.length : 'medium';
+  const allowedLengths = new Set(['short', 'medium', 'long', 'research_10k', 'research_15k']);
+  const length = (
+    typeof body.length === 'string' && allowedLengths.has(body.length)
+      ? body.length
+      : 'medium'
+  ) as AiEditorJobRequest['length'];
+  const rawTargetWords = Number(body.targetWords);
+  const targetWords =
+    Number.isFinite(rawTargetWords) && rawTargetWords >= 300
+      ? Math.min(15000, Math.round(rawTargetWords))
+      : undefined;
 
   const clientCategories = Array.isArray(body.categories)
     ? body.categories
@@ -735,6 +746,7 @@ export function normalizeEditorJobRequest(body: Record<string, unknown>): AiEdit
     taskType,
     prompt,
     length,
+    targetWords,
     categorySlug: sanitizeJobString(body.categorySlug, 80) || undefined,
     authorId: sanitizeJobString(body.authorId, 80) || undefined,
     toneNote: sanitizeJobString(body.toneNote, 600) || undefined,
@@ -1725,6 +1737,7 @@ export async function advanceEditorJobStep(params: {
         taskType: workingJob.request.taskType,
         prompt: workingJob.request.prompt,
         length: workingJob.request.length,
+        targetWords: workingJob.request.targetWords,
         preferredCategorySlug,
         toneNote: workingJob.request.toneNote,
         archiveItems,
@@ -1813,53 +1826,147 @@ export async function advanceEditorJobStep(params: {
           )
         : null;
 
-    // Draft generation phase (expands from saved outline if chunked!)
-    const draftPrompt = workingJob.outline
-      ? buildSmartEditorExpandFromOutlinePrompt({
+    // Long-form sequential multi-chapter generation for deep studies (3,500–15,000 words)
+    const targetWordsTotal = resolveTargetWords(
+      workingJob.request.length,
+      workingJob.request.targetWords
+    );
+    let parsedDraft: Record<string, unknown> | null = null;
+    let draftUsage: AiReturnedUsage | null = null;
+
+    if (
+      targetWordsTotal >= 3500 &&
+      workingJob.outline &&
+      Array.isArray(workingJob.outline.sections) &&
+      workingJob.outline.sections.length >= 2
+    ) {
+      const sections = workingJob.outline.sections;
+      const allHeadings = sections.map((s) => s.heading);
+      const perChapterWords = Math.max(
+        600,
+        Math.min(2000, Math.round(targetWordsTotal / sections.length))
+      );
+      const assembledBlocks: Array<Record<string, unknown>> = [];
+      let rollingSummary = '';
+
+      for (let idx = 0; idx < sections.length; idx += 1) {
+        const sec = sections[idx];
+        const chapterPrompt = buildSmartEditorChapterPrompt({
           taskType: workingJob.request.taskType,
           prompt: workingJob.request.prompt,
-          length: workingJob.request.length,
+          outlineTitle: workingJob.outline.title,
+          chapterIndex: idx,
+          totalChapters: sections.length,
+          chapterHeading: sec.heading,
+          chapterKeyPoints: sec.keyPoints || [],
+          targetChapterWords: perChapterWords,
+          previousContextSummary: rollingSummary,
+          allHeadings,
           toneNote: workingJob.request.toneNote,
-          outline: workingJob.outline,
-          archiveItems,
-        })
-      : buildSmartEditorUserPrompt({
-          taskType: workingJob.request.taskType,
-          prompt: workingJob.request.prompt,
-          length: workingJob.request.length,
-          preferredCategorySlug,
-          toneNote: workingJob.request.toneNote,
-          previousTitle: workingJob.request.previousTitle,
-          currentDraft: workingJob.request.currentDraft,
-          revisionScopeNote: detectedRevision?.scopeNote,
-          archiveItems,
         });
 
-    const isLongTask =
-      workingJob.request.length === 'long' ||
-      workingJob.request.taskType === 'study' ||
-      workingJob.request.taskType === 'dossier' ||
-      workingJob.request.taskType === 'investigation' ||
-      workingJob.request.taskType === 'revision';
+        const rawChapter = await runAiCompletion({
+          provider: cred.provider,
+          model: cred.model,
+          apiKey: cred.apiKey,
+          cloudflareAccountId: cred.cloudflareAccountId,
+          systemInstruction,
+          prompt: chapterPrompt,
+          history: [],
+          expectJson: true,
+          taskMode: 'editor_long',
+          timeoutMsOverride: Math.max(timeoutOverride, 90_000),
+          geminiCaller: params.geminiCaller,
+          onUsage: (u) => {
+            draftUsage = u;
+          },
+        });
 
-    let draftUsage: AiReturnedUsage | null = null;
-    const rawDraft = await runAiCompletion({
-      provider: cred.provider,
-      model: cred.model,
-      apiKey: cred.apiKey,
-      cloudflareAccountId: cred.cloudflareAccountId,
-      systemInstruction,
-      prompt: draftPrompt,
-      history: workingJob.outline ? [] : workingJob.request.history,
-      jsonSchema: SMART_EDITOR_JSON_SCHEMA,
-      expectJson: true,
-      taskMode: isLongTask ? 'editor_long' : 'editor_short',
-      timeoutMsOverride: timeoutOverride,
-      geminiCaller: params.geminiCaller,
-      onUsage: (u) => {
-        draftUsage = u;
-      },
-    });
+        const parsedChapter = extractJsonFromText(rawChapter);
+        const chapBlocks = Array.isArray(parsedChapter?.blocks)
+          ? (parsedChapter!.blocks as Array<Record<string, unknown>>)
+          : [];
+
+        if (chapBlocks.length > 0) {
+          assembledBlocks.push(...chapBlocks);
+          const snippet = chapBlocks
+            .filter((b) => typeof b?.text === 'string' && String(b.text).trim())
+            .slice(-2)
+            .map((b) => String(b.text).trim().slice(0, 220))
+            .join(' ');
+          rollingSummary = `${rollingSummary}\n- ${sec.heading}: ${snippet}`.trim().slice(-1800);
+        } else {
+          assembledBlocks.push({ block_type: 'heading2', text: sec.heading });
+          if (rawChapter.trim()) {
+            assembledBlocks.push({ block_type: 'paragraph', text: rawChapter.trim() });
+            rollingSummary = `${rollingSummary}\n- ${sec.heading}: ${rawChapter.trim().slice(0, 220)}`.trim().slice(-1800);
+          }
+        }
+      }
+
+      parsedDraft = {
+        targetKind: workingJob.request.taskType === 'dossier' ? 'dossier' : 'article',
+        title: workingJob.outline.title,
+        subtitle: workingJob.outline.subtitle || '',
+        excerpt: workingJob.outline.excerpt || '',
+        suggestedCategorySlug: workingJob.outline.suggestedCategorySlug || preferredCategorySlug || 'studies-research',
+        keywords: [],
+        blocks: assembledBlocks,
+        sources: workingJob.outline.sources || [],
+      };
+    } else {
+      // Standard single-pass or outline-expanded generation
+      const draftPrompt = workingJob.outline
+        ? buildSmartEditorExpandFromOutlinePrompt({
+            taskType: workingJob.request.taskType,
+            prompt: workingJob.request.prompt,
+            length: workingJob.request.length,
+            targetWords: workingJob.request.targetWords,
+            toneNote: workingJob.request.toneNote,
+            outline: workingJob.outline,
+            archiveItems,
+          })
+        : buildSmartEditorUserPrompt({
+            taskType: workingJob.request.taskType,
+            prompt: workingJob.request.prompt,
+            length: workingJob.request.length,
+            targetWords: workingJob.request.targetWords,
+            preferredCategorySlug,
+            toneNote: workingJob.request.toneNote,
+            previousTitle: workingJob.request.previousTitle,
+            currentDraft: workingJob.request.currentDraft,
+            revisionScopeNote: detectedRevision?.scopeNote,
+            archiveItems,
+          });
+
+      const isLongTask =
+        workingJob.request.length === 'long' ||
+        targetWordsTotal >= 2000 ||
+        workingJob.request.taskType === 'study' ||
+        workingJob.request.taskType === 'dossier' ||
+        workingJob.request.taskType === 'investigation' ||
+        workingJob.request.taskType === 'revision';
+
+      const rawDraft = await runAiCompletion({
+        provider: cred.provider,
+        model: cred.model,
+        apiKey: cred.apiKey,
+        cloudflareAccountId: cred.cloudflareAccountId,
+        systemInstruction,
+        prompt: draftPrompt,
+        history: workingJob.outline ? [] : workingJob.request.history,
+        jsonSchema: SMART_EDITOR_JSON_SCHEMA,
+        expectJson: true,
+        taskMode: isLongTask ? 'editor_long' : 'editor_short',
+        timeoutMsOverride: timeoutOverride,
+        geminiCaller: params.geminiCaller,
+        onUsage: (u) => {
+          draftUsage = u;
+        },
+      });
+      parsedDraft = extractJsonFromText(rawDraft);
+    }
+
     await recordAiOperation(
       params.env,
       {
@@ -1875,7 +1982,6 @@ export async function advanceEditorJobStep(params: {
       params.vaultAuth
     ).catch(() => {});
 
-    const parsedDraft = extractJsonFromText(rawDraft);
     if (!parsedDraft) {
       throw new AiProviderError(
         'أعاد النموذج نصاً غير مطابق للصيغة التحريرية المطلوبة.',

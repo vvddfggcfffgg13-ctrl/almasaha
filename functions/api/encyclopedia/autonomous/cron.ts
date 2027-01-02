@@ -5,7 +5,6 @@ import { handleAutonomousCronRequest } from '../../../_shared/encyclopedia/auton
 
 type Env = AiRuntimeEnv & GlobalMediaRuntimeEnv & MultiSourceEnv & {
   ENCYCLOPEDIA_CRON_SECRET?: string;
-  NEWS_CRON_SECRET?: string;
 };
 
 export async function onRequestPost(context: { request: Request; env: Env }): Promise<Response> {

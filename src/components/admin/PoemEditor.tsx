@@ -162,7 +162,7 @@ export function PoemEditor({
   const initialFormSelection = useMemo(() => {
     const rawType = (initial?.poetry_type ?? '').trim();
     if (!rawType) {
-      return { selected: initialTrack === 'iraqi' ? 'الشعر الشعبي العمودي' : 'عمودي', custom: '' };
+      return { selected: initialTrack === 'iraqi' ? 'غير محدد' : 'غير محدد', custom: '' };
     }
     if (initialTrack === 'iraqi') {
       if (IRAQI_POETRY_TYPE_VALUES.has(rawType)) {

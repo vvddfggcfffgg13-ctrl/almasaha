@@ -7,6 +7,16 @@ import { getWorkTypeLabel } from '../lib/encyclopediaConfig';
 import { applyPageSeo, buildArabicSeoKeywords, buildPoetSchema } from '../lib/seo';
 import { formatArabicDate } from '../lib/utils';
 import { EmptyState } from '../components/ui/EmptyState';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { FollowProfileButton } from '../components/ui/FollowProfileButton';
+import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
+import { QuotesSection } from '../components/editorial/QuotesSection';
+import {
+  fetchQuotes,
+  fetchVerificationBadges,
+  type QuoteItem,
+  type VerificationBadgeType,
+} from '../services/platformService';
 
 interface PublicWorkSummary {
   id: string;
@@ -28,6 +38,8 @@ export function PoetProfilePage() {
   const [poemQuery, setPoemQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [badgeType, setBadgeType] = useState<VerificationBadgeType | null>(null);
+  const [quotes, setQuotes] = useState<QuoteItem[]>([]);
 
   useEffect(() => {
     if (!slug) return;
@@ -41,6 +53,19 @@ export function PoetProfilePage() {
         setPoet(res.poet);
         setPoems(res.poems);
         setPublishedWorks(res.publishedWorks || []);
+        fetchVerificationBadges('poet', [res.poet.id])
+          .then((bRes) => {
+            if (!active || !bRes.schemaReady) return;
+            const found = bRes.items.find((i) => i.target_id === res.poet.id);
+            setBadgeType(found?.badge_type || null);
+          })
+          .catch(() => {});
+        fetchQuotes({ poetId: res.poet.id, limit: 20 })
+          .then((qRes) => {
+            if (!active || !qRes.schemaReady) return;
+            setQuotes(qRes.items || []);
+          })
+          .catch(() => {});
         applyPageSeo({
           title: `${res.poet.full_name} — موسوعة الشعراء | المساحة`,
           description: res.poet.short_bio || `السيرة الأدبية والدواوين والقصائد للشاعر ${res.poet.full_name}.`,
@@ -168,7 +193,10 @@ export function PoetProfilePage() {
         </div>
         <div className="space-y-2.5 min-w-0 flex-1">
           <p className="text-[11px] font-semibold tracking-wider text-accent">موسوعة الشعراء</p>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">{poet.full_name}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-display text-3xl sm:text-4xl font-bold text-ink leading-tight">{poet.full_name}</h1>
+            <VerificationBadge type={badgeType} size="lg" showLabel />
+          </div>
           {(poet.english_name || poet.extra_info?.englishName) && (
             <p className="text-xs text-ink-muted font-mono" dir="ltr">
               {poet.english_name || poet.extra_info?.englishName}
@@ -184,6 +212,17 @@ export function PoetProfilePage() {
               ))}
             </div>
           )}
+          <div className="pt-2 flex flex-wrap items-center gap-2.5">
+            <FollowProfileButton targetType="poet" targetId={poet.id} targetName={poet.full_name} />
+            <CorrectionSuggestionModal
+              targetType="poet"
+              targetId={poet.id}
+              targetTitle={poet.full_name}
+              targetSlug={poet.slug}
+              defaultField="السيرة الشخصية"
+              compact
+            />
+          </div>
         </div>
       </header>
 
@@ -373,6 +412,14 @@ export function PoetProfilePage() {
             </ul>
           )}
         </section>
+      )}
+
+      {quotes.length > 0 && (
+        <QuotesSection
+          quotes={quotes}
+          title={`اقتباسات وأبيات مختارة لـ ${poet.full_name}`}
+          badgeType={badgeType}
+        />
       )}
     </div>
   );

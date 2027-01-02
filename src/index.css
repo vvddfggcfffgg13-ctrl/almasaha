@@ -902,114 +902,56 @@ html[data-bg-preset] body {
    ===================================================================== */
 
 .admin-glass-shell {
-  /* Self-contained blue-glass tokens: never overridden by public light/blue-glass visitor themes */
-  --bg-canvas: #eaf2fc;
-  --bg-surface: rgba(255, 255, 255, 0.82);
-  --bg-surface-subtle: rgba(219, 234, 254, 0.62);
-  --text-ink: #0f172a;
-  --text-secondary: #243b5c;
-  --text-muted: #4b6587;
-  --border-hairline: rgba(37, 99, 235, 0.14);
-  --border-strong: rgba(37, 99, 235, 0.26);
-  --brand-accent: #1d4ed8;
-  --brand-accent-hover: #1e40af;
-  --brand-accent-soft: rgba(29, 78, 216, 0.11);
+  /* Synchronized with active magazine theme & accent tokens */
+  --admin-bg-base: var(--bg-canvas);
+  --admin-bg-mesh: none;
+  --admin-glass-bg: var(--bg-surface);
+  --admin-glass-strong-bg: var(--bg-surface);
+  --admin-glass-sidebar-bg: var(--bg-surface);
+  --admin-glass-stat-bg: var(--bg-surface);
+  --admin-glass-stat-hover: var(--bg-surface-subtle);
+  --admin-glass-hover: var(--brand-accent-soft);
+  --admin-glass-active-bg: var(--brand-accent-soft);
+  --admin-glass-active-border: var(--border-strong);
+  --admin-glass-active-text: var(--brand-accent);
+  --admin-glass-border: var(--border-hairline);
+  --admin-glass-border-strong: var(--border-strong);
+  --admin-glass-divider: var(--border-hairline);
+  --admin-glass-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.12);
+  --admin-glass-shadow-sm: 0 4px 14px -10px rgba(0, 0, 0, 0.08);
+  --admin-icon-bg: var(--brand-accent-soft);
+  --admin-icon-ink: var(--brand-accent);
+  --admin-subtle-bg: var(--bg-surface-subtle);
 
-  /* Isolate /admin typography & reading controls from visitor customizations */
-  --font-role-ui: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-role-heading: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-role-body: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-role-poetry: "Amiri", Georgia, "Times New Roman", serif;
-  --text-body-custom: initial;
-  --text-heading-custom: initial;
-  --text-poetry-custom: initial;
-  --text-muted-custom: initial;
-  --reading-scale: 1;
-  --reading-line-height: 1.95;
-  --reading-max-width: 68ch;
-
-  --admin-bg-base: #eaf2fc;
-  --admin-bg-mesh:
-    radial-gradient(ellipse 80% 55% at 88% 4%, rgba(56, 132, 255, 0.16), transparent 62%),
-    radial-gradient(ellipse 65% 50% at 12% 18%, rgba(14, 165, 233, 0.12), transparent 60%),
-    radial-gradient(ellipse 70% 60% at 50% 96%, rgba(37, 99, 235, 0.10), transparent 65%),
-    linear-gradient(180deg, #edf4fd 0%, #e5effb 52%, #edf3fb 100%);
-  --admin-glass-bg: rgba(255, 255, 255, 0.72);
-  --admin-glass-strong-bg: rgba(255, 255, 255, 0.86);
-  --admin-glass-sidebar-bg: rgba(244, 249, 255, 0.76);
-  --admin-glass-stat-bg: rgba(255, 255, 255, 0.74);
-  --admin-glass-stat-hover: rgba(255, 255, 255, 0.90);
-  --admin-glass-hover: rgba(37, 99, 235, 0.07);
-  --admin-glass-active-bg: rgba(29, 108, 242, 0.14);
-  --admin-glass-active-border: rgba(29, 108, 242, 0.28);
-  --admin-glass-active-text: #0f4cb5;
-  --admin-glass-border: rgba(37, 99, 235, 0.14);
-  --admin-glass-border-strong: rgba(37, 99, 235, 0.24);
-  --admin-glass-divider: rgba(37, 99, 235, 0.11);
-  --admin-glass-shadow: 0 10px 30px -14px rgba(15, 58, 125, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --admin-glass-shadow-sm: 0 4px 16px -10px rgba(15, 58, 125, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.78);
-  --admin-icon-bg: rgba(37, 99, 235, 0.10);
-  --admin-icon-ink: #1d4ed8;
-  --admin-subtle-bg: rgba(226, 238, 252, 0.72);
-
-  background-color: var(--admin-bg-base);
-  background-image: var(--admin-bg-mesh);
-  background-attachment: fixed;
-  color: #0f172a;
+  background-color: var(--bg-canvas);
+  background-image: none;
+  color: var(--text-ink);
 }
 
 .dark .admin-glass-shell {
-  /* Self-contained dark blue-glass tokens so /admin never reverts to flat OLED black */
-  --bg-canvas: #071120;
-  --bg-surface: rgba(14, 30, 56, 0.80);
-  --bg-surface-subtle: rgba(24, 48, 86, 0.65);
-  --text-ink: #f1f5f9;
-  --text-secondary: #cbd5e1;
-  --text-muted: #93a7c4;
-  --border-hairline: rgba(125, 175, 245, 0.17);
-  --border-strong: rgba(125, 175, 245, 0.28);
-  --brand-accent: #3b82f6;
-  --brand-accent-hover: #60a5fa;
-  --brand-accent-soft: rgba(59, 130, 246, 0.18);
+  --admin-bg-base: var(--bg-canvas);
+  --admin-bg-mesh: none;
+  --admin-glass-bg: var(--bg-surface);
+  --admin-glass-strong-bg: var(--bg-surface);
+  --admin-glass-sidebar-bg: var(--bg-surface);
+  --admin-glass-stat-bg: var(--bg-surface);
+  --admin-glass-stat-hover: var(--bg-surface-subtle);
+  --admin-glass-hover: var(--brand-accent-soft);
+  --admin-glass-active-bg: var(--brand-accent-soft);
+  --admin-glass-active-border: var(--border-strong);
+  --admin-glass-active-text: var(--brand-accent);
+  --admin-glass-border: var(--border-hairline);
+  --admin-glass-border-strong: var(--border-strong);
+  --admin-glass-divider: var(--border-hairline);
+  --admin-glass-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.55);
+  --admin-glass-shadow-sm: 0 6px 18px -10px rgba(0, 0, 0, 0.42);
+  --admin-icon-bg: var(--brand-accent-soft);
+  --admin-icon-ink: var(--brand-accent);
+  --admin-subtle-bg: var(--bg-surface-subtle);
 
-  /* Isolate /admin typography & reading controls from visitor customizations */
-  --font-role-ui: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-role-heading: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-role-body: "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-role-poetry: "Amiri", Georgia, "Times New Roman", serif;
-  --text-body-custom: initial;
-  --text-heading-custom: initial;
-  --text-poetry-custom: initial;
-  --text-muted-custom: initial;
-  --reading-scale: 1;
-  --reading-line-height: 1.95;
-  --reading-max-width: 68ch;
-
-  --admin-bg-base: #071120;
-  --admin-bg-mesh:
-    radial-gradient(ellipse 80% 55% at 88% 4%, rgba(37, 99, 235, 0.24), transparent 62%),
-    radial-gradient(ellipse 65% 50% at 12% 20%, rgba(14, 165, 233, 0.16), transparent 60%),
-    radial-gradient(ellipse 75% 60% at 50% 96%, rgba(30, 64, 175, 0.22), transparent 68%),
-    linear-gradient(180deg, #071222 0%, #09182e 52%, #06101f 100%);
-  --admin-glass-bg: rgba(14, 30, 56, 0.66);
-  --admin-glass-strong-bg: rgba(12, 27, 50, 0.88);
-  --admin-glass-sidebar-bg: rgba(11, 25, 48, 0.74);
-  --admin-glass-stat-bg: rgba(16, 35, 65, 0.64);
-  --admin-glass-stat-hover: rgba(22, 46, 84, 0.78);
-  --admin-glass-hover: rgba(96, 165, 250, 0.11);
-  --admin-glass-active-bg: rgba(59, 130, 246, 0.22);
-  --admin-glass-active-border: rgba(96, 165, 250, 0.36);
-  --admin-glass-active-text: #bfdbfe;
-  --admin-glass-border: rgba(125, 175, 245, 0.17);
-  --admin-glass-border-strong: rgba(125, 175, 245, 0.28);
-  --admin-glass-divider: rgba(125, 175, 245, 0.13);
-  --admin-glass-shadow: 0 14px 36px -14px rgba(0, 6, 18, 0.62), inset 0 1px 0 rgba(186, 218, 255, 0.10);
-  --admin-glass-shadow-sm: 0 6px 20px -10px rgba(0, 6, 18, 0.50), inset 0 1px 0 rgba(186, 218, 255, 0.08);
-  --admin-icon-bg: rgba(59, 130, 246, 0.18);
-  --admin-icon-ink: #93c5fd;
-  --admin-subtle-bg: rgba(28, 52, 92, 0.64);
-
-  color: #f1f5f9;
+  background-color: var(--bg-canvas);
+  background-image: none;
+  color: var(--text-ink);
 }
 
 /* Override card surfaces strictly inside the admin workspace so every sub-module matches */

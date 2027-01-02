@@ -20,15 +20,18 @@ import {
   FileEdit,
   FileText,
   Film,
+  Flag,
   FolderKanban,
   Globe,
   History,
+  Image as ImageIcon,
   LayoutDashboard,
   Mail,
   Menu,
   MessageSquare,
   Plus,
   PlusCircle,
+  Quote,
   RefreshCw,
   Settings,
   ShieldCheck,
@@ -255,6 +258,26 @@ const FounderOverviewPanel = React.lazy(() =>
     default: m.FounderOverviewPanel,
   }))
 );
+const QuotesManager = React.lazy(() =>
+  import('../components/admin/QuotesManager').then((m) => ({
+    default: m.QuotesManager,
+  }))
+);
+const CorrectionsManager = React.lazy(() =>
+  import('../components/admin/CorrectionsManager').then((m) => ({
+    default: m.CorrectionsManager,
+  }))
+);
+const MediaPostsManager = React.lazy(() =>
+  import('../components/admin/MediaPostsManager').then((m) => ({
+    default: m.MediaPostsManager,
+  }))
+);
+const VerificationManager = React.lazy(() =>
+  import('../components/admin/VerificationManager').then((m) => ({
+    default: m.VerificationManager,
+  }))
+);
 import type { AudioWork } from '../lib/audioWorksConfig';
 import type {
   AppRole,
@@ -308,19 +331,26 @@ type AdminTab =
   | 'ai-settings'
   | 'site-control'
   | 'global-media'
-  | 'editorial-studio';
+  | 'editorial-studio'
+  | 'quotes'
+  | 'corrections'
+  | 'media-posts'
+  | 'verification';
 
 const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'overview',
   'articles',
   'poems',
+  'quotes',
   'reviews',
+  'corrections',
   'drafts',
   'archive',
   'recycle-bin',
   'works',
   'batch-import',
   'knowledge-sources',
+  'media-posts',
   'videos',
   'video-new',
   'videos-published',
@@ -332,6 +362,7 @@ const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'authors',
   'editorial-board',
   'users',
+  'verification',
   'submissions',
   'emails',
   'comments',
@@ -1720,7 +1751,7 @@ export function AdminDashboard() {
   const draftAudioWorksCount = audioWorks.filter((w) => !w.is_published).length;
   const draftVideosCount = adminVideos.filter((v) => !v.is_published).length;
 
-  type NavGroupId = 'home' | 'editorial' | 'encyclopedia' | 'research' | 'review' | 'admin';
+  type NavGroupId = 'home' | 'editorial' | 'encyclopedia' | 'research' | 'media' | 'review' | 'admin';
 
   const tabs: Array<{
     id: AdminTab;
@@ -1732,13 +1763,16 @@ export function AdminDashboard() {
     founderOnly?: boolean;
     badge?: number;
   }> = [
-    // 1. الرئيسية
+    // 1. الرئيسية والإحصائيات
     { id: 'overview', label: 'لوحة المعلومات', icon: LayoutDashboard, group: 'home' },
+    { id: 'audit-logs', label: 'سجل النشاطات', icon: History, group: 'home', adminOnly: true },
 
-    // 2. التحرير
-    { id: 'editorial-studio', label: 'الاستوديو التحريري', icon: FolderKanban, group: 'editorial', founderOnly: true },
+    // 2. التحرير والمحتوى
     { id: 'articles', label: 'المقالات', icon: FileText, group: 'editorial' },
     { id: 'poems', label: 'القصائد', icon: Feather, group: 'editorial' },
+    { id: 'quotes', label: 'الاقتباسات والمختارات', icon: Quote, group: 'editorial', staffOnly: true },
+    { id: 'editorial-studio', label: 'تحرير الدفعات والاستوديو', icon: FolderKanban, group: 'editorial', founderOnly: true },
+    { id: 'smart-editor', label: 'المحرر الذكي', icon: FileEdit, group: 'editorial', founderOnly: true },
     {
       id: 'drafts',
       label: 'مركز المسودات',
@@ -1746,26 +1780,30 @@ export function AdminDashboard() {
       group: 'editorial',
       badge: totalDrafts > 0 ? totalDrafts : undefined,
     },
-    { id: 'smart-editor', label: 'المحرر الذكي', icon: FileEdit, group: 'editorial', founderOnly: true },
+    { id: 'archive', label: 'الأرشيف', icon: Archive, group: 'editorial' },
 
     // 3. الموسوعات
     { id: 'poets', label: 'الشعراء', icon: Feather, group: 'encyclopedia', staffOnly: true },
     { id: 'figures', label: 'الشخصيات', icon: UserRound, group: 'encyclopedia', staffOnly: true },
+    { id: 'authors', label: 'الكتّاب', icon: Users, group: 'encyclopedia', adminOnly: true },
     { id: 'works', label: 'الدواوين والأعمال الأدبية', icon: BookOpen, group: 'encyclopedia', staffOnly: true },
 
-    // 4. البحث والبيانات
+    // 4. البحث والمصادر
     { id: 'discovery-center', label: 'محرك البحث والاكتشاف', icon: ShieldCheck, group: 'research', staffOnly: true },
     { id: 'knowledge-sources', label: 'مصادر المعلومات وAPI', icon: Globe, group: 'research', staffOnly: true },
-    { id: 'global-media', label: 'محرك الصور', icon: Eye, group: 'research', founderOnly: true },
     { id: 'batch-import', label: 'الاستيراد الجماعي', icon: Upload, group: 'research', staffOnly: true },
-    { id: 'media', label: 'مكتبة الوسائط', icon: Upload, group: 'research', adminOnly: true },
-    { id: 'videos', label: 'المرئيات', icon: Video, group: 'research', staffOnly: true },
-    { id: 'video-new', label: 'إضافة فيديو', icon: PlusCircle, group: 'research', staffOnly: true },
+
+    // 5. الوسائط
+    { id: 'media-posts', label: 'منشورات الصور والوسائط', icon: ImageIcon, group: 'media', staffOnly: true },
+    { id: 'media', label: 'مكتبة الصور والوسائط', icon: Upload, group: 'media', adminOnly: true },
+    { id: 'global-media', label: 'إدارة ومحرك الصور', icon: Eye, group: 'media', founderOnly: true },
+    { id: 'videos', label: 'إدارة الفيديوهات', icon: Video, group: 'media', staffOnly: true },
+    { id: 'video-new', label: 'إضافة فيديو', icon: PlusCircle, group: 'media', staffOnly: true },
     {
       id: 'videos-published',
       label: 'الفيديوهات المنشورة',
       icon: Film,
-      group: 'research',
+      group: 'media',
       staffOnly: true,
       badge: publishedVideosCount > 0 ? publishedVideosCount : undefined,
     },
@@ -1773,35 +1811,36 @@ export function AdminDashboard() {
       id: 'videos-drafts',
       label: 'مسودات المرئيات',
       icon: FileEdit,
-      group: 'research',
+      group: 'media',
       staffOnly: true,
       badge: draftVideosCount > 0 ? draftVideosCount : undefined,
     },
 
-    // 5. المراجعة
-    {
-      id: 'reviews',
-      label: 'المراجعة والتدقيق',
-      icon: ClipboardCheck,
-      group: 'review',
-      badge: totalInReview > 0 ? totalInReview : undefined,
-    },
+    // 6. المراجعة
+    { id: 'corrections', label: 'طلبات التصحيح', icon: Flag, group: 'review', staffOnly: true },
+    { id: 'comments', label: 'التعليقات', icon: MessageSquare, group: 'review', adminOnly: true },
     {
       id: 'submissions',
-      label: 'طلبات الانضمام والقصائد',
+      label: 'طلبات الانضمام',
       icon: UserCheck,
       group: 'review',
       adminOnly: true,
       badge: pendingSubmissionsCount > 0 ? pendingSubmissionsCount : undefined,
     },
-    { id: 'comments', label: 'التعليقات', icon: MessageSquare, group: 'review', adminOnly: true },
+    {
+      id: 'reviews',
+      label: 'مراجعة المحتوى',
+      icon: ClipboardCheck,
+      group: 'review',
+      badge: totalInReview > 0 ? totalInReview : undefined,
+    },
 
-    // 6. الإدارة
+    // 7. الإدارة
     { id: 'users', label: 'المستخدمون والصلاحيات', icon: ShieldCheck, group: 'admin', adminOnly: true },
-    { id: 'authors', label: 'الكتّاب', icon: Users, group: 'admin', adminOnly: true },
+    { id: 'verification', label: 'شارات التوثيق', icon: Award, group: 'admin', adminOnly: true },
     { id: 'editorial-board', label: 'هيئة التحرير', icon: Award, group: 'admin', adminOnly: true },
     { id: 'categories', label: 'الأقسام التحريرية', icon: FolderKanban, group: 'admin', adminOnly: true },
-    { id: 'audit-logs', label: 'سجل العمليات', icon: History, group: 'admin', adminOnly: true },
+    { id: 'settings', label: 'إعدادات المجلة', icon: Settings, group: 'admin', adminOnly: true },
     { id: 'emails', label: 'سجل البريد', icon: Mail, group: 'admin', adminOnly: true },
     {
       id: 'recycle-bin',
@@ -1812,14 +1851,14 @@ export function AdminDashboard() {
     },
     { id: 'ai-settings', label: 'مساعد الذكاء الاصطناعي', icon: ShieldCheck, group: 'admin', founderOnly: true },
     { id: 'site-control', label: 'إدارة الأزرار والأقسام', icon: SlidersHorizontal, group: 'admin', founderOnly: true },
-    { id: 'settings', label: 'إعدادات المجلة', icon: Settings, group: 'admin', adminOnly: true },
   ];
 
   const navGroups: Array<{ id: NavGroupId; label: string }> = [
-    { id: 'home', label: 'الرئيسية' },
-    { id: 'editorial', label: 'التحرير' },
+    { id: 'home', label: 'الرئيسية والإحصائيات' },
+    { id: 'editorial', label: 'التحرير والمحتوى' },
     { id: 'encyclopedia', label: 'الموسوعات' },
-    { id: 'research', label: 'البحث والبيانات' },
+    { id: 'research', label: 'البحث والمصادر' },
+    { id: 'media', label: 'الوسائط' },
     { id: 'review', label: 'المراجعة' },
     { id: 'admin', label: 'الإدارة' },
   ];
@@ -4320,6 +4359,22 @@ export function AdminDashboard() {
               fallback={<AdminListSkeleton rows={4} />}
             >
               <EditorialStudioPanel />
+            </React.Suspense>
+          ) : effectiveTab === 'quotes' ? (
+            <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+              <QuotesManager authors={authors} canDelete={isAdminOrFounder(role)} />
+            </React.Suspense>
+          ) : effectiveTab === 'corrections' ? (
+            <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+              <CorrectionsManager />
+            </React.Suspense>
+          ) : effectiveTab === 'media-posts' ? (
+            <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+              <MediaPostsManager articles={articles} authors={authors} canDelete={isAdminOrFounder(role)} />
+            </React.Suspense>
+          ) : effectiveTab === 'verification' && isAdminOrFounder(role) ? (
+            <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
+              <VerificationManager authors={authors} />
             </React.Suspense>
           ) : effectiveTab === 'poets' ? (
             <React.Suspense

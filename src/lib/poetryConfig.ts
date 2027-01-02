@@ -7,43 +7,46 @@ export interface PoetryTypeOption {
 /** Classical Arabic poetry forms unified cleanly for /poetry and the poetry editor */
 export const CLASSICAL_POETRY_TYPES: PoetryTypeOption[] = [
   {
+    value: 'غير محدد',
+    label: 'غير محدد',
+    description: 'قصيدة فصحى دون تحديد قالب إيقاعي مسبق.',
+  },
+  {
     value: 'عمودي',
     label: 'عمودي',
-    description: 'قصائد موزونة على البحور الخليلية بشطرين وقافية موحّدة.',
+    description: 'قصائد موزونة بشطرين وقافية موحّدة.',
   },
   {
-    value: 'شعر التفعيلة (الحر)',
-    label: 'شعر التفعيلة (الحر)',
-    description: 'قصيدة حديثة قائمة على وحدة التفعيلة والإيقاع الداخلي وتنويع القافية أو التحرر منها.',
+    value: 'حر',
+    label: 'حر',
+    description: 'قصيدة حديثة متحررة من الشكل التقليدي.',
   },
   {
-    value: 'قصيدة نثر',
-    label: 'قصيدة نثر',
-    description: 'نص شعري كثيف يستند إلى الصورة والموسيقى الخفية والتوتر الدلالي.',
-  },
-  {
-    value: 'شعر نبطي',
-    label: 'شعر نبطي',
-    description: 'قصائد نبطية أصيلة موزونة على ألحان وبحور الشعر الشعبي في الجزيرة العربية والخليج والعراق والشام.',
+    value: 'تفعيلة',
+    label: 'تفعيلة',
+    description: 'قصيدة قائمة على وحدة التفعيلة والإيقاع الداخلي وتنويع القافية.',
   },
 ];
 
-/** Legacy values mapped to the unified "شعر التفعيلة (الحر)" label without altering DB records */
+/** Legacy values mapped safely for filtering without mutating existing DB records */
 export const LEGACY_TAFEELA_FREE_TYPES = new Set<string>([
   'تفعيلة',
   'التفعيلة',
   'الشعر الحر',
   'شعر حر',
+  'حر',
   'شعر التفعيلة',
   'شعر التفعيلة (الحر)',
 ]);
 
-/** Normalizes legacy classical poetic form names for UI display and editor selection */
+/** Normalizes legacy classical poetic form names for UI display without defaulting empty values to عمودي */
 export function normalizeClassicalPoetryForm(rawType?: string | null): string {
   const t = (rawType ?? '').trim();
-  if (!t) return 'عمودي';
-  if (t === 'العمودي') return 'عمودي';
-  if (LEGACY_TAFEELA_FREE_TYPES.has(t)) return 'شعر التفعيلة (الحر)';
+  if (!t) return 'غير محدد';
+  if (t === 'العمودي' || t === 'عمودي') return 'عمودي';
+  if (t === 'حر' || t === 'شعر حر' || t === 'الشعر الحر') return 'حر';
+  if (t === 'تفعيلة' || t === 'التفعيلة' || t === 'شعر التفعيلة') return 'تفعيلة';
+  if (t === 'شعر التفعيلة (الحر)') return 'تفعيلة';
   return t;
 }
 
@@ -54,9 +57,18 @@ export function matchesClassicalPoetryFilter(
 ): boolean {
   if (filterValue === 'all') return true;
   const raw = (poemPoetryType ?? '').trim();
+  if (filterValue === 'غير محدد') {
+    return !raw || raw === 'غير محدد';
+  }
   if (!raw) return false;
   if (filterValue === 'شعر التفعيلة (الحر)') {
     return LEGACY_TAFEELA_FREE_TYPES.has(raw);
+  }
+  if (filterValue === 'حر') {
+    return raw === 'حر' || raw === 'شعر حر' || raw === 'الشعر الحر';
+  }
+  if (filterValue === 'تفعيلة') {
+    return raw === 'تفعيلة' || raw === 'التفعيلة' || raw === 'شعر التفعيلة' || raw === 'شعر التفعيلة (الحر)';
   }
   if (filterValue === 'عمودي') {
     return raw === 'عمودي' || raw === 'العمودي';
@@ -416,6 +428,16 @@ export interface PoemMetadata {
  * Parses human-readable poetry metadata stored in `articles.subtitle`
  * with full backward compatibility for existing plain subtitles (e.g. "شعر شعبي عراقي · وجداني").
  */
+const INTERNAL_META_PATTERN = /(user_supplied|telegram_bot|مقد[ّ]?م من المحرر|مصدر داخلي|batch_import|import_token|rights_status)/i;
+
+/** Removes internal/technical source or rights tags before displaying text to public readers. */
+export function stripInternalMetadataText(raw?: string | null): string {
+  const s = (raw ?? '').trim();
+  if (!s) return '';
+  if (INTERNAL_META_PATTERN.test(s)) return '';
+  return s;
+}
+
 export function parsePoemMetaSubtitle(subtitle?: string | null): PoemMetadata {
   const raw = (subtitle ?? '').trim();
   if (!raw) return {};
@@ -445,7 +467,7 @@ export function parsePoemMetaSubtitle(subtitle?: string | null): PoemMetadata {
       const normalized = normalizePoetrySpecialty(value);
       if (normalized) {
         meta.specialty = normalized;
-      } else {
+      } else if (!INTERNAL_META_PATTERN.test(part)) {
         extraParts.push(part);
       }
     } else if (part === 'شعر شعبي عراقي') {
@@ -455,7 +477,7 @@ export function parsePoemMetaSubtitle(subtitle?: string | null): PoemMetadata {
       (IRAQI_POETRY_THEMES.includes(part) || CLASSICAL_POETRY_THEMES.includes(part))
     ) {
       meta.theme = part;
-    } else {
+    } else if (!part.startsWith('الملكية:') && !INTERNAL_META_PATTERN.test(part)) {
       extraParts.push(part);
     }
   }

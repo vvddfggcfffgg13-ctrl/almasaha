@@ -35,7 +35,6 @@ import { executeEngineBatch, runAutonomousCronTick } from './autonomousRunner.ts
 
 type CombinedEnv = AiRuntimeEnv & GlobalMediaRuntimeEnv & MultiSourceEnv & {
   ENCYCLOPEDIA_CRON_SECRET?: string;
-  NEWS_CRON_SECRET?: string;
 };
 
 function json(data: unknown, status = 200): Response {
@@ -97,7 +96,7 @@ export async function handleAutonomousOverviewRequest(
     configs: configsRes.configs,
     runs: runsRes.runs,
     stats,
-    cronConfigured: Boolean((env.ENCYCLOPEDIA_CRON_SECRET || env.NEWS_CRON_SECRET || '').trim()),
+    cronConfigured: Boolean((env.ENCYCLOPEDIA_CRON_SECRET || '').trim()),
     userRole: auth.session.role,
   });
 }
@@ -432,7 +431,7 @@ export async function handleAutonomousCronRequest(
   request: Request,
   env: CombinedEnv
 ): Promise<Response> {
-  const expected = (env.ENCYCLOPEDIA_CRON_SECRET || env.NEWS_CRON_SECRET || '').trim();
+  const expected = (env.ENCYCLOPEDIA_CRON_SECRET || '').trim();
   const provided = (
     request.headers.get('x-cron-secret') ||
     (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')

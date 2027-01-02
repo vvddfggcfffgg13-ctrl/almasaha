@@ -9,7 +9,6 @@
  */
 
 export type SiteControlId =
-  | 'news'
   | 'articles'
   | 'categories'
   | 'poetry'
@@ -274,7 +273,6 @@ export const SITE_CONTROL_ITEMS: readonly SiteControlDefinition[] = [
 export function createDefaultSiteControlConfig(): SiteControlConfig {
   const items = {} as Record<SiteControlId, SiteControlItemState>;
   // Deprecated sections remain disabled by default for backward compatibility
-  items.news = { sectionEnabled: false, buttonVisible: false };
   items.podcasts = { sectionEnabled: false, buttonVisible: false };
   items.audio = { sectionEnabled: false, buttonVisible: false };
   for (const def of SITE_CONTROL_ITEMS) {

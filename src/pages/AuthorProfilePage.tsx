@@ -19,6 +19,15 @@ import { applyPageSeo, buildPersonSchema } from '../lib/seo';
 import { isIraqiPopularPoem } from '../lib/poetryConfig';
 import { EditorialCard, EditorialSectionHeader } from '../components/editorial/EditorialCard';
 import { ShareButtons } from '../components/ui/ShareButtons';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
+import { QuotesSection } from '../components/editorial/QuotesSection';
+import {
+  fetchQuotes,
+  fetchVerificationBadges,
+  type QuoteItem,
+  type VerificationBadgeType,
+} from '../services/platformService';
 import type { Article, Author } from '../types/database';
 
 export function AuthorProfilePage() {
@@ -111,6 +120,30 @@ export function AuthorProfilePage() {
       active = false;
     };
   }, [author?.id, user?.id]);
+
+  const [badgeType, setBadgeType] = useState<VerificationBadgeType | null>(null);
+  const [quotes, setQuotes] = useState<QuoteItem[]>([]);
+
+  useEffect(() => {
+    if (!author?.id) return;
+    let active = true;
+    fetchVerificationBadges('author', [author.id])
+      .then((res) => {
+        if (!active || !res.schemaReady) return;
+        const found = res.items.find((i) => i.target_id === author.id);
+        setBadgeType(found?.badge_type || null);
+      })
+      .catch(() => {});
+    fetchQuotes({ authorId: author.id, limit: 20 })
+      .then((res) => {
+        if (!active || !res.schemaReady) return;
+        setQuotes(res.items || []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [author?.id]);
 
   const handleFollow = async () => {
     if (!author) return;
@@ -211,9 +244,12 @@ export function AuthorProfilePage() {
         <div className="flex-1 space-y-3">
           <div>
             {author.title && <p className="editorial-kicker">{author.title}</p>}
-            <h1 className="text-3xl sm:text-4xl font-bold text-ink mt-1 leading-tight">
-              {author.display_name}
-            </h1>
+            <div className="flex flex-wrap items-center gap-2 mt-1">
+              <h1 className="text-3xl sm:text-4xl font-bold text-ink leading-tight">
+                {author.display_name}
+              </h1>
+              <VerificationBadge type={badgeType} size="lg" showLabel />
+            </div>
           </div>
           <p className="text-sm sm:text-base text-ink-secondary leading-[1.85] max-w-2xl">
             {author.literary_biography || author.bio}
@@ -252,6 +288,14 @@ export function AuthorProfilePage() {
               <Share2 className="w-4 h-4" />
               <span>مشاركة الصفحة</span>
             </button>
+            <CorrectionSuggestionModal
+              targetType="author"
+              targetId={author.id}
+              targetTitle={author.display_name}
+              targetSlug={author.slug}
+              defaultField="السيرة الشخصية"
+              compact
+            />
             {followersCount !== null && articlesLoaded && (
               <span className="text-xs text-ink-muted tabular-nums">
                 {formatNumber(followersCount)} متابع · {articles.length} مادة
@@ -289,6 +333,14 @@ export function AuthorProfilePage() {
           </div>
         )}
       </section>
+
+      {quotes.length > 0 && (
+        <QuotesSection
+          quotes={quotes}
+          title={`اقتباسات ونصوص مختارة لـ ${author.display_name}`}
+          badgeType={badgeType}
+        />
+      )}
     </div>
   );
 }

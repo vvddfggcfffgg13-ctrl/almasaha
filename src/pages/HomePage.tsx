@@ -34,8 +34,23 @@ import { HorizontalEditorialRail } from '../components/editorial/HorizontalEdito
 import { EmptyState } from '../components/ui/EmptyState';
 import { NewsletterForm } from '../components/ui/NewsletterForm';
 import { HomeVideosSection } from '../components/home/HomeMediaSections';
+import { QuotesSection } from '../components/editorial/QuotesSection';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { FollowProfileButton } from '../components/ui/FollowProfileButton';
+import { fetchPublicPoets } from '../services/poetsService';
+import { fetchPublicFigures } from '../services/encyclopediaService';
+import {
+  fetchMediaPosts,
+  fetchQuotes,
+  fetchVerificationBadges,
+  type MediaPostItem,
+  type QuoteItem,
+  type VerificationBadgeType,
+} from '../services/platformService';
 import { normalizeHomepageMediaSettings, type HomeSectionKey } from '../lib/homepageMediaSettings';
 import type { Article, Author, VideoItem } from '../types/database';
+import type { FigureRecord } from '../lib/figuresConfig';
+import type { PoetRecord } from '../lib/poetsConfig';
 
 interface LoadIssue {
   section: string;
@@ -143,6 +158,11 @@ export function HomePage() {
   const [authors, setAuthors] = useState<Author[]>(
     () => peekAuthors({ includeCounts: false }) ?? []
   );
+  const [poets, setPoets] = useState<PoetRecord[]>([]);
+  const [figures, setFigures] = useState<FigureRecord[]>([]);
+  const [quotes, setQuotes] = useState<QuoteItem[]>([]);
+  const [mediaPosts, setMediaPosts] = useState<MediaPostItem[]>([]);
+  const [badgeMap, setBadgeMap] = useState<Record<string, VerificationBadgeType>>({});
 
   const hasInitialSnapshot = useMemo(() => {
     return (
@@ -205,6 +225,42 @@ export function HomePage() {
           setVideos((prev) => (data.length > 0 || prev.length === 0 || forceRefresh ? data : prev));
           return data;
         }),
+        fetchPublicPoets()
+          .then((res) => {
+            if (!mountedRef.current || seq !== loadSeqRef.current) return;
+            setPoets(Array.isArray(res.poets) ? res.poets.slice(0, 12) : []);
+          })
+          .catch(() => {}),
+        fetchPublicFigures({ limit: 12, sort: 'recent' })
+          .then((res) => {
+            if (!mountedRef.current || seq !== loadSeqRef.current) return;
+            setFigures(Array.isArray(res.figures) ? res.figures.slice(0, 12) : []);
+          })
+          .catch(() => {}),
+        fetchQuotes({ limit: 6 })
+          .then((res) => {
+            if (!mountedRef.current || seq !== loadSeqRef.current) return;
+            setQuotes(res.schemaReady && Array.isArray(res.items) ? res.items : []);
+          })
+          .catch(() => {}),
+        fetchMediaPosts({ limit: 8 })
+          .then((res) => {
+            if (!mountedRef.current || seq !== loadSeqRef.current) return;
+            setMediaPosts(res.schemaReady && Array.isArray(res.items) ? res.items : []);
+          })
+          .catch(() => {}),
+        fetchVerificationBadges()
+          .then((res) => {
+            if (!mountedRef.current || seq !== loadSeqRef.current || !res.schemaReady) return;
+            const map: Record<string, VerificationBadgeType> = {};
+            for (const b of res.items || []) {
+              if (b.badge_type && b.badge_type !== 'none') {
+                map[`${b.target_type}:${b.target_id}`] = b.badge_type;
+              }
+            }
+            setBadgeMap(map);
+          })
+          .catch(() => {}),
       ])
         .then(([artsRes, authsRes, videosRes]) => {
           if (!mountedRef.current || seq !== loadSeqRef.current) return;
@@ -328,26 +384,72 @@ export function HomePage() {
   const literaryHighlights = useMemo(
     () =>
       articles
-        .filter(
-          (a) =>
-            !companionIds.has(a.id) &&
-            (a.kind === 'poem' || a.kind === 'dialogue' || a.kind === 'dossier')
-        )
+        .filter((a) => !companionIds.has(a.id) && a.kind === 'poem')
         .slice(0, 10),
     [articles, companionIds]
   );
-  const allLatest = useMemo(
-    () => articles.filter((a) => !featuredIds.has(a.id)),
+  const latestWorks = useMemo(
+    () =>
+      articles
+        .filter(
+          (a) =>
+            !featuredIds.has(a.id) &&
+            (a.kind === 'dialogue' || a.kind === 'dossier' || a.kind === 'investigation')
+        )
+        .slice(0, 8),
     [articles, featuredIds]
+  );
+  const worksIds = useMemo(() => new Set(latestWorks.map((w) => w.id)), [latestWorks]);
+  // Strictly non-poem articles & studies only — never mix poems inside articles
+  const allLatest = useMemo(
+    () =>
+      articles.filter(
+        (a) => a.kind !== 'poem' && !featuredIds.has(a.id) && !worksIds.has(a.id)
+      ),
+    [articles, featuredIds, worksIds]
   );
   const latest = useMemo(
     () => allLatest.slice(0, visibleLatestCount),
     [allLatest, visibleLatestCount]
   );
+  const followableProfiles = useMemo(() => {
+    const items: Array<{
+      type: 'poet' | 'figure';
+      id: string;
+      name: string;
+      subtitle: string;
+      slug: string;
+      avatarUrl: string | null;
+      badge?: VerificationBadgeType;
+    }> = [];
+    for (const p of poets.slice(0, 4)) {
+      items.push({
+        type: 'poet',
+        id: p.id,
+        name: p.full_name,
+        subtitle: p.era || 'شاعر',
+        slug: p.slug,
+        avatarUrl: p.avatar_url || null,
+        badge: badgeMap[`poet:${p.id}`],
+      });
+    }
+    for (const f of figures.slice(0, 4)) {
+      items.push({
+        type: 'figure',
+        id: f.id,
+        name: f.full_name,
+        subtitle: f.primary_role || f.nationality || 'شخصية',
+        slug: f.slug,
+        avatarUrl: f.avatar_url || null,
+        badge: badgeMap[`figure:${f.id}`],
+      });
+    }
+    return items;
+  }, [poets, figures, badgeMap]);
   const canLoadMoreLatest = visibleLatestCount < allLatest.length || hasMoreRemote;
 
-  const hasAnyMedia = homeConfig.showVideos && videos.length > 0;
-  const hasAnyContent = articles.length > 0 || hasAnyMedia;
+  const hasAnyMedia = homeConfig.showVideos && (videos.length > 0 || mediaPosts.length > 0);
+  const hasAnyContent = articles.length > 0 || poets.length > 0 || figures.length > 0 || hasAnyMedia;
 
   const renderSection = (key: HomeSectionKey) => {
     if (key === 'audio' || key === 'podcasts') {
@@ -543,17 +645,17 @@ export function HomePage() {
           </section>
         )}
 
-        {/* Latest Articles — Horizontal Swipeable Editorial Rail */}
+        {/* 1. Latest Articles & Studies — strictly non-poem content */}
         {latest.length > 0 && (
           <section className="space-y-4">
             <EditorialSectionHeader
               kicker="الأحدث"
-              title="أحدث المقالات والمواد"
-              subtitle="اسحب أفقياً لتصفّح أحدث المنشورات"
+              title="أحدث المقالات والدراسات"
+              subtitle="مقالات ودراسات وقراءات فكرية وثقافية مستقلة عن قسم القصائد"
               to={showButton('search') ? '/search' : undefined}
               linkLabel={showButton('search') ? 'الأرشيف والبحث' : undefined}
             />
-            <HorizontalEditorialRail ariaLabel="أحدث المقالات والمواد">
+            <HorizontalEditorialRail ariaLabel="أحدث المقالات والدراسات">
               {latest.map((art) => (
                 <div
                   key={art.id}
@@ -649,8 +751,212 @@ export function HomePage() {
           </section>
         )}
 
-        {/* Diverse published literary & poetry highlights (horizontal rail on mobile + desktop) */}
+        {/* 2. Latest Poems — strictly poems only */}
         <LiteraryHighlightsRail items={literaryHighlights} />
+
+        {/* 3. Poets — independent encyclopedia section */}
+        {sectionEnabled('poets') && poets.length > 0 && (
+          <section className="home-section-cv space-y-4">
+            <EditorialSectionHeader
+              kicker="موسوعة الشعراء"
+              title="الشعراء"
+              subtitle="ملفات مستقلة للشعراء الفصحى والشعبي العراقي مع أعمالهم وسيرهم"
+              to="/poets"
+              linkLabel="جميع الشعراء"
+            />
+            <HorizontalEditorialRail ariaLabel="الشعراء">
+              {poets.map((poet) => (
+                <Link
+                  key={poet.id}
+                  to={`/poet/${poet.slug}`}
+                  className="ios-tap ios-card p-4 snap-start shrink-0 w-[68vw] sm:w-[38vw] md:w-[29%] lg:w-[23%] flex items-center gap-3 group"
+                >
+                  <div className="w-12 h-12 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-base font-bold text-ink shrink-0">
+                    {poet.avatar_url ? (
+                      <img
+                        src={poet.avatar_url}
+                        alt={poet.full_name}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      poet.full_name.slice(0, 1)
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1">
+                      <h3 className="font-semibold text-sm text-ink group-hover:text-accent truncate">
+                        {poet.full_name}
+                      </h3>
+                      <VerificationBadge type={badgeMap[`poet:${poet.id}`]} size="sm" />
+                    </div>
+                    <p className="text-[11px] text-ink-muted truncate mt-0.5">
+                      {[poet.era, poet.country].filter(Boolean).join(' · ') || 'شاعر'}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </HorizontalEditorialRail>
+          </section>
+        )}
+
+        {/* 4. Figures — strictly cultural/historical figures (never labeled as poets) */}
+        {sectionEnabled('figures') && figures.length > 0 && (
+          <section className="home-section-cv space-y-4">
+            <EditorialSectionHeader
+              kicker="موسوعة الشخصيات"
+              title="الشخصيات"
+              subtitle="أعلام الفكر والتاريخ والأدب والثقافة بملفات توثيقية مستقلة"
+              to="/figures"
+              linkLabel="جميع الشخصيات"
+            />
+            <HorizontalEditorialRail ariaLabel="الشخصيات">
+              {figures.map((fig) => (
+                <Link
+                  key={fig.id}
+                  to={`/figure/${fig.slug}`}
+                  className="ios-tap ios-card p-4 snap-start shrink-0 w-[68vw] sm:w-[38vw] md:w-[29%] lg:w-[23%] flex items-center gap-3 group"
+                >
+                  <div className="w-12 h-12 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-base font-bold text-ink shrink-0">
+                    {fig.avatar_url ? (
+                      <img
+                        src={fig.avatar_url}
+                        alt={fig.full_name}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      fig.full_name.slice(0, 1)
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1">
+                      <h3 className="font-semibold text-sm text-ink group-hover:text-accent truncate">
+                        {fig.full_name}
+                      </h3>
+                      <VerificationBadge type={badgeMap[`figure:${fig.id}`]} size="sm" />
+                    </div>
+                    <p className="text-[11px] text-ink-muted truncate mt-0.5">
+                      {[fig.primary_role, fig.nationality].filter(Boolean).join(' · ') || 'شخصية ثقافية'}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </HorizontalEditorialRail>
+          </section>
+        )}
+
+        {/* 5. Latest Literary & Cultural Works + Curated Media Gallery */}
+        {(latestWorks.length > 0 || mediaPosts.length > 0) && (
+          <section className="home-section-cv space-y-5">
+            <EditorialSectionHeader
+              kicker="أعمال وملفات"
+              title="أحدث الأعمال الأدبية والثقافية"
+              subtitle="دراسات معمّقة وحوارات وملفات وسائط مصوّرة"
+              to={showButton('videos') ? '/videos' : '/search'}
+              linkLabel="استعراض المزيد"
+            />
+            {latestWorks.length > 0 && (
+              <HorizontalEditorialRail ariaLabel="أحدث الأعمال الأدبية والثقافية">
+                {latestWorks.map((art) => (
+                  <div
+                    key={art.id}
+                    className="snap-start shrink-0 w-[74vw] sm:w-[43vw] md:w-[31%] lg:w-[27.5%] flex"
+                  >
+                    <EditorialCard article={art} aspectClass="aspect-[16/10]" className="w-full" />
+                  </div>
+                ))}
+              </HorizontalEditorialRail>
+            )}
+            {mediaPosts.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {mediaPosts.slice(0, 4).map((mp) => (
+                  <figure
+                    key={mp.id}
+                    className="rounded-xl overflow-hidden border border-hairline bg-surface flex flex-col"
+                  >
+                    <div className="aspect-[4/3] bg-surface-subtle overflow-hidden">
+                      <img
+                        src={mp.thumbnail_url || mp.media_url}
+                        alt={mp.alt_text || mp.title}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <figcaption className="p-2.5 text-xs font-medium text-ink line-clamp-1">
+                      {mp.title}
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 6. Independent Quotes & Selected Verses */}
+        {quotes.length > 0 && (
+          <QuotesSection
+            quotes={quotes}
+            title="مختارات واقتباسات المجلة"
+            className="home-section-cv"
+          />
+        )}
+
+        {/* 8. Followable Poets & Figures */}
+        {followableProfiles.length > 0 && (
+          <section className="home-section-cv space-y-4">
+            <EditorialSectionHeader
+              kicker="متابعة"
+              title="الشخصيات والشعراء الذين يمكن متابعتهم"
+              subtitle="تابع ملفاتك المفضّلة لتصلك أبرز أعمالها واقتباساتها"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {followableProfiles.map((item) => (
+                <div
+                  key={`${item.type}:${item.id}`}
+                  className="ios-card p-4 flex flex-col justify-between gap-3"
+                >
+                  <Link
+                    to={item.type === 'poet' ? `/poet/${item.slug}` : `/figure/${item.slug}`}
+                    className="flex items-center gap-3 group min-w-0"
+                  >
+                    <div className="w-11 h-11 rounded-full bg-surface-subtle hairline overflow-hidden flex items-center justify-center text-sm font-bold text-ink shrink-0">
+                      {item.avatarUrl ? (
+                        <img
+                          src={item.avatarUrl}
+                          alt={item.name}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        item.name.slice(0, 1)
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1">
+                        <p className="font-semibold text-sm text-ink group-hover:text-accent truncate">
+                          {item.name}
+                        </p>
+                        <VerificationBadge type={item.badge} size="sm" />
+                      </div>
+                      <p className="text-[11px] text-ink-muted truncate">{item.subtitle}</p>
+                    </div>
+                  </Link>
+                  <FollowProfileButton
+                    targetType={item.type}
+                    targetId={item.id}
+                    targetName={item.name}
+                    compact
+                  />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     );
   };
@@ -833,9 +1139,12 @@ export function HomePage() {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-semibold text-xs sm:text-sm text-ink group-hover:text-accent truncate">
-                    {member.display_name}
-                  </h3>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <h3 className="font-semibold text-xs sm:text-sm text-ink group-hover:text-accent truncate">
+                      {member.display_name}
+                    </h3>
+                    <VerificationBadge type={badgeMap[`author:${member.id}`]} size="sm" />
+                  </div>
                   <p className="text-[11px] text-accent mt-0.5 truncate">{member.title}</p>
                   {member.bio && (
                     <p className="hidden sm:block text-[11px] text-ink-muted line-clamp-1 mt-0.5">{member.bio}</p>
@@ -878,9 +1187,12 @@ export function HomePage() {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <p className="font-semibold text-xs sm:text-sm text-ink truncate group-hover:text-accent">
-                    {a.display_name}
-                  </p>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <p className="font-semibold text-xs sm:text-sm text-ink truncate group-hover:text-accent">
+                      {a.display_name}
+                    </p>
+                    <VerificationBadge type={badgeMap[`author:${a.id}`]} size="sm" />
+                  </div>
                   <p className="text-[11px] text-ink-muted truncate">{a.title}</p>
                 </div>
               </Link>

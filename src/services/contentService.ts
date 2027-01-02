@@ -248,7 +248,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsMap = {
     tagline: 'مجلة ثقافية فكرية معاصرة',
     identity: 'عراقية المنشأ · عربية الأفق · عالمية الاهتمامات',
     founder: 'مصطفى ناظم محمد',
-    copyright: '© 2026 مجلة المساحة | ALMASAHA — جميع الحقوق محفوظة.',
+    copyright: `© ${new Date().getFullYear()} مجلة المساحة ALMASAHA. جميع الحقوق محفوظة.`,
     contact_email: OFFICIAL_CONTACT_EMAIL,
     newsletter_enabled: true,
   },

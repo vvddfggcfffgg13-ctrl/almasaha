@@ -668,7 +668,8 @@ export type AiEditorJobStage =
 export interface AiEditorJobRequest {
   taskType: AiContentTaskType;
   prompt: string;
-  length: 'short' | 'medium' | 'long';
+  length: 'short' | 'medium' | 'long' | 'research_10k' | 'research_15k';
+  targetWords?: number;
   categorySlug?: string;
   authorId?: string;
   toneNote?: string;

@@ -202,10 +202,32 @@ function summarizeDraftForContext(draft: Partial<SmartEditorGeneratedDraft>): st
   return lines.join('\n');
 }
 
+export type SmartEditorLengthPreset = 'short' | 'medium' | 'long' | 'research_10k' | 'research_15k';
+
+export function resolveTargetWords(length?: SmartEditorLengthPreset, customWords?: number): number {
+  if (typeof customWords === 'number' && Number.isFinite(customWords) && customWords >= 300) {
+    return Math.min(15000, Math.round(customWords));
+  }
+  switch (length) {
+    case 'short':
+      return 600;
+    case 'long':
+      return 2200;
+    case 'research_10k':
+      return 10000;
+    case 'research_15k':
+      return 15000;
+    case 'medium':
+    default:
+      return 1100;
+  }
+}
+
 export function buildSmartEditorUserPrompt(params: {
   taskType: AiContentTaskType;
   prompt: string;
-  length?: 'short' | 'medium' | 'long';
+  length?: SmartEditorLengthPreset;
+  targetWords?: number;
   preferredCategorySlug?: string;
   toneNote?: string;
   previousTitle?: string;
@@ -213,12 +235,15 @@ export function buildSmartEditorUserPrompt(params: {
   revisionScopeNote?: string;
   archiveItems?: RetrievedMagazineItem[];
 }): string {
+  const words = resolveTargetWords(params.length, params.targetWords);
   const lengthLabel =
-    params.length === 'short'
+    words >= 8000
+      ? `دراسة بحثية مطوّلة ومعمّقة (نحو ${words.toLocaleString('ar-EG')} كلمة، موزّعة على مقدمة وفصول ومحاور فرعية وخاتمة ومصادر موثقة فقط دون اختلاق)`
+      : params.length === 'short'
       ? 'قصيرة ومكثفة (نحو 450–650 كلمة)'
       : params.length === 'long'
-      ? 'مطوّلة ومعمّقة (نحو 1300–2000 كلمة، مقسمة إلى محاور واضحة دون حشو)'
-      : 'متوسطة متوازنة (نحو 800–1150 كلمة)';
+      ? `مطوّلة ومعمّقة (نحو ${words} كلمة، مقسمة إلى محاور واضحة دون حشو)`
+      : 'متوسطة متوازنة (نحو 900–1250 كلمة)';
 
   const parts = [
     `نوع المهمة: ${TASK_LABELS[params.taskType] ?? params.taskType}`,
@@ -323,18 +348,20 @@ export const SMART_EDITOR_OUTLINE_JSON_SCHEMA: Record<string, unknown> = {
 export function buildSmartEditorOutlinePrompt(params: {
   taskType: AiContentTaskType;
   prompt: string;
-  length: 'short' | 'medium' | 'long';
+  length: SmartEditorLengthPreset;
+  targetWords?: number;
   preferredCategorySlug?: string;
   toneNote?: string;
   archiveItems?: RetrievedMagazineItem[];
 }): string {
+  const words = resolveTargetWords(params.length, params.targetWords);
+  const isDeepResearch = words >= 3500;
+  const sectionRange = isDeepResearch ? '7 إلى 10 فصول ومحاور معمّقة' : '4 إلى 6 محاور مترابطة';
   const parts = [
     `المرحلة الأولى (الهيكل التحريري فقط) — نوع المهمة: ${TASK_LABELS[params.taskType] ?? params.taskType}`,
     `طلب المؤسس الأعلى: ${params.prompt}`,
-    `الطول النهائي المستهدف لاحقاً: ${
-      params.length === 'long' ? 'مطوّل ومعمّق (1300–2000 كلمة)' : 'متوسط متوازن (850–1200 كلمة)'
-    }`,
-    'أعد هيكلاً تحريرياً متكاملاً ودقيقاً يتضمن 4 إلى 6 محاور مترابطة (مقدمة + محاور رئيسية + خاتمة)، مع العنوان والمقتطف والكلمات المفتاحية والمصادر الحقيقية فقط (اترك url فارغاً إن لم تكن واثقاً منه). لا تكتب المتن الكامل في هذه المرحلة حتى يكون الرد سريعاً ودقيقاً.',
+    `الطول النهائي المستهدف لاحقاً: ${words} كلمة (${isDeepResearch ? 'دراسة بحثية متكاملة على مراحل متسلسلة' : 'مادة تحريرية متوازنة'})`,
+    `أعد هيكلاً تحريرياً متكاملاً ودقيقاً يتضمن ${sectionRange} (مقدمة تمهيدية قوية + فصول تحليلية متسلسلة + خاتمة جامعة)، مع العنوان والمقتطف والكلمات المفتاحية والمصادر الحقيقية فقط (اترك url فارغاً إن لم تكن واثقاً منه — ويُمنع منعاً باتاً اختلاق أي مصدر أو اقتباس أو واقعة تاريخية). لا تكتب المتن الكامل في هذه المرحلة.`,
   ];
   if (params.preferredCategorySlug) {
     parts.push(`القسم المفضل: ${params.preferredCategorySlug}`);
@@ -352,10 +379,42 @@ export function buildSmartEditorOutlinePrompt(params: {
   return parts.join('\n\n');
 }
 
+export function buildSmartEditorChapterPrompt(params: {
+  taskType: AiContentTaskType;
+  prompt: string;
+  outlineTitle: string;
+  chapterIndex: number;
+  totalChapters: number;
+  chapterHeading: string;
+  chapterKeyPoints: string[];
+  targetChapterWords: number;
+  previousContextSummary: string;
+  allHeadings: string[];
+  toneNote?: string;
+}): string {
+  const parts = [
+    `الكتابة المتسلسلة (الفصل ${params.chapterIndex + 1} من ${params.totalChapters}) للدراسة: «${params.outlineTitle}»`,
+    `الطلب الأصلي: ${params.prompt}`,
+    `عناوين فصول الدراسة كاملة (للترابط وعدم التكرار):\n${params.allHeadings.map((h, i) => `${i + 1}. ${h}`).join('\n')}`,
+    params.previousContextSummary
+      ? `خلاصة ما كُتب في الفصول السابقة (واصل البناء عليه دون إعادة أو تناقض):\n${params.previousContextSummary}`
+      : 'هذا هو الفصل الأول/المقدمة: افتتح الدراسة بمقدمة قوية وجذابة تضع القارئ في قلب الإشكالية.',
+    `اكتب الآن هذا الفصل كاملاً ومعمّقاً تحت عنوان: «${params.chapterHeading}»`,
+    params.chapterKeyPoints.length > 0
+      ? `النقاط التحليلية المطلوب تغطيتها في هذا الفصل:\n- ${params.chapterKeyPoints.join('\n- ')}`
+      : '',
+    `الطول المستهدف لهذا الفصل وحده: نحو ${params.targetChapterWords} كلمة (فقرات غنية، تحليلات عميقة، عناوين فرعية heading3 عند الحاجة، أمثلة دقيقة، دون حشو أو تكرار، ودون اختلاق حقائق أو اقتباسات أو مصادر غير مؤكدة).`,
+    params.toneNote?.trim() ? `النبرة المطلوبة: ${params.toneNote.trim()}` : '',
+    'أخرج JSON فقط يتضمن { "blocks": [...] } بحيث يكون أول عنصر heading2 بعنوان الفصل، تليه فقرات paragraph وعناوين فرعية heading3 واقتباسات مؤكدة فقط إن وُجدت.',
+  ].filter(Boolean);
+  return parts.join('\n\n');
+}
+
 export function buildSmartEditorExpandFromOutlinePrompt(params: {
   taskType: AiContentTaskType;
   prompt: string;
-  length: 'short' | 'medium' | 'long';
+  length: SmartEditorLengthPreset;
+  targetWords?: number;
   toneNote?: string;
   outline: {
     title: string;
@@ -367,13 +426,14 @@ export function buildSmartEditorExpandFromOutlinePrompt(params: {
   };
   archiveItems?: RetrievedMagazineItem[];
 }): string {
+  const words = resolveTargetWords(params.length, params.targetWords);
   const sectionsText = params.outline.sections
     .map((s, idx) => `${idx + 1}. ${s.heading}\n   - ${s.keyPoints.join('\n   - ')}`)
     .join('\n');
   const sourcesText =
     params.outline.sources.length > 0
       ? params.outline.sources.map((s) => `- ${s.source_name}: ${s.title}${s.url ? ` (${s.url})` : ''}`).join('\n')
-      : 'لا توجد مراجع مرفقة — اذكر فقط ما هو حقيقي ومؤكد.';
+      : 'لا توجد مراجع مرفقة — اذكر فقط ما هو حقيقي ومؤكد دون اختلاق أي مرجع.';
 
   const parts = [
     `المرحلة الثانية (كتابة النص الكامل وفق الهيكل المعتمد) — نوع المهمة: ${TASK_LABELS[params.taskType] ?? params.taskType}`,
@@ -385,9 +445,7 @@ export function buildSmartEditorExpandFromOutlinePrompt(params: {
     params.toneNote?.trim() ? `النبرة المطلوبة: ${params.toneNote.trim()}` : '',
     `الهيكل المعتمد:\n${sectionsText}`,
     `المصادر المعتمدة:\n${sourcesText}`,
-    `اكتب الآن المادة الكاملة الرصينة في مصفوفة blocks (باستخدام heading2 وparagraph وquote وlist وcallout عند الحاجة)، بطول مستهدف ${
-      params.length === 'long' ? '1300–1900 كلمة معمّقة دون حشو' : '850–1200 كلمة متوازنة'
-    }. أخرج JSON الكامل المطابق للمخطط المطلوب دون أي نص خارجه.`,
+    `اكتب الآن المادة الكاملة الرصينة في مصفوفة blocks (باستخدام heading2 وheading3 وparagraph وquote وlist وcallout عند الحاجة)، بطول مستهدف لا يقل عن ${words} كلمة معمّقة دون حشو أو اختلاق. أخرج JSON الكامل المطابق للمخطط المطلوب دون أي نص خارجه.`,
   ].filter(Boolean);
 
   if (params.archiveItems && params.archiveItems.length > 0) {

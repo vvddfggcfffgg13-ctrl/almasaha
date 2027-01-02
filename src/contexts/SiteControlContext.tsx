@@ -7,7 +7,7 @@ import {
   type SiteControlConfig,
   type SiteControlId,
 } from '../lib/siteControl';
-import { fetchSiteControlConfig, saveSiteControlConfig } from '../services/newsService';
+import { fetchSiteControlConfig, saveSiteControlConfig } from '../services/siteControlService';
 
 const CACHE_KEY = 'almasaha-site-control-v1';
 

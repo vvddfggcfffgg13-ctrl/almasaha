@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
@@ -30,58 +29,26 @@ import { advanceEditorJobStep } from './functions/_shared/ai/jobs.ts';
 import type { VaultAuthContext } from './functions/_shared/ai/vault.ts';
 import { extractGeminiInteractionText } from './functions/_shared/ai/providers.ts';
 import type { AiRuntimeEnv, GeminiServerCaller } from './functions/_shared/ai/types.ts';
+import { handleSiteControlRequest } from './functions/_shared/siteControl.ts';
 import {
-  handleNewsAdminConfigRequest,
-  handleNewsAdminOverviewRequest,
-  handleNewsAiConfigRequest,
-  handleNewsAiKeyItemRequest,
-  handleNewsAiKeyPrimaryRequest,
-  handleNewsAiKeyReorderRequest,
-  handleNewsAiKeysRequest,
-  handleNewsAiTestRequest,
-  handleNewsArchiveOldRequest,
-  handleNewsArchiveRestoreRequest,
-  handleNewsCoverTemplatesRequest,
-  handleNewsHealthRequest,
-  handleNewsItemActionRequest,
-  handleNewsAdminItemGetRequest,
-  handleNewsItemHandoffRequest,
-  handleNewsCoversScanRequest,
-  handleNewsAdminMediaBackfillRequest,
-  handleNewsMediaSearchRequest,
-  handleNewsMediaValidateRequest,
-  handleNewsPipelineCronRequest,
-  handleNewsPipelineRediscoverRequest,
-  handleNewsPipelineRunRequest,
-  handleNewsQueuesRequest,
-  handleNewsSchedulersRequest,
-  handleNewsSourceTestRequest,
-  handlePublicNewsCoverImageRequest,
-  handlePublicNewsCoverSvgRequest,
-  handlePublicNewsDetailRequest,
-  handlePublicNewsListRequest,
-  handleSiteControlRequest,
-} from './functions/_shared/news/handlers.ts';
-import {
-  extractHttpStatusFromError,
-  isRetryableGeminiStatus,
-  NewsGeminiError,
-  type NewsGeminiCaller,
-} from './functions/_shared/news/newsAIService.ts';
-import {
-  runArchiveMediaRestoreBatch,
-  runPublishedImageHealthCheck,
-} from './functions/_shared/news/archiveMediaRestore.ts';
-import { isNewsPipelineLocked, runNewsPipeline } from './functions/_shared/news/pipeline.ts';
-import {
-  getPublicNewsAiConfig,
-  readArchiveRestoreState,
-  readNewsConfig,
-  readNewsSchedulerState,
-  writeNewsConfig,
-  writeNewsSchedulerState,
-  type NewsRuntimeEnv,
-} from './functions/_shared/news/vault.ts';
+  handleCorrectionReviewRequest,
+  handleCorrectionsListRequest,
+  handleCorrectionSubmitRequest,
+  handleFollowSummaryRequest,
+  handleFollowToggleRequest,
+  handleMediaPostCreateRequest,
+  handleMediaPostDeleteRequest,
+  handleMediaPostsListRequest,
+  handleMediaPostsReorderRequest,
+  handleMediaPostUpdateRequest,
+  handleMyFollowsRequest,
+  handleQuoteCreateRequest,
+  handleQuoteDeleteRequest,
+  handleQuotesListRequest,
+  handleQuoteUpdateRequest,
+  handleVerificationListRequest,
+  handleVerificationSetRequest,
+} from './functions/_shared/platformUpgrade.ts';
 import {
   handleAiImageConfigRequest,
   handleAiImageGenerateRequest,
@@ -204,157 +171,24 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = '0.0.0.0';
 const isProd = process.env.NODE_ENV === 'production';
 
-interface LocalNewsLockRecord {
-  owner: string;
-  token: string;
-  trigger: string;
-  scope: 'ingest' | 'ai' | 'publish' | 'full';
-  startedAt: string;
-  heartbeatAt: string;
-  expiresAt: string;
-  leaseVersion: number;
-}
-
-let localNewsLockRecord: LocalNewsLockRecord | null = null;
-let localNewsLockLeaseVersion = 0;
-
-function toPublicLocalLock(rec: LocalNewsLockRecord | null) {
-  if (!rec) return null;
-  return {
-    owner: rec.owner,
-    trigger: rec.trigger,
-    scope: rec.scope,
-    backend: 'durable_object' as const,
-    startedAt: rec.startedAt,
-    heartbeatAt: rec.heartbeatAt,
-    expiresAt: rec.expiresAt,
-    leaseVersion: rec.leaseVersion,
-  };
-}
-
-/**
- * In-process NEWS_LOCK binding used ONLY by the single-process Node.js/Express
- * server when NEWS_LOCK_WORKER_URL is not configured (e.g. local preview).
- * Cloudflare Pages/Workers production keeps its authoritative Durable Object
- * binding and strict fail-closed behavior untouched.
- */
-const localNewsLockBinding: NonNullable<NewsRuntimeEnv['NEWS_LOCK']> = {
-  idFromName: (name: string) => name,
-  get: () => ({
-    fetch: async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      const req = input instanceof Request ? input : new Request(String(input), init);
-      const url = new URL(req.url);
-      const action = url.pathname.replace(/^\/+/, '');
-      const jsonRes = (data: Record<string, unknown>, status = 200) =>
-        new Response(JSON.stringify(data), {
-          status,
-          headers: { 'Content-Type': 'application/json' },
-        });
-
-      const body: Record<string, unknown> =
-        req.method === 'GET' ? {} : ((await req.json().catch(() => ({}))) as Record<string, unknown>);
-      const nowMs =
-        typeof body.nowMs === 'number'
-          ? body.nowMs
-          : Number(url.searchParams.get('nowMs')) || Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-
-      if (action === 'status') {
-        const expMs = localNewsLockRecord ? Date.parse(localNewsLockRecord.expiresAt) : NaN;
-        const expired = Boolean(localNewsLockRecord && Number.isFinite(expMs) && expMs <= nowMs);
-        return jsonRes({
-          locked: Boolean(localNewsLockRecord && !expired),
-          expired,
-          lock: toPublicLocalLock(localNewsLockRecord),
-        });
-      }
-
-      if (action === 'acquire') {
-        const owner = typeof body.owner === 'string' ? body.owner : '';
-        const trigger = typeof body.trigger === 'string' ? body.trigger : 'manual';
-        const scope =
-          body.scope === 'ingest' || body.scope === 'ai' || body.scope === 'publish' || body.scope === 'full'
-            ? body.scope
-            : 'full';
-        const ttlMs = typeof body.ttlMs === 'number' && body.ttlMs > 0 ? body.ttlMs : 2 * 60_000;
-        const reqToken = typeof body.token === 'string' && body.token ? body.token : crypto.randomUUID();
-
-        let recoveredExpired = false;
-        let expiredOwner: string | null = null;
-        let expiredAt: string | null = null;
-
-        if (localNewsLockRecord) {
-          const expMs = Date.parse(localNewsLockRecord.expiresAt);
-          if (Number.isFinite(expMs) && expMs > nowMs) {
-            return jsonRes({ acquired: false, lock: toPublicLocalLock(localNewsLockRecord) }, 409);
-          }
-          recoveredExpired = true;
-          expiredOwner = localNewsLockRecord.owner;
-          expiredAt = localNewsLockRecord.expiresAt;
-        }
-
-        localNewsLockLeaseVersion += 1;
-        localNewsLockRecord = {
-          owner,
-          token: reqToken,
-          trigger,
-          scope,
-          startedAt: nowIso,
-          heartbeatAt: nowIso,
-          expiresAt: new Date(nowMs + ttlMs).toISOString(),
-          leaseVersion: localNewsLockLeaseVersion,
-        };
-        return jsonRes({
-          acquired: true,
-          token: reqToken,
-          recoveredExpired,
-          expiredOwner,
-          expiredAt,
-          lock: toPublicLocalLock(localNewsLockRecord),
-        });
-      }
-
-      if (action === 'heartbeat') {
-        const owner = typeof body.owner === 'string' ? body.owner : '';
-        const token = typeof body.token === 'string' ? body.token : '';
-        const ttlMs = typeof body.ttlMs === 'number' && body.ttlMs > 0 ? body.ttlMs : 2 * 60_000;
-        if (!localNewsLockRecord) return jsonRes({ renewed: false, reason: 'missing' }, 409);
-        const expMs = Date.parse(localNewsLockRecord.expiresAt);
-        if (Number.isFinite(expMs) && expMs <= nowMs) {
-          return jsonRes({ renewed: false, reason: 'expired' }, 409);
-        }
-        if (localNewsLockRecord.owner !== owner || localNewsLockRecord.token !== token) {
-          return jsonRes({ renewed: false, reason: 'token_mismatch' }, 409);
-        }
-        localNewsLockRecord.heartbeatAt = nowIso;
-        localNewsLockRecord.expiresAt = new Date(nowMs + ttlMs).toISOString();
-        return jsonRes({ renewed: true, lock: toPublicLocalLock(localNewsLockRecord) });
-      }
-
-      if (action === 'release') {
-        const owner = typeof body.owner === 'string' ? body.owner : '';
-        const token = typeof body.token === 'string' ? body.token : '';
-        if (!localNewsLockRecord) return jsonRes({ released: true, reason: 'already_absent' });
-        const expMs = Date.parse(localNewsLockRecord.expiresAt);
-        const expired = Number.isFinite(expMs) && expMs <= nowMs;
-        if (localNewsLockRecord.owner === owner && localNewsLockRecord.token === token) {
-          localNewsLockRecord = null;
-          return jsonRes({ released: true, reason: expired ? 'expired_and_cleared' : 'released' });
-        }
-        if (expired) {
-          localNewsLockRecord = null;
-          return jsonRes({ released: false, reason: 'owner_mismatch_expired_cleared' }, 409);
-        }
-        return jsonRes({ released: false, reason: 'token_mismatch' }, 409);
-      }
-
-      return jsonRes({ error: `Unknown NEWS_LOCK action: ${action}` }, 404);
-    },
-  }),
+type AppRuntimeEnv = AiRuntimeEnv & {
+  EUROPEANA_API_KEY?: string;
+  SMITHSONIAN_API_KEY?: string;
+  DPLA_API_KEY?: string;
+  FLICKR_API_KEY?: string;
+  GOOGLE_CSE_API_KEY?: string;
+  GOOGLE_CSE_CX?: string;
+  BING_SEARCH_API_KEY?: string;
+  PINTEREST_ACCESS_TOKEN?: string;
+  YOUTUBE_API_KEY?: string;
+  GOOGLE_BOOKS_API_KEY?: string;
+  WORLDCAT_API_KEY?: string;
+  ENCYCLOPEDIA_CRON_SECRET?: string;
+  SITE_BOT_SECRET?: string;
+  BOT_IMPORT_ENABLED?: string;
 };
 
-function buildRuntimeEnv(): NewsRuntimeEnv {
-  const remoteLockUrl = (process.env.NEWS_LOCK_WORKER_URL || '').trim();
+function buildRuntimeEnv(): AppRuntimeEnv {
   return {
     VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL,
     SUPABASE_URL: process.env.SUPABASE_URL,
@@ -363,9 +197,6 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     VITE_SITE_URL: process.env.VITE_SITE_URL,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
-    NEWS_GEMINI_API_KEY: process.env.NEWS_GEMINI_API_KEY,
-    GNEWS_API_KEY: process.env.GNEWS_API_KEY,
-    NEWS_API_KEY: process.env.NEWS_API_KEY,
     EUROPEANA_API_KEY: process.env.EUROPEANA_API_KEY,
     SMITHSONIAN_API_KEY: process.env.SMITHSONIAN_API_KEY,
     DPLA_API_KEY: process.env.DPLA_API_KEY,
@@ -378,9 +209,6 @@ function buildRuntimeEnv(): NewsRuntimeEnv {
     CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
     CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
     AI_KEY_ENCRYPTION_SECRET: process.env.AI_KEY_ENCRYPTION_SECRET,
-    NEWS_CRON_SECRET: process.env.NEWS_CRON_SECRET,
-    NEWS_LOCK_WORKER_URL: remoteLockUrl || undefined,
-    ...(remoteLockUrl ? {} : { NEWS_LOCK: localNewsLockBinding }),
   };
 }
 
@@ -400,90 +228,6 @@ function buildBotRuntimeEnv(): BotRuntimeEnv {
     BOT_IMPORT_ENABLED: process.env.BOT_IMPORT_ENABLED,
   };
 }
-
-/**
- * Dedicated Node.js server-side Gemini runner for ALMASAHA NEWS ONLY.
- * Uses the official @google/genai SDK Interactions API independently from Smart Editor.
- */
-const newsGeminiNodeCaller: NewsGeminiCaller = async ({
-  apiKey,
-  model,
-  systemInstruction,
-  input,
-  jsonSchema,
-  timeoutMs = 28_000,
-}) => {
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: { 'User-Agent': 'aistudio-build' },
-      timeout: timeoutMs,
-    },
-  });
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const payload = {
-      model,
-      input,
-      store: false,
-      ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
-      ...(jsonSchema
-        ? {
-            response_format: {
-              type: 'text' as const,
-              mime_type: 'application/json' as const,
-              schema: jsonSchema,
-            },
-          }
-        : {}),
-      stream: false as const,
-    };
-    const interaction = (await ai.interactions.create(
-      payload as Parameters<typeof ai.interactions.create>[0],
-      { signal: controller.signal }
-    )) as {
-      status?: string;
-      output_text?: string;
-      steps?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
-    };
-    if (interaction?.status === 'failed' || interaction?.status === 'incomplete') {
-      throw new NewsGeminiError(`Google Gemini interaction status: ${interaction.status}.`, {
-        httpStatus: 502,
-        retryable: true,
-        model,
-      });
-    }
-    if (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) {
-      return interaction.output_text.trim();
-    }
-    const text = (interaction?.steps ?? [])
-      .flatMap((s) => s.content ?? [])
-      .filter((c) => c?.type === 'text' && typeof c.text === 'string')
-      .map((c) => c.text)
-      .join('\n')
-      .trim();
-    if (!text) {
-      throw new NewsGeminiError('أعاد Google Gemini استجابة فارغة.', {
-        httpStatus: 502,
-        retryable: true,
-        model,
-      });
-    }
-    return text;
-  } catch (err) {
-    if (err instanceof NewsGeminiError) throw err;
-    const rawMsg = err instanceof Error ? err.message : String(err);
-    const status = extractHttpStatusFromError(err);
-    throw new NewsGeminiError(rawMsg, {
-      httpStatus: status,
-      retryable: isRetryableGeminiStatus(status, rawMsg),
-      model,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-};
 
 /**
  * Node.js server-side Gemini runner using the official @google/genai SDK Interactions API.
@@ -930,336 +674,133 @@ async function startServer() {
   });
 
   /* ==========================================================================
-   * ALMASAHA NEWSROOM (COMPLETELY INDEPENDENT FROM MAGAZINE & SMART EDITOR)
+   * EDITORIAL PLATFORM UPGRADE: QUOTES, FOLLOWS, VERIFICATION, CORRECTIONS, MEDIA POSTS
    * ========================================================================== */
-  app.get('/api/news', async (req, res) => {
+  app.get('/api/quotes', async (req, res) => {
     try {
-      const webRes = await handlePublicNewsListRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
+      await sendWebResponse(res, await handleQuotesListRequest(toWebRequest(req), buildRuntimeEnv()));
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر تحميل الأخبار حالياً.' });
+      res.status(500).json({ ok: false, error: 'تعذّر جلب الاقتباسات.' });
     }
   });
-
-  let newsSchedulerActive = false;
-  let lastNewsAutoRunMs = 0;
-  let lastNewsAutoRunIso: string | null = null;
-  let nextNewsAutoRunIso: string | null = null;
-  let consecutiveNewsFailures = 0;
-  let newsSchedulerAlert: string | null = null;
-
-  app.get('/api/news/admin/overview', async (req, res) => {
+  app.post('/api/quotes', async (req, res) => {
     try {
-      const webRes = await handleNewsAdminOverviewRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        {
-          schedulerRunning: newsSchedulerActive,
-          lastAutoRunAt: lastNewsAutoRunIso,
-          nextScheduledRunAt: nextNewsAutoRunIso,
-          consecutiveFailures: consecutiveNewsFailures,
-          schedulerAlert: newsSchedulerAlert,
-        }
-      );
-      await sendWebResponse(res, webRes);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[express] /api/news/admin/overview failed:', msg.slice(0, 240));
-      res.status(500).json({ ok: false, error: 'تعذّر تحميل لوحة غرفة الأخبار.' });
-    }
-  });
-
-  app.all('/api/news/admin/config', async (req, res) => {
-    try {
-      const webRes = await handleNewsAdminConfigRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
+      await sendWebResponse(res, await handleQuoteCreateRequest(toWebRequest(req), buildRuntimeEnv()));
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر تحديث إعدادات غرفة الأخبار.' });
+      res.status(500).json({ ok: false, error: 'تعذّر حفظ الاقتباس.' });
     }
   });
-
-  app.post('/api/news/admin/sources/test', async (req, res) => {
+  app.put('/api/quotes/:id', async (req, res) => {
     try {
-      const webRes = await handleNewsSourceTestRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
+      await sendWebResponse(res, await handleQuoteUpdateRequest(toWebRequest(req), buildRuntimeEnv(), String(req.params.id)));
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر اختبار مصدر RSS.' });
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث الاقتباس.' });
     }
   });
-
-  app.post('/api/news/admin/pipeline/run', async (req, res) => {
+  app.delete('/api/quotes/:id', async (req, res) => {
     try {
-      const webRes = await handleNewsPipelineRunRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        newsGeminiNodeCaller
-      );
-      await sendWebResponse(res, webRes);
+      await sendWebResponse(res, await handleQuoteDeleteRequest(toWebRequest(req), buildRuntimeEnv(), String(req.params.id)));
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر تشغيل دورة جلب ومعالجة الأخبار.' });
+      res.status(500).json({ ok: false, error: 'تعذّر حذف الاقتباس.' });
     }
   });
 
-  app.post('/api/news/admin/pipeline/cron', async (req, res) => {
+  app.get('/api/follows/summary', async (req, res) => {
     try {
-      const webRes = await handleNewsPipelineCronRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        newsGeminiNodeCaller
-      );
-      await sendWebResponse(res, webRes);
+      await sendWebResponse(res, await handleFollowSummaryRequest(toWebRequest(req), buildRuntimeEnv()));
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر تشغيل الجدولة التلقائية لغرفة الأخبار.' });
+      res.status(500).json({ ok: false, error: 'تعذّر جلب إحصاءات المتابعة.' });
     }
   });
-
-  app.post('/api/news/admin/pipeline/rediscover', async (req, res) => {
+  app.get('/api/follows/mine', async (req, res) => {
     try {
-      const webRes = await handleNewsPipelineRediscoverRequest(
-        toWebRequest(req),
-        buildRuntimeEnv()
-      );
-      await sendWebResponse(res, webRes);
+      await sendWebResponse(res, await handleMyFollowsRequest(toWebRequest(req), buildRuntimeEnv()));
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّرت إعادة اكتشاف الأخبار السياسية المرفوضة سابقاً.' });
+      res.status(500).json({ ok: false, error: 'تعذّر جلب قائمة المتابعة.' });
     }
   });
-
-  app.post('/api/news/admin/archive-old', async (req, res) => {
+  app.post('/api/follows/toggle', async (req, res) => {
     try {
-      const webRes = await handleNewsArchiveOldRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
+      await sendWebResponse(res, await handleFollowToggleRequest(toWebRequest(req), buildRuntimeEnv()));
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّرت أرشفة الأخبار القديمة.' });
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث حالة المتابعة.' });
     }
   });
 
-  app.get('/api/news/admin/items/:id', async (req, res) => {
+  app.get('/api/verification', async (req, res) => {
     try {
-      const webRes = await handleNewsAdminItemGetRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        req.params.id
-      );
-      await sendWebResponse(res, webRes);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[express] /api/news/admin/items/:id failed:', msg.slice(0, 240));
-      res.status(500).json({ ok: false, error: 'تعذّر تحميل تفاصيل الخبر.' });
-    }
-  });
-
-  app.post('/api/news/admin/items/:id/action', async (req, res) => {
-    try {
-      const webRes = await handleNewsItemActionRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        req.params.id,
-        newsGeminiNodeCaller
-      );
-      await sendWebResponse(res, webRes);
+      await sendWebResponse(res, await handleVerificationListRequest(toWebRequest(req), buildRuntimeEnv()));
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر تنفيذ الإجراء على الخبر.' });
+      res.status(500).json({ ok: false, error: 'تعذّر جلب شارات التوثيق.' });
+    }
+  });
+  app.post('/api/verification/set', async (req, res) => {
+    try {
+      await sendWebResponse(res, await handleVerificationSetRequest(toWebRequest(req), buildRuntimeEnv()));
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث شارة التوثيق.' });
     }
   });
 
-  app.post('/api/news/admin/media/search', async (req, res) => {
+  app.post('/api/corrections', async (req, res) => {
     try {
-      const webRes = await handleNewsMediaSearchRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
+      await sendWebResponse(res, await handleCorrectionSubmitRequest(toWebRequest(req), buildRuntimeEnv()));
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر البحث عن صور الأخبار حالياً.' });
+      res.status(500).json({ ok: false, error: 'تعذّر إرسال اقتراح التصحيح.' });
+    }
+  });
+  app.get('/api/corrections', async (req, res) => {
+    try {
+      await sendWebResponse(res, await handleCorrectionsListRequest(toWebRequest(req), buildRuntimeEnv()));
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر جلب طلبات التصحيح.' });
+    }
+  });
+  app.post('/api/corrections/:id/review', async (req, res) => {
+    try {
+      await sendWebResponse(res, await handleCorrectionReviewRequest(toWebRequest(req), buildRuntimeEnv(), String(req.params.id)));
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر مراجعة طلب التصحيح.' });
     }
   });
 
-  app.post('/api/news/admin/media/validate', async (req, res) => {
+  app.get('/api/media-posts', async (req, res) => {
     try {
-      const webRes = await handleNewsMediaValidateRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
+      await sendWebResponse(res, await handleMediaPostsListRequest(toWebRequest(req), buildRuntimeEnv()));
     } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر التحقق من رابط الصورة.' });
+      res.status(500).json({ ok: false, error: 'تعذّر جلب منشورات الوسائط.' });
+    }
+  });
+  app.post('/api/media-posts', async (req, res) => {
+    try {
+      await sendWebResponse(res, await handleMediaPostCreateRequest(toWebRequest(req), buildRuntimeEnv()));
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر حفظ منشور الوسائط.' });
+    }
+  });
+  app.post('/api/media-posts/reorder', async (req, res) => {
+    try {
+      await sendWebResponse(res, await handleMediaPostsReorderRequest(toWebRequest(req), buildRuntimeEnv()));
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر إعادة ترتيب الوسائط.' });
+    }
+  });
+  app.put('/api/media-posts/:id', async (req, res) => {
+    try {
+      await sendWebResponse(res, await handleMediaPostUpdateRequest(toWebRequest(req), buildRuntimeEnv(), String(req.params.id)));
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تحديث منشور الوسائط.' });
+    }
+  });
+  app.delete('/api/media-posts/:id', async (req, res) => {
+    try {
+      await sendWebResponse(res, await handleMediaPostDeleteRequest(toWebRequest(req), buildRuntimeEnv(), String(req.params.id)));
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر حذف منشور الوسائط.' });
     }
   });
 
-  app.post('/api/news/admin/media/backfill', async (req, res) => {
-    try {
-      const webRes = await handleNewsAdminMediaBackfillRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر استكمال الوسائط الناقصة للأخبار المنشورة.' });
-    }
-  });
 
-  app.all('/api/news/admin/media/restore-archive', async (req, res) => {
-    try {
-      const webRes = await handleNewsArchiveRestoreRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّرت إدارة مهمة استعادة صور الأرشيف.' });
-    }
-  });
-
-  app.all('/api/news/admin/queues', async (req, res) => {
-    try {
-      const webRes = await handleNewsQueuesRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        newsGeminiNodeCaller
-      );
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّرت قراءة أو إدارة طوابير غرفة الأخبار.' });
-    }
-  });
-
-  app.get('/api/news/admin/health', async (req, res) => {
-    try {
-      const webRes = await handleNewsHealthRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر فحص صحة غرفة الأخبار.' });
-    }
-  });
-
-  app.all('/api/news/admin/schedulers', async (req, res) => {
-    try {
-      const webRes = await handleNewsSchedulersRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّرت إدارة الجداول المستقلة لغرفة الأخبار.' });
-    }
-  });
-
-  app.all('/api/news/admin/covers/templates', async (req, res) => {
-    try {
-      const webRes = await handleNewsCoverTemplatesRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّرت إدارة قوالب استوديو الأغلفة.' });
-    }
-  });
-
-  app.all('/api/news/ai/config', async (req, res) => {
-    try {
-      const webRes = await handleNewsAiConfigRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر قراءة أو حفظ إعدادات Gemini للأخبار.' });
-    }
-  });
-
-  app.all('/api/news/ai/keys', async (req, res) => {
-    try {
-      const webRes = await handleNewsAiKeysRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّرت إدارة مفاتيح Gemini للأخبار.' });
-    }
-  });
-
-  app.all('/api/news/ai/keys/order', async (req, res) => {
-    try {
-      const webRes = await handleNewsAiKeyReorderRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر إعادة ترتيب المفاتيح.' });
-    }
-  });
-
-  app.post('/api/news/ai/keys/:id/primary', async (req, res) => {
-    try {
-      const webRes = await handleNewsAiKeyPrimaryRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        req.params.id
-      );
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر تعيين المفتاح الأساسي.' });
-    }
-  });
-
-  app.post('/api/news/ai/keys/:id/test', async (req, res) => {
-    try {
-      const webRes = await handleNewsAiTestRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        newsGeminiNodeCaller,
-        req.params.id
-      );
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر اختبار المفتاح المحدد.' });
-    }
-  });
-
-  app.all('/api/news/ai/keys/:id', async (req, res) => {
-    try {
-      const webRes = await handleNewsAiKeyItemRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        req.params.id
-      );
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر تحديث أو حذف المفتاح.' });
-    }
-  });
-
-  app.post('/api/news/ai/test', async (req, res) => {
-    try {
-      const webRes = await handleNewsAiTestRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        newsGeminiNodeCaller
-      );
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر اختبار اتصال Gemini للأخبار.' });
-    }
-  });
-
-  // Public binary raster cover endpoint (must stay BEFORE /api/news/:slug)
-  app.get('/api/news/:slug/cover', async (req, res) => {
-    try {
-      const webRes = await handlePublicNewsCoverImageRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        req.params.slug
-      );
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(503).type('text/plain; charset=utf-8').send('Cover temporarily unavailable');
-    }
-  });
-
-  // Public branded typographic cover SVG for social cards & previews (must stay BEFORE /api/news/:slug)
-  app.get('/api/news/:slug/cover.svg', async (req, res) => {
-    try {
-      const webRes = await handlePublicNewsCoverSvgRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        req.params.slug
-      );
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).send('Cover generation failed');
-    }
-  });
-
-  // Public single news item (must stay AFTER /api/news/admin/* and /api/news/ai/*)
-  app.get('/api/news/:slug', async (req, res) => {
-    try {
-      const webRes = await handlePublicNewsDetailRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        req.params.slug
-      );
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر تحميل تفاصيل الخبر.' });
-    }
-  });
 
   /* ==========================================================================
    * FOUNDER-ONLY GLOBAL IMAGE ENGINE, AI IMAGE STUDIO & MEDIA RIGHTS LIBRARY
@@ -2051,28 +1592,6 @@ async function startServer() {
     }
   });
 
-  app.post('/api/news/admin/items/:id/handoff', async (req, res) => {
-    try {
-      const webRes = await handleNewsItemHandoffRequest(
-        toWebRequest(req),
-        buildRuntimeEnv(),
-        req.params.id
-      );
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر نقل الخبر إلى المسودات الاعتيادية.' });
-    }
-  });
-
-  app.get('/api/news/admin/covers/scan', async (req, res) => {
-    try {
-      const webRes = await handleNewsCoversScanRequest(toWebRequest(req), buildRuntimeEnv());
-      await sendWebResponse(res, webRes);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر فحص أغلفة الأخبار القديمة.' });
-    }
-  });
-
   app.all('/api/editorial-studio/schedules', async (req, res) => {
     try {
       const webRes = await handleEditorialStudioSchedulesRequest(
@@ -2299,188 +1818,7 @@ async function startServer() {
     }
   }
 
-  // Autonomous, lock-guarded Express background Newsroom scheduler.
-  // Runs ONE clean `full` cycle periodically (no colliding sub-tasks, no browser needed),
-  // retries after 3 minutes on transient failure, and only advances lastNewsAutoRunMs
-  // when a cycle actually executed (never when skipped due to an active lock).
-  newsSchedulerActive = true;
-  let schedulerBootSynced = false;
-  let schedulerTickRunning = false;
-  let lastTransientRetryMs = 0;
 
-  const RETRY_AFTER_FAILURE_MS = 3 * 60_000;
-  const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60_000;
-  let lastImageHealthMs = 0;
-
-  const runNewsSchedulerTick = async () => {
-    if (schedulerTickRunning) return;
-    schedulerTickRunning = true;
-    try {
-      const env = buildRuntimeEnv();
-      const [cfg, schedulers] = await Promise.all([
-        readNewsConfig(env),
-        readNewsSchedulerState(env),
-      ]);
-      if (!cfg.engineEnabled || !cfg.autoPublish.serverSchedulerEnabled) {
-        nextNewsAutoRunIso = null;
-        return;
-      }
-
-      const hasEnvAiProvider = Boolean(
-        (env.GEMINI_API_KEY || '').trim() ||
-        (env.NEWS_GEMINI_API_KEY || '').trim() ||
-        ((env.CLOUDFLARE_ACCOUNT_ID || '').trim() && (env.CLOUDFLARE_API_TOKEN || '').trim())
-      );
-      const hasSupabaseVault = Boolean(
-        (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim() &&
-        (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim()
-      );
-      if (cfg.ai.enabled && !hasEnvAiProvider && !hasSupabaseVault) {
-        nextNewsAutoRunIso = null;
-        newsSchedulerAlert =
-          'بانتظار تهيئة مزوّد ذكاء اصطناعي (GEMINI_API_KEY أو Cloudflare Workers AI) على الخادم قبل تشغيل دورة الأخبار.';
-        return;
-      }
-
-      const intervalMin = Math.max(5, Math.min(180, cfg.autoPublish.intervalMinutes || 5));
-      const intervalMs = intervalMin * 60_000;
-      const now = Date.now();
-      const nowIso = new Date(now).toISOString();
-
-      if (!schedulerBootSynced) {
-        schedulerBootSynced = true;
-        if (cfg.lastRunAt) {
-          const parsed = Date.parse(cfg.lastRunAt);
-          if (!Number.isNaN(parsed)) {
-            lastNewsAutoRunMs = parsed;
-            lastNewsAutoRunIso = cfg.lastRunAt;
-          }
-        }
-        const healthLast = schedulers.tasks.image_health?.lastRunAt;
-        if (healthLast && !Number.isNaN(Date.parse(healthLast))) {
-          lastImageHealthMs = Date.parse(healthLast);
-        }
-      }
-
-      const dueByInterval = lastNewsAutoRunMs === 0 || now - lastNewsAutoRunMs >= intervalMs;
-      const dueByRetry =
-        lastTransientRetryMs > 0 && now >= lastTransientRetryMs;
-      nextNewsAutoRunIso = new Date(
-        lastTransientRetryMs > now
-          ? lastTransientRetryMs
-          : (lastNewsAutoRunMs || now) + intervalMs
-      ).toISOString();
-
-      if (dueByInterval || dueByRetry) {
-        try {
-          const summary = await runNewsPipeline({
-            env,
-            trigger: 'cron',
-            mode: 'full',
-            geminiCaller: newsGeminiNodeCaller,
-          });
-          if (summary.skippedLocked) {
-            return;
-          }
-          const doneMs = Date.now();
-          const doneIso = new Date(doneMs).toISOString();
-          lastNewsAutoRunMs = doneMs;
-          lastNewsAutoRunIso = doneIso;
-
-          const allSourcesFailed =
-            summary.sourcesChecked > 0 &&
-            (summary.sourcesSucceeded ?? summary.sourcesChecked - summary.errors) <= 0 &&
-            summary.processed === 0 &&
-            summary.published === 0;
-
-          const fetchTask = schedulers.tasks.fetch;
-          if (!summary.ok || allSourcesFailed) {
-            consecutiveNewsFailures += 1;
-            lastTransientRetryMs = doneMs + RETRY_AFTER_FAILURE_MS;
-            nextNewsAutoRunIso = new Date(lastTransientRetryMs).toISOString();
-            newsSchedulerAlert =
-              consecutiveNewsFailures >= 2
-                ? `تعذّر جلب الأخبار في ${consecutiveNewsFailures} محاولات متتالية. ستُعاد المحاولة تلقائياً.`
-                : summary.errorMessages?.[0] || summary.message;
-            if (fetchTask) {
-              fetchTask.lastRunAt = doneIso;
-              fetchTask.nextDueAt = nextNewsAutoRunIso;
-              fetchTask.lastError = newsSchedulerAlert;
-              fetchTask.consecutiveFailures = consecutiveNewsFailures;
-              fetchTask.lastAutoAction = 'إعادة محاولة تلقائية بعد 3 دقائق';
-            }
-          } else {
-            consecutiveNewsFailures = 0;
-            lastTransientRetryMs = 0;
-            nextNewsAutoRunIso = new Date(doneMs + intervalMs).toISOString();
-            newsSchedulerAlert = null;
-            if (fetchTask) {
-              fetchTask.intervalMinutes = intervalMin;
-              fetchTask.lastRunAt = doneIso;
-              fetchTask.lastSuccessAt = doneIso;
-              fetchTask.nextDueAt = nextNewsAutoRunIso;
-              fetchTask.lastError = null;
-              fetchTask.consecutiveFailures = 0;
-              fetchTask.lastAutoAction = null;
-            }
-          }
-          await writeNewsSchedulerState(env, schedulers);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'خطأ غير متوقع';
-          const failMs = Date.now();
-          consecutiveNewsFailures += 1;
-          lastTransientRetryMs = failMs + RETRY_AFTER_FAILURE_MS;
-          nextNewsAutoRunIso = new Date(lastTransientRetryMs).toISOString();
-          newsSchedulerAlert = `تعثّرت دورة الأخبار التلقائية: ${msg}`;
-          const fetchTask = schedulers.tasks.fetch;
-          if (fetchTask) {
-            fetchTask.lastRunAt = new Date(failMs).toISOString();
-            fetchTask.nextDueAt = nextNewsAutoRunIso;
-            fetchTask.lastError = msg;
-            fetchTask.consecutiveFailures = consecutiveNewsFailures;
-            fetchTask.lastAutoAction = 'إعادة محاولة تلقائية بعد 3 دقائق';
-            await writeNewsSchedulerState(env, schedulers).catch(() => undefined);
-          }
-        }
-        return;
-      }
-
-      // Lightweight periodic image health check (every 6 hours, only when idle)
-      if (!isNewsPipelineLocked() && now - lastImageHealthMs >= MAINTENANCE_INTERVAL_MS) {
-        lastImageHealthMs = now;
-        try {
-          const res = await runPublishedImageHealthCheck({ env, limit: 12 });
-          const healthTask = schedulers.tasks.image_health;
-          if (healthTask) {
-            healthTask.lastRunAt = new Date().toISOString();
-            healthTask.lastSuccessAt = healthTask.lastRunAt;
-            healthTask.nextDueAt = new Date(Date.now() + MAINTENANCE_INTERVAL_MS).toISOString();
-            healthTask.lastError = null;
-            healthTask.consecutiveFailures = 0;
-            healthTask.lastAutoAction =
-              res.broken > 0 ? `تم رصد ${res.broken} صور بحاجة لاستبدال` : null;
-            await writeNewsSchedulerState(env, schedulers).catch(() => undefined);
-          }
-        } catch {
-          // Non-critical background maintenance; ignore silently until next 6h window
-        }
-      }
-    } catch (err) {
-      consecutiveNewsFailures += 1;
-      newsSchedulerAlert = `تعثّرت دورة الجدولة التلقائية: ${err instanceof Error ? err.message : 'خطأ غير متوقع'}`;
-      console.error('Newsroom background scheduler tick error:', err);
-    } finally {
-      schedulerTickRunning = false;
-    }
-  };
-
-  setTimeout(() => {
-    void runNewsSchedulerTick();
-  }, 15_000).unref();
-
-  setInterval(() => {
-    void runNewsSchedulerTick();
-  }, 60_000).unref();
 
   // Toggleable, lock-guarded Express background Editorial Production Studio scheduler
   editorialSchedulerActive = true;

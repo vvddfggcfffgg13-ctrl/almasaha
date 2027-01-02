@@ -159,7 +159,8 @@ interface LocalRecoveryBackup {
   activeJobId?: string | null;
   taskType?: AiContentTaskType;
   prompt?: string;
-  length?: 'short' | 'medium' | 'long';
+  length?: 'short' | 'medium' | 'long' | 'research_10k' | 'research_15k';
+  targetWords?: number;
   preferredCategorySlug?: string;
   toneNote?: string;
   draft?: SmartEditorGeneratedDraft | null;
@@ -318,7 +319,8 @@ export function SmartEditorPanel({
 
   const [taskType, setTaskType] = useState<AiContentTaskType>('article');
   const [prompt, setPrompt] = useState('');
-  const [length, setLength] = useState<'short' | 'medium' | 'long'>('medium');
+  const [length, setLength] = useState<'short' | 'medium' | 'long' | 'research_10k' | 'research_15k'>('medium');
+  const [customWords, setCustomWords] = useState<string>('');
   const [preferredCategorySlug, setPreferredCategorySlug] = useState('');
   const [toneNote, setToneNote] = useState('');
 
@@ -786,6 +788,10 @@ export function SmartEditorPanel({
         taskType: effectiveTaskType,
         prompt: activePrompt,
         length,
+        targetWords:
+          customWords.trim() && Number(customWords) >= 300
+            ? Math.min(15000, Math.round(Number(customWords)))
+            : undefined,
         categorySlug: preferredCategorySlug || undefined,
         authorId: selectedAuthorId || undefined,
         toneNote: toneNote.trim() || undefined,
@@ -1184,16 +1190,32 @@ export function SmartEditorPanel({
         {/* Options Row */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <label className="space-y-1 block">
-            <span className="text-xs font-medium text-ink-secondary">الطول المقترح</span>
+            <span className="text-xs font-medium text-ink-secondary">الطول المستهدف</span>
             <select
               value={length}
-              onChange={(e) => setLength(e.target.value as 'short' | 'medium' | 'long')}
+              onChange={(e) =>
+                setLength(
+                  e.target.value as 'short' | 'medium' | 'long' | 'research_10k' | 'research_15k'
+                )
+              }
               className="w-full min-h-[42px] px-3 rounded-xl bg-surface hairline text-sm text-ink outline-none focus:border-accent"
             >
-              <option value="short">مختصرة ومكثفة</option>
-              <option value="medium">متوسطة متوازنة</option>
-              <option value="long">مطوّلة ومعمّقة</option>
+              <option value="short">مختصرة ومكثفة (~600 كلمة)</option>
+              <option value="medium">متوسطة متوازنة (~1,100 كلمة)</option>
+              <option value="long">مطوّلة ومعمّقة (~2,200 كلمة)</option>
+              <option value="research_10k">دراسة بحثية شاملة (10,000 كلمة)</option>
+              <option value="research_15k">بحث موسوعي مطوّل (15,000 كلمة)</option>
             </select>
+            <input
+              type="number"
+              min={300}
+              max={15000}
+              step={100}
+              value={customWords}
+              onChange={(e) => setCustomWords(e.target.value)}
+              placeholder="أو عدد كلمات مخصص (300 - 15000)"
+              className="w-full min-h-[36px] mt-1.5 px-3 rounded-xl bg-surface hairline text-xs text-ink outline-none focus:border-accent"
+            />
           </label>
 
           <label className="space-y-1 block">

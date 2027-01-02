@@ -10,7 +10,7 @@
 
 import { verifyFounderRequest } from '../ai/auth.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
-import { validateSafeExternalUrl } from '../news/rss.ts';
+import { validateSafeExternalUrl } from '../urlSafety.ts';
 import {
   getGlobalImageProviderCatalog,
   runGlobalImageSearch,
@@ -46,10 +46,7 @@ function checkSafeExternalUrl(rawUrl: string): { ok: boolean; reason?: string } 
   }
 }
 
-export type MediaStudioEnv = AiRuntimeEnv &
-  GlobalMediaRuntimeEnv & {
-    NEWS_GEMINI_API_KEY?: string;
-  };
+export type MediaStudioEnv = AiRuntimeEnv & GlobalMediaRuntimeEnv;
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {

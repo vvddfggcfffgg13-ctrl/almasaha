@@ -18,6 +18,16 @@ import {
 import { applyPageSeo, buildArabicSeoKeywords, buildFigureSchema } from '../lib/seo';
 import { formatArabicDate } from '../lib/utils';
 import { EmptyState } from '../components/ui/EmptyState';
+import { VerificationBadge } from '../components/ui/VerificationBadge';
+import { FollowProfileButton } from '../components/ui/FollowProfileButton';
+import { CorrectionSuggestionModal } from '../components/ui/CorrectionSuggestionModal';
+import { QuotesSection } from '../components/editorial/QuotesSection';
+import {
+  fetchQuotes,
+  fetchVerificationBadges,
+  type QuoteItem,
+  type VerificationBadgeType,
+} from '../services/platformService';
 
 type TabKey = 'overview' | 'bio' | 'poems' | 'works' | 'positions' | 'achievements' | 'timeline' | 'articles';
 
@@ -53,6 +63,8 @@ export function FigureProfilePage() {
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [badgeType, setBadgeType] = useState<VerificationBadgeType | null>(null);
+  const [quotes, setQuotes] = useState<QuoteItem[]>([]);
 
   useEffect(() => {
     if (!slug) return;
@@ -71,6 +83,19 @@ export function FigureProfilePage() {
         setArticles(res.articles);
         setPoems(res.poems || []);
         setPublishedWorks(res.publishedWorks || []);
+        fetchVerificationBadges('figure', [res.figure.id])
+          .then((bRes) => {
+            if (!active || !bRes.schemaReady) return;
+            const found = bRes.items.find((i) => i.target_id === res.figure!.id);
+            setBadgeType(found?.badge_type || null);
+          })
+          .catch(() => {});
+        fetchQuotes({ figureId: res.figure.id, limit: 20 })
+          .then((qRes) => {
+            if (!active || !qRes.schemaReady) return;
+            setQuotes(qRes.items || []);
+          })
+          .catch(() => {});
         applyPageSeo({
           title: `${res.figure.full_name} — موسوعة الشخصيات | المساحة`,
           description:
@@ -226,6 +251,18 @@ export function FigureProfilePage() {
               ))}
             </div>
           )}
+          <div className="pt-2 flex flex-wrap items-center gap-2.5">
+            {badgeType && <VerificationBadge type={badgeType} size="md" showLabel />}
+            <FollowProfileButton targetType="figure" targetId={figure.id} targetName={figure.full_name} />
+            <CorrectionSuggestionModal
+              targetType="figure"
+              targetId={figure.id}
+              targetTitle={figure.full_name}
+              targetSlug={figure.slug}
+              defaultField="معلومات الشخصيات"
+              compact
+            />
+          </div>
         </div>
       </header>
 
@@ -582,6 +619,14 @@ export function FigureProfilePage() {
             ))}
           </div>
         </section>
+      )}
+
+      {quotes.length > 0 && (
+        <QuotesSection
+          quotes={quotes}
+          title={`أقوال واقتباسات ${figure.full_name}`}
+          badgeType={badgeType}
+        />
       )}
     </div>
   );

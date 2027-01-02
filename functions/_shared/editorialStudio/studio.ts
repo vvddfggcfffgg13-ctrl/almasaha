@@ -67,7 +67,7 @@ export function isEditorialStudioLocked(nowMs = Date.now()): boolean {
   return true;
 }
 
-export type StudioEnv = AiRuntimeEnv & GlobalMediaRuntimeEnv & { NEWS_GEMINI_API_KEY?: string };
+export type StudioEnv = AiRuntimeEnv & GlobalMediaRuntimeEnv;
 
 export type StudioAiRunner = (input: {
   systemInstruction: string;

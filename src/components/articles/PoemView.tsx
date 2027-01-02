@@ -122,8 +122,9 @@ export function PoemView({
 
   const metadataParts = useMemo(() => {
     const parts: string[] = [];
-    if (poetryType) parts.push(poetryType);
-    if (isIraqi && (!poetryType || !poetryType.includes('شعبي'))) parts.push('شعر شعبي عراقي');
+    const cleanType = (poetryType ?? '').trim();
+    if (cleanType && cleanType !== 'غير محدد') parts.push(cleanType);
+    if (isIraqi && (!cleanType || !cleanType.includes('شعبي'))) parts.push('شعر شعبي عراقي');
     if (poemMeta.meter) parts.push(`بحر ${poemMeta.meter}`);
     if (poemMeta.rhyme) parts.push(`القافية: ${poemMeta.rhyme}`);
     if (poemMeta.rawi) parts.push(`الروي: ${poemMeta.rawi}`);

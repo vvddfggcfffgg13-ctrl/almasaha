@@ -562,7 +562,8 @@ export async function clearAiOperationLogs(): Promise<AiMonitorSnapshot> {
 export async function generateSmartDraft(input: {
   taskType: AiContentTaskType;
   prompt: string;
-  length: 'short' | 'medium' | 'long';
+  length: 'short' | 'medium' | 'long' | 'research_10k' | 'research_15k';
+  targetWords?: number;
   categorySlug?: string;
   toneNote?: string;
   previousTitle?: string;
@@ -599,7 +600,8 @@ export interface CreateSmartEditorJobInput {
   idempotencyKey?: string;
   taskType: AiContentTaskType;
   prompt: string;
-  length: 'short' | 'medium' | 'long';
+  length: 'short' | 'medium' | 'long' | 'research_10k' | 'research_15k';
+  targetWords?: number;
   categorySlug?: string;
   authorId?: string;
   toneNote?: string;

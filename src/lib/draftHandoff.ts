@@ -1,15 +1,12 @@
 /**
  * Unified Regular Drafts Handoff Adapter (Browser & Server Safe).
  *
- * Maps completed items from BOTH:
- *   1. ALMASAHA AI Editorial Production Studio (`EditorialStudioBatchItem`)
- *   2. ALMASAHA Newsroom (`NewsItem`)
+ * Maps completed items from ALMASAHA AI Editorial Production Studio (`EditorialStudioBatchItem`)
  * into the EXACT existing magazine database schema (`public.articles` + `public.article_blocks`)
  * with ZERO schema changes, ZERO new tables, and ZERO new columns.
  */
 
 import type { EditorialStudioBatchItem } from './mediaStudioTypes.ts';
-import type { NewsItem } from './newsTypes.ts';
 import type { ArticleBlock, ArticleSourceItem, BlockType, ContentKind } from '../types/database.ts';
 
 export type DraftHandoffStatus =
@@ -63,7 +60,7 @@ export interface RegularArticlePayload {
 }
 
 export interface RegularDraftBundle {
-  sourceSystem: 'editorial_studio' | 'newsroom';
+  sourceSystem: 'editorial_studio';
   sourceItemId: string;
   markerTag: string;
   categorySlug: string;
@@ -73,21 +70,22 @@ export interface RegularDraftBundle {
   sources: ArticleSourceItem[];
 }
 
-export function buildHandoffMarker(sourceSystem: 'editorial_studio' | 'newsroom', sourceItemId: string): string {
-  const prefix = sourceSystem === 'editorial_studio' ? 'studio' : 'news';
+export function buildHandoffMarker(sourceSystem: 'editorial_studio', sourceItemId: string): string {
+  void sourceSystem;
   const cleanId = String(sourceItemId || '')
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 80);
-  return `[${prefix}:${cleanId}]`;
+  return `[studio:${cleanId}]`;
 }
 
 export function buildDeterministicDraftSlug(
-  sourceSystem: 'editorial_studio' | 'newsroom',
+  sourceSystem: 'editorial_studio',
   sourceItemId: string,
   title: string
 ): string {
-  const prefix = sourceSystem === 'editorial_studio' ? 'studio' : 'news';
+  void sourceSystem;
+  const prefix = 'studio';
   const cleanTitle = String(title || '')
     .toLowerCase()
     .replace(/[^\x00-\x7F]+/g, ' ')
@@ -104,7 +102,7 @@ export function buildDeterministicDraftSlug(
     hash = Math.imul(hash, 16777619);
   }
   const suffix = (hash >>> 0).toString(36);
-  const safeCore = cleanTitle || (prefix === 'studio' ? 'article' : 'news');
+  const safeCore = cleanTitle || 'article';
   return `${prefix}-${safeCore}-${suffix}`.slice(0, 100);
 }
 
@@ -431,166 +429,6 @@ export function buildArticlePayloadFromStudioItem(params: {
     keywords,
     article,
     blocks: mappedBlocks,
-    sources,
-  };
-}
-
-function mapNewsCategoryToMagazineSlug(category: NewsItem['category']): string {
-  switch (category) {
-    case 'culture':
-    case 'art':
-    case 'literature':
-      return 'culture-arts';
-    case 'society':
-      return 'society';
-    default:
-      return 'contemporary-issues';
-  }
-}
-
-export function buildArticlePayloadFromNewsItem(params: {
-  item: NewsItem;
-  categoryId?: string | null;
-  authorId?: string | null;
-  createdBy?: string | null;
-}): RegularDraftBundle {
-  const { item } = params;
-  const markerTag = buildHandoffMarker('newsroom', item.id);
-  const slug =
-    item.linkedArticleSlug?.trim() ||
-    buildDeterministicDraftSlug('newsroom', item.id, item.title || item.originalTitle);
-
-  const rawBody = String(item.body || item.summary || '').trim();
-  const blocks: RegularArticleBlockPayload[] = [];
-  const paragraphs = rawBody
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  for (const chunk of paragraphs) {
-    if (chunk.startsWith('### ')) {
-      blocks.push({
-        block_order: blocks.length,
-        block_type: 'heading3',
-        content: { text: chunk.replace(/^###\s+/, '').trim() },
-      });
-    } else if (chunk.startsWith('## ')) {
-      blocks.push({
-        block_order: blocks.length,
-        block_type: 'heading2',
-        content: { text: chunk.replace(/^##\s+/, '').trim() },
-      });
-    } else if (chunk.startsWith('> ')) {
-      blocks.push({
-        block_order: blocks.length,
-        block_type: 'quote',
-        content: { text: chunk.replace(/^>\s+/, '').trim() },
-      });
-    } else if (chunk.split('\n').every((line) => line.trim().startsWith('- '))) {
-      blocks.push({
-        block_order: blocks.length,
-        block_type: 'list',
-        content: {
-          items: chunk
-            .split('\n')
-            .map((line) => line.replace(/^\s*-\s+/, '').trim())
-            .filter(Boolean),
-        },
-      });
-    } else {
-      blocks.push({
-        block_order: blocks.length,
-        block_type: 'paragraph',
-        content: { text: chunk },
-      });
-    }
-  }
-
-  const sources: ArticleSourceItem[] = [];
-  if (item.sourceName || item.sourceUrl) {
-    sources.push({
-      id: `news_src_0`,
-      source_name: String(item.sourceName || '').trim(),
-      title: String(item.originalTitle || item.title || '').trim(),
-      url: /^https?:\/\//i.test(String(item.sourceUrl || '').trim())
-        ? String(item.sourceUrl).trim()
-        : '',
-      open_in_new_tab: true,
-    });
-  }
-  if (Array.isArray(item.additionalSources)) {
-    item.additionalSources.forEach((extra, idx) => {
-      if (extra?.name || extra?.url) {
-        sources.push({
-          id: `news_src_${idx + 1}`,
-          source_name: String(extra.name || '').trim(),
-          title: String(extra.name || '').trim(),
-          url: /^https?:\/\//i.test(String(extra.url || '').trim()) ? String(extra.url).trim() : '',
-          open_in_new_tab: true,
-        });
-      }
-    });
-  }
-  const sourcesBlock = buildSourcesCalloutBlock(sources, blocks.length);
-  if (sourcesBlock) blocks.push(sourcesBlock);
-
-  const plainBody = blocks
-    .filter((b) => !(b.block_type === 'callout' && b.content.role === 'sources'))
-    .map((b) => b.content.text ?? (b.content.items ?? []).join('\n'))
-    .filter(Boolean)
-    .join('\n\n');
-
-  const coverUrl =
-    sanitizeHttpsOrSafeMediaUrl(item.coverUrl) ||
-    sanitizeHttpsOrSafeMediaUrl(item.imageUrl) ||
-    null;
-
-  const keywords =
-    Array.isArray(item.keywords) && item.keywords.length > 0
-      ? item.keywords.slice(0, 7)
-      : extractSimpleArabicKeywords(item.title, item.summary, item.category);
-
-  const excerpt = String(item.summary || '').trim() || plainBody.slice(0, 260).trim();
-  const seoTitle = String(item.title || item.originalTitle).trim().slice(0, 140);
-  const seoDescription = buildSeoDescriptionWithMeta({
-    summary: excerpt,
-    keywords,
-    markerTag,
-  });
-
-  const article: RegularArticlePayload = {
-    slug,
-    title: String(item.title || item.originalTitle).trim().slice(0, 220),
-    subtitle: '',
-    excerpt: excerpt.slice(0, 500),
-    cover_image_url: coverUrl,
-    cover_caption: String(item.imageAttribution || item.imageAlt || '').trim().slice(0, 240),
-    author_id: params.authorId ?? null,
-    created_by: params.createdBy ?? null,
-    category_id: params.categoryId ?? null,
-    kind: 'article',
-    poetry_type: null,
-    body_text: plainBody,
-    status: 'draft',
-    is_featured: false,
-    is_editors_pick: false,
-    is_visible: true,
-    allow_comments: true,
-    reading_time_minutes: estimateReadingTimeMinutes(`${excerpt} ${plainBody}`),
-    published_at: null,
-    scheduled_at: null,
-    seo_title: seoTitle,
-    seo_description: seoDescription,
-  };
-
-  return {
-    sourceSystem: 'newsroom',
-    sourceItemId: item.id,
-    markerTag,
-    categorySlug: mapNewsCategoryToMagazineSlug(item.category),
-    keywords,
-    article,
-    blocks,
     sources,
   };
 }

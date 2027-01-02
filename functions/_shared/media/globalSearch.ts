@@ -38,7 +38,7 @@
  *      warning that Pinterest results NEVER grant automatic reuse rights).
  */
 
-import { validateSafeExternalUrl } from '../news/rss.ts';
+import { validateSafeExternalUrl } from '../urlSafety.ts';
 import {
   resolveSearchEntity,
   verifyAndScoreCandidate,

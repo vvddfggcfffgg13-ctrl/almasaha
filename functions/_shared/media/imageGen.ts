@@ -145,14 +145,11 @@ function pickTopicVariationHint(seedText: string): string {
 }
 
 export async function resolveImageGenCredential(
-  env: AiRuntimeEnv & { NEWS_GEMINI_API_KEY?: string },
+  env: AiRuntimeEnv,
   vaultAuth?: VaultAuthContext
 ): Promise<{ apiKey: string | null; source: AiImageConfigStatus['source'] }> {
   const envGemini = (env.GEMINI_API_KEY || '').trim();
   if (envGemini) return { apiKey: envGemini, source: 'env_gemini' };
-
-  const envNews = (env.NEWS_GEMINI_API_KEY || '').trim();
-  if (envNews) return { apiKey: envNews, source: 'env_news' };
 
   try {
     const { chain } = await resolveCredentialChain(env, vaultAuth);
@@ -166,7 +163,7 @@ export async function resolveImageGenCredential(
 }
 
 export async function getAiImageConfigStatus(
-  env: AiRuntimeEnv & { NEWS_GEMINI_API_KEY?: string },
+  env: AiRuntimeEnv,
   vaultAuth?: VaultAuthContext
 ): Promise<AiImageConfigStatus> {
   const cfCfg = getCloudflareAiConfig(env);
@@ -515,7 +512,7 @@ async function generateWithGeminiImage(params: {
 
 export async function generateOrEditAiImages(
   req: AiImageGenerationRequest,
-  env: AiRuntimeEnv & { NEWS_GEMINI_API_KEY?: string },
+  env: AiRuntimeEnv,
   vaultAuth?: VaultAuthContext
 ): Promise<AiImageGenerationResponse> {
   const aspectRatio: AiImageAspectRatio =
