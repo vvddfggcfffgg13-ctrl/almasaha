@@ -33,6 +33,13 @@ function buildScallopedPath(teeth = 10, outerR = 11, innerR = 8.9): string {
   return `${pts.join(' ')} Z`;
 }
 
+const UNIFIED_BLUE_SEAL = {
+  fill: '#1D6FE2',
+  stroke: '#1552B0',
+  ring: '#DCEBFF',
+  labelClass: 'text-[#1552B0] dark:text-[#7BB4FF] bg-[#1D6FE2]/10 border-[#1D6FE2]/25',
+} as const;
+
 const SEAL_STYLE: Record<
   Exclude<VerificationBadgeType, 'none'>,
   {
@@ -45,60 +52,39 @@ const SEAL_STYLE: Record<
   }
 > = {
   poet_classical: {
-    fill: '#1D6FE2',
-    stroke: '#1552B0',
-    ring: '#DCEBFF',
+    ...UNIFIED_BLUE_SEAL,
     teeth: 10,
     innerR: 9.0,
-    labelClass: 'text-[#1552B0] dark:text-[#7BB4FF] bg-[#1D6FE2]/10 border-[#1D6FE2]/25',
   },
   poet_iraqi: {
-    fill: '#1D6FE2',
-    stroke: '#1552B0',
-    ring: '#DCEBFF',
+    ...UNIFIED_BLUE_SEAL,
     teeth: 12,
     innerR: 8.6,
-    labelClass: 'text-[#1552B0] dark:text-[#7BB4FF] bg-[#1D6FE2]/10 border-[#1D6FE2]/25',
   },
   writer_editor: {
-    fill: '#0F766E',
-    stroke: '#115E59',
-    ring: '#CCFBF1',
+    ...UNIFIED_BLUE_SEAL,
     teeth: 8,
     innerR: 9.1,
-    labelClass: 'text-[#0F766E] dark:text-[#5EEAD4] bg-[#0F766E]/10 border-[#0F766E]/25',
   },
   editorial_board: {
-    fill: '#9F1239',
-    stroke: '#881337',
-    ring: '#FFE4E6',
+    ...UNIFIED_BLUE_SEAL,
     teeth: 12,
     innerR: 8.9,
-    labelClass: 'text-[#9F1239] dark:text-[#FDA4AF] bg-[#9F1239]/10 border-[#9F1239]/30',
   },
   figure_verified: {
-    fill: '#5B21B6',
-    stroke: '#4C1D95',
-    ring: '#EDE9FE',
+    ...UNIFIED_BLUE_SEAL,
     teeth: 10,
     innerR: 8.5,
-    labelClass: 'text-[#5B21B6] dark:text-[#C4B5FD] bg-[#5B21B6]/10 border-[#5B21B6]/25',
   },
   founder_dev: {
-    fill: '#1E293B',
-    stroke: '#D97706',
-    ring: '#FDE68A',
+    ...UNIFIED_BLUE_SEAL,
     teeth: 14,
     innerR: 8.8,
-    labelClass: 'text-[#92400E] dark:text-[#FDE68A] bg-[#D97706]/15 border-[#D97706]/40',
   },
   member_verified: {
-    fill: '#0284C7',
-    stroke: '#0369A1',
-    ring: '#E0F2FE',
+    ...UNIFIED_BLUE_SEAL,
     teeth: 10,
     innerR: 9.0,
-    labelClass: 'text-[#0369A1] dark:text-[#7DD3FC] bg-[#0284C7]/10 border-[#0284C7]/25',
   },
 };
 
@@ -154,13 +140,13 @@ function renderInnerGlyph(type: Exclude<VerificationBadgeType, 'none'>) {
         />
       );
     case 'founder_dev':
-      // Signature golden crown inside dark toothed crest
+      // Clean white crown inside unified blue seal
       return (
         <path
           d="M7.6 15.2l-.9-5.1 3.1 2.2L12 7.9l2.2 4.4 3.1-2.2-.9 5.1H7.6z"
-          fill="#FBBF24"
-          stroke="#FEF3C7"
-          strokeWidth="0.6"
+          fill="#FFFFFF"
+          stroke="#FFFFFF"
+          strokeWidth="0.4"
           strokeLinejoin="round"
         />
       );
@@ -206,11 +192,8 @@ export const VerificationBadge: React.FC<VerificationBadgeProps> = ({
         d={path}
         fill={style.fill}
         stroke={style.stroke}
-        strokeWidth={type === 'founder_dev' ? 1.15 : 0.7}
+        strokeWidth="0.7"
       />
-      {type === 'founder_dev' && (
-        <circle cx="12" cy="12" r="7.5" fill="none" stroke={style.ring} strokeWidth="0.65" strokeOpacity="0.6" />
-      )}
       {renderInnerGlyph(type)}
     </svg>
   );

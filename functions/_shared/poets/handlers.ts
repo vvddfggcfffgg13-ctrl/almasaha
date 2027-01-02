@@ -15,7 +15,7 @@
  *   - POST /api/poets/batches/:id/step   (advance batch by up to N items with dedup)
  */
 
-import { verifyStaffRequest } from '../ai/auth.ts';
+import { verifyFounderRequest, verifyStaffRequest } from '../ai/auth.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import {
   buildPoemCandidateFromPaste,
@@ -125,7 +125,7 @@ export async function handlePoetsSourceStatusRequest(
   request: Request,
   env: AiRuntimeEnv
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
 

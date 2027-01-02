@@ -1,9 +1,9 @@
 /**
  * HTTP handlers for ALMASAHA's Manual Sources Management System.
- * All endpoints enforce staff authentication server-side.
+ * All endpoints enforce top-admin (founder) authentication server-side.
  */
 
-import { verifyStaffRequest } from '../ai/auth.ts';
+import { verifyFounderRequest } from '../ai/auth.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import type { ManualSourceInput, ManualSourceRecord } from '../../../src/lib/manualSources.ts';
 import {
@@ -39,7 +39,7 @@ export async function handleManualSourcesRequest(
   request: Request,
   env: AiRuntimeEnv
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
 
@@ -143,7 +143,7 @@ export async function handleManualSourceProbeRequest(
   if (request.method !== 'POST') {
     return json({ ok: false, error: 'Method not allowed' }, 405);
   }
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
 

@@ -18,6 +18,7 @@ type RecycleScope = 'all' | 'articles' | 'poems' | 'drafts';
 interface RecycleBinPanelProps {
   articles: Article[];
   actorId: string;
+  isAdminOrFounder?: boolean;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, tone: 'success' | 'error' | 'info') => void;
 }
@@ -28,7 +29,13 @@ interface RecycleBinPanelProps {
  * - Never deletes shared Supabase Storage assets.
  * - Permanent delete requires explicit in-page text confirmation.
  */
-export function RecycleBinPanel({ articles, actorId, onRefresh, onToast }: RecycleBinPanelProps) {
+export function RecycleBinPanel({
+  articles,
+  actorId,
+  isAdminOrFounder = false,
+  onRefresh,
+  onToast,
+}: RecycleBinPanelProps) {
   const [scope, setScope] = useState<RecycleScope>('all');
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -41,9 +48,9 @@ export function RecycleBinPanel({ articles, actorId, onRefresh, onToast }: Recyc
   const archivedItems = useMemo(
     () =>
       articles
-        .filter((a) => a.status === 'archived')
+        .filter((a) => a.status === 'archived' && (isAdminOrFounder || a.created_by === actorId))
         .sort((a, b) => Date.parse(b.updated_at || '') - Date.parse(a.updated_at || '')),
-    [articles]
+    [articles, isAdminOrFounder, actorId]
   );
 
   const filtered = useMemo(() => {

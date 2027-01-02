@@ -20,6 +20,8 @@ interface PoemListItemProps {
   linkedPoet?: PoetRecord | null;
   isEditorOrHigher: boolean;
   isAdminOrFounder: boolean;
+  canManage?: boolean;
+  canDelete?: boolean;
   busy?: boolean;
   isBusyRow?: boolean;
   showReviewHints?: boolean;
@@ -82,6 +84,8 @@ export const PoemListItem = React.memo(function PoemListItem({
   linkedPoet,
   isEditorOrHigher,
   isAdminOrFounder,
+  canManage = true,
+  canDelete = false,
   busy = false,
   isBusyRow = false,
   showReviewHints = false,
@@ -116,7 +120,7 @@ export const PoemListItem = React.memo(function PoemListItem({
       }`}
     >
       <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-        {selectable && (
+        {selectable && canManage && (
           <div className="pt-1 shrink-0">
             <input
               type="checkbox"
@@ -163,8 +167,10 @@ export const PoemListItem = React.memo(function PoemListItem({
           {/* Poem title + poet link */}
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h3
-              onClick={() => onEdit(poem)}
-              className="font-poetry text-lg sm:text-xl font-bold text-ink leading-snug cursor-pointer hover:text-accent transition-colors"
+              onClick={canManage ? () => onEdit(poem) : undefined}
+              className={`font-poetry text-lg sm:text-xl font-bold text-ink leading-snug ${
+                canManage ? 'cursor-pointer hover:text-accent transition-colors' : ''
+              }`}
             >
               {poem.title}
             </h3>
@@ -257,7 +263,7 @@ export const PoemListItem = React.memo(function PoemListItem({
             </Link>
           )}
 
-          {isEditorOrHigher && poem.status === 'in_review' && (
+          {canManage && isEditorOrHigher && poem.status === 'in_review' && (
             <>
               <AdminButton
                 variant="success"
@@ -282,9 +288,10 @@ export const PoemListItem = React.memo(function PoemListItem({
             </>
           )}
 
-          {(isAdminOrFounder
-            ? poem.status !== 'in_review'
-            : isEditorOrHigher && poem.status !== 'in_review' && poem.status !== 'archived') && (
+          {canManage &&
+            (isAdminOrFounder
+              ? poem.status !== 'in_review'
+              : isEditorOrHigher && poem.status !== 'in_review' && poem.status !== 'archived') && (
             <AdminButton
               variant={poem.status === 'published' ? 'secondary' : poem.status === 'archived' ? 'secondary' : 'success'}
               size="sm"
@@ -317,7 +324,7 @@ export const PoemListItem = React.memo(function PoemListItem({
             </AdminButton>
           )}
 
-          {!isEditorOrHigher && poem.status === 'draft' && (
+          {canManage && !isEditorOrHigher && poem.status === 'draft' && (
             <AdminButton
               variant="primary"
               size="sm"
@@ -346,16 +353,18 @@ export const PoemListItem = React.memo(function PoemListItem({
             </AdminButton>
           )}
 
-          <AdminButton
-            variant="soft"
-            size="sm"
-            icon={<Edit3 className="w-3.5 h-3.5" />}
-            onClick={() => onEdit(poem)}
-          >
-            تحرير
-          </AdminButton>
+          {canManage && (
+            <AdminButton
+              variant="soft"
+              size="sm"
+              icon={<Edit3 className="w-3.5 h-3.5" />}
+              onClick={() => onEdit(poem)}
+            >
+              تحرير
+            </AdminButton>
+          )}
 
-          {isAdminOrFounder && (
+          {canDelete && (
             <AdminIconButton
               label={`حذف قصيدة ${poem.title}`}
               size="sm"

@@ -28,6 +28,7 @@ import {
 import { advanceEditorJobStep } from './functions/_shared/ai/jobs.ts';
 import type { VaultAuthContext } from './functions/_shared/ai/vault.ts';
 import { extractGeminiInteractionText } from './functions/_shared/ai/providers.ts';
+import { verifyFounderRequest } from './functions/_shared/ai/auth.ts';
 import type { AiRuntimeEnv, GeminiServerCaller } from './functions/_shared/ai/types.ts';
 import { handleSiteControlRequest } from './functions/_shared/siteControl.ts';
 import {
@@ -774,6 +775,84 @@ async function startServer() {
       await sendWebResponse(res, await handleVerificationSetRequest(toWebRequest(req), buildRuntimeEnv()));
     } catch {
       res.status(500).json({ ok: false, error: 'تعذّر تحديث شارة التوثيق.' });
+    }
+  });
+
+  // Founder-only atomic revoke of role, verification badge, and active sessions (preserves account & posts)
+  app.post('/api/admin/users/:id/revoke-role-verification', async (req, res) => {
+    try {
+      const env = buildRuntimeEnv();
+      const auth = await verifyFounderRequest(toWebRequest(req), env);
+      if (!auth.ok) {
+        res.status(auth.status).json({ ok: false, error: auth.error });
+        return;
+      }
+
+      const targetUserId = String(req.params.id || '').trim();
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!uuidPattern.test(targetUserId)) {
+        res.status(400).json({ ok: false, error: 'معرّف المستخدم غير صالح.' });
+        return;
+      }
+      if (targetUserId === auth.session.userId) {
+        res.status(400).json({ ok: false, error: 'لا يمكن سحب الدور أو التوثيق من حساب المسؤول الأعلى الشخصي.' });
+        return;
+      }
+
+      const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+      const anonKey = (env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim();
+      if (!supabaseUrl || !anonKey) {
+        res.status(503).json({ ok: false, error: 'إعدادات قاعدة البيانات غير متوفرة على الخادم.' });
+        return;
+      }
+
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 400) : '';
+      const rpcRes = await fetch(`${supabaseUrl}/rest/v1/rpc/revoke_user_role_and_verification`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: anonKey,
+          Authorization: `Bearer ${auth.session.token}`,
+        },
+        body: JSON.stringify({
+          target_user_id: targetUserId,
+          p_reason: reason || null,
+        }),
+      });
+
+      const rpcText = await rpcRes.text();
+      let rpcData: Record<string, unknown> | null = null;
+      try {
+        rpcData = rpcText ? (JSON.parse(rpcText) as Record<string, unknown>) : null;
+      } catch {
+        rpcData = null;
+      }
+
+      if (!rpcRes.ok) {
+        const msg = String(rpcData?.message || rpcData?.error || '');
+        const code = String(rpcData?.code || '');
+        if (
+          code === 'PGRST202' ||
+          code === '42883' ||
+          msg.toLowerCase().includes('could not find the function')
+        ) {
+          res.status(503).json({
+            ok: false,
+            error:
+              'الدالة الآمنة revoke_user_role_and_verification غير متاحة بعد. يرجى تطبيق ترحيل 024_rbac_editor_ownership_revoke_role.sql.',
+          });
+          return;
+        }
+        res.status(rpcRes.status >= 400 && rpcRes.status < 600 ? rpcRes.status : 502).json({
+          ok: false,
+          error: msg || 'تعذّر تنفيذ سحب الدور والتوثيق.',
+        });
+        return;
+      }
+
+      res.json({ ok: true, result: rpcData });
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر تنفيذ سحب الدور والتوثيق حالياً.' });
     }
   });
 

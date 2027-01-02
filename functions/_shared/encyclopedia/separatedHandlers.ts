@@ -11,7 +11,7 @@
  *   - Source names/URLs are returned ONLY inside authenticated admin APIs.
  */
 
-import { verifyStaffRequest } from '../ai/auth.ts';
+import { verifyFounderRequest, verifyStaffRequest } from '../ai/auth.ts';
 import type { AiRuntimeEnv } from '../ai/types.ts';
 import type { GlobalMediaRuntimeEnv } from '../media/globalSearch.ts';
 import {
@@ -96,7 +96,7 @@ export async function handleSourcesStatusRequest(
   request: Request,
   env: CombinedEnv
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const connectors = await probeMultiSourceHealth(env);
   return json({ ok: true, connectors, checkedAt: new Date().toISOString() });
@@ -108,7 +108,7 @@ export async function handlePoetrySourcesRequest(
   request: Request,
   env: CombinedEnv
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };
 
@@ -156,7 +156,7 @@ export async function handlePoetrySourcesProbeRequest(
   request: Request,
   env: CombinedEnv
 ): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
   if (request.method !== 'POST') return json({ ok: false, error: 'Method not allowed' }, 405);
   const vaultAuth = { userId: auth.session.userId, accessToken: auth.session.token };

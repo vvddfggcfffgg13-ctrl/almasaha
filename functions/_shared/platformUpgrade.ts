@@ -1,5 +1,5 @@
 import type { AiRuntimeEnv } from './ai/types.ts';
-import { verifyStaffRequest } from './ai/auth.ts';
+import { verifyFounderRequest, verifyStaffRequest } from './ai/auth.ts';
 import { validateSafeExternalUrl } from './urlSafety.ts';
 
 export type QuoteType =
@@ -927,11 +927,8 @@ export async function handleVerificationListRequest(request: Request, env: AiRun
 }
 
 export async function handleVerificationSetRequest(request: Request, env: AiRuntimeEnv): Promise<Response> {
-  const auth = await verifyStaffRequest(request, env);
+  const auth = await verifyFounderRequest(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
-  if (!isAdminRole(auth.session.role)) {
-    return json({ ok: false, error: 'منح أو تعديل شارات التوثيق متاح للمدير أو المؤسس فقط.' }, 403);
-  }
 
   const cfg = getSupabaseConfig(env);
   if (!cfg) return json({ ok: false, error: 'إعدادات قاعدة البيانات غير متوفرة.' }, 503);

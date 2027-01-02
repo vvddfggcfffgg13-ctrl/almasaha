@@ -1146,6 +1146,10 @@ export function AdminDashboard() {
     toastType: 'success' | 'info' = 'success'
   ) => {
     if (!user?.id || busyArticleRef.current.has(art.id)) return;
+    if (!isAdminOrFounder(role) && art.created_by !== user.id) {
+      toast('يمكنك تعديل حالة منشوراتك الخاصة فقط.', 'error');
+      return;
+    }
     busyArticleRef.current.add(art.id);
     setBusyArticleId(art.id);
     try {
@@ -1337,6 +1341,10 @@ export function AdminDashboard() {
   }, [encyclopediaPoets]);
 
   const openEditorFor = React.useCallback((art: Article) => {
+    if (!isAdminOrFounder(role) && art.created_by !== user?.id) {
+      toast('يمكنك تعديل منشوراتك الخاصة فقط.', 'error');
+      return;
+    }
     setEditingAuthor(null);
     if (art.kind === 'poem') {
       setEditingArticle(null);
@@ -1345,7 +1353,7 @@ export function AdminDashboard() {
       setEditingPoem(null);
       setEditingArticle(art);
     }
-  }, []);
+  }, [role, user?.id, toast]);
 
   const handleClaimFounder = async () => {
     setClaimingFounder(true);
@@ -1812,12 +1820,12 @@ export function AdminDashboard() {
     { id: 'corrections', label: 'طلبات التصحيح', icon: Flag, group: 'users_apps', staffOnly: true },
     { id: 'comments', label: 'التعليقات', icon: MessageSquare, group: 'users_apps', adminOnly: true },
 
-    // 6. التوثيق والصلاحيات
-    { id: 'verification', label: 'شارات التوثيق', icon: Award, group: 'verification_perms', adminOnly: true },
-    { id: 'users', label: 'المستخدمون والصلاحيات', icon: ShieldCheck, group: 'verification_perms', adminOnly: true },
+    // 6. التوثيق والصلاحيات (للمسؤول الأعلى فقط)
+    { id: 'verification', label: 'شارات التوثيق', icon: Award, group: 'verification_perms', founderOnly: true },
+    { id: 'users', label: 'المستخدمون والصلاحيات', icon: ShieldCheck, group: 'verification_perms', founderOnly: true },
 
     // 7. المصادر والبحث
-    { id: 'knowledge-sources', label: 'مصادر المعلومات وAPI', icon: Globe, group: 'research', staffOnly: true },
+    { id: 'knowledge-sources', label: 'مصادر المعلومات وAPI', icon: Globe, group: 'research', founderOnly: true },
     { id: 'batch-import', label: 'الاستيراد الجماعي', icon: Upload, group: 'research', staffOnly: true },
 
     // 8. الوسائط
@@ -1935,6 +1943,12 @@ export function AdminDashboard() {
   };
 
   const renderContentRow = (art: Article) => {
+    const isOwnItem = art.created_by === user?.id;
+    const canManageItem = isAdminOrFounder(role) || isOwnItem;
+    const canDeleteItem =
+      isAdminOrFounder(role) ||
+      (role === 'editor' && isOwnItem) ||
+      (Boolean(art.is_user_submitted) && isOwnItem);
     const isPoemItem = art.kind === 'poem';
     if (isPoemItem) {
       return (
@@ -1944,10 +1958,12 @@ export function AdminDashboard() {
           linkedPoet={resolveLinkedPoet(art)}
           isEditorOrHigher={isEditorOrHigher(role)}
           isAdminOrFounder={isAdminOrFounder(role)}
+          canManage={canManageItem}
+          canDelete={canDeleteItem}
           busy={busy}
           isBusyRow={busyArticleId === art.id}
           showReviewHints={effectiveTab === 'reviews' || effectiveTab === 'drafts'}
-          selectable={effectiveTab === 'articles' || effectiveTab === 'poems' || effectiveTab === 'drafts'}
+          selectable={canManageItem && (effectiveTab === 'articles' || effectiveTab === 'poems' || effectiveTab === 'drafts')}
           selected={selectedContentIds.has(art.id)}
           onToggleSelect={toggleSelectedContent}
           onEdit={openEditorFor}
@@ -1984,7 +2000,8 @@ export function AdminDashboard() {
     }
 
     const isSelectedRow = selectedContentIds.has(art.id);
-    const showRowCheckbox = effectiveTab === 'articles' || effectiveTab === 'poems' || effectiveTab === 'drafts';
+    const showRowCheckbox =
+      canManageItem && (effectiveTab === 'articles' || effectiveTab === 'poems' || effectiveTab === 'drafts');
 
     return (
       <div
@@ -2025,8 +2042,10 @@ export function AdminDashboard() {
               {art.author?.display_name && <span>· {art.author.display_name}</span>}
             </div>
             <h3
-              onClick={() => openEditorFor(art)}
-              className="font-bold text-sm sm:text-[15px] text-ink truncate cursor-pointer hover:text-accent transition-colors"
+              onClick={canManageItem ? () => openEditorFor(art) : undefined}
+              className={`font-bold text-sm sm:text-[15px] text-ink truncate ${
+                canManageItem ? 'cursor-pointer hover:text-accent transition-colors' : ''
+              }`}
             >
               {art.title}
             </h3>
@@ -2054,7 +2073,7 @@ export function AdminDashboard() {
               <Eye className="w-3.5 h-3.5" />
             </Link>
           )}
-          {isEditorOrHigher(role) && art.status === 'in_review' && (
+          {canManageItem && isEditorOrHigher(role) && art.status === 'in_review' && (
             <>
               <AdminButton
                 variant="success"
@@ -2083,11 +2102,12 @@ export function AdminDashboard() {
               </AdminButton>
             </>
           )}
-          {(isAdminOrFounder(role)
-            ? art.status !== 'in_review'
-            : isEditorOrHigher(role) &&
-              art.status !== 'in_review' &&
-              art.status !== 'archived') && (
+          {canManageItem &&
+            (isAdminOrFounder(role)
+              ? art.status !== 'in_review'
+              : isEditorOrHigher(role) &&
+                art.status !== 'in_review' &&
+                art.status !== 'archived') && (
             <AdminButton
               variant={art.status === 'published' || art.status === 'archived' ? 'secondary' : 'success'}
               size="sm"
@@ -2112,7 +2132,7 @@ export function AdminDashboard() {
                 : 'نشر'}
             </AdminButton>
           )}
-          {!isEditorOrHigher(role) && art.status === 'draft' && (
+          {canManageItem && !isEditorOrHigher(role) && art.status === 'draft' && (
             <AdminButton
               variant="primary"
               size="sm"
@@ -2149,15 +2169,17 @@ export function AdminDashboard() {
               أرشفة
             </AdminButton>
           )}
-          <AdminButton
-            variant="soft"
-            size="sm"
-            icon={<Edit3 className="w-3.5 h-3.5" />}
-            onClick={() => openEditorFor(art)}
-          >
-            تعديل
-          </AdminButton>
-          {isAdminOrFounder(role) && (
+          {canManageItem && (
+            <AdminButton
+              variant="soft"
+              size="sm"
+              icon={<Edit3 className="w-3.5 h-3.5" />}
+              onClick={() => openEditorFor(art)}
+            >
+              تعديل
+            </AdminButton>
+          )}
+          {canDeleteItem && (
             <AdminIconButton
               label={`حذف ${art.title}`}
               size="sm"
@@ -2630,11 +2652,12 @@ export function AdminDashboard() {
               <RecycleBinPanel
                 articles={articles}
                 actorId={user.id}
+                isAdminOrFounder={isAdminOrFounder(role)}
                 onRefresh={() => loadData(true)}
                 onToast={(msg, tone) => toast(msg, tone)}
               />
             </React.Suspense>
-          ) : effectiveTab === 'knowledge-sources' ? (
+          ) : effectiveTab === 'knowledge-sources' && role === 'founder' ? (
             <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
               <KnowledgeSourcesPanel />
             </React.Suspense>
@@ -2727,13 +2750,35 @@ export function AdminDashboard() {
                 <>
                   {isEditorOrHigher(role) && (
                     <BulkActionBar
-                      selectedCount={filteredArticles.filter((a) => selectedContentIds.has(a.id)).length}
-                      visibleCount={filteredArticles.length}
-                      draftsCount={filteredArticles.filter((a) => a.status === 'draft').length}
-                      onSelectAll={() => setSelectedContentIds(new Set(filteredArticles.map((a) => a.id)))}
+                      selectedCount={
+                        filteredArticles.filter(
+                          (a) => selectedContentIds.has(a.id) && (isAdminOrFounder(role) || a.created_by === user.id)
+                        ).length
+                      }
+                      visibleCount={
+                        filteredArticles.filter((a) => isAdminOrFounder(role) || a.created_by === user.id).length
+                      }
+                      draftsCount={
+                        filteredArticles.filter(
+                          (a) => a.status === 'draft' && (isAdminOrFounder(role) || a.created_by === user.id)
+                        ).length
+                      }
+                      onSelectAll={() =>
+                        setSelectedContentIds(
+                          new Set(
+                            filteredArticles
+                              .filter((a) => isAdminOrFounder(role) || a.created_by === user.id)
+                              .map((a) => a.id)
+                          )
+                        )
+                      }
                       onSelectDrafts={() =>
                         setSelectedContentIds(
-                          new Set(filteredArticles.filter((a) => a.status === 'draft').map((a) => a.id))
+                          new Set(
+                            filteredArticles
+                              .filter((a) => a.status === 'draft' && (isAdminOrFounder(role) || a.created_by === user.id))
+                              .map((a) => a.id)
+                          )
                         )
                       }
                       onClearSelection={() => setSelectedContentIds(new Set())}
@@ -2893,13 +2938,35 @@ export function AdminDashboard() {
                 <>
                   {isEditorOrHigher(role) && (
                     <BulkActionBar
-                      selectedCount={filteredPoems.filter((p) => selectedContentIds.has(p.id)).length}
-                      visibleCount={filteredPoems.length}
-                      draftsCount={filteredPoems.filter((p) => p.status === 'draft').length}
-                      onSelectAll={() => setSelectedContentIds(new Set(filteredPoems.map((p) => p.id)))}
+                      selectedCount={
+                        filteredPoems.filter(
+                          (p) => selectedContentIds.has(p.id) && (isAdminOrFounder(role) || p.created_by === user.id)
+                        ).length
+                      }
+                      visibleCount={
+                        filteredPoems.filter((p) => isAdminOrFounder(role) || p.created_by === user.id).length
+                      }
+                      draftsCount={
+                        filteredPoems.filter(
+                          (p) => p.status === 'draft' && (isAdminOrFounder(role) || p.created_by === user.id)
+                        ).length
+                      }
+                      onSelectAll={() =>
+                        setSelectedContentIds(
+                          new Set(
+                            filteredPoems
+                              .filter((p) => isAdminOrFounder(role) || p.created_by === user.id)
+                              .map((p) => p.id)
+                          )
+                        )
+                      }
                       onSelectDrafts={() =>
                         setSelectedContentIds(
-                          new Set(filteredPoems.filter((p) => p.status === 'draft').map((p) => p.id))
+                          new Set(
+                            filteredPoems
+                              .filter((p) => p.status === 'draft' && (isAdminOrFounder(role) || p.created_by === user.id))
+                              .map((p) => p.id)
+                          )
                         )
                       }
                       onClearSelection={() => setSelectedContentIds(new Set())}
@@ -3494,13 +3561,35 @@ export function AdminDashboard() {
                 <>
                   {isEditorOrHigher(role) && (
                     <BulkActionBar
-                      selectedCount={filteredDrafts.filter((d) => selectedContentIds.has(d.id)).length}
-                      visibleCount={filteredDrafts.length}
-                      draftsCount={filteredDrafts.filter((d) => d.status === 'draft').length}
-                      onSelectAll={() => setSelectedContentIds(new Set(filteredDrafts.map((d) => d.id)))}
+                      selectedCount={
+                        filteredDrafts.filter(
+                          (d) => selectedContentIds.has(d.id) && (isAdminOrFounder(role) || d.created_by === user.id)
+                        ).length
+                      }
+                      visibleCount={
+                        filteredDrafts.filter((d) => isAdminOrFounder(role) || d.created_by === user.id).length
+                      }
+                      draftsCount={
+                        filteredDrafts.filter(
+                          (d) => d.status === 'draft' && (isAdminOrFounder(role) || d.created_by === user.id)
+                        ).length
+                      }
+                      onSelectAll={() =>
+                        setSelectedContentIds(
+                          new Set(
+                            filteredDrafts
+                              .filter((d) => isAdminOrFounder(role) || d.created_by === user.id)
+                              .map((d) => d.id)
+                          )
+                        )
+                      }
                       onSelectDrafts={() =>
                         setSelectedContentIds(
-                          new Set(filteredDrafts.filter((d) => d.status === 'draft').map((d) => d.id))
+                          new Set(
+                            filteredDrafts
+                              .filter((d) => d.status === 'draft' && (isAdminOrFounder(role) || d.created_by === user.id))
+                              .map((d) => d.id)
+                          )
                         )
                       }
                       onClearSelection={() => setSelectedContentIds(new Set())}
@@ -3934,7 +4023,7 @@ export function AdminDashboard() {
                 </AdminSurface>
               )}
             </div>
-          ) : effectiveTab === 'users' ? (
+          ) : effectiveTab === 'users' && role === 'founder' ? (
             /* 6. المستخدمون والأدوار */
             !isSectionLoaded('users') ? (
               <AdminListSkeleton rows={6} />
@@ -4386,7 +4475,7 @@ export function AdminDashboard() {
             <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
               <MediaPostsManager articles={articles} authors={authors} canDelete={isAdminOrFounder(role)} />
             </React.Suspense>
-          ) : effectiveTab === 'verification' && isAdminOrFounder(role) ? (
+          ) : effectiveTab === 'verification' && role === 'founder' ? (
             <React.Suspense fallback={<AdminListSkeleton rows={4} />}>
               <VerificationManager authors={authors} />
             </React.Suspense>
@@ -4770,7 +4859,7 @@ export function AdminDashboard() {
                 : 'المقالات'
             }
             results={articles
-              .filter((a) => selectedContentIds.has(a.id))
+              .filter((a) => selectedContentIds.has(a.id) && (isAdminOrFounder(role) || a.created_by === user.id))
               .map((a) => evaluateArticleEligibility(a, articles))}
             onConfirmPublish={async (eligibleIds, onProgress) => {
               let published = 0;
@@ -4779,7 +4868,7 @@ export function AdminDashboard() {
               for (let i = 0; i < eligibleIds.length; i++) {
                 const id = eligibleIds[i];
                 const art = articles.find((a) => a.id === id);
-                if (!art) {
+                if (!art || (!isAdminOrFounder(role) && art.created_by !== user.id)) {
                   onProgress(i + 1, eligibleIds.length);
                   continue;
                 }
@@ -4817,7 +4906,7 @@ export function AdminDashboard() {
             description="تُحفظ العناصر المنقولة في سلة المحذوفات (الأرشيف) مع تسجيل العملية في سجل التدقيق، ويمكن استعادتها لاحقاً."
             mode="archive"
             items={articles
-              .filter((a) => selectedContentIds.has(a.id))
+              .filter((a) => selectedContentIds.has(a.id) && (isAdminOrFounder(role) || a.created_by === user.id))
               .map((a) => ({
                 id: a.id,
                 label: a.title,
@@ -4830,7 +4919,7 @@ export function AdminDashboard() {
               for (let i = 0; i < ids.length; i++) {
                 const id = ids[i];
                 const art = articles.find((a) => a.id === id);
-                if (!art) {
+                if (!art || (!isAdminOrFounder(role) && art.created_by !== user.id)) {
                   onProgress(i + 1, ids.length);
                   continue;
                 }

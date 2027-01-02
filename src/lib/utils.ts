@@ -206,6 +206,7 @@ export function auditActionLabel(action: string): string {
     delete_category: 'حذف قسم تحريري',
     ensure_core_categories: 'تجهيز الأقسام التحريرية الأساسية',
     update_user_role: 'تحديث دور مستخدم',
+    revoke_role_and_verification: 'سحب الدور والتوثيق',
     update_user_restriction: 'تحديث حالة تقييد/حظر',
     moderate_comment: 'إجراء إشرافي على تعليق',
     delete_comment: 'حذف تعليق',

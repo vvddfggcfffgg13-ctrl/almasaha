@@ -690,6 +690,133 @@ export async function updateUserRole(
   };
 }
 
+export interface RevokeRoleVerificationResult {
+  userId: string;
+  fromRole: AppRole;
+  toRole: 'reader';
+  revokedBadges: number;
+  revokedSessions: number;
+}
+
+export async function revokeUserRoleAndVerification(
+  targetUserId: string,
+  actorId: string,
+  currentTargetRole?: AppRole,
+  reason?: string
+): Promise<RevokeRoleVerificationResult> {
+  if (!targetUserId?.trim()) {
+    throw new Error('معرّف المستخدم غير صالح.');
+  }
+  if (targetUserId === actorId) {
+    throw new Error('لا يمكن سحب الدور أو التوثيق من حساب المسؤول الأعلى الشخصي.');
+  }
+  if (currentTargetRole === 'founder') {
+    throw new Error('دور المؤسس محمي ولا يمكن سحبه من هذه الشاشة.');
+  }
+
+  const client = requireSupabase();
+  const trimmedReason = reason?.trim() || null;
+
+  type RevokeRpcPayload = {
+    ok?: boolean;
+    user_id?: string;
+    from_role?: AppRole;
+    to_role?: AppRole;
+    revoked_badges?: number;
+    revoked_sessions?: number;
+  };
+
+  // Prefer the founder-verified server endpoint; fall back directly to the founder-guarded SQL RPC
+  let rpcPayload: RevokeRpcPayload | null = null;
+
+  const { data: sessionData } = await client.auth.getSession();
+  const token = sessionData?.session?.access_token;
+
+  if (token) {
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(targetUserId)}/revoke-role-verification`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ reason: trimmedReason ?? undefined }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        result?: RevokeRpcPayload;
+      } | null;
+
+      if (res.ok && json?.ok && json?.result) {
+        rpcPayload = json.result;
+      } else if (res.status !== 404 && res.status !== 503 && json?.error) {
+        throw new Error(json.error);
+      }
+    } catch (err) {
+      if (err instanceof Error && !err.message.includes('Failed to fetch')) {
+        throw err;
+      }
+    }
+  }
+
+  if (!rpcPayload) {
+    const { data: rpcData, error: rpcError } = await client.rpc('revoke_user_role_and_verification', {
+      target_user_id: targetUserId,
+      p_reason: trimmedReason,
+    });
+
+    if (rpcError) {
+      const code = (rpcError.code ?? '').trim();
+      const msg = (rpcError.message ?? '').toLowerCase();
+      if (
+        code === 'PGRST202' ||
+        code === '42883' ||
+        msg.includes('could not find the function') ||
+        (msg.includes('function') && msg.includes('does not exist'))
+      ) {
+        throw new Error(
+          'الدالة الآمنة revoke_user_role_and_verification غير متاحة بعد في قاعدة البيانات. يرجى تطبيق ترحيل 024_rbac_editor_ownership_revoke_role.sql.'
+        );
+      }
+      if (code === '42501' || msg.includes('permission denied') || msg.includes('not authorized')) {
+        throw new Error('صلاحية سحب الدور والتوثيق محصورة بالمسؤول الأعلى فقط.');
+      }
+      throw rpcError;
+    }
+
+    rpcPayload = (rpcData ?? null) as RevokeRpcPayload | null;
+  }
+
+  const confirmed = rpcPayload as RevokeRpcPayload | null;
+  if (!confirmed || confirmed.ok !== true || confirmed.user_id !== targetUserId || confirmed.to_role !== 'reader') {
+    throw new Error('لم تؤكد قاعدة البيانات سحب الدور والتوثيق بشكل كامل. يرجى تحديث القائمة والتحقق.');
+  }
+
+  // Re-verify persisted role in public.user_roles
+  const { data: verifiedRow, error: verifyErr } = await client
+    .from('user_roles')
+    .select('user_id, role')
+    .eq('user_id', targetUserId)
+    .maybeSingle();
+
+  if (verifyErr) {
+    throw new Error(`تم سحب الدور لكن تعذّر التحقق من الحالة المحدثة: ${verifyErr.message}`);
+  }
+  if (!verifiedRow || verifiedRow.role !== 'reader') {
+    throw new Error('لم ينعكس الدور «قارئ» في جدول user_roles بعد السحب.');
+  }
+
+  invalidateAdminCache();
+  return {
+    userId: targetUserId,
+    fromRole: (confirmed.from_role ?? currentTargetRole ?? 'reader') as AppRole,
+    toRole: 'reader',
+    revokedBadges: Number(confirmed.revoked_badges ?? 0),
+    revokedSessions: Number(confirmed.revoked_sessions ?? 0),
+  };
+}
+
 export async function updateUserRestriction(
   targetUserId: string,
   patch: { is_restricted?: boolean; is_banned?: boolean },

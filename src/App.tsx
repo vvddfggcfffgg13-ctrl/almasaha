@@ -31,6 +31,9 @@ const PoetsPage = React.lazy(() =>
 const PoetProfilePage = React.lazy(() =>
   import('./pages/PoetProfilePage').then((m) => ({ default: m.PoetProfilePage }))
 );
+const WorkDetailPage = React.lazy(() =>
+  import('./pages/WorkDetailPage').then((m) => ({ default: m.WorkDetailPage }))
+);
 const FiguresPage = React.lazy(() =>
   import('./pages/FiguresPage').then((m) => ({ default: m.FiguresPage }))
 );
@@ -161,7 +164,14 @@ export default function App() {
                             </SectionGuard>
                           }
                         />
-                        <Route path="/poets/work/:id" element={<Navigate to="/poets" replace />} />
+                        <Route
+                          path="/poets/work/:id"
+                          element={
+                            <SectionGuard controlId="poets" sectionName="موسوعة الشعراء">
+                              <WorkDetailPage ownerType="poet" />
+                            </SectionGuard>
+                          }
+                        />
                         <Route
                           path="/poet/:slug"
                           element={

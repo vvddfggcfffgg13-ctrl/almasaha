@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Calendar, Feather, Loader2 } from 'lucide-react';
+import { ArrowRight, BookOpen, Calendar, Feather, Loader2 } from 'lucide-react';
 import { fetchPublicPoetDetail, type PublishedPoemItem } from '../services/poetsService';
-import type { PoetRecord } from '../lib/poetsConfig';
+import { normalizePoetName, type PoetRecord } from '../lib/poetsConfig';
+import { getWorkTypeLabel } from '../lib/encyclopediaConfig';
 import { applyPageSeo, buildArabicSeoKeywords, buildPoetSchema } from '../lib/seo';
 import { formatArabicDate } from '../lib/utils';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -21,12 +22,22 @@ import {
   type VerificationBadgeType,
 } from '../services/platformService';
 
-type PoetTab = 'overview' | 'bio' | 'poems' | 'media' | 'timeline';
+type PoetTab = 'overview' | 'bio' | 'works' | 'poems' | 'media' | 'timeline';
+
+interface PublishedPoetWork {
+  id: string;
+  title: string;
+  work_type: string;
+  year_info: string;
+  short_description: string;
+  language: string;
+}
 
 export function PoetProfilePage() {
   const { slug } = useParams();
   const [poet, setPoet] = useState<PoetRecord | null>(null);
   const [poems, setPoems] = useState<PublishedPoemItem[]>([]);
+  const [publishedWorks, setPublishedWorks] = useState<PublishedPoetWork[]>([]);
   const [activeTab, setActiveTab] = useState<PoetTab>('overview');
   const [poemQuery, setPoemQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -46,6 +57,7 @@ export function PoetProfilePage() {
         if (!active) return;
         setPoet(res.poet);
         setPoems(res.poems);
+        setPublishedWorks(Array.isArray(res.publishedWorks) ? res.publishedWorks : []);
         const fallbackBadge = resolveVerificationBadge({
           explicitBadge: null,
           targetType: 'poet',
@@ -119,6 +131,24 @@ export function PoetProfilePage() {
   );
   const hasTimeline = Boolean(poet?.timeline?.length || poet?.milestones?.length);
 
+  const extraNotableWorks = useMemo(() => {
+    const raw = Array.isArray(poet?.notable_works) ? poet.notable_works : [];
+    const seen = new Set(publishedWorks.map((w) => normalizePoetName(w.title)).filter(Boolean));
+    const out: string[] = [];
+    for (const item of raw) {
+      const cleaned = typeof item === 'string' ? item.trim() : '';
+      if (!cleaned) continue;
+      const key = normalizePoetName(cleaned);
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      out.push(cleaned);
+    }
+    return out;
+  }, [poet?.notable_works, publishedWorks]);
+
+  const worksCount = publishedWorks.length + extraNotableWorks.length;
+  const hasWorks = worksCount > 0;
+
   const filteredPoems = useMemo(() => {
     const q = poemQuery.trim().toLowerCase();
     if (!q) return poems;
@@ -133,11 +163,12 @@ export function PoetProfilePage() {
   const tabs = useMemo<Array<{ id: PoetTab; label: string }>>(() => {
     const list: Array<{ id: PoetTab; label: string }> = [{ id: 'overview', label: 'نظرة عامة' }];
     if (hasBio) list.push({ id: 'bio', label: 'السيرة والمسيرة الشعرية' });
+    if (hasWorks) list.push({ id: 'works', label: `الدواوين والأعمال (${worksCount})` });
     list.push({ id: 'poems', label: `القصائد (${poems.length})` });
     if (mediaItems.length > 0) list.push({ id: 'media', label: `المعرض الإعلامي (${mediaItems.length})` });
     if (hasTimeline) list.push({ id: 'timeline', label: 'التسلسل الزمني' });
     return list;
-  }, [hasBio, hasTimeline, poems.length, mediaItems.length]);
+  }, [hasBio, hasWorks, worksCount, hasTimeline, poems.length, mediaItems.length]);
 
   if (loading) {
     return (
@@ -272,6 +303,50 @@ export function PoetProfilePage() {
               </p>
             </section>
           )}
+          {hasWorks && (
+            <section className="border-t border-[var(--border-hairline)] pt-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2">
+                  <BookOpen className="w-5 h-5 text-accent" />
+                  <span>أبرز الأعمال والدواوين</span>
+                </h2>
+                {worksCount > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('works')}
+                    className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+                  >
+                    عرض الكل ({worksCount})
+                  </button>
+                )}
+              </div>
+              <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
+                {publishedWorks.slice(0, 6).map((work) => (
+                  <Link
+                    key={work.id}
+                    to={`/poets/work/${encodeURIComponent(work.id)}`}
+                    className="block p-4 hover:bg-surface-subtle transition-colors space-y-1"
+                  >
+                    <h3 className="font-display text-base font-bold text-ink">{work.title}</h3>
+                    <p className="text-[11px] text-ink-muted">
+                      {[getWorkTypeLabel(work.work_type), work.year_info].filter(Boolean).join(' · ')}
+                    </p>
+                    {work.short_description && (
+                      <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2">
+                        {work.short_description}
+                      </p>
+                    )}
+                  </Link>
+                ))}
+                {extraNotableWorks.slice(0, Math.max(0, 6 - publishedWorks.length)).map((title, idx) => (
+                  <div key={`${title}-${idx}`} className="p-4 flex items-center gap-2.5 text-sm text-ink">
+                    <BookOpen className="w-4 h-4 text-ink-muted shrink-0" />
+                    <span className="font-display font-bold">{title}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -323,6 +398,39 @@ export function PoetProfilePage() {
             </section>
           )}
         </div>
+      )}
+
+      {/* WORKS & DIVANS */}
+      {activeTab === 'works' && hasWorks && (
+        <section className="space-y-4">
+          <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2">
+            <BookOpen className="w-5 h-5 text-accent" />
+            <span>أبرز الأعمال والدواوين</span>
+          </h2>
+          <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-surface">
+            {publishedWorks.map((work) => (
+              <Link
+                key={work.id}
+                to={`/poets/work/${encodeURIComponent(work.id)}`}
+                className="block p-5 hover:bg-surface-subtle transition-colors space-y-1.5"
+              >
+                <h3 className="font-display text-lg font-bold text-ink">{work.title}</h3>
+                <p className="text-[11px] text-ink-muted">
+                  {[getWorkTypeLabel(work.work_type), work.year_info].filter(Boolean).join(' · ')}
+                </p>
+                {work.short_description && (
+                  <p className="text-sm text-ink-secondary leading-relaxed">{work.short_description}</p>
+                )}
+              </Link>
+            ))}
+            {extraNotableWorks.map((title, idx) => (
+              <div key={`${title}-${idx}`} className="p-5 flex items-center gap-3 text-ink">
+                <BookOpen className="w-4 h-4 text-ink-muted shrink-0" />
+                <span className="font-display text-base font-bold">{title}</span>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* POEMS */}

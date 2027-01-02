@@ -6,11 +6,13 @@ import {
   Lock,
   Search,
   ShieldCheck,
+  ShieldOff,
   UserCheck,
   Users,
 } from 'lucide-react';
 import {
   lookupProfileByEmail,
+  revokeUserRoleAndVerification,
   updateUserRestriction,
   updateUserRole,
 } from '../../services/adminService';
@@ -254,6 +256,47 @@ export function UsersManager({
           }
         } catch (err) {
           const msg = formatSupabaseError(err, 'تعذّر تحديث دور المستخدم.');
+          setErrorMsg(msg);
+          toast(msg, 'error');
+          throw err;
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+  };
+
+  const handleRevokeRoleAndVerification = () => {
+    if (!selectedUser || !canChangeRole || busy) return;
+    setErrorMsg('');
+    onConfirm({
+      title: `سحب الدور والتوثيق من «${selectedUser.full_name || 'عضو المساحة'}»؟`,
+      description:
+        `سيتم فوراً:\n` +
+        `• إزالة الدور الحالي «${roleLabel(targetRole)}» وإعادة الحساب إلى «قارئ / عضو».\n` +
+        `• إلغاء شارة التوثيق المرتبطة بالحساب (الملف الشخصي، الكاتب، أو الشاعر المملوك).\n` +
+        `• إنهاء الجلسات النشطة المرتبطة بالصلاحيات السابقة وتسجيل العملية في سجل الإدارة.\n` +
+        `• لن يتم حذف حساب المستخدم أو أي من منشوراته.`,
+      confirmLabel: 'تأكيد سحب الدور والتوثيق',
+      destructive: true,
+      onConfirm: async () => {
+        setBusy(true);
+        setErrorMsg('');
+        try {
+          const result = await revokeUserRoleAndVerification(
+            selectedUser.id,
+            currentUserId,
+            targetRole,
+            'سحب الدور والتوثيق بواسطة المسؤول الأعلى'
+          );
+          setDraftRole('reader');
+          toast(
+            `تم سحب الدور والتوثيق من «${selectedUser.full_name || 'العضو'}» وإعادته إلى قارئ (شارات أُلغيت: ${result.revokedBadges}).`,
+            'success'
+          );
+          await onRefresh();
+        } catch (err) {
+          const msg = formatSupabaseError(err, 'تعذّر سحب الدور والتوثيق.');
           setErrorMsg(msg);
           toast(msg, 'error');
           throw err;
@@ -654,6 +697,15 @@ export function UsersManager({
                           إلغاء الاختيار
                         </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={handleRevokeRoleAndVerification}
+                        className="ios-tap px-5 min-h-[42px] rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <ShieldOff className="w-4 h-4" />
+                        <span>سحب الدور والتوثيق</span>
+                      </button>
                     </div>
 
                     <p className="text-[11px] text-ink-muted leading-relaxed">
